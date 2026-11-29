@@ -87,6 +87,6 @@ def test_sandbox_env_carries_no_credentials():
     env = scheduler_module._sandbox_cli_env(settings)
     assert "AI_API_KEY" not in env
     assert "PATH" not in env  # inherited from the whitelist, not the host env
-    expected = os.pathsep.join([str(Path(r"C://runtime") / "backend"),
-                                str(Path(r"C://runtime") / "site-packages")])
+    root = Path(settings.agent_sandbox_runtime)
+    expected = os.pathsep.join([str(root / "backend"), str(root / "site-packages")])
     assert env["PYTHONPATH"] == expected
