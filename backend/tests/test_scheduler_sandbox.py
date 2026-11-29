@@ -55,10 +55,11 @@ async def test_container_launch_uses_staged_runtime_only(tmp_path, monkeypatch):
     assert captured["command"][1:] == ["-m", "app.runtime.agent.cli", "--warm"]
     assert captured["cwd"] == root / "backend"
     assert captured["env"]["PYTHONUNBUFFERED"] == "1"
-    assert captured["env"]["PYTHONPATH"].split(os.pathsep) == [
-        str(root / "backend"),
-        str(root / "site-packages"),
-    ]
+    # Compare with the same separator: on Linux ":" would split Windows-style
+    # paths that legitimately contain a drive colon.
+    assert captured["env"]["PYTHONPATH"] == os.pathsep.join(
+        [str(root / "backend"), str(root / "site-packages")]
+    )
 
 
 @pytest.mark.asyncio
@@ -86,4 +87,6 @@ def test_sandbox_env_carries_no_credentials():
     env = scheduler_module._sandbox_cli_env(settings)
     assert "AI_API_KEY" not in env
     assert "PATH" not in env  # inherited from the whitelist, not the host env
-    assert env["PYTHONPATH"].split(os.pathsep)[0].endswith("backend")
+    expected = os.pathsep.join([str(Path(r"C://runtime") / "backend"),
+                                str(Path(r"C://runtime") / "site-packages")])
+    assert env["PYTHONPATH"] == expected
