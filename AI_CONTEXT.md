@@ -390,7 +390,7 @@ HTTP/MCP 请求
 | `docs/adr/0016-m8-durable-schedules.md` | 计划 occurrence 幂等、错过策略与内部触发边界 |
 | `docs/adr/0020-m8-role-lifecycle.md` | M8 持久角色、版本快照、工具收窄与防提权边界 |
 | `docs/adr/0021-m8-inbox-and-search.md` | M8 应用内通知派生、已读回执与用户隔离任务搜索 |
-| `docs/adr/0022-m8-mcp-connector-admission.md` | M8 MCP 受控接入准入策略层；隔离执行需 OS 沙箱 |
+| `docs/adr/0022-m8-mcp-connector-admission.md` | M8 MCP 受控接入准入策略层；执行部分见 ADR 0033 |
 | `docs/adr/0023-m8-role-schedule-linkage.md` | M8 角色与计划联动：绑定触发继承角色会话/prompt/工具快照 |
 | `docs/adr/0024-m8-wake-reconciliation.md` | M8 唤醒感知与错过策略对账；真实 OS 唤醒需真机 |
 | `docs/adr/0017-m5-workspace-file-broker.md` | 工作区文件授权、路径白名单与原子写入边界 |
@@ -537,7 +537,7 @@ HTTP/MCP 请求
 | 多任务 / 团队邮箱 / 计划 | `runtime/agent/multi.py` / `schedule.py` → `api/routes/agent_multi.py` → `models/multi.py` / `schedule.py` | ADR 0015/0016、`tests/test_agent_multi_schedule.py` |
 | 持久角色 / 工具收窄 | `runtime/agent/roles.py` → `api/routes/agent_roles.py` → `models/role.py`；网关 `api/routes/agent_internal.py` | ADR 0020、`contracts/agent-role-v1.json`、`tests/test_agent_roles.py` |
 | 通知中心 / 任务搜索 | `runtime/agent/inbox.py` → `api/routes/agent_inbox.py` → `models/notification.py` | ADR 0021、`contracts/agent-inbox-v1.json`、`tests/test_agent_inbox.py` |
-| MCP 准入策略 / 受控执行 | `runtime/agent/mcp_connectors.py` + `mcp_execution.py` → 网关 `agent_internal.py` → `api/routes/agent_mcp.py` | ADR 0022、`contracts/agent-mcp-connector-v1.json`、`tests/test_agent_mcp_connector.py`、`tests/test_agent_mcp_execution.py` |
+| MCP 准入策略 / 受控执行 | `runtime/agent/mcp_connectors.py` + `mcp_client.py` + `mcp_execution.py` → 网关 `agent_internal.py` → `api/routes/agent_mcp.py` | ADR 0022/0033、`contracts/agent-mcp-connector-v1.json`、`tests/test_mcp_client.py`、`tests/test_agent_mcp_execution.py`、`tools/mcp_sandbox_e2e.py` |
 | 角色-计划联动 / 唤醒对账 | `runtime/agent/schedule.py` + `wake.py` → `api/routes/agent_multi.py` + `agent_wake.py` | ADR 0023/0024、`contracts/agent-wake-v1.json`、`tests/test_agent_role_schedule.py`、`tests/test_agent_wake.py` |
 | 工作区文件 broker | `runtime/agent/file_broker.py` → `tools.py` → `contracts/agent-file-broker-v1.json` | ADR 0017、`tests/test_agent_file_broker.py` |
 | 后台健康语义 | `runtime/heartbeat.py` → `worker.py` / `scheduler.py` → `api/routes/agent.py` | ADR 0018、`tests/test_runtime_heartbeat.py` |
@@ -546,7 +546,8 @@ HTTP/MCP 请求
 | 本地日志 / 备份 | `runtime/logs.py` → `worker.py`/`scheduler.py`；`runtime/backup.py` → CLI | ADR 0027、`tests/test_runtime_ops.py` |
 | 模型一致性验证 | `tools/openai_conformance_server.py` → `tests/test_agent_model_conformance.py` | ADR 0026 |
 | 执行隔离 | `runtime/sandbox.py` → `tools/sandbox_probe.py` → `docs/evidence/` | ADR 0029、`tests/test_sandbox.py` |
-| 沙箱执行接线 | `scheduler._spawn_in_container` + `sandbox.popen` + `tools/sandbox_stage.py` | ADR 0031、`tests/test_scheduler_sandbox.py` |
+| 沙箱执行接线 | `scheduler._spawn_in_container` + `sandbox.popen` + `tools/sandbox_stage.py` | ADR 0029/0031、`tests/test_scheduler_sandbox.py`、`docs/evidence/sandbox-run-e2e.json` |
+| MCP 容器内执行验收 | `tools/mcp_sandbox_e2e.py` → `sandbox.popen` → fixture MCP server | ADR 0033、`docs/evidence/mcp-sandbox-e2e.json` |
 | 任务重跑 | `runtime/agent/multi.retry_task` → `POST /agent/tasks/{id}/retry` → `/agent` 任务树 | ADR 0032、`tests/test_agent_multi_schedule.py` |
 | 通知投递 | `desktop/src-tauri/src/notifications.rs` → `lib/desktop.ts` → `/agent` | ADR 0030 |
 | 桌面宿主 / daemon 控制 | `desktop/src-tauri/src/main.rs` → `daemon.rs` → `tray.rs` → `tauri.conf.json` | ADR 0014、`contracts/daemon-control-v1.json`、`desktop/scripts/build-frontend.mjs` |

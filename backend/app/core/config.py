@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     # appcontainer needs a staged runtime (tools/sandbox_stage.py).
     agent_sandbox: str = "off"
     agent_sandbox_runtime: str = ""
+    # Hard deadline for one MCP tools/call, including handshake.
+    agent_mcp_timeout_seconds: float = 30.0
     # /metrics exposes request counts and latency. Keep it enabled for local
     # and container scrapes; put it behind the gateway if the API is public.
     metrics_enabled: bool | None = None

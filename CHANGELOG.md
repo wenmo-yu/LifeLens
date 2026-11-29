@@ -6,6 +6,7 @@ All notable changes to CareerLens are documented here.
 
 ### Security and reliability
 
+- MCP 工具可在 AppContainer 内真实执行：connector 的启动命令与工作目录纳入配置指纹，stdio JSON-RPC 客户端完成握手、单次调用与进程收尾；失败返回可判定错误码，非文本结果不进入模型上下文。fixture server 已在容器内跑通，证据见 `docs/evidence/mcp-sandbox-e2e.json`。见 ADR 0033。
 - 分离租户、MCP 与实例运维权限。生产默认关闭注册和指标抓取，数据服务解除宿主机端口映射。新增令牌有效期、受众绑定、轮换窗口与可信运维签发。
 - 跨存储清理任务在关系库事务中持久化。账号删除撤销访问，回执显示实际清理进度；删除证据后受影响的报告与会话内容被清理。
 - 调整 Run 租约恢复、取消响应和并发约束。工作台以服务器会话身份隔离数据，支持有界 SSE 续看和提交结果未知时的幂等重试。
@@ -28,7 +29,7 @@ All notable changes to CareerLens are documented here.
 - V4 M8 持久角色：`agent_roles` 保存角色版本与配置快照，长会话绑定；工具只能收窄不能提权（网关对工具报价与调用双向取交集），撤销令牌自动暂停角色。见 `docs/adr/0020-m8-role-lifecycle.md`。
 - V4 M8 角色与计划联动：计划可绑定角色，触发时在角色持久会话中运行、使用角色 prompt，并把角色版本快照写入 `run.payload.role`，occurrence 记录 `role_version`；角色失效时拒绝触发。见 `docs/adr/0023-m8-role-schedule-linkage.md`。
 - V4 M8 应用内通知与搜索：通知从待审批、失败 Run、失败任务与跳过计划派生，不建第二事实源也不外发；已读回执幂等；搜索只读、按用户隔离、每类有界。见 `docs/adr/0021-m8-inbox-and-search.md`。
-- V4 M8 MCP 受控接入：connector 注册表默认禁用，启用是独立显式动作；`admit()` 校验命名空间、工具白名单、所需 scope 与配置 SHA256 指纹，撤销即永久禁用。网关把带命名空间的工具交给准入而不是内置工具表，且即便准入也因缺少经审核执行器与 OS 沙箱返回 `execution_unavailable`（fail closed）。见 `docs/adr/0022-m8-mcp-connector-admission.md`。
+- V4 M8 MCP 受控接入：connector 注册表默认禁用，启用是独立显式动作；`admit()` 校验命名空间、工具白名单、所需 scope 与配置 SHA256 指纹，撤销即永久禁用。网关把带命名空间的工具交给准入而不是内置工具表，且即便准入也在当时返回 `execution_unavailable`（fail closed）；执行器后由 ADR 0033 补齐。见 `docs/adr/0022-m8-mcp-connector-admission.md`。
 - V4 M8 唤醒对账：scheduler 启动时以上一次心跳为 `last_seen` 对 `[last_seen, now]` 窗口对账，错过的 due 交给普通 trigger 复用 `skip/run_once` 与幂等；每次对账写 `agent_wake_reports` 作为可解释诊断证据。对账失败只记日志，不阻止调度器启动。见 `docs/adr/0024-m8-wake-reconciliation.md`。真实 OS 唤醒定时器与开机自启未做。
 - V4 M2 开机自启与唤醒：默认关闭，`/settings` 可切换当前用户启动项（`HKCU\...\Run`，`--autostart` 启动时只驻留托盘）；唤醒只提供 `WakeToRun` 任务定义与显式注册入口，本机未注册。见 `docs/adr/0025-desktop-autostart-and-wake.md`。
 - V4 M5 模型一致性服务器：本地 OpenAI 兼容服务器用真实 HTTP/SSE 覆盖增量、usage 缺失、工具分片、429 重试、5xx 与读超时，替代只靠 MockTransport 的验证；厂商端到端仍未验证。见 `docs/adr/0026-model-provider-conformance.md`。

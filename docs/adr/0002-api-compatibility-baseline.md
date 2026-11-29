@@ -19,6 +19,7 @@ Desktop 与 Web 必须复用同一业务 API。V4 新增 `/runtime/capabilities`
 - 该提交的 `backend/`、`frontend/`、`docs/` 子树对象 ID 与 V4 设计基线 `43c67d3b01540ba80c00c17efd483336a08c2426` 相同。
 - FastAPI 应用版本 `0.4.0`；OpenAPI `3.1.0`；79 个路径、88 个操作、78 个 schema。
 - 现有路径包含 `/health/live`、`/health/ready`、`/api/v1/auth/me`、`/api/v1/chat`、`/api/v1/runs*`、Evidence、画像、岗位、报告、Wiki、隐私、评测与 MCP 相关接口。完整清单以机器可读快照为准，不在 ADR 中手抄。
+- 2026-11-29 增量：`ConnectorCreate` 新增可选 `launch_command`/`launch_cwd`，`ConnectorRead` 回显这两个字段。没有新增或更改路径、必填字段、状态码与 SSE 语义；快照已重新导出，清单见 `contracts/agent-api-additions-v1.json` 的 `schema_additions`。
 - Run 流继续复用 `GET /api/v1/runs/{run_id}/stream`、`after_seq` 与 `Last-Event-ID` 契约；`/health/ready` 只表示 API 与关键依赖就绪，不能单独证明 Worker、Scheduler 或 Agent runtime 可用。
 
 ### 兼容规则

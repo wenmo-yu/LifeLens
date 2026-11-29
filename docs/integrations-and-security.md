@@ -29,6 +29,10 @@ CareerLens 只应处理用户主动提交或明确授权导出的个人内容。
 
 `streamable-http` 使用专门签发、绑定服务资源地址的 MCP Bearer。服务校验令牌主体与请求的 `user_id`。读操作需要 `read`，写操作需要 `write`，租户的 `manage` 覆盖本账号权限。开发用 `stdio` 固定到演示主体，或从环境读取一枚专属 MCP 令牌。生产统一使用鉴权 HTTP。签发命令见[配置参考](api-and-configuration.md#mcp)。
 
+### Agent 调用外部 MCP Server
+
+方向相反的一条链是 Agent 通过带命名空间的 connector 工具（如 `docs.search`）调用外部 MCP Server。它默认 deny、注册后不启用、撤销永久生效；调用方 scope 来自可信 Run，模型自报无效。审核过的 `launch_command`/`launch_cwd` 进入配置指纹，执行时 server 作为 AppContainer 子进程启动，通过 stdio JSON-RPC 完成握手与一次调用后立即终止；主机环境变量与密钥不进容器，非文本结果不进入模型上下文。没有启动配置或沙箱时 fail closed，不会退回主机进程。实现、错误码与未验证项见 [ADR 0033](adr/0033-mcp-execution-in-appcontainer.md)，实测证据见 `docs/evidence/mcp-sandbox-e2e.json`。
+
 ## API 权限模型
 
 [`security/auth.py`](../backend/app/security/auth.py) 支持三种模式：

@@ -1,0 +1,42 @@
+{
+  "checked_at": "2026-11-29T05:55:50.844630+00:00",
+  "sandbox": {
+    "mode": "appcontainer",
+    "profile": "careerlens-agent",
+    "sid": "S-1-15-2-1547819843-36168300-2258553626-1591693131-3273582262-3600821671-4126209011",
+    "runtime": "C:\\Users\\momo\\AppData\\Local\\CareerLens\\agent-runtime"
+  },
+  "server": {
+    "launcher": "C:\\Users\\momo\\AppData\\Local\\CareerLens\\agent-runtime\\python\\python.exe",
+    "script": "C:\\Users\\momo\\AppData\\Local\\CareerLens\\agent-runtime\\backend\\mcp_fixture_server.py",
+    "protocol": "MCP stdio JSON-RPC 2.0"
+  },
+  "calls": {
+    "success": {
+      "ok": true,
+      "code": "ok",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "hello from the container"
+          }
+        ],
+        "is_error": false,
+        "dropped": 0,
+        "truncated": false
+      }
+    },
+    "tool_error": {
+      "ok": false,
+      "code": "tool_error"
+    },
+    "stale_digest": {
+      "ok": false,
+      "code": "config_digest_mismatch"
+    }
+  },
+  "config_digest": "8a862983f8d6aad97068807055b1e215c3555a602ff27d47edd459742b6216bc",
+  "conclusion": "A reviewed connector launched a JSON-RPC server inside the AppContainer, called one tool over stdio, returned text to the gateway, and rejected both a tool-reported error and a stale config digest.",
+  "passed": true
+}

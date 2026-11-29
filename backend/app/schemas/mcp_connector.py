@@ -12,6 +12,10 @@ class ConnectorCreate(BaseModel):
     namespace: str = Field(min_length=3, max_length=64)
     allowed_tools: list[str] = Field(min_length=1, max_length=50)
     required_scope: Literal["read", "write", "manage"] = "read"
+    # Optional launch spec: without it the connector is admitted but not
+    # executable (fail closed). It is part of the reviewed config digest.
+    launch_command: list[str] | None = Field(default=None, max_length=32)
+    launch_cwd: str | None = Field(default=None, max_length=512)
 
 
 class ConnectorStateUpdate(BaseModel):
@@ -44,6 +48,8 @@ class ConnectorRead(BaseModel):
     namespace: str
     allowed_tools: list[str]
     required_scope: str
+    launch_command: list[str] | None
+    launch_cwd: str | None
     config_digest: str
     state: str
     revoked: bool

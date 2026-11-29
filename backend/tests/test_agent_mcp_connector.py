@@ -132,3 +132,66 @@ async def test_connector_is_user_scoped(session_factory):
         )
         assert await connector_service.list_connectors(session, user_id="u1")
         assert await connector_service.list_connectors(session, user_id="u2") == []
+
+
+@pytest.mark.asyncio
+async def test_launch_spec_is_validated_and_part_of_the_digest(session_factory):
+    async with session_factory() as session:
+        record = await connector_service.register(
+            session,
+            user_id="u1",
+            workspace_id="default",
+            namespace="docs",
+            allowed_tools=["search"],
+            required_scope="read",
+            launch_command=["python", "server.py"],
+            launch_cwd="C:/runtime",
+        )
+        assert record.launch_command == ["python", "server.py"]
+        assert record.launch_cwd == "C:/runtime"
+        expected = connector_service.config_digest(
+            namespace="docs",
+            allowed_tools=["search"],
+            required_scope="read",
+            launch_command=["python", "server.py"],
+            launch_cwd="C:/runtime",
+        )
+        assert record.config_digest == expected
+        assert connector_service.config_digest(
+            namespace="docs",
+            allowed_tools=["search"],
+            required_scope="read",
+            launch_command=["python", "other.py"],
+            launch_cwd="C:/runtime",
+        ) != expected
+        assert connector_service.config_digest(
+            namespace="docs",
+            allowed_tools=["search"],
+            required_scope="read",
+            launch_command=["python", "server.py"],
+            launch_cwd="D:/runtime",
+        ) != expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "cwd"),
+    [
+        ([], None),
+        (["python\x00", "server.py"], None),
+        (["python"], "C:/runtime\x00"),
+        (None, "C:/runtime"),
+    ],
+)
+async def test_bad_launch_spec_is_rejected(session_factory, command, cwd):
+    async with session_factory() as session:
+        with pytest.raises(connector_service.ConnectorConflict):
+            await connector_service.register(
+                session,
+                user_id="u1",
+                workspace_id="default",
+                namespace="docs",
+                allowed_tools=["search"],
+                launch_command=command,
+                launch_cwd=cwd,
+            )

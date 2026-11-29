@@ -42,6 +42,8 @@ async def register_connector(
             namespace=payload.namespace,
             allowed_tools=payload.allowed_tools,
             required_scope=payload.required_scope,
+            launch_command=payload.launch_command,
+            launch_cwd=payload.launch_cwd,
         )
     except connector_service.ConnectorConflict as exc:
         raise HTTPException(409, str(exc)) from exc

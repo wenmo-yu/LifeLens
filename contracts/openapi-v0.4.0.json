@@ -888,6 +888,33 @@
             "title": "Allowed Tools",
             "type": "array"
           },
+          "launch_command": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launch Command"
+          },
+          "launch_cwd": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launch Cwd"
+          },
           "namespace": {
             "maxLength": 64,
             "minLength": 3,
@@ -983,6 +1010,31 @@
             "title": "Id",
             "type": "string"
           },
+          "launch_command": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launch Command"
+          },
+          "launch_cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launch Cwd"
+          },
           "namespace": {
             "title": "Namespace",
             "type": "string"
@@ -1020,6 +1072,8 @@
           "namespace",
           "allowed_tools",
           "required_scope",
+          "launch_command",
+          "launch_cwd",
           "config_digest",
           "state",
           "revoked",

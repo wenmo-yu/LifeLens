@@ -29,9 +29,9 @@ CareerLens 是一个**证据驱动的职业决策 Agent**：把简历、自述�
 | **缺口怎么变成行动** | 每项要求判 `strong / partial / gap`，按每周投入排学习路线，进度可回写为作品证据 |
 | **长任务会中断吗** | 导入、分析、报告走持久化 Run + Worker，SSE 实时进度、断线续看、取消与幂等恢复 |
 | **数据能带走吗** | Scope Token、JSON 导出、单条删除、整账号清理，审计不含原文 |
-| **只是个演示吗** | 配套教程覆盖从概念到源码，394 项后端测试 + Quality Gate 7 个 job 全绿 |
+| **只是个演示吗** | 配套教程覆盖从概念到源码，487 项后端测试 + Quality Gate 全绿 |
 
-**技术亮点**：LangGraph 条件路由 · 自研 Agent Core 与 Runtime JSONL v1 · 预热池/租约/fencing · 写工具审批与幂等账本 · Qdrant Dense+Sparse 混合检索与 RRF · 带引用的 Wiki 版本页 · MCP 工具接口 · 可切换生成模型 · Prometheus 指标。详见[架构文档](docs/architecture.md)。
+**技术亮点**：LangGraph 条件路由 · 自研 Agent Core 与 Runtime JSONL v1 · 预热池/租约/fencing · 写工具审批与幂等账本 · Qdrant Dense+Sparse 混合检索与 RRF · 带引用的 Wiki 版本页 · MCP 工具接口与 AppContainer 内受控执行 · 可切换生成模型 · Prometheus 指标。详见[架构文档](docs/architecture.md)。
 
 ## 核心能力
 
@@ -43,6 +43,7 @@ CareerLens 是一个**证据驱动的职业决策 Agent**：把简历、自述�
 - **长任务后台化** — 导入、Wiki 编译、岗位分析、报告生成走持久化 Run + 独立 Worker；支持实时进度、断线续看、审批、取消、幂等与租约恢复。
 - **自陈测评可选** — 工作偏好、RIASEC 兴趣和大五 20 题均为项目自写；自填 MBTI 标签只作线索，不复制官方题库、不进入事实画像、不改匹配分。见[测评题库与许可](docs/assessments.md)。
 - **来源边界清晰** — 八平台当前页采集、用户导出文件、HTML/ZIP、公开链接证据卡和 GitHub 只读令牌按真实能力标注；互动只作兴趣线索，OAuth 未实现。见[接入、MCP 与安全](docs/integrations-and-security.md)。
+- **高风险工具默认不执行** — Agent 调用外部 MCP Server 需显式注册审核过的启动配置并启用；server 只在 AppContainer 内运行，结果受限，失败有明确错误码。见 [ADR 0033](docs/adr/0033-mcp-execution-in-appcontainer.md)。
 - **个人数据可控** — Scope Token、数据导出、单条删除、整账号清理，敏感操作只留不含原文的审计记录。
 
 ## 功能地图
@@ -56,6 +57,7 @@ CareerLens 是一个**证据驱动的职业决策 Agent**：把简历、自述�
 | V4 持久 Agent：会话、消息、审批、runtime 状态、实时事件、计划与通知 | `/agent` 工作台（需启动 scheduler） · [ADR 0019](docs/adr/0019-agent-workbench-ui.md) · [ADR 0028](docs/adr/0028-agent-workbench-live-events.md) |
 | 桌面后台：开机自启（默认关闭）、托盘语义、日志滚动与数据库备份 | [ADR 0025](docs/adr/0025-desktop-autostart-and-wake.md) · [ADR 0027](docs/adr/0027-local-logs-and-backup.md) · `/settings` |
 | 八平台当前页采集、公开链接卡、XLSX/HTML/ZIP 等来源边界 | [接入、MCP 与安全](docs/integrations-and-security.md) |
+| Agent 在沙箱内调用外部 MCP Server、启动配置与错误码 | [ADR 0033](docs/adr/0033-mcp-execution-in-appcontainer.md) · [配置参考](docs/api-and-configuration.md#mcp-connector（agent-出站工具）) |
 | 从零跟做：概念课、源码课、画像与岗位实战 | [教程目录](#教程目录) · [在线教程站](https://wenmo-yu.github.io/careerlens/) |
 
 工作台分区：`#profile` 导入与画像、`#matching` 岗位与学习看板、`#report` 版本报告、`#copilot` 证据问答、`#assessment` 自我探索、`#quality` 质量门禁、`#privacy` 数据控制。

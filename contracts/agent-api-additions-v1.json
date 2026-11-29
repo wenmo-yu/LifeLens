@@ -181,5 +181,15 @@
         ]
       }
     }
+  },
+  "schema_additions": {
+    "ConnectorCreate": {
+      "launch_command": "optional list[str], max 32 items",
+      "launch_cwd": "optional str, max 512 chars"
+    },
+    "ConnectorRead": {
+      "launch_command": "list[str] | null",
+      "launch_cwd": "str | null"
+    }
   }
 }

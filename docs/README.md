@@ -17,7 +17,7 @@
 | [GitHub 仓库导入](github-token-import.md) | 自备只读令牌的做法、读取范围、令牌不落库的约束与故障排查 |
 | [评测与运维](evaluation-and-operations.md) | 评测口径、本地验收、监控指标和故障定位 |
 | [API 与配置参考](api-and-configuration.md) | 按任务组织的接口速查、非 Docker 启动、迁移、真实模型与生产配置 |
-| [架构决策记录](adr/README.md) | V4 Desktop 的进程拓扑、API 兼容基线、Runtime 协议、daemon、M3/M4 会话与预热池、M5 模型/审批/文件 broker、M6 多任务、M8 计划/角色/通知/MCP 准入/唤醒对账、心跳健康、Agent 界面、开机自启与唤醒、模型一致性服务器、本地日志与备份、AppContainer 沙箱、桌面通知投递 |
+| [架构决策记录](adr/README.md) | V4 Desktop 的进程拓扑、API 兼容基线、Runtime 协议、daemon、M3/M4 会话与预热池、M5 模型/审批/文件 broker、M6 多任务、M8 计划/角色/通知/MCP 准入与容器内执行/唤醒对账、心跳健康、Agent 界面、开机自启与唤醒、模型一致性服务器、本地日志与备份、AppContainer 沙箱、桌面通知投递 |
 
 - **零基础入门**：从[教程开始页](../tutorials/从这里开始.md)进入——3 分钟零安装做完第一道证据判断题，再按基础选路线。
 - **想快速上手**：先看[项目首页](../README.md)的 Quick Start；想本机跑通，走[第 01 篇](../tutorials/01-第一次跑起来.md)。
@@ -29,7 +29,7 @@
 ## 运行与验证范围
 
 - 基础 Compose 已完成 Web → FastAPI → PostgreSQL/Qdrant → 画像 → JD 分析 → 报告 → 对话闭环验证；CI 的 `docker-smoke` 以双 Worker 覆盖后台 run 幂等、SSE 续看、Wiki 审批与取消、模式切换。
-- 自动化测试当前 **246 项后端用例全绿**（覆盖率门槛 78%，实测约 82%）；前端通过 ESLint、TypeScript 类型检查、Node 单测与生产构建；Playwright 5 项端到端覆盖导入、文档上传、画像、岗位匹配、报告、空状态与 404。口径见[Quality Gate](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml)与[第三期说明](phase-3-runtime.md)。
+- 自动化测试当前 **487 项后端用例全绿**（覆盖率门槛 78%，实测约 80%）；前端通过 ESLint、TypeScript 类型检查、Node 单测与生产构建；Playwright 5 项端到端覆盖导入、文档上传、画像、岗位匹配、报告、空状态与 404。口径见[Quality Gate](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml)与[第三期说明](phase-3-runtime.md)。
 - 数据接入支持自述粘贴，PDF / DOCX / XLSX / CSV / TSV / TXT / Markdown，用户另存 HTML 与导出 ZIP，图片 OCR / 音视频 ASR，公开链接证据卡、GitHub 只读令牌，以及八个平台的当前页采集。XLSX 由标准库解析，无需 openpyxl；旧 `.doc` 需转换，扫描 PDF 页标为待 OCR，互动只作兴趣线索。
 - DeepSeek/OpenAI-compatible、本地 Qwen、PaddleOCR/Faster-Whisper 与可观测性属于可配置集成；真实模型质量需按[路线图](../ROADMAP.md)在授权或合成样本上单独验收，不把开发集分数当成真实准确率。
 - 公网部署与本地运行具有不同的安全边界，详见[接入、MCP 与安全](integrations-and-security.md)。

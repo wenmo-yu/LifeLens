@@ -6,17 +6,19 @@
   "version": 1,
   "states": ["registered", "enabled", "disabled"],
   "rules": [
-    "A connector is an admission record only: it declares namespace, allowed tools, required scope and the exact config digest that was reviewed.",
-    "Connectors are disabled by default; enabling is an explicit user action and does not execute any tool or open any network connection.",
-    "config_digest is computed over the exact declared config; any config change requires re-review and a new digest, so a reviewed config cannot silently change.",
+    "A connector declares namespace, allowed tools, required scope, an optional reviewed launch spec (launch_command/launch_cwd) and the exact config digest that was reviewed.",
+    "Connectors are disabled by default; enabling is an explicit user action and does not itself execute any tool or open any network connection.",
+    "config_digest is computed over the declared config including the launch command and working directory; any config change requires re-review and a new digest, so a reviewed config cannot silently change.",
     "Admission is default deny: a tool is allowed only if its fully qualified name starts with the connector namespace, is in allowed_tools, and the caller has required_scope; explicit deny wins.",
     "Model-supplied user_id, workspace_id or scope are never accepted as an authority; identity comes from the trusted invocation context.",
     "An MCP connector never receives career-library manage scope automatically; it is read-scoped unless a user explicitly grants a higher scope.",
-    "No external MCP client, no outbound network call and no third-party code is loaded into the daemon or the agent CLI by this contract.",
+    "The admission module never loads third-party code or opens a socket. Execution, when enabled, happens only inside the AppContainer via the sandboxed stdio client (ADR 0033); there is no unsandboxed execution path.",
     "Namespaced MCP tool calls are routed through connector admission in the trusted gateway and never reach the built-in tool registry.",
     "Caller scopes are derived from the trusted run: a token-bound run is capped by that token's scopes, while a token-less local CLI run acts as the workspace owner. The model cannot supply scopes.",
-    "An admitted MCP tool still returns execution_unavailable until a reviewed executor and OS sandbox exist; the system fails closed rather than pretending success.",
-    "Isolated execution and network policy require an OS sandbox and remain unverified; this contract governs admission and fail-closed routing."
+    "An admitted connector without a launch spec returns execution_unavailable; a launch spec without an available OS sandbox returns sandbox_unavailable. Both fail closed.",
+    "One call starts one server process in the sandbox, performs the MCP initialize handshake and tools/call over newline-delimited JSON-RPC, and terminates the process afterward. Non-text result blocks are dropped and text is bounded before it reaches the model.",
+    "Tool-reported errors are returned as tool_error, never as success; timeouts, protocol violations and process failures have distinct codes.",
+    "Network policy remains the coarse AppContainer isolation from ADR 0029: outbound network, registry and UNC are denied; loopback is granted only for the trusted gateway. Per-server outbound allowlists are not implemented."
   ],
   "name_format": "<namespace>.<tool>",
   "error_codes": [
@@ -25,6 +27,13 @@
     "namespace_mismatch",
     "tool_not_allowed",
     "config_digest_mismatch",
-    "scope_insufficient"
+    "scope_insufficient",
+    "execution_unavailable",
+    "sandbox_unavailable",
+    "tool_timeout",
+    "tool_protocol_error",
+    "tool_failed",
+    "tool_error",
+    "ok"
   ]
 }

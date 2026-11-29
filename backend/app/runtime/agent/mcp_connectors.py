@@ -1,10 +1,9 @@
-"""MCP connector admission policy (M8). Default deny, no execution (M8 policy).
+"""MCP connector admission policy (M8).
 
-This module never connects to an MCP server. It records a reviewed connector
-configuration and answers one question deterministically: given a trusted
-caller scope, is a fully-qualified tool name admitted? Everything else —
-network, process isolation, third-party code — is out of scope and requires an
-OS sandbox that is not yet verified.
+This module never connects to a server. It records a reviewed configuration and
+answers one question deterministically: given a trusted caller scope and the
+exact reviewed digest, is a fully-qualified tool name admitted? Execution lives
+in ``mcp_execution`` and only runs a connector that carries a launch spec.
 """
 
 from __future__ import annotations
@@ -28,20 +27,65 @@ class ConnectorConflict(ValueError):
     """Connector input or state contradicts the admission policy."""
 
 
-def config_digest(*, namespace: str, allowed_tools: list[str], required_scope: str) -> str:
-    """Fingerprint the exact reviewed configuration."""
+def config_digest(
+    *,
+    namespace: str,
+    allowed_tools: list[str],
+    required_scope: str,
+    launch_command: list[str] | None = None,
+    launch_cwd: str | None = None,
+) -> str:
+    """Fingerprint the exact reviewed configuration, launch spec included.
+
+    The launch command decides which program runs and the working directory
+    decides what relative paths it can resolve. Both are part of the digest:
+    swapping either invalidates every approval bound to the old digest.
+    """
 
     canonical = json.dumps(
         {
             "namespace": namespace,
             "allowed_tools": sorted(allowed_tools),
             "required_scope": required_scope,
+            "launch_command": list(launch_command or []),
+            "launch_cwd": launch_cwd,
         },
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
     )
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+MAX_COMMAND_PARTS = 32
+MAX_PART_CHARS = 512
+MAX_CWD_CHARS = 512
+
+
+def _validate_launch(
+    launch_command: list[str] | None, launch_cwd: str | None
+) -> tuple[list[str] | None, str | None]:
+    """Validate the launch spec; None means "admitted but not executable"."""
+
+    if launch_command is None:
+        if launch_cwd is not None:
+            raise ConnectorConflict("launch_cwd requires launch_command")
+        return None, None
+    if not isinstance(launch_command, list) or not 1 <= len(launch_command) <= MAX_COMMAND_PARTS:
+        raise ConnectorConflict(f"launch_command must contain 1-{MAX_COMMAND_PARTS} parts")
+    clean: list[str] = []
+    for part in launch_command:
+        if not isinstance(part, str) or not part or len(part) > MAX_PART_CHARS:
+            raise ConnectorConflict("invalid_config: bad launch_command part")
+        if any(ord(char) < 32 for char in part):
+            raise ConnectorConflict("invalid_config: control character in launch_command")
+        clean.append(part)
+    if launch_cwd is not None:
+        if not isinstance(launch_cwd, str) or len(launch_cwd) > MAX_CWD_CHARS:
+            raise ConnectorConflict("invalid_config: bad launch_cwd")
+        if any(ord(char) < 32 for char in launch_cwd):
+            raise ConnectorConflict("invalid_config: control character in launch_cwd")
+    return clean, launch_cwd
 
 
 def _validate(namespace: str, allowed_tools: list[str], required_scope: str) -> list[str]:
@@ -65,8 +109,11 @@ async def register(
     namespace: str,
     allowed_tools: list[str],
     required_scope: str = "read",
+    launch_command: list[str] | None = None,
+    launch_cwd: str | None = None,
 ) -> AgentMcpConnector:
     clean_tools = _validate(namespace, allowed_tools, required_scope)
+    clean_command, clean_cwd = _validate_launch(launch_command, launch_cwd)
     existing = await session.scalar(
         select(AgentMcpConnector).where(
             AgentMcpConnector.user_id == user_id,
@@ -81,10 +128,14 @@ async def register(
         namespace=namespace,
         allowed_tools=clean_tools,
         required_scope=required_scope,
+        launch_command=clean_command,
+        launch_cwd=clean_cwd,
         config_digest=config_digest(
             namespace=namespace,
             allowed_tools=clean_tools,
             required_scope=required_scope,
+            launch_command=clean_command,
+            launch_cwd=clean_cwd,
         ),
         # Registered is NOT enabled: enabling is a separate explicit action.
         state="registered",

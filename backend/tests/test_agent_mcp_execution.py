@@ -1,5 +1,8 @@
 """M8 controlled MCP execution: namespaced calls pass admission, fail closed."""
 
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 import pytest_asyncio
@@ -64,7 +67,7 @@ async def test_disabled_connector_is_denied(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_admitted_tool_still_fails_closed_without_sandbox(session_factory):
+async def test_admitted_tool_without_launch_spec_fails_closed(session_factory):
     async with session_factory() as session:
         record = await connectors.register(
             session, user_id="u1", workspace_id="default", namespace="docs",
@@ -76,7 +79,115 @@ async def test_admitted_tool_still_fails_closed_without_sandbox(session_factory)
         )
         assert decision.ok is False
         assert decision.code == "execution_unavailable"
-        assert "sandbox" in decision.message.lower()
+        assert "launch command" in decision.message.lower()
+
+
+@pytest.mark.asyncio
+async def test_launch_spec_without_sandbox_is_denied(session_factory, monkeypatch):
+    """Execution has no unsandboxed path, even with a reviewed launch spec."""
+
+    monkeypatch.setattr(mcp_execution.sandbox, "supported", lambda: False)
+    async with session_factory() as session:
+        record = await connectors.register(
+            session, user_id="u1", workspace_id="default", namespace="docs",
+            allowed_tools=["search"], required_scope="read",
+            launch_command=["python", "-m", "fixture_server"],
+        )
+        await connectors.set_state(session, user_id="u1", connector_id=record.id, state="enabled")
+        decision = await mcp_execution.execute(
+            session, user_id="u1", qualified_name="docs.search", caller_scopes={"read"}
+        )
+        assert decision.ok is False
+        assert decision.code == "sandbox_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_successful_call_returns_normalised_result(session_factory, monkeypatch):
+    seen = {}
+
+    async def fake_call(**kwargs):
+        seen.update(kwargs)
+        return {
+            "content": [{"type": "text", "text": "found"}],
+            "is_error": False,
+            "dropped": 0,
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(mcp_execution.sandbox, "supported", lambda: True)
+    monkeypatch.setattr(mcp_execution, "_call", fake_call)
+    async with session_factory() as session:
+        record = await connectors.register(
+            session, user_id="u1", workspace_id="default", namespace="docs",
+            allowed_tools=["search"], required_scope="read",
+            launch_command=["python", "server.py"], launch_cwd="C:/runtime",
+        )
+        await connectors.set_state(session, user_id="u1", connector_id=record.id, state="enabled")
+        decision = await mcp_execution.execute(
+            session, user_id="u1", qualified_name="docs.search",
+            arguments={"q": "cv"}, caller_scopes={"read"},
+        )
+    assert decision.ok is True
+    assert decision.code == "ok"
+    assert decision.result["content"][0]["text"] == "found"
+    assert seen["tool"] == "search"
+    assert seen["arguments"] == {"q": "cv"}
+    assert seen["command"] == ["python", "server.py"]
+    assert seen["cwd"] == "C:/runtime"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raised", "code"),
+    [
+        (mcp_execution.sandbox.SandboxUnavailable("no profile"), "sandbox_unavailable"),
+        (mcp_execution.mcp_client.McpTimeout("slow"), "tool_timeout"),
+        (
+            mcp_execution.mcp_client.McpProtocolError("closed", "gone"),
+            "tool_protocol_error",
+        ),
+        (FileNotFoundError("server"), "tool_failed"),
+    ],
+)
+async def test_execution_failures_are_typed(session_factory, monkeypatch, raised, code):
+    async def fake_call(**kwargs):
+        raise raised
+
+    monkeypatch.setattr(mcp_execution.sandbox, "supported", lambda: True)
+    monkeypatch.setattr(mcp_execution, "_call", fake_call)
+    async with session_factory() as session:
+        record = await connectors.register(
+            session, user_id="u1", workspace_id="default", namespace="docs",
+            allowed_tools=["search"], required_scope="read",
+            launch_command=["python", "server.py"],
+        )
+        await connectors.set_state(session, user_id="u1", connector_id=record.id, state="enabled")
+        decision = await mcp_execution.execute(
+            session, user_id="u1", qualified_name="docs.search", caller_scopes={"read"}
+        )
+    assert (decision.ok, decision.code) == (False, code)
+
+
+@pytest.mark.asyncio
+async def test_tool_reported_error_is_not_success(session_factory, monkeypatch):
+    async def fake_call(**kwargs):
+        return {"content": [], "is_error": True, "dropped": 0, "truncated": False}
+
+    monkeypatch.setattr(mcp_execution.sandbox, "supported", lambda: True)
+    monkeypatch.setattr(mcp_execution, "_call", fake_call)
+    async with session_factory() as session:
+        record = await connectors.register(
+            session, user_id="u1", workspace_id="default", namespace="docs",
+            allowed_tools=["search"], required_scope="read",
+            launch_command=["python", "server.py"],
+        )
+        await connectors.set_state(session, user_id="u1", connector_id=record.id, state="enabled")
+        decision = await mcp_execution.execute(
+            session, user_id="u1", qualified_name="docs.search", caller_scopes={"read"}
+        )
+    assert decision.ok is False
+    assert decision.code == "tool_error"
+    assert decision.result is not None
 
 
 @pytest.mark.asyncio
@@ -173,3 +284,74 @@ async def test_gateway_scopes_come_from_the_run_token(api):
     body = response.json()
     assert body["ok"] is False
     assert body["code"] == "scope_insufficient"
+
+
+@pytest.mark.asyncio
+async def test_gateway_passes_execution_result_to_the_cli(api, monkeypatch):
+    """The trusted gateway must return the tool result, not just a verdict."""
+
+    from app.runtime.agent import capability, store
+
+    async def fake_call(**kwargs):
+        return {
+            "content": [{"type": "text", "text": kwargs["arguments"]["q"]}],
+            "is_error": False,
+            "dropped": 0,
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(mcp_execution.sandbox, "supported", lambda: True)
+    monkeypatch.setattr(mcp_execution, "_call", fake_call)
+    client, factory = api
+    async with factory.begin() as session:
+        record = await connectors.register(
+            session, user_id="u1", workspace_id="default", namespace="docs",
+            allowed_tools=["search"], required_scope="read",
+            launch_command=["python", "server.py"],
+        )
+        await connectors.set_state(
+            session, user_id="u1", connector_id=record.id, state="enabled"
+        )
+        session.add(
+            AgentSession(id="sess-3", user_id="u1", title="t", workspace_id="default")
+        )
+        await session.flush()
+        run = await store.submit_turn(
+            session, user_id="u1", session_id="sess-3", text="x",
+            token_id=None, request_key="mcp-gateway-3",
+        )
+        run_id = run[0].id
+    async with factory.begin() as session:
+        claim = await store.claim_agent_run(session, owner="scheduler", max_running=2)
+        generation = await store.bind_generation(session, claim=claim)
+    async with factory.begin() as session:
+        await store.acknowledge(session, claim=claim, generation=generation, slot_id="slot-1")
+    token = capability.issue(
+        user_id="u1", session_id="sess-3", run_id=run_id,
+        attempt=claim.attempt, runtime_generation=generation,
+    )
+    response = await client.post(
+        "/internal/agent/tools/invoke",
+        headers={"X-Agent-Capability": token},
+        json={"name": "docs.search", "args": {"q": "hello"}},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["ok"], body["code"]) == (True, "ok")
+    assert body["result"]["content"] == [{"type": "text", "text": "hello"}]
+
+
+def test_recorded_sandbox_execution_evidence():
+    """The committed evidence must describe a real container-side MCP call."""
+
+    path = Path(__file__).resolve().parents[2] / "docs/evidence/mcp-sandbox-e2e.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert report["passed"] is True
+    assert report["sandbox"]["mode"] == "appcontainer"
+    assert report["sandbox"]["profile"] == "careerlens-agent"
+    assert report["server"]["protocol"] == "MCP stdio JSON-RPC 2.0"
+    calls = report["calls"]
+    assert calls["success"]["ok"] is True
+    assert calls["success"]["result"]["content"][0]["text"] == "hello from the container"
+    assert calls["tool_error"]["code"] == "tool_error"
+    assert calls["stale_digest"]["code"] == "config_digest_mismatch"

@@ -1,9 +1,9 @@
 """MCP connector admission records (M8 policy layer).
 
-This is an admission registry only. It does not connect to any server, open a
-socket or load third-party code. It records the reviewed namespace, tool
-allowlist, required scope and the exact config digest so the gateway can apply
-default-deny admission without ever widening privileges.
+This is the admission registry: the reviewed namespace, tool allowlist,
+required scope, optional launch spec and the exact config digest. Connecting and
+executing happens only in ``runtime/agent/mcp_execution.py``, inside the OS
+sandbox, and only for a connector whose digest matches.
 """
 
 from datetime import datetime
@@ -35,6 +35,10 @@ class AgentMcpConnector(Base):
     allowed_tools: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     required_scope: Mapped[str] = mapped_column(String(32), nullable=False, default="read")
     config_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Launch spec is part of the reviewed configuration: changing it changes the
+    # digest, so an approval bound to the old digest no longer matches.
+    launch_command: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    launch_cwd: Mapped[str | None] = mapped_column(String(512), nullable=True)
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="registered")
     revoked: Mapped[bool] = mapped_column(default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -76,6 +76,8 @@ def test_alembic_upgrade_creates_current_schema(tmp_path):
         "dimension_definitions",
         "profile_extensions",
     } <= tables
+    columns = {column["name"] for column in inspect(engine).get_columns("agent_mcp_connectors")}
+    assert {"launch_command", "launch_cwd"} <= columns
     with engine.connect() as connection:
         revision = connection.scalar(text("select version_num from alembic_version"))
     assert revision == _head_revision()

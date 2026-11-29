@@ -165,10 +165,14 @@ async def invoke_tool(
             session,
             user_id=claim.user_id,
             qualified_name=payload.name,
+            arguments=payload.args,
             caller_scopes=await _caller_scopes(session, run),
         )
         await session.commit()
-        return {"ok": decision.ok, "code": decision.code, "message": decision.message}
+        response = {"ok": decision.ok, "code": decision.code, "message": decision.message}
+        if decision.result is not None:
+            response["result"] = decision.result
+        return response
     try:
         result = await tools.invoke(
             session,

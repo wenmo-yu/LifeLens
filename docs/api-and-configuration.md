@@ -113,7 +113,7 @@ python -m app.runtime.worker
 - `POST/GET /api/v1/agent/schedules`、`POST /agent/schedules/{id}/state`、`POST /agent/schedules/{id}/trigger`：M8 持久计划；`(schedule_id,due_at)` 幂等；`role_id` 可选绑定持久角色。
 - `POST/GET /api/v1/agent/roles`、`PATCH /agent/roles/{id}`、`POST /agent/roles/{id}/state|trigger`：M8 持久角色与配置版本快照；工具只可收窄，撤销令牌自动暂停。
 - `GET /api/v1/agent/notifications`、`POST /agent/notifications/read`、`GET /api/v1/agent/search`：派生通知（不外发）与只读任务搜索。
-- `POST/GET /api/v1/agent/mcp/connectors`、`POST /agent/mcp/connectors/{id}/state|revoke|admit`：M8 MCP connector 准入；默认 `registered` 不启用，撤销永久禁用。带命名空间（如 `docs.search`）的工具调用一律走准入，即便准入也返回 `execution_unavailable`，因为尚无经审核执行器与 OS 沙箱。
+- `POST/GET /api/v1/agent/mcp/connectors`、`POST /agent/mcp/connectors/{id}/state|revoke|admit`：M8 MCP connector 准入；默认 `registered` 不启用，撤销永久禁用。注册可带 `launch_command`/`launch_cwd`（命令与工作目录都会进入配置指纹）；两者缺省时工具准入后仍返回 `execution_unavailable`。带命名空间（如 `docs.search`）的工具调用一律走准入，随后由容器内的 stdio 客户端执行（ADR 0033），失败返回 `sandbox_unavailable`/`tool_timeout`/`tool_protocol_error`/`tool_failed`/`tool_error`，成功才带 `result`。
 - `POST /api/v1/agent/wake/reconcile`、`GET /agent/wake/reports`：M8 唤醒对账。调度器启动时会自动以上一次心跳为窗口对账，这两个端点用于运维复算与解释；报告只是诊断证据。
 - `GET /api/v1/runtime/status`、`GET /api/v1/runtime/capabilities`：池/Run/审批/租约诊断、worker/scheduler 心跳与工具能力。心跳为 `ok/stale/not_started`，只表示进程是否定期报活；`/health/ready` 仍只检查数据库与检索依赖。
 - 启动 scheduler：`AGENT_RUNTIME_ENABLED=true python -m app.runtime.agent.scheduler`。未启动时 Run 会停在 `queued`，这不是成功。
@@ -197,6 +197,22 @@ python -m app.mcp.server --transport streamable-http --host 0.0.0.0 --port 8001
 ```
 
 先取得 API Owner Token，再用 `POST /api/v1/auth/tokens` 签发 MCP 凭证。读取场景使用 `{"user_id":"demo-user","name":"mcp-reader","scopes":["read"],"audience":"mcp"}`。签发时绑定 API 的 `MCP_RESOURCE_SERVER_URL`，它须与 MCP 服务对外资源地址相同。连接 `http://localhost:8001/mcp` 时发送该 MCP Bearer。工具用令牌的主体校验 `user_id`，导入、JD 分析和报告生成另外需要 `write`。
+
+### MCP connector（Agent 出站工具）
+
+上面的 MCP Server 是**别人调用 CareerLens**；connector 是**Agent 调用外部 MCP Server**。后者只在 AppContainer 内执行，且必须注册审核过的启动配置：
+
+```powershell
+# 一次性：暂存自包含运行时并授予容器读取权限（--grant-loopback 需管理员）
+python tools/sandbox_stage.py --confirm --grant-loopback
+
+# scheduler / CLI 环境
+$env:AGENT_SANDBOX = "appcontainer"
+$env:AGENT_SANDBOX_RUNTIME = "$env:LOCALAPPDATA\CareerLens\agent-runtime"
+$env:AGENT_MCP_TIMEOUT_SECONDS = "30"   # 可选，默认 30 秒，含握手
+```
+
+注册时传 `launch_command`（1–32 个参数）与可选 `launch_cwd`；二者都进入 `config_digest`，改动后旧批准失效。注册后仍是 `registered`，需显式调用 `/state` 设成 `enabled`。没有启动配置时准入后返回 `execution_unavailable`；没有沙箱时返回 `sandbox_unavailable`。每次调用启动一个进程，结束后立即终止；结果只保留最多 50 个文本块、20k 字符，非文本块被丢弃。完整语义见 [ADR 0033](adr/0033-mcp-execution-in-appcontainer.md)，容器内实测证据见 `docs/evidence/mcp-sandbox-e2e.json`（复跑：`python tools/mcp_sandbox_e2e.py --confirm`）。
 
 开发环境的 `stdio` 固定在 `MCP_STDIO_USER_ID`，适合独立演示库。可信本地客户端也可以通过进程环境注入 `MCP_STDIO_TOKEN`，主体与权限由这枚 MCP 令牌决定。生产选择鉴权后的 `streamable-http`。
 
