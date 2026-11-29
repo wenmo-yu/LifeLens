@@ -351,8 +351,9 @@ class AgentScheduler:
             raise RuntimeError("AGENT_SANDBOX_RUNTIME is required for appcontainer mode")
         root = Path(runtime)
         backend_dir = root / "backend"
-        python = root / "venv" / "Scripts" / "python.exe"
-        if not python.exists() or not backend_dir.exists():
+        python = root / "python" / "python.exe"
+        site = root / "site-packages"
+        if not python.exists() or not backend_dir.exists() or not site.exists():
             raise RuntimeError(f"staged runtime is incomplete: {root}")
         command = [str(python), "-m", settings.agent_cli_module, "--warm"]
         return await sandbox.popen(command, cwd=backend_dir, env=_sandbox_cli_env(settings))
@@ -688,8 +689,12 @@ def _sandbox_cli_env(settings) -> dict:
     """
 
     runtime = Path(str(getattr(settings, "agent_sandbox_runtime", "") or ""))
+    import os
+
+    # The staged runtime is not a venv; dependencies come from the copied
+    # site-packages, so both entries must be on PYTHONPATH.
     return {
-        "PYTHONPATH": str(runtime / "backend"),
+        "PYTHONPATH": os.pathsep.join([str(runtime / "backend"), str(runtime / "site-packages")]),
         "PYTHONUNBUFFERED": "1",
     }
 

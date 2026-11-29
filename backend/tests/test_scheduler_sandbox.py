@@ -6,6 +6,7 @@ part that would otherwise silently regress: which command, cwd and environment
 the scheduler hands to the sandbox.
 """
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,8 +25,9 @@ def make_scheduler(tmp_path: Path):
 
 def staged_root(tmp_path: Path) -> Path:
     root = tmp_path / "agent-runtime"
-    (root / "venv" / "Scripts").mkdir(parents=True)
-    (root / "venv" / "Scripts" / "python.exe").write_bytes(b"")
+    (root / "python").mkdir(parents=True)
+    (root / "python" / "python.exe").write_bytes(b"")
+    (root / "site-packages").mkdir()
     (root / "backend" / "app").mkdir(parents=True)
     return root
 
@@ -49,13 +51,14 @@ async def test_container_launch_uses_staged_runtime_only(tmp_path, monkeypatch):
     process = await make_scheduler(tmp_path)._spawn_in_container(settings)
 
     assert process.pid == 4242
-    assert captured["command"][0] == str(root / "venv" / "Scripts" / "python.exe")
+    assert captured["command"][0] == str(root / "python" / "python.exe")
     assert captured["command"][1:] == ["-m", "app.runtime.agent.cli", "--warm"]
     assert captured["cwd"] == root / "backend"
-    assert captured["env"] == {
-        "PYTHONPATH": str(root / "backend"),
-        "PYTHONUNBUFFERED": "1",
-    }
+    assert captured["env"]["PYTHONUNBUFFERED"] == "1"
+    assert captured["env"]["PYTHONPATH"].split(os.pathsep) == [
+        str(root / "backend"),
+        str(root / "site-packages"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -83,4 +86,4 @@ def test_sandbox_env_carries_no_credentials():
     env = scheduler_module._sandbox_cli_env(settings)
     assert "AI_API_KEY" not in env
     assert "PATH" not in env  # inherited from the whitelist, not the host env
-    assert env["PYTHONPATH"].endswith("backend")
+    assert env["PYTHONPATH"].split(os.pathsep)[0].endswith("backend")

@@ -91,3 +91,21 @@ def test_recorded_attack_matrix_has_no_violations():
     }
     assert "sid" in report and report["sid"].startswith("<redacted")
     assert sys.platform  # evidence is host-specific; keep the import meaningful
+
+
+def test_recorded_end_to_end_run_succeeded_in_the_container():
+    """The committed e2e evidence must keep matching a real succeeded run."""
+
+    path = Path(__file__).resolve().parents[2] / "docs/evidence/sandbox-run-e2e.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert report["sandbox"]["mode"] == "appcontainer"
+    assert report["run"]["status"] == "succeeded"
+    assert report["run"]["error_code"] is None
+    events = [item["type"] for item in report["events"]]
+    # The sandboxed CLI must have acknowledged and settled through the DB.
+    required_states = ("run.queued", "run.started", "run.acknowledged", "run.settled")
+    for required in (*required_states, "run.committed"):
+        assert required in events
+    roles = [item["role"] for item in report["messages"]]
+    assert roles == ["user", "assistant"]
+    assert all(item["chars"] > 0 for item in report["messages"])

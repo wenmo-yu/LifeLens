@@ -37,7 +37,7 @@ All notable changes to CareerLens are documented here.
 - V4 M9 执行隔离：`AppContainer` 沙箱模块与 T14/T16 攻击矩阵。裸容器下读宿主秘密、写外部路径、外网、注册表、UNC 全部被 OS 拒绝，工作区写入与 loopback（需管理员豁免）放行；证据存 `docs/evidence/appcontainer-attack-matrix.json`。与 scheduler 的管道接线未做。见 `docs/adr/0029-appcontainer-sandbox.md`。
 - V4 M8 通知投递：Windows toast（WinRT，AUMID `com.careerlens.desktop`），XML 在 Rust 侧转义、文本限长、按 `fact_key` 去重，失败不影响应用内列表。见 `docs/adr/0030-desktop-notification-delivery.md`。
 - V4 M6 工作台补全：任务树（父子任务与预算/错误）、窄窗口断点、Ctrl/Cmd+Enter 提交、SSE 事件面板。
-- V4 M9 沙箱执行接线：`sandbox.popen()` 用 `CreatePipe` + `STARTUPINFOEX` 起容器内 CLI，线程泵喂 `StreamReader`（Proactor 不接受同步管道，`HANDLE_LIST` 被拒）；`AGENT_SANDBOX=appcontainer` + `AGENT_SANDBOX_RUNTIME` 启用，缺失即报错不回退。暂存运行时脚本 `tools/sandbox_stage.py` 因本机写入限制未跑通。见 `docs/adr/0031-sandboxed-cli-execution.md`。
+- V4 M9 沙箱执行接线：`sandbox.popen()` 用 `CreatePipe` + `STARTUPINFOEX` 起容器内 CLI，线程泵喂 `StreamReader`（Proactor 不接受同步管道，`HANDLE_LIST` 被拒）；`AGENT_SANDBOX=appcontainer` + `AGENT_SANDBOX_RUNTIME` 启用，缺失即报错不回退。**已验收**：暂存运行时（解释器本体 + site-packages，非 venv）在容器内 import 成功、真实 CLI 发出 `runtime.ready`、完整一轮 Run `succeeded` 并落库消息（`docs/evidence/sandbox-run-e2e.json`）。见 `docs/adr/0031-sandboxed-cli-execution.md`。
 - 任务重跑：`POST /api/v1/agent/tasks/{id}/retry` 以原角色/输入新建团队，旧记录不变；`TaskRead` 增加 `input`。见 `docs/adr/0032-task-retry-semantics.md`。
 - 工作台：通知中心（只看未读、免打扰、单条已读、点击加载对应 Run）、任务树取消/重跑按钮。
 - Daemon 控制面：单帧超过 64 KiB 返回 `frame_too_large` 并断开该连接，不再静默丢弃；契约同步错误码。

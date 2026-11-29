@@ -1,0 +1,84 @@
+{
+  "checked_at": "2026-11-29",
+  "host": {
+    "os": "Windows 11",
+    "elevated": true,
+    "note": "loopback exemption requires admin; sandbox profile careerlens-agent"
+  },
+  "sandbox": {
+    "mode": "appcontainer",
+    "profile": "careerlens-agent",
+    "runtime": "%LOCALAPPDATA%/CareerLens/agent-runtime"
+  },
+  "run": {
+    "id": "96ab3922-8a6a-4204-86f4-782942362cf0",
+    "status": "succeeded",
+    "error_code": null
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "run.queued"
+    },
+    {
+      "seq": 2,
+      "type": "run.started"
+    },
+    {
+      "seq": 3,
+      "type": "run.acknowledged"
+    },
+    {
+      "seq": 4,
+      "type": "tool.requested"
+    },
+    {
+      "seq": 5,
+      "type": "tool.completed"
+    },
+    {
+      "seq": 6,
+      "type": "message.delta"
+    },
+    {
+      "seq": 7,
+      "type": "message.completed"
+    },
+    {
+      "seq": 8,
+      "type": "run.settled"
+    },
+    {
+      "seq": 9,
+      "type": "run.committed"
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "chars": 13
+    },
+    {
+      "role": "assistant",
+      "chars": 28
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "cd5484a9-0f49-4cde-a6a9-5aad1c71daa8",
+      "state": "terminated",
+      "pid": null
+    },
+    {
+      "slot_id": "1f1df5c4-f773-407b-8b65-581fd68155ab",
+      "state": "spawning",
+      "pid": null
+    }
+  ],
+  "conclusion": "CLI ran inside the AppContainer, called the trusted gateway over loopback, and the run settled succeeded.",
+  "not_verified": [
+    "real provider",
+    "MCP tool execution inside the container",
+    "sleep/wake"
+  ]
+}

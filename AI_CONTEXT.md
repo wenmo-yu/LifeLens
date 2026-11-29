@@ -244,7 +244,9 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/runtime/heartbeat.py` | worker/scheduler 心跳写入与 stale/not_started 判断 | 只表达 liveness，不是业务事实 |
 | `backend/app/runtime/sandbox.py` | AppContainer 启动、SID/ACL/loopback 豁免、一次性执行与 `popen()` 管道子进程 | 隔离由 OS 保证；日志泵每进程 2 线程 |
 | `backend/tools/sandbox_probe.py` | T14/T16 攻击矩阵（系统 shell 子进程，无需解释器授权） | 需管理员做 loopback 豁免 |
-| `backend/tools/sandbox_stage.py` | 把解释器与应用暂存到 %LOCALAPPDATA%，一次性授予读/执行 | 本机写入受限，未跑通 |
+| `backend/tools/sandbox_stage.py` | 暂存解释器本体 + site-packages + app 到 %LOCALAPPDATA% 并授权（非 venv） | 需提权做 loopback 豁免 |
+| `backend/tools/sandbox_e2e.py` | 宿主 API + scheduler + 容器内 CLI 跑一轮 Run 的验收脚本 | 用 SQLite 与 demo 模型 |
+| `docs/evidence/sandbox-run-e2e.json` | 容器内 Run 成功的证据（事件/消息/槽位） | 每次换机需重跑 |
 | `backend/tools/sandbox_bootstrap.py` | 直接给运行时目录授权并验证 import | 大目录上不可用，只作对照 |
 | `docs/evidence/appcontainer-attack-matrix.json` | 最近一次攻击矩阵实测报告（SID 脱敏） | 证据不是长期保证，换机/换系统要重跑 |
 | `backend/app/runtime/logs.py` | 按进程挂旋转文件日志，幂等；`LOG_DIR` 为空回退 stdout | 不做日志聚合/上传 |
