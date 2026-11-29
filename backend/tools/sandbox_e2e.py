@@ -54,6 +54,15 @@ def api_env(staged: Path) -> dict:
     return env
 
 
+def discard(path: Path) -> None:
+    """Best-effort cleanup: a locked or guard-blocked file must not fail the run."""
+
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def call(method: str, path: str, body=None):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(
@@ -113,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
 
     db = BACKEND / "sandbox-e2e.db"
     for path in (db, Path(f"{db}-wal"), Path(f"{db}-shm")):
-        path.unlink(missing_ok=True)
+        discard(path)
     env = api_env(ROOT)
     api_log = (BACKEND / "sandbox-e2e-api.log").open("w", encoding="utf-8")
     sched_log = (BACKEND / "sandbox-e2e-scheduler.log").open("w", encoding="utf-8")
@@ -160,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
                 BACKEND / "sandbox-e2e-api.log",
                 BACKEND / "sandbox-e2e-scheduler.log",
             ):
-                path.unlink(missing_ok=True)
+                discard(path)
 
 
 if __name__ == "__main__":
