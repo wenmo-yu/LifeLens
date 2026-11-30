@@ -5,14 +5,18 @@ generation. These routes are deliberately excluded from the public OpenAPI
 snapshot: the CLI is a local, trusted-by-capability caller, not a public API.
 """
 
+import asyncio
 import json
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Annotated, Any
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import undefer
 
 from app.core.config import get_settings
@@ -157,6 +161,43 @@ async def _caller_scopes(session: AsyncSession, run: AgentRun) -> tuple[str, ...
     return tuple(sorted({str(scope) for scope in (token.scopes or [])}))
 
 
+async def _wait_for_claim_end(factory: async_sessionmaker, token: str | None) -> None:
+    """Watch the durable claim even while an upstream service is silent."""
+    while True:
+        await asyncio.sleep(0.5)
+        async with factory() as watch:
+            try:
+                await _capability(watch, token)
+            except HTTPException:
+                return
+
+
+async def _guarded_stream(
+    source: AsyncGenerator[dict, None], factory: async_sessionmaker, token: str | None,
+) -> AsyncGenerator[dict, None]:
+    watcher = asyncio.create_task(_wait_for_claim_end(factory, token))
+    frame = None
+    try:
+        while True:
+            frame = asyncio.create_task(anext(source))
+            done, _ = await asyncio.wait((frame, watcher), return_when=asyncio.FIRST_COMPLETED)
+            if watcher in done:
+                watcher.result()
+                raise HTTPException(409, "Model stream lost its active claim")
+            try:
+                event = frame.result()
+            except StopAsyncIteration:
+                return
+            yield event
+    finally:
+        tasks = [watcher] if frame is None else [watcher, frame]
+        for task in tasks:
+            task.cancel()
+        with CancelScope(shield=True):
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await source.aclose()
+
+
 @router.post("/internal/agent/model/complete")
 async def complete(
     payload: ModelRequest,
@@ -240,18 +281,21 @@ async def complete(
             return
         try:
             model_settings = settings.model_copy(update={"agent_model_max_tokens": grant})
-            async for event in model.stream_provider(
+            upstream = model.stream_provider(
                 messages, offered, provider=provider, settings=model_settings,
-            ):
-                if event.get("type") == "done" and event.get("usage_known"):
-                    actual = int((event.get("usage") or {}).get("output_tokens", 0))
-                    if 0 <= actual < grant:
-                        _, active, _ = await _capability(session, capability, writing=True)
-                        accounting = dict(active.payload or {})
-                        accounting["reserved_output_tokens"] -= grant - actual
-                        active.payload = accounting
-                        await session.commit()
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            )
+            factory = async_sessionmaker(session.bind)
+            async with aclosing(_guarded_stream(upstream, factory, capability)) as stream:
+                async for event in stream:
+                    if event.get("type") == "done" and event.get("usage_known"):
+                        actual = int((event.get("usage") or {}).get("output_tokens", 0))
+                        if 0 <= actual < grant:
+                            _, active, _ = await _capability(session, capability, writing=True)
+                            accounting = dict(active.payload or {})
+                            accounting["reserved_output_tokens"] -= grant - actual
+                            active.payload = accounting
+                            await session.commit()
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except HTTPException:
             await session.rollback()
             yield 'data: {"type":"done","stop_reason":"failed","error":"claim_lost"}\n\n'

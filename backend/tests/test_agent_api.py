@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx
 import pytest_asyncio
 from sqlalchemy import delete, select
@@ -234,6 +236,42 @@ async def test_model_checkpoint_preserves_usage_and_allows_the_next_call(agent_a
         assert state["reserved_output_tokens"] == 6
         assert state["model_calls"] == 2
         assert state["runner_checkpoint"]["usage"]["output_tokens"] == 3
+
+
+async def test_cancelling_run_closes_a_silent_upstream_model(agent_api, monkeypatch):
+    client, factory = agent_api
+    _, run_id, claim, generation = await create_turn(client, factory)
+    token = capability.issue(
+        user_id=claim.user_id, session_id=claim.session_id, run_id=run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )
+    started, closed = asyncio.Event(), asyncio.Event()
+
+    async def stalled_stream(*_args, **_kwargs):
+        try:
+            started.set()
+            yield {"type": "delta", "text": "partial response"}
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(model, "stream_provider", stalled_stream)
+    request = asyncio.create_task(client.post(
+        "/internal/agent/model/complete", headers={"X-Agent-Capability": token},
+        json={"messages": [{"role": "user", "content": "synthetic"}]},
+    ))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        response = await client.post(
+            f"/api/v1/runs/{run_id}/cancel", params={"user_id": claim.user_id},
+        )
+        assert response.json()["status"] == "cancelled"
+        response = await asyncio.wait_for(request, timeout=3)
+        assert "claim_lost" in response.text
+        assert closed.is_set()
+    finally:
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
 
 
 async def test_bound_expert_can_update_only_its_team_mailbox(agent_api):

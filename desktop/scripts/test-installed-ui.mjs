@@ -2,7 +2,17 @@ import { chromium, expect } from "../../frontend/node_modules/@playwright/test/i
 
 const port = Number(process.argv[2]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Missing WebView test port");
-const browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 20_000 });
+const endpoint = "http://127.0.0.1:" + port;
+let ready = false;
+const deadline = Date.now() + 45_000;
+while (!ready && Date.now() < deadline) {
+  const response = await fetch(endpoint + "/json/version", { signal: AbortSignal.timeout(1500) })
+    .catch(() => null);
+  ready = Boolean(response?.ok);
+  if (!ready) await new Promise((resolve) => setTimeout(resolve, 400));
+}
+if (!ready) throw new Error("Installed WebView did not open its loopback automation port");
+const browser = await chromium.connectOverCDP(endpoint, { timeout: 15_000 });
 try {
   const [page] = browser.contexts().flatMap((context) => context.pages());
   if (!page) throw new Error("Desktop WebView is missing");

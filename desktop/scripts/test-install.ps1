@@ -1,14 +1,19 @@
-param([Parameter(Mandatory)][string]$Installer)
+param(
+    [Parameter(Mandatory)][string]$Installer,
+    [switch]$VerifyWebView
+)
 
 $ErrorActionPreference = 'Stop'
 $install = Join-Path $env:RUNNER_TEMP ("careerlens-install-" + [guid]::NewGuid())
 $data = Join-Path $env:RUNNER_TEMP ("careerlens-user-" + [guid]::NewGuid())
 $pipe = "careerlens-ci-" + [guid]::NewGuid()
 $base = 'http://127.0.0.1:8123'
-$portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-$portProbe.Start()
-$webViewPort = $portProbe.LocalEndpoint.Port
-$portProbe.Stop()
+if ($VerifyWebView) {
+    $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $portProbe.Start()
+    $webViewPort = $portProbe.LocalEndpoint.Port
+    $portProbe.Stop()
+}
 
 function Install-CareerLens {
     $setup = Start-Process -FilePath $Installer -ArgumentList @('/S', "/D=$install") -PassThru -WindowStyle Hidden
@@ -28,8 +33,10 @@ function Start-CareerLens {
     $startup.Environment['CAREERLENS_DESKTOP_DATA_DIR'] = $data
     $startup.Environment['CAREERLENS_DAEMON_PIPE'] = "\\.\pipe\$pipe"
     $startup.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $data 'webview-smoke'
-    $startup.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] =
-        "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$webViewPort"
+    if ($VerifyWebView) {
+        $startup.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] =
+            "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$webViewPort"
+    }
     return [Diagnostics.Process]::Start($startup)
 }
 
@@ -107,8 +114,10 @@ try {
     $auth = Wait-CareerLens $app
     $anonymous = Invoke-WebRequest "$base/api/v1/agent/sessions?user_id=demo-user" -SkipHttpErrorCheck
     if ($anonymous.StatusCode -ne 401) { throw 'An installed private workspace accepted an anonymous request' }
-    node (Join-Path $PSScriptRoot 'test-installed-ui.mjs') $webViewPort
-    if ($LASTEXITCODE -ne 0) { throw 'Installed WebView test failed' }
+    if ($VerifyWebView) {
+        node (Join-Path $PSScriptRoot 'test-installed-ui.mjs') $webViewPort
+        if ($LASTEXITCODE -ne 0) { throw 'Installed WebView test failed' }
+    }
     $session = Invoke-RestMethod "$base/api/v1/agent/sessions" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"user_id":"demo-user","title":"Installer smoke"}'
     $auth['Idempotency-Key'] = [guid]::NewGuid().ToString()
     $run = Invoke-RestMethod "$base/api/v1/agent/sessions/$($session.id)/runs" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"user_id":"demo-user","text":"Find an item in this empty demo workspace."}'
@@ -146,4 +155,4 @@ if (-not (Test-Path -LiteralPath $uninstall -PathType Leaf)) { throw 'NSIS unins
 $removal = Start-Process -FilePath $uninstall -ArgumentList '/S' -PassThru -WindowStyle Hidden
 if (-not $removal.WaitForExit(90000) -or $removal.ExitCode -ne 0) { throw 'Uninstall failed' }
 if (-not (Test-Path -LiteralPath (Join-Path $data 'careerlens.sqlite3'))) { throw 'Uninstall removed user data' }
-Write-Output 'Verified private WebView, Agent Run, workflow report export, reinstall and uninstall.'
+Write-Output 'Verified authenticated local services, Agent Run, report export, reinstall and uninstall.'

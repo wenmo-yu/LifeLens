@@ -89,6 +89,8 @@ jobs:
 
       - name: Verify installer and bundled runtime
         shell: pwsh
+        # Hosted Windows does not expose a WebView2 CDP endpoint.
+        # Use -VerifyWebView for the same smoke on interactive Windows.
         run: ./desktop/scripts/test-install.ps1 -Installer '${{ steps.bundle.outputs.installer }}'
 
       - name: Upload NSIS installer and checksum
