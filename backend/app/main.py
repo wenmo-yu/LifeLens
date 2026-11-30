@@ -6,7 +6,9 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from app.api.router import router
 from app.api.routes.agent_internal import router as agent_internal_router
@@ -20,6 +22,19 @@ from app.observability.prometheus import PrometheusMiddleware
 from app.observability.tracing import configure_telemetry
 from app.retrieval.service import RetrievalUnavailable
 from app.runtime.store import StaleInput
+
+
+class DesktopFrontend(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.headers.get("content-type", "").startswith("text/html"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                "connect-src 'self' ipc: http://ipc.localhost; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            )
+        return response
 
 
 @asynccontextmanager
@@ -96,6 +111,8 @@ def create_app() -> FastAPI:
     application.include_router(health_router, tags=["health"])
     application.include_router(router, prefix=settings.api_prefix)
     application.include_router(agent_internal_router, include_in_schema=False)
+    if settings.desktop_frontend_dir:
+        application.mount("/", DesktopFrontend(directory=settings.desktop_frontend_dir, html=True))
     application.state.telemetry_provider = configure_telemetry(application, settings)
     return application
 

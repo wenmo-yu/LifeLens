@@ -3,7 +3,7 @@ mod daemon;
 mod notifications;
 mod tray;
 
-use daemon::DaemonState;
+use daemon::{DaemonState, SOURCE_URL};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 fn main() {
@@ -19,13 +19,24 @@ fn main() {
             notifications::notify
         ])
         .setup(move |app| {
-            app.state::<DaemonState>().spawn_if_configured();
+            let source_pid = app.state::<DaemonState>().spawn_if_configured();
             tray::setup(app)?;
-            // Started by the login entry: stay in the tray instead of stealing
-            // focus from whatever the user just logged in to do.
-            if launched_by_autostart {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
+            if let Some(window) = app.get_webview_window("main") {
+                if let Some(pid) = source_pid {
+                    let handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        if handle.state::<DaemonState>().wait_for_source(pid) {
+                            let url = SOURCE_URL.parse().expect("valid desktop loopback URL");
+                            let _ = window.navigate(url);
+                        } else {
+                            eprintln!("[careerlens] source startup did not reach a healthy API");
+                        }
+                        if !launched_by_autostart {
+                            let _ = window.show();
+                        }
+                    });
+                } else if !launched_by_autostart {
+                    let _ = window.show();
                 }
             }
             Ok(())

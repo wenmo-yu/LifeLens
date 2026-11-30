@@ -1,25 +1,53 @@
-"""Entry point: `python -m app.runtime.daemon --api-exe <path>`."""
+"""Start the supervised local services from source or a packaged backend."""
 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
-from .lifecycle import DaemonConfig, run_daemon
+from .lifecycle import DESKTOP_API_BASE, DaemonConfig, run_daemon
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="CareerLens user-level daemon")
-    parser.add_argument("--api-exe", required=True, help="packaged backend executable")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--api-exe", help="packaged backend executable")
+    mode.add_argument("--source", action="store_true", help="supervise the Python source runtime")
+    parser.add_argument(
+        "--data-dir", type=Path, help="local SQLite and logs directory for --source",
+    )
+    parser.add_argument("--frontend-dir", type=Path, help="Next.js static export for --source")
     parser.add_argument("--pipe", default=None, help="override the control pipe name")
     parser.add_argument("--health-url", default=None, help="override the health endpoint")
     args = parser.parse_args()
 
-    overrides: dict[str, str] = {}
+    if args.source and (args.data_dir is None or args.frontend_dir is None or args.health_url):
+        parser.error("--source requires --data-dir and --frontend-dir and uses fixed port 8123")
+    if not args.source and (args.data_dir is not None or args.frontend_dir is not None):
+        parser.error("--data-dir and --frontend-dir require --source")
+    config = DaemonConfig(api_exe=args.api_exe)
     if args.pipe:
-        overrides["pipe_name"] = args.pipe
+        config.pipe_name = args.pipe
     if args.health_url:
-        overrides["health_url"] = args.health_url
-    return run_daemon(DaemonConfig(api_exe=args.api_exe, **overrides))
+        config.health_url = args.health_url
+    if args.source:
+        frontend = args.frontend_dir.resolve()
+        if not (frontend / "index.html").is_file() or not (frontend / "_next").is_dir():
+            parser.error("--frontend-dir must point to the Next.js desktop export")
+        data_dir = args.data_dir.resolve()
+        data_dir.mkdir(parents=True, exist_ok=True)
+        config.base_env = {
+            "DESKTOP_FRONTEND_DIR": str(frontend),
+            "DATABASE_URL": f"sqlite+aiosqlite:///{(data_dir / 'careerlens.sqlite3').as_posix()}",
+            "AUTO_CREATE_SCHEMA": "false",
+            "RETRIEVAL_BACKEND": "local",
+            "CHECKPOINT_BACKEND": "memory",
+            "CORS_ORIGINS": "http://tauri.localhost,tauri://localhost",
+            "AGENT_RUNTIME_ENABLED": "true",
+            "AGENT_API_BASE": DESKTOP_API_BASE,
+            "LOG_DIR": str(data_dir / "logs"),
+        }
+    return run_daemon(config)
 
 
 if __name__ == "__main__":

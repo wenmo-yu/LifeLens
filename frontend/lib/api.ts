@@ -1098,6 +1098,11 @@ export type RuntimeStatus = {
   runs: Record<string, number>;
   pending_approvals: number;
   expired_leases: number;
+  heartbeats?: Record<string, {
+    healthy: boolean;
+    state: "ok" | "stale" | "not_started";
+    age_seconds: number | null;
+  }>;
   generated_at: string;
 };
 
@@ -1120,7 +1125,7 @@ export function listAgentMessages(userId: string, sessionId: string, afterSeq = 
 export function submitAgentTurn(
   userId: string, sessionId: string, text: string, idempotencyKey: string,
 ) {
-  return request<Record<string, unknown>>(`/agent/sessions/${encodeURIComponent(sessionId)}/runs`, {
+  return request<BackgroundRun>(`/agent/sessions/${encodeURIComponent(sessionId)}/runs`, {
     method: "POST",
     headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ user_id: userId, text }),

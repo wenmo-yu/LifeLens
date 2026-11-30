@@ -1,18 +1,27 @@
 import httpx
 import pytest_asyncio
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.routes import agent as agent_routes
+from app.core.config import get_settings
 from app.core.database import Base, get_session
 from app.main import app
+from app.models.heartbeat import RuntimeHeartbeat
+from app.runtime import heartbeat
 from app.runtime.agent import capability, store
 
 
 @pytest_asyncio.fixture
-async def agent_api():
+async def agent_api(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+    async with factory.begin() as session:
+        await heartbeat.beat(session, "scheduler", "test-scheduler")
+    settings = get_settings().model_copy(update={"agent_runtime_enabled": True})
+    monkeypatch.setattr(agent_routes, "get_settings", lambda: settings)
 
     async def override_session():
         async with factory() as session:
@@ -24,6 +33,25 @@ async def agent_api():
         yield client, factory
     app.dependency_overrides.clear()
     await engine.dispose()
+
+
+async def test_unavailable_scheduler_rejects_new_turn_without_losing_idempotent_retry(agent_api):
+    client, factory = agent_api
+    session_id, run_id, _, _ = await create_turn(client, factory)
+    async with factory.begin() as session:
+        await session.execute(delete(RuntimeHeartbeat).where(RuntimeHeartbeat.role == "scheduler"))
+
+    url = f"/api/v1/agent/sessions/{session_id}/runs"
+    payload = {"user_id": "agent-user", "text": "Docker 证据"}
+    replay = await client.post(url, json=payload, headers={"Idempotency-Key": "turn-1"})
+    assert replay.status_code == 200
+    assert replay.json()["id"] == run_id
+    new = await client.post(url, json=payload, headers={"Idempotency-Key": "turn-2"})
+    assert new.status_code == 503
+    history = await client.get(
+        f"/api/v1/agent/sessions/{session_id}/messages", params={"user_id": "agent-user"}
+    )
+    assert len(history.json()) == 1
 
 
 async def create_turn(client, factory, *, user="agent-user", text="Docker 证据"):

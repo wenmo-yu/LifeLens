@@ -1,6 +1,6 @@
 # CareerLens 界面展示
 
-下面的页面截取自本地 Docker 运行的 CareerLens。案例中的人物、经历与岗位均为虚构内容；工作台结果使用默认确定性 Demo Provider，展示的是业务流程与证据链，不代表真实模型效果。返回[项目首页](../README.md)。
+这些页面使用虚构经历和岗位演示 CareerLens。工作台使用确定性 Demo 模型。 [返回 GitHub 项目首页](https://github.com/wenmo-yu/careerlens)
 
 ## 页面导航
 
@@ -16,6 +16,8 @@
 | 工作台 · Copilot | 多轮问答、检索诊断与引用回查 | `http://localhost:3000/workspace#copilot` |
 | 工作台 · 自我探索 | 快测、三份自写量表、约束与自定义维度 | `http://localhost:3000/workspace#assessment` |
 | 工作台 · 质量与数据控制 | 回归门禁、模型观测、导出/删除/审计 | `http://localhost:3000/workspace#quality`、`#privacy` |
+| 持久 Agent | 会话、Run、写工具审批、计划、任务树与通知 | `http://localhost:3000/agent`，需[启用 scheduler](api-and-configuration.md#启动持久-agent) |
+| 桌面设置 | 本机开机自启与当前程序路径 | [Windows 宿主内的 `/settings`](../desktop/README.md) |
 
 ## 1. 产品首页
 
@@ -111,4 +113,16 @@
 
 ![隐私与数据控制：Token、导出、删除和审计列表](assets/data-control.jpg)
 
-每条结果的实现边界见[架构说明](architecture.md)和[Agent、检索与模型](agent-and-retrieval.md)。
+## 13. 持久 Agent 工作台
+
+林澈在 `/agent` 向 Agent 询问一条项目经历。消息历史记录问题与答复，运行时卡片显示 scheduler 心跳，事件面板显示同一轮 Run 的进度和终态。待审批项、计划、任务树与通知也从业务库读取。
+
+![持久 Agent 会话，包含中文答复、调度器状态与已完成的 Run](assets/agent-workbench.jpg)
+
+截图来自 Windows 源码启动后的真实 Demo Run，使用合成经历。浏览器启用相同的 scheduler 后也可运行这条链路。 [桌面与持久 Agent 指南](desktop-and-agent.md)
+
+## 14. Windows 桌面设置
+
+在桌面宿主内打开 `/settings`，可以核对开机自启状态和指向的本机程序路径。启用后，宿主随当前用户登录在托盘启动，由 daemon 管理后台进程。 [Windows 源码启动](../desktop/README.md)
+
+每条业务链路的实现边界见[架构说明](architecture.md)和[Agent、检索与模型](agent-and-retrieval.md)。

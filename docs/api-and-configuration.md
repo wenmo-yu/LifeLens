@@ -1,40 +1,55 @@
 # API 与配置参考
 
-> 本文按任务给出接口速查与配置示例；完整参数、请求体和响应模型以 Swagger 为准。README 保留精炼入口，日常使用优先看[交互工作台](../frontend/app/workspace/page.tsx)与[快速开始](../README.md#快速开始)。
+这里按任务列出接口和配置示例。先从[本地启动](#本地启动)或 [Windows 桌面源码版](../desktop/README.md)选择运行方式。完整参数和请求体可在对应 API 的 Swagger 中查看。
 
 ## 服务地址速查
 
 - Web 工作台：`http://localhost:3000/workspace`
 - API 文档（Swagger）：`http://localhost:8000/docs`
+- Windows 桌面本机 API：`http://127.0.0.1:8123/docs`
 - MCP Streamable HTTP：`http://localhost:8001/mcp`
 - Qdrant Dashboard：`http://localhost:16333/dashboard`（`QDRANT_HTTP_PORT` 可改宿主机端口，容器内仍为 6333）
 
 ## 本地启动
 
-需要 Python 3.11+；CI 固定 Node.js 22，本地建议使用同一版本。不要执行裸 `docker compose up -d`：基础 Compose 会同时启动 `migrate / api / worker / mcp / web / postgres / qdrant`，再在本机启 API 或前端会撞 8000、3000 端口，并可能造成两个 Worker 重复消费。按下面两条路径二选一。
+本地源码需要 Python 3.11+，建议与 CI 一样使用 Python 3.12 和 Node.js 22。下面两条路径使用本机 API 和前端。如果已有完整 Compose 服务在运行，先停止其中的 API、Worker 和 Web，以免端口冲突。
 
 ### 路径 A：轻量模式（零容器，SQLite + local 检索）
 
-与 CI 的端到端环境一致，无需 Docker、PostgreSQL 或 Qdrant：
+CI 的浏览器测试也使用 SQLite 和本地检索。先在仓库根目录创建环境。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".\backend[dev]"
+```
 
-$env:DATABASE_URL       = "sqlite+aiosqlite:///./careerlens.db"
+在仓库根目录执行以下配置。每个运行 API、Worker 或 scheduler 的终端都使用同一组值，并启用上面的 Python 环境。
+
+```powershell
+$db = Join-Path (Get-Location).Path 'careerlens.db'
+$env:DATABASE_URL       = "sqlite+aiosqlite:///$($db.Replace('\', '/'))"
 $env:RETRIEVAL_BACKEND  = "local"
 $env:CHECKPOINT_BACKEND = "memory"
 $env:AI_PROVIDER        = "demo"
-$env:AUTO_CREATE_SCHEMA = "true"
+$env:AUTO_CREATE_SCHEMA = "false"
+```
 
-uvicorn app.main:app --app-dir backend --reload
-# 另开终端，设置同样的环境变量后启动后台 Worker：
+第一个终端迁移数据库并启动 API。第二个终端等迁移完成后启动 Worker。
+
+```powershell
+# API
+Set-Location backend
+python -m app.migration_runner
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# Worker，另一个终端，从仓库根目录开始
+Set-Location backend
 python -m app.runtime.worker
-# 前端另开终端：
-cd frontend
-pnpm install
-pnpm dev
+
+# Web，第三个终端，从仓库根目录开始
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend dev
 ```
 
 用 `GET /health/live` 核对 API 是否启动。轻量模式的 `GET /health/ready` 只查数据库，SQLite 正常时返回 200。
@@ -63,6 +78,21 @@ python -m app.runtime.worker
 
 `migration_runner` 把新库和已有 Alembic 版本的库升级到 `head`。识别出旧版 `create_all()` 的完整表结构时，先补旧表并采用已知历史版本，再运行后续迁移。无法识别的无版本库会报错。生产使用 `AUTO_CREATE_SCHEMA=false`，升级前备份并停止旧版本的 API、Worker 和 MCP 写入。
 
+### 启动持久 Agent
+
+已按轻量模式或容器依赖模式运行本机 API 后，在 API 的终端设置 `$env:AGENT_RUNTIME_ENABLED = "true"` 并重启 API。另开一个终端，激活相同的 Python 环境，设置相同的数据库配置，再运行以下命令。
+
+```powershell
+Set-Location backend
+$env:AGENT_RUNTIME_ENABLED = "true"
+$env:AGENT_API_BASE = "http://127.0.0.1:8000"
+python -m app.runtime.agent.scheduler
+```
+
+打开 [Agent 工作台](http://localhost:3000/agent)，等调度器显示 `ok` 后创建会话并发送消息。若 scheduler 未启动或心跳过期，页面暂停提交，API 对新消息返回 HTTP 503。已经接收的消息可凭原来的 `Idempotency-Key` 找回 Run。桌面源码启动器会自动配置 Agent。
+
+在 SQLite 模式下可运行 `python -m app.runtime.backup --database-url <数据库地址> --out backups`，再用 `--verify <快照文件>` 校验。PostgreSQL 使用 `pg_dump`。 [桌面与持久 Agent](desktop-and-agent.md)
+
 ---
 
 打开 `http://localhost:8000/docs` 可看全部方法与模型。下面按任务列常用入口；代码声明的方法/路径组合远多于此，完整参数以 Swagger 为准。
@@ -86,13 +116,14 @@ python -m app.runtime.worker
 - `GET /api/v1/profiles/{user_id}`、`POST /api/v1/profiles/{user_id}/rebuild`：读取与重建画像。
 - `GET /api/v1/profiles/{user_id}/overview`、`GET /api/v1/profiles/{user_id}/agent-manifest`：画像统计与 Agent 能力清单。
 - `POST /api/v1/profiles/{user_id}/proposals`、`POST /api/v1/profiles/proposals/{id}/decision`：草案 → 确认，不静默改长期画像。
-- `GET/PUT /api/v1/profiles/{user_id}/dimensions`、`/view-preferences`、`/interview-stories`、`GET/PUT /api/v1/constraints/me`：自定义维度、展示模式、面试故事与约束。
+- `GET/PUT /api/v1/profiles/{user_id}/dimensions`、`GET/PUT /api/v1/profiles/{user_id}/view-preferences`、`GET/PUT /api/v1/constraints/me` 读取或更新自定义维度、展示模式与约束。
+- `GET /api/v1/profiles/{user_id}/interview-stories` 列出面试故事，`POST` 新建，`DELETE /api/v1/profiles/{user_id}/interview-stories/{story_id}` 删除单条。
 
 **岗位、推荐与学习**
 - `POST /api/v1/jobs/analyze`：同步岗位分析，返回 JobAnalysis ID。
 - `GET /api/v1/catalog/roles`、`GET /api/v1/catalog/courses`：本地职业/课程目录。
 - `POST /api/v1/recommendations/roles`、`POST /api/v1/recommendations/learning-plan`：确定性方向与课程推荐。
-- `POST/GET /api/v1/saved-jobs`、`POST /api/v1/saved-jobs/compare`、`DELETE /api/v1/saved-jobs/{id}`：保存与对比最多 3 份 JD。
+- `POST/GET /api/v1/saved-jobs` 保存和列出 JD，`GET /api/v1/saved-jobs/compare?user_id=...` 返回最近最多 3 份 JD，`DELETE /api/v1/saved-jobs/{id}` 删除一份。
 - `GET /api/v1/learning/plans/{plan_id}`、`POST /api/v1/learning/plans/{plan_id}/progress`：读取计划与写入看板进度。
 
 **报告与对话**
@@ -104,23 +135,23 @@ python -m app.runtime.worker
 - `GET /api/v1/runs`、`GET /api/v1/runs/{run_id}`、`/steps`、`/events`、`/stream`：列表、详情、步骤、事件与 SSE 续看。
 - `POST /api/v1/runs/{run_id}/decision`、`POST /api/v1/runs/{run_id}/cancel`：确认与取消。
 
-**持久 Agent（V4 M3–M8，默认关闭）**
+**持久 Agent**
 - `POST /api/v1/agent/sessions`、`GET /agent/sessions`、`GET /agent/sessions/{id}/messages`：会话与历史。
-- `POST /api/v1/agent/sessions/{id}/runs`：提交一轮，202 后由 scheduler 领取；`Idempotency-Key` 必须稳定。
+- `POST /api/v1/agent/sessions/{id}/runs` 提交一轮。新 Run 返回 202，重放相同 `Idempotency-Key` 返回原 Run。scheduler 不可用时新任务返回 503。
 - `GET /api/v1/agent/approvals`、`POST /agent/approvals/{run_id}/decision`：写工具审批；批准只表示允许一次幂等执行。
 - `GET /api/v1/agent/artifacts`、`GET /agent/artifacts/{id}`：读取 `save_career_note` 产物。
 - `POST /api/v1/agent/teams`、`GET /agent/teams/{team_id}/tasks`、`POST /agent/tasks/{id}/cancel`：M6 子任务、结果投影与父取消级联。
 - `POST/GET /api/v1/agent/schedules`、`POST /agent/schedules/{id}/state`、`POST /agent/schedules/{id}/trigger`：M8 持久计划；`(schedule_id,due_at)` 幂等；`role_id` 可选绑定持久角色。
 - `POST/GET /api/v1/agent/roles`、`PATCH /agent/roles/{id}`、`POST /agent/roles/{id}/state|trigger`：M8 持久角色与配置版本快照；工具只可收窄，撤销令牌自动暂停。
 - `GET /api/v1/agent/notifications`、`POST /agent/notifications/read`、`GET /api/v1/agent/search`：派生通知（不外发）与只读任务搜索。
-- `POST/GET /api/v1/agent/mcp/connectors`、`POST /agent/mcp/connectors/{id}/state|revoke|admit`：M8 MCP connector 准入；默认 `registered` 不启用，撤销永久禁用。注册可带 `launch_command`/`launch_cwd`（命令与工作目录都会进入配置指纹）；两者缺省时工具准入后仍返回 `execution_unavailable`。带命名空间（如 `docs.search`）的工具调用一律走准入，随后由容器内的 stdio 客户端执行（ADR 0033），失败返回 `sandbox_unavailable`/`tool_timeout`/`tool_protocol_error`/`tool_failed`/`tool_error`，成功才带 `result`。
+- `POST/GET /api/v1/agent/mcp/connectors` 注册及列出连接器。`POST /api/v1/agent/mcp/connectors/{id}/state` 启用或停用，`/revoke` 撤销，`/admit` 核对准入。 [Agent 调用外部 MCP](#agent-调用外部-mcp)
 - `POST /api/v1/agent/wake/reconcile`、`GET /agent/wake/reports`：M8 唤醒对账。调度器启动时会自动以上一次心跳为窗口对账，这两个端点用于运维复算与解释；报告只是诊断证据。
 - `GET /api/v1/runtime/status`、`GET /api/v1/runtime/capabilities`：池/Run/审批/租约诊断、worker/scheduler 心跳与工具能力。心跳为 `ok/stale/not_started`，只表示进程是否定期报活；`/health/ready` 仍只检查数据库与检索依赖。
-- 启动 scheduler：`AGENT_RUNTIME_ENABLED=true python -m app.runtime.agent.scheduler`。未启动时 Run 会停在 `queued`，这不是成功。
+- 运行 `/agent` 前完成[持久 Agent 启动配置](#启动持久-agent)，并在 `runtime/status` 检查 scheduler 心跳。
 - 真实模型需 `AGENT_MODEL_PROVIDER=openai_compatible|deepseek|local` 与 `AI_API_KEY`；Demo/scripted 离线可用。真实供应商计费与 usage 未对账。
 - 本地运维：`LOG_DIR` 控制 worker/scheduler 的滚动日志（空值表示只输出 stdout）；`python -m app.runtime.backup --database-url sqlite+aiosqlite:///... --out backups` 生成一致性快照，`--verify <file>` 校验完整性与迁移版本。PostgreSQL 请用 `pg_dump`，CLI 会明确拒绝。
 - 桌面客户端：开机自启默认关闭，在 `/settings` 打开后写入当前用户启动项；唤醒任务只提供 `WakeToRun` 定义，需要显式注册，应用不会自动创建。
-- 模型一致性调试：`python tools/openai_conformance_server.py --port 8123`，把 `AI_BASE_URL` 指向 `http://127.0.0.1:8123/v1` 即可用真实 HTTP/SSE 跑通增量、工具分片与 429/超时路径；它不是厂商验收。
+- 在 `backend/` 运行 `python tools/openai_conformance_server.py --port 8124`，把 `AI_BASE_URL` 指向 `http://127.0.0.1:8124/v1`，可以在本机复跑增量、工具分片、429 和超时。
 - 工作区文件工具默认关闭。设置 `AGENT_WORKSPACE_ROOT` 后才启用 `read_workspace_file` / `write_workspace_file`；仅允许相对路径、白名单扩展与 `AGENT_FILE_MAX_BYTES` 内的 UTF-8 文本。写文件仍走审批与幂等账本。这不是 OS 沙箱。
 
 **Wiki、测评与评测**
@@ -198,21 +229,26 @@ python -m app.mcp.server --transport streamable-http --host 0.0.0.0 --port 8001
 
 先取得 API Owner Token，再用 `POST /api/v1/auth/tokens` 签发 MCP 凭证。读取场景使用 `{"user_id":"demo-user","name":"mcp-reader","scopes":["read"],"audience":"mcp"}`。签发时绑定 API 的 `MCP_RESOURCE_SERVER_URL`，它须与 MCP 服务对外资源地址相同。连接 `http://localhost:8001/mcp` 时发送该 MCP Bearer。工具用令牌的主体校验 `user_id`，导入、JD 分析和报告生成另外需要 `write`。
 
-### MCP connector（Agent 出站工具）
+### Agent 调用外部 MCP
 
-上面的 MCP Server 是**别人调用 CareerLens**；connector 是**Agent 调用外部 MCP Server**。后者只在 AppContainer 内执行，且必须注册审核过的启动配置：
+外部连接器在 Windows AppContainer 里运行受信的 stdio 服务。要体验这条链路，先在 `backend/` 中暂存运行时，再在启动 scheduler 前设置下方环境变量。桌面模式下请从同一配置环境启动宿主。
 
 ```powershell
 # 一次性：暂存自包含运行时并授予容器读取权限（--grant-loopback 需管理员）
 python tools/sandbox_stage.py --confirm --grant-loopback
 
-# scheduler / CLI 环境
+# scheduler 启动环境
 $env:AGENT_SANDBOX = "appcontainer"
 $env:AGENT_SANDBOX_RUNTIME = "$env:LOCALAPPDATA\CareerLens\agent-runtime"
-$env:AGENT_MCP_TIMEOUT_SECONDS = "30"   # 可选，默认 30 秒，含握手
 ```
 
-注册时传 `launch_command`（1–32 个参数）与可选 `launch_cwd`；二者都进入 `config_digest`，改动后旧批准失效。注册后仍是 `registered`，需显式调用 `/state` 设成 `enabled`。没有启动配置时准入后返回 `execution_unavailable`；没有沙箱时返回 `sandbox_unavailable`。每次调用启动一个进程，结束后立即终止；结果只保留最多 50 个文本块、20k 字符，非文本块被丢弃。完整语义见 [ADR 0033](adr/0033-mcp-execution-in-appcontainer.md)，容器内实测证据见 `docs/evidence/mcp-sandbox-e2e.json`（复跑：`python tools/mcp_sandbox_e2e.py --confirm`）。
+1. 使用拥有 `manage` 权限的会话调用 `POST /api/v1/agent/mcp/connectors`。填写对应工作区、命名空间、`allowed_tools`、`required_scope: "read"`，以及审过的 `launch_command` 和可选 `launch_cwd`。
+2. 用返回的 connector ID 调用 `POST /api/v1/agent/mcp/connectors/{id}/state`，把 `state` 设为 `enabled`。用 `/admit` 可先核对 `namespace.tool` 和配置指纹。
+3. 配置支持工具调用的 Agent 模型。在同用户、同工作区打开一个普通会话，按所选工具的文档说明参数。模型网关会提供最多 20 项已启用的只读工具并转发调用。角色会话继续使用已冻结的工具清单。
+
+在 API 进程的环境中可设置 `AGENT_MCP_TIMEOUT_SECONDS`，默认 30 秒，握手与调用共用。`tool_timeout` 表示预算耗尽，`tool_protocol_error` 表示 stdio 协议不匹配，`sandbox_unavailable` 表示执行环境不可用。结果以文本按大小截断。可在 `backend/` 用 `python tools/mcp_sandbox_e2e.py --confirm` 复跑项目样例。 [ADR 0033](adr/0033-mcp-execution-in-appcontainer.md)
+
+### MCP 服务的令牌与工具
 
 开发环境的 `stdio` 固定在 `MCP_STDIO_USER_ID`，适合独立演示库。可信本地客户端也可以通过进程环境注入 `MCP_STDIO_TOKEN`，主体与权限由这枚 MCP 令牌决定。生产选择鉴权后的 `streamable-http`。
 

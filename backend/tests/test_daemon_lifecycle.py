@@ -64,6 +64,27 @@ def test_build_spawner_passes_role_flag_and_base_env(monkeypatch):
     assert env["A"] == "1"
 
 
+def test_source_spawner_uses_one_interpreter_for_api_worker_and_scheduler(monkeypatch):
+    commands = []
+
+    def fake_popen(args, **options):
+        commands.append(args)
+        assert options["env"]["AGENT_API_BASE"] == lifecycle.DESKTOP_API_BASE
+
+    monkeypatch.setattr(lifecycle.subprocess, "Popen", fake_popen)
+    spawn = build_spawner(DaemonConfig(
+        api_exe=None, base_env={"AGENT_API_BASE": lifecycle.DESKTOP_API_BASE},
+    ))
+    for role in lifecycle.SOURCE_ROLES:
+        spawn(role)
+
+    assert commands == [
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8123"],
+        [sys.executable, "-m", "app.runtime.worker"],
+        [sys.executable, "-m", "app.runtime.agent.scheduler"],
+    ]
+
+
 def test_probe_health_returns_true_on_200(monkeypatch):
     class Response:
         status = 200

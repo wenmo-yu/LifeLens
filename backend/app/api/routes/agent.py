@@ -104,6 +104,13 @@ async def submit_turn(
     idempotency_key: Idempotency = None,
 ):
     principal = await _authorize(session, payload.user_id, authorization, "write")
+    settings = get_settings()
+    accept_new = False
+    if settings.agent_runtime_enabled:
+        heartbeats = await heartbeat.read_status(
+            session, stale_after_seconds=settings.agent_lease_seconds * 3,
+        )
+        accept_new = heartbeats["scheduler"]["healthy"]
     try:
         run, created = await store.submit_turn(
             session,
@@ -112,7 +119,12 @@ async def submit_turn(
             text=payload.text,
             token_id=principal.token_id,
             request_key=idempotency_key or str(uuid4()),
+            accept_new=accept_new,
         )
+    except store.AgentRuntimeUnavailable as exc:
+        raise HTTPException(
+            503, "Agent scheduler is unavailable. Start it and wait for its heartbeat.",
+        ) from exc
     except store.AgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except store.RunAccessRevoked as exc:

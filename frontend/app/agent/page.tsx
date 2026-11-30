@@ -2,8 +2,10 @@
 
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import {
+  ApiError,
   createAgentSession,
   decideAgentApproval,
+  getRun,
   getRuntimeCapabilities,
   getRuntimeStatus,
   getWorkspaceSession,
@@ -33,10 +35,10 @@ import {
   type RuntimeStatus,
 } from "@/lib/api";
 import { desktopAvailable, notify } from "@/lib/desktop";
+import { RunEventProtocolError } from "@/lib/run-events";
 import {
   useCallback,
   useEffect,
-  useRef,
   useState,
   useSyncExternalStore,
   type FormEvent,
@@ -62,9 +64,10 @@ export default function AgentPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [liveRunId, setLiveRunId] = useState("");
+  const [liveTarget, setLiveTarget] = useState<{ id: string; userId: string } | null>(null);
   const [liveStatus, setLiveStatus] = useState<RunStatus | "">("");
   const [liveEvents, setLiveEvents] = useState<RunEvent[]>([]);
+  const [liveError, setLiveError] = useState("");
   const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
   const [notifications, setNotifications] = useState<AgentNotification[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -78,7 +81,9 @@ export default function AgentPage() {
   const [dndOverride, setDndOverride] = useState<boolean | null>(null);
   const dnd = dndOverride ?? storedDnd;
   const [activeNotification, setActiveNotification] = useState("");
-  const liveCursor = useRef(0);
+  const showLiveRun = liveTarget?.userId === userId;
+  const scheduler = status?.heartbeats?.scheduler;
+  const canSubmit = Boolean(capabilities?.agent_runtime_enabled && scheduler?.healthy);
 
   const refresh = useCallback(async (id: string) => {
     if (!id) return;
@@ -126,9 +131,6 @@ export default function AgentPage() {
     return () => window.clearInterval(timer);
   }, [refresh, userId]);
 
-  // Live events for the run just submitted. The SSE endpoint replays from
-  // Last-Event-ID, so a reconnect does not lose or duplicate frames; the
-  // database stays the authority and the poll above still reconciles.
   // Deliver one OS toast per new unread notification. The in-app list stays the
   // source of truth; a failed toast is not retried in a loop.
   useEffect(() => {
@@ -147,30 +149,71 @@ export default function AgentPage() {
   }, [notifications, dnd]);
 
   useEffect(() => {
-    if (!liveRunId || !userId) return;
+    if (!liveTarget || liveTarget.userId !== userId) return;
+    const runId = liveTarget.id;
     const controller = new AbortController();
-    let closed = false;
-    void (async () => {
-      try {
-        await streamRun(userId, liveRunId, liveCursor.current, controller.signal, (event) => {
-          liveCursor.current = Math.max(liveCursor.current, event.seq);
-          setLiveEvents((current) => [...current.slice(-40), event]);
-          if (event.event_type.startsWith("run.")) {
-            const status = String((event.data as { status?: string }).status ?? "");
-            if (status) setLiveStatus(status as RunStatus);
-          }
-        });
-      } catch {
-        // Aborted on unmount or a transient read error; polling covers recovery.
-      } finally {
-        if (!closed) setNotice((current) => current || "事件流已结束；最终结果以数据库为准。");
-      }
-    })();
-    return () => {
-      closed = true;
-      controller.abort();
+    let cursor = 0;
+    let confirmedSeq = -1;
+    let terminal = false;
+    let failures = 0;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+
+    const sync = async () => {
+      const run = await getRun(userId, runId, controller.signal);
+      if (controller.signal.aborted || run.event_seq < confirmedSeq) return;
+      confirmedSeq = run.event_seq;
+      terminal = terminalRun(run.status);
+      setLiveStatus(run.status);
     };
-  }, [liveRunId, userId]);
+    const poll = window.setInterval(() => void sync().catch(() => undefined), 2500);
+    const consume = async () => {
+      try {
+        await streamRun(userId, runId, cursor, AbortSignal.any([
+          controller.signal, AbortSignal.timeout(55_000),
+        ]), (event) => {
+          if (controller.signal.aborted || event.seq <= cursor) return;
+          if (event.run_id !== runId || event.seq !== cursor + 1) {
+            throw new RunEventProtocolError("任务事件序号不连续");
+          }
+          cursor = event.seq;
+          failures = 0;
+          setLiveError("");
+          setLiveEvents((current) => [...current, event].slice(-40));
+        });
+        await sync();
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) {
+          window.clearInterval(poll);
+          setLiveError(error.message);
+          return;
+        }
+        failures += 1;
+        setLiveError("实时连接已中断，正在重连并查询任务状态。");
+      }
+      if (controller.signal.aborted) return;
+      if (terminal && cursor >= confirmedSeq) {
+        window.clearInterval(poll);
+        setLiveError("");
+        return;
+      }
+      reconnect = setTimeout(() => void consume(), Math.min(8000, 500 * 2 ** failures));
+    };
+    void sync().catch(() => undefined);
+    void consume();
+    return () => {
+      controller.abort();
+      window.clearInterval(poll);
+      clearTimeout(reconnect);
+    };
+  }, [liveTarget, userId]);
+
+  function watchRun(id: string, initial: RunStatus | "" = "") {
+    setLiveEvents([]);
+    setLiveStatus(initial);
+    setLiveError("");
+    setLiveTarget({ id, userId });
+  }
 
   async function createSession(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -190,20 +233,15 @@ export default function AgentPage() {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedId || !input.trim()) return;
+    if (!canSubmit || !selectedId || !input.trim()) return;
     setBusy(true);
     setError("");
     try {
-      const run = (await submitAgentTurn(
+      const run = await submitAgentTurn(
         userId, selectedId, input.trim(), crypto.randomUUID(),
-      )) as { id?: string; status?: string };
+      );
       setInput("");
-      if (run?.id) {
-        liveCursor.current = 0;
-        setLiveEvents([]);
-        setLiveStatus((run.status as RunStatus) ?? "queued");
-        setLiveRunId(run.id);
-      }
+      watchRun(run.id, run.status);
       setNotice("已提交；Run 由 scheduler 异步执行，下面会实时显示事件。");
       await refresh(userId);
     } catch (caught) {
@@ -349,7 +387,7 @@ export default function AgentPage() {
                 placeholder="向 Agent 提问或让它整理证据…（Ctrl+Enter 提交）"
               />
             </label>
-            <button type="submit" disabled={busy || !selectedId || !input.trim()}>提交一轮</button>
+            <button type="submit" disabled={busy || !canSubmit || !selectedId || !input.trim()}>提交一轮</button>
           </form>
 
           <div className="input-panel">
@@ -392,7 +430,8 @@ export default function AgentPage() {
             <p>Run：{status ? JSON.stringify(status.runs) : "未知"} · 待审批：{status?.pending_approvals ?? "未知"}</p>
             <p>只读工具：{capabilities?.read_only_tools.join(", ") || "未知"}</p>
             <p>写工具：{capabilities?.write_tools.join(", ") || "未知"}</p>
-            <small>未启动 scheduler 时 Run 会停在 queued，这不是成功。</small>
+            <small>调度器：{scheduler?.state ?? "未知"}。</small>
+            {!canSubmit && <p>启动 API 和 scheduler 并开启 Agent 运行时后即可提交。<a href="https://github.com/wenmo-yu/careerlens/blob/main/docs/api-and-configuration.md#启动持久-agent">查看启动方式</a></p>}
           </div>
         </div>
 
@@ -400,20 +439,21 @@ export default function AgentPage() {
           <div className="input-panel">
             <div className="panel-title">
               <h3>实时事件</h3>
-              <span>{liveStatus || "未连接"}</span>
+              <span>{(showLiveRun && liveStatus) || "未连接"}</span>
             </div>
             <div className="skill-list" aria-live="polite">
-              {liveEvents.map((event) => (
+              {showLiveRun && liveEvents.map((event) => (
                 <article key={`${event.seq}-${event.event_type}`}>
                   <strong>#{event.seq} {event.event_type}</strong>
                   <small>{JSON.stringify(event.data)}</small>
                 </article>
               ))}
-              {!liveEvents.length && (
+              {(!showLiveRun || !liveEvents.length) && (
                 <p>提交一轮后，这里会按 seq 显示 SSE 事件；断线会从上次 seq 续看。</p>
               )}
             </div>
-            {liveStatus && terminalRun(liveStatus as RunStatus) ? (
+            {showLiveRun && liveError && <small role="status">{liveError}</small>}
+            {showLiveRun && liveStatus && terminalRun(liveStatus) ? (
               <small>Run 已终态：{liveStatus}。消息与审批以上面的持久数据为准。</small>
             ) : null}
           </div>
@@ -530,10 +570,8 @@ export default function AgentPage() {
                         setActiveNotification(item.fact_key);
                         // Click-through: a run reference loads it into the live
                         // panel; the notification itself stays in the list.
-                        if (item.ref_id && item.kind !== "schedule_skipped") {
-                          liveCursor.current = 0;
-                          setLiveEvents([]);
-                          setLiveRunId(item.ref_id);
+                        if (item.ref_id && (item.kind === "approval_pending" || item.kind === "run_failed")) {
+                          watchRun(item.ref_id);
                         }
                         if (!item.read) void markOne(item.fact_key);
                       }}

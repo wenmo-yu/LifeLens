@@ -47,6 +47,10 @@ class AgentConflict(ValueError):
     """The request contradicts durable state (wrong session, duplicate, closed)."""
 
 
+class AgentRuntimeUnavailable(RuntimeError):
+    """The API cannot accept a new turn while the scheduler is unavailable."""
+
+
 class StaleClaim(Exception):
     """The claim's fencing token or runtime generation is no longer current."""
 
@@ -166,6 +170,7 @@ async def submit_turn(
     text: str,
     token_id: str | None,
     request_key: str,
+    accept_new: bool = True,
 ) -> tuple[AgentRun, bool]:
     """Persist a user message and an idempotent agent run in one transaction."""
 
@@ -189,6 +194,8 @@ async def submit_turn(
         if existing.request_hash != digest:
             raise AgentConflict("Idempotency-Key was already used with different input")
         return existing, False
+    if not accept_new:
+        raise AgentRuntimeUnavailable("Agent scheduler is unavailable")
     pending = await session.scalar(
         select(func.count())
         .select_from(AgentRun)

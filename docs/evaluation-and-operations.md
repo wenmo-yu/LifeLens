@@ -41,7 +41,8 @@ CI 里这两条在独立的 `Dependency Audit` 工作流中运行，每周与依
 
 | 现象 | 优先检查 |
 | --- | --- |
-| Web 无法访问 API | `docker compose ps`、API `/health/ready`（依赖不可用时应返回 503 与 `status: degraded`）、浏览器网络请求、前端 API 地址 |
+| Web 无法访问 API | 检查 `docker compose ps`、`/health/ready` 和浏览器请求。数据库不可用返回 503。Qdrant 不可用且使用 `auto` 时可返回 HTTP 200 和 `degraded`。 |
+| Agent 无法提交或状态不更新 | 核对 `/api/v1/runtime/status` 的 scheduler 心跳，以及该 Run 的 `/api/v1/runs/{id}`。 [Agent 启动配置](api-and-configuration.md#启动持久-agent) |
 | 评测/观测接口返回 401/403 | `required` 与 `optional` 使用实例 `OPS_ACCESS_TOKEN`。本地 `disabled` 可直接演示 |
 | Evidence 已入库但搜索不到 | 检索诊断中的 `backend/fallback/reason`、Qdrant 健康状态、`/api/v1/evidence/reindex/{user_id}` |
 | 模型一直回退 | `AI_PROVIDER`、Base URL、Key、模型名；检查观测摘要中的失败状态，不打印密钥或原文 |

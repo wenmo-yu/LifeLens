@@ -50,7 +50,8 @@
       "started_at": "number (unix seconds)",
       "roles": [
         "api",
-        "worker"
+        "worker",
+        "scheduler"
       ]
     },
     "mismatch": {
@@ -132,7 +133,8 @@
       ],
       "allowed_roles": [
         "api",
-        "worker"
+        "worker",
+        "scheduler"
       ],
       "idempotent": false,
       "errors": [

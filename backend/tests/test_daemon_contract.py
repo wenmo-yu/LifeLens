@@ -36,7 +36,7 @@ def test_file_and_builtin_error_codes_match():
 
 def test_restart_only_allows_known_roles():
     contract = load_contract()
-    assert contract.restart_roles == ("api", "worker")
+    assert contract.restart_roles == ("api", "worker", "scheduler")
 
 
 def test_builtin_copy_is_self_consistent():

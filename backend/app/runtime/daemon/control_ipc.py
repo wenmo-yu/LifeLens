@@ -141,7 +141,7 @@ class ControlPlane:
             return {"ok": True, **self._status()}, session
         if verb == "restart":
             role = str(params["role"]).lower()
-            if role not in self.contract.restart_roles:
+            if role not in self.contract.restart_roles or role not in self.info.roles:
                 return error("unknown_role", f"unknown role: {role}"), session
             self.supervisor.restart(role)
             return {"ok": True, "restarting": role}, session

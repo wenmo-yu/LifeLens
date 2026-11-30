@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     app_name: str = "CareerLens API"
     app_env: str = "development"
     api_prefix: str = "/api/v1"
+    desktop_frontend_dir: str = ""
     # Long-running local processes (worker, scheduler) write rotating files here.
     # Empty means stdout only, which is what CI and tests want.
     log_dir: str = "logs"
@@ -20,7 +21,7 @@ class Settings(BaseSettings):
     agent_sandbox: str = "off"
     agent_sandbox_runtime: str = ""
     # Hard deadline for one MCP tools/call, including handshake.
-    agent_mcp_timeout_seconds: float = 30.0
+    agent_mcp_timeout_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
     # /metrics exposes request counts and latency. Keep it enabled for local
     # and container scrapes; put it behind the gateway if the API is public.
     metrics_enabled: bool | None = None
