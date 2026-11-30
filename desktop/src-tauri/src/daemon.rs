@@ -4,14 +4,56 @@
 //! changes go through the named-pipe control protocol in
 //! `contracts/daemon-control-v1.json`.
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::env;
-use std::path::Path;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
 
 const DEFAULT_PIPE: &str = r"\\.\pipe\careerlens-daemon";
+const SOURCE_CONFIG: &str = "careerlens-source.json";
+pub const SOURCE_URL: &str = "http://127.0.0.1:8123/";
+
+#[derive(Deserialize)]
+struct SourceRuntime {
+    python: PathBuf,
+    backend: PathBuf,
+    frontend: PathBuf,
+    data_dir: PathBuf,
+}
+
+fn source_command() -> Result<Option<Command>, String> {
+    let config_path = env::current_exe()
+        .map_err(|error| error.to_string())?
+        .with_file_name(SOURCE_CONFIG);
+    let text = match fs::read_to_string(config_path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let source: SourceRuntime = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    if !source.python.is_absolute() || !source.python.is_file()
+        || !source.backend.is_absolute() || !source.backend.join("app").is_dir()
+        || !source.frontend.is_absolute() || !source.frontend.join("index.html").is_file()
+        || !source.data_dir.is_absolute()
+    {
+        return Err("source runtime paths are invalid; rerun desktop/scripts/start.ps1".into());
+    }
+    let mut command = Command::new(&source.python);
+    command
+        .args(["-m", "app.runtime.daemon", "--source", "--data-dir"])
+        .arg(&source.data_dir)
+        .arg("--frontend-dir")
+        .arg(&source.frontend)
+        .current_dir(&source.backend);
+    Ok(Some(command))
+}
 
 pub struct DaemonState {
     pipe_name: String,
@@ -31,32 +73,27 @@ impl DaemonState {
         }
     }
 
-    /// Start the daemon only when both executables are explicitly configured.
+    /// Start the configured packaged daemon or the repository source runtime.
     /// The child's stdio is discarded so no business content reaches our stdout.
-    pub fn spawn_if_configured(&self) {
+    pub fn spawn_if_configured(&self) -> Option<u32> {
         if env::var("CAREERLENS_DESKTOP_NO_DAEMON").as_deref() == Ok("1") {
             eprintln!("[careerlens] daemon autostart disabled by environment");
-            return;
+            return None;
         }
-        let daemon_exe = env::var("CAREERLENS_DAEMON_EXE").unwrap_or_default();
-        if daemon_exe.is_empty() {
-            eprintln!("[careerlens] daemon autostart skipped: no daemon executable configured");
-            return;
-        }
-        if !Path::new(&daemon_exe).is_file() {
-            eprintln!("[careerlens] daemon autostart skipped: daemon executable not found");
-            return;
-        }
-        let api_exe = env::var("CAREERLENS_API_EXE").unwrap_or_default();
-        if api_exe.is_empty() {
-            eprintln!("[careerlens] daemon autostart skipped: api executable not configured");
-            return;
-        }
-
-        let mut command = Command::new(&daemon_exe);
+        let (mut command, source) = match self.configured_command() {
+            Ok(Some(command)) => command,
+            Ok(None) => {
+                eprintln!("[careerlens] daemon not configured; run desktop/scripts/start.ps1");
+                return None;
+            }
+            Err(error) => {
+                eprintln!("[careerlens] daemon configuration: {error}");
+                return None;
+            }
+        };
         command
-            .arg("--api-exe")
-            .arg(&api_exe)
+            .arg("--pipe")
+            .arg(&self.pipe_name)
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(windows)]
@@ -67,13 +104,53 @@ impl DaemonState {
         }
         match command.spawn() {
             Ok(child) => {
+                let pid = child.id();
                 if let Ok(mut slot) = self.child.lock() {
                     *slot = Some(child);
                 }
                 eprintln!("[careerlens] daemon autostart requested");
+                source.then_some(pid)
             }
-            Err(_) => eprintln!("[careerlens] daemon autostart failed"),
+            Err(_) => {
+                eprintln!("[careerlens] daemon autostart failed");
+                None
+            }
         }
+    }
+
+    fn configured_command(&self) -> Result<Option<(Command, bool)>, String> {
+        let daemon_exe = env::var("CAREERLENS_DAEMON_EXE").unwrap_or_default();
+        if daemon_exe.is_empty() {
+            return source_command().map(|command| command.map(|value| (value, true)));
+        }
+        let api_exe = env::var("CAREERLENS_API_EXE").unwrap_or_default();
+        if !Path::new(&daemon_exe).is_file() || !Path::new(&api_exe).is_file() {
+            return Err("packaged daemon and API executable paths must exist".into());
+        }
+        let mut command = Command::new(&daemon_exe);
+        command.arg("--api-exe").arg(&api_exe);
+        Ok(Some((command, false)))
+    }
+
+    pub fn wait_for_source(&self, pid: u32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
+            let child_running = self.child.lock().ok().and_then(|mut slot| {
+                slot.as_mut().map(|child| matches!(child.try_wait(), Ok(None)))
+            }).unwrap_or(false);
+            if !child_running {
+                return false;
+            }
+            if let Ok(status) = control::send(&self.pipe_name, "status", json!({})) {
+                if status["daemon"]["pid"].as_u64() == Some(u64::from(pid))
+                    && status["backend"]["healthy"].as_bool() == Some(true)
+                {
+                    return true;
+                }
+            }
+            thread::sleep(Duration::from_millis(300));
+        }
+        false
     }
 
     /// Ask the daemon to stop. Idempotent from the Host's point of view.
@@ -87,20 +164,12 @@ impl DaemonState {
     /// Exit path: send `stop`, then make sure an unreachable daemon does not
     /// leave a Host-owned daemon process behind. Never blocks on child exit.
     pub fn shutdown(&self) {
-        let stop_result = self.stop();
-        match stop_result {
-            Ok(_) => eprintln!("[careerlens] daemon stop accepted"),
-            Err(_) => {
-                eprintln!("[careerlens] daemon control unavailable at exit");
-                if let Ok(mut slot) = self.child.lock() {
-                    if let Some(child) = slot.as_mut() {
-                        let _ = child.kill();
-                    }
-                }
-            }
-        }
-        if let Ok(mut slot) = self.child.lock() {
-            *slot = None;
+        let Some(mut child) = self.child.lock().ok().and_then(|mut slot| slot.take()) else {
+            return;
+        };
+        if matches!(child.try_wait(), Ok(None)) && self.stop().is_err() {
+            eprintln!("[careerlens] daemon control unavailable at exit");
+            let _ = child.kill();
         }
     }
 }
@@ -112,8 +181,8 @@ pub fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<Value, Stri
 
 #[tauri::command]
 pub fn daemon_restart(role: String, state: tauri::State<'_, DaemonState>) -> Result<Value, String> {
-    if role != "api" && role != "worker" {
-        return Err("invalid daemon role (expected api or worker)".to_string());
+    if !matches!(role.as_str(), "api" | "worker" | "scheduler") {
+        return Err("invalid daemon role (expected api, worker or scheduler)".to_string());
     }
     control::send(&state.pipe_name, "restart", json!({ "role": role }))
 }

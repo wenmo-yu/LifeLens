@@ -1,0 +1,39 @@
+# Windows 桌面与持久 Agent
+
+网页和桌面共享 Next.js 工作台。Windows 桌面增加了本机进程监督、托盘、开机自启和系统通知。持久会话可从任一端的 `/agent` 使用，只需连接到启用了 scheduler 的 API。
+
+| 需求 | 入口 | 能看到什么 |
+| --- | --- | --- |
+| 在 Windows 运行源码版 | [桌面构建与启动](../desktop/README.md) | Tauri 窗口、后台服务、本机 SQLite 及日志 |
+| 在浏览器运行 Agent | [启动持久 Agent](api-and-configuration.md#启动持久-agent) | 会话、审批、事件、运行时心跳与计划 |
+| 查看路径和权限 | [系统架构](architecture.md) · [API 与配置](api-and-configuration.md) | API、Worker、scheduler、CLI 与模型网关的边界 |
+
+## 从消息到一次 Run
+
+1. 在 `/agent` 选择会话后提交消息。API 先核对 scheduler 心跳，再把消息和 Run 写进同一事务。重复请求使用同一个 `Idempotency-Key` 时返回原 Run。
+2. Scheduler 领取 Run，绑定一个 Python CLI，向它传入本轮身份与会话信息。CLI 用 JSONL 回传 ACK 和事件，模型与工具请求走 FastAPI 内部网关。
+3. 内置写工具如 `save_career_note` 需要用户审批。允许一次写入后由工具账本记录结果，进程重启时可以继续恢复。
+4. 工作台接收 SSE 事件，用最后一条序号重连。终态以 `GET /api/v1/runs/{run_id}` 为准。收到答复时可同时检查消息区与实时面板。
+
+计划以数据库保存下次时间和错过策略，角色配置按 Run 固定版本。工作台展示计划状态、待处理通知及搜索结果。创建和绑定角色、计划可从 [API 参考](api-and-configuration.md#启动持久-agent)找到入口。
+
+## 外部 MCP 工具
+
+CareerLens 可以通过 [MCP 服务](integrations-and-security.md#mcp-暴露什么)向外部客户端提供业务工具。Windows Agent 还支持消费已审核的 stdio MCP 工具。
+
+- 在受信本机注册连接器、允许工具名、启动参数和工作目录。只有显式启用并带启动配置的只读连接器才会出现在同用户、同工作区的普通会话里。
+- 网关将工具映射为模型可接受的名称，并在调用前检查连接器状态、权限和审核指纹。角色会话按自己的工具清单运行。
+- 调用仅通过 AppContainer 启动 stdio 进程。握手和执行共享 `AGENT_MCP_TIMEOUT_SECONDS`，结果截断为有界的文本，并在结束后回收子进程。
+- 模型需要支持工具调用。参数以目标工具文档为准。默认 Demo 便于体验本地会话与内置工具。
+
+配置步骤与错误码见[外部 MCP 配置](api-and-configuration.md#agent-调用外部-mcp)。已有验收用项目自带样例验证进程隔离与执行路径。实际部署请再核对目标服务器的权限、参数和兼容性。 [AppContainer 说明](adr/0033-mcp-execution-in-appcontainer.md)
+
+## 本地运维
+
+| 情况 | 从哪里看 |
+| --- | --- |
+| 窗口已经打开，API 仍在启动 | 检查 `http://127.0.0.1:8123/health/ready`，确认端口未被其他进程占用。 |
+| 发送键不可用 | 看 `/agent` 的调度器心跳，核对 API 和 scheduler 使用同一个数据库且启用了 Agent。 |
+| 关闭窗口后任务仍在处理 | 从托盘重新打开。需要退出时用托盘菜单，应用会回收它启动的后台进程。 |
+| 要备份数据库 | 用[备份命令](api-and-configuration.md#启动持久-agent)生成一致性快照并校验，再单独保管文件。 |
+| 要确认自启 | 在 `/settings` 核对当前可执行文件的路径与开关状态。系统睡眠期间的任务由计划错过策略在恢复后对账。 |

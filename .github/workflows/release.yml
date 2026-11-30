@@ -61,4 +61,5 @@ jobs:
           gh release create "$TAG" \
             --title "CareerLens $TAG" \
             --notes-file release-notes.md \
+            --latest \
             --verify-tag

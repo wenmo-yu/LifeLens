@@ -517,6 +517,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="CareerLens agent CLI")
     parser.add_argument("--warm", action="store_true", help="start empty and wait for bind")
     args = parser.parse_args()
+    # Runtime JSONL is UTF-8 even when redirected Windows pipes use a local code page.
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    sys.stderr.reconfigure(encoding="utf-8")
     code = asyncio.run(serve(warm=args.warm))
     sys.stdout.flush()
     sys.stderr.flush()

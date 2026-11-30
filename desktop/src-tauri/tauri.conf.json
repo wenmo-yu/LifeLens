@@ -19,11 +19,30 @@
         "minWidth": 720,
         "minHeight": 480,
         "resizable": true,
-        "visible": true
+        "visible": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://tauri.localhost http://127.0.0.1:8000; img-src 'self' asset: http://asset.localhost data: http://tauri.localhost http://127.0.0.1:8000; font-src 'self' data:; style-src 'self' 'unsafe-inline' http://tauri.localhost; script-src 'self' 'unsafe-inline' http://tauri.localhost; connect-src 'self' ipc: http://ipc.localhost http://tauri.localhost http://127.0.0.1:8000"
+      "capabilities": [
+        {
+          "identifier": "bundled-main",
+          "windows": ["main"],
+          "permissions": [
+            "allow-daemon-status", "allow-daemon-restart", "allow-daemon-stop",
+            "allow-autostart-status", "allow-autostart-set", "allow-notify"
+          ]
+        },
+        {
+          "identifier": "source-main",
+          "windows": ["main"],
+          "local": false,
+          "remote": {
+            "urls": ["http://127.0.0.1:8123/agent/*", "http://127.0.0.1:8123/settings/*"]
+          },
+          "permissions": ["allow-autostart-status", "allow-autostart-set", "allow-notify"]
+        }
+      ],
+      "csp": "default-src 'self' http://tauri.localhost; img-src 'self' asset: http://asset.localhost data: http://tauri.localhost http://127.0.0.1:8123; font-src 'self' data:; style-src 'self' 'unsafe-inline' http://tauri.localhost; script-src 'self' 'unsafe-inline' http://tauri.localhost; connect-src 'self' ipc: http://ipc.localhost http://tauri.localhost http://127.0.0.1:8123"
     }
   },
   "bundle": {

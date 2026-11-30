@@ -122,3 +122,66 @@ test("unknown routes render the 404 page instead of a blank screen", async ({ pa
   expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "没有这个页面" })).toBeVisible();
 });
+
+test("Agent blocks offline submission and resumes a Run after a partial event stream", async ({ page }) => {
+  let schedulerReady = false;
+  const cursors: string[] = [];
+  let submitted = false;
+  const runId = "agent-e2e-run";
+  const sessionId = "agent-e2e-session";
+  await page.context().route(/\/api\/v1\/(agent|runtime|runs|auth)\//, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const path = pathname.replace("/api/v1", "");
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "content-type,idempotency-key,last-event-id",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+    };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const send = (json: unknown, status = 200) => route.fulfill({ json, headers, status });
+    if (path === "/auth/me") return send({ user_id: "demo-user", auth_mode: "disabled" });
+    if (path === "/agent/sessions") return send([{
+      id: sessionId, title: "合成 Agent 会话", status: "active", head_revision: 1, runtime_generation: 1,
+    }]);
+    if (path === "/runtime/capabilities") return send({
+      agent_runtime_enabled: true, model_provider: "demo", read_only_tools: [], write_tools: [],
+    });
+    if (path === "/runtime/status") return send({
+      runs: {}, pending_approvals: 0,
+      heartbeats: { scheduler: { healthy: schedulerReady, state: schedulerReady ? "ok" : "not_started" } },
+    });
+    if (path === `/agent/sessions/${sessionId}/runs`) {
+      submitted = true;
+      return send({ id: runId, status: "queued" }, 202);
+    }
+    if (path === `/runs/${runId}`) {
+      return send({ id: runId, event_seq: 2, status: cursors.length ? "succeeded" : "running" });
+    }
+    if (path === `/runs/${runId}/stream`) {
+      cursors.push(route.request().headers()["last-event-id"]);
+      const event = cursors.length === 1
+        ? { seq: 1, event_type: "run.started", data: { attempt: 1 } }
+        : { seq: 2, event_type: "run.committed", data: { stop_reason: "completed" } };
+      return route.fulfill({
+        headers, contentType: "text/event-stream",
+        body: `id: ${event.seq}\nevent: run\ndata: ${JSON.stringify({ run_id: runId, ...event })}\n\n`,
+      });
+    }
+    return send([]);
+  });
+
+  await page.goto("/agent");
+  await page.getByRole("button", { name: "合成 Agent 会话" }).click();
+  const message = page.getByRole("textbox", { name: "消息" });
+  await message.fill("请核对一条证据。");
+  const submit = page.getByRole("button", { name: "提交一轮" });
+  await expect(submit).toBeDisabled();
+  await message.press("Control+Enter");
+  expect(submitted).toBe(false);
+  schedulerReady = true;
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(page.getByText("Run 已终态：succeeded", { exact: false })).toBeVisible();
+  await expect(page.getByText("#2 run.committed", { exact: true })).toBeVisible();
+  expect(cursors).toEqual(["0", "1"]);
+});

@@ -2,132 +2,87 @@
 
 # CareerLens
 
-**把经历变成证据，再用证据回答"我适合什么岗位、还缺什么、下一步怎么做"。**
+**把简历、项目记录和岗位要求放在一起。每条匹配结论都可以回到证据。**
 
-**[在线教程站](https://wenmo-yu.github.io/careerlens/)** · **[教程目录](#教程目录)** · **[本机启动](#快速开始)** · **[技术文档](docs/README.md)** · [界面展示](docs/showcase.md) · [系统架构](docs/architecture.md) · [API 与配置](docs/api-and-configuration.md) · [路线图](ROADMAP.md)
+[运行 Web Demo](#快速开始) · [Windows 桌面源码](desktop/README.md) · [界面展示](docs/showcase.md) · [技术文档](docs/README.md) · [在线教程](https://wenmo-yu.github.io/careerlens/)
 
 [![Quality Gate](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml)
 [![Release](https://img.shields.io/github/v/release/wenmo-yu/careerlens)](https://github.com/wenmo-yu/careerlens/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)](backend/pyproject.toml)
-[![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js&logoColor=white)](frontend/package.json)
 
 </div>
 
-CareerLens 是一个**证据驱动的职业决策 Agent**：把简历、自述与平台导出整理成可追溯的 **Evidence**，构建结构化画像；输入岗位 JD 后逐条比对，给出匹配判断、能力缺口、学习路线和职业报告——**每个结论都能点开看到原始证据**。
+想申请 AI 应用开发岗位时，可以把做过的项目导入 CareerLens，再贴上岗位描述。它会从经历里抽取技能和项目证据，把岗位要求逐项标成「有依据」「部分符合」「待补足」，并按你每周能投入的时间排学习任务。点开一条结论，就能核对使用了哪份材料和哪段原文。
 
-多数求职建议的问题不是"不够流畅"，而是**没有依据**。CareerLens 把"证据是否足以支持结论"写进整条链路：证据不足就标缺口，不把推测写成经历。
+默认 Demo 使用确定性模型，开箱可以用虚构案例跑一轮。调试真实回复时，可接入 DeepSeek、其他 OpenAI-compatible API 或本机模型。
 
-> 本机运行默认使用确定性 Demo 模型与轻量检索，不需要配置模型密钥；真实模型（DeepSeek / OpenAI-compatible / 本地 Qwen、OCR/ASR）为可选接入。
+## 先看一条使用路线
 
-## 为什么用 CareerLens
-
-| 你关心的 | CareerLens 的做法 |
+| 你的问题 | 可以在项目里做什么 |
 | --- | --- |
-| **结论可信吗** | 画像与岗位匹配都带 Evidence ID 和证据条数；从证据列表、导入结果或 Copilot 引用卡都能追回原文 |
-| **会被一句话改掉长期资料吗** | 偏好修正先生成草案，确认后才写入，不静默改变画像 |
-| **缺口怎么变成行动** | 每项要求判 `strong / partial / gap`，按每周投入排学习路线，进度可回写为作品证据 |
-| **长任务会中断吗** | 导入、分析、报告走持久化 Run + Worker，SSE 实时进度、断线续看、取消与幂等恢复 |
-| **数据能带走吗** | Scope Token、JSON 导出、单条删除、整账号清理，审计不含原文 |
-| **只是个演示吗** | 配套教程覆盖从概念到源码，487 项后端测试 + Quality Gate 全绿 |
+| 我的经历能证明哪些能力？ | 粘贴自述，上传 PDF、DOCX、XLSX、文本或沿用浏览器采集等授权来源。从导入结果、技能矩阵和时间线回查证据。 |
+| 两份岗位哪份更适合我？ | 保存并对比岗位，查看逐项判断和扣分依据，生成职业报告。把缺口拆到学习看板，记录课程和作品进度。 |
+| 我做的项目能支持这条回答吗？ | 在 Copilot 切换 RAG、Wiki 或混合检索，展开引用。Wiki 支持版本、来源和回滚。 |
+| 我能让 Agent 保留工作进度吗？ | `/agent` 可以继续会话、查看 Run 事件、处理写工具审批、搜索任务和查看计划、通知。启动方式见[持久 Agent](docs/desktop-and-agent.md)。 |
+| 我的工作和兴趣偏好怎么记录？ | 三份项目自写的自陈测评可以辅助探索。偏好与能力证据分别保存，JD 匹配分由证据和岗位规则计算。 |
+| 数据能带走或删除吗？ | 使用细粒度令牌、JSON 导出、单条证据删除、账号清理及审计。详见[数据与证据生命周期](docs/data-and-evidence.md)。 |
 
-**技术亮点**：LangGraph 条件路由 · 自研 Agent Core 与 Runtime JSONL v1 · 预热池/租约/fencing · 写工具审批与幂等账本 · Qdrant Dense+Sparse 混合检索与 RRF · 带引用的 Wiki 版本页 · MCP 工具接口与 AppContainer 内受控执行 · 可切换生成模型 · Prometheus 指标。详见[架构文档](docs/architecture.md)。
+![CareerLens 产品首页，提供证据导入、画像和岗位分析的入口](docs/assets/overview.jpg)
 
-## 核心能力
-
-- **证据优先，结论可追溯** — 画像条目和岗位匹配都保留 Evidence ID 与证据条数；从证据列表、导入结果或 Copilot 引用卡可回看原文，证据不足就显示缺口。
-- **长期画像可纠正** — 偏好修正先生成草案，用户确认后才写入，一句话不会静默改变长期资料。
-- **岗位逐条匹配** — 每项要求判定 `strong / partial / gap`，按每周可投入时间安排学习路线；分数是规则权重，不是录用概率。
-- **检索与知识双模态** — 默认 `auto + hash`；Qdrant 路径提供 Dense + Sparse 与 RRF 融合，不可用时自动降级到本地混合检索；二阶段重排按需启用，实际 backend / fusion / reranker / fallback 写在检索诊断里。编译带引用的 Wiki 主题页，提问期可在 `rag / wiki / hybrid` 间切换，**零重建**。
-- **引用锚定到稳定证据** — Wiki 编译用 `c000` 短句柄让模型引用，落库前解析回稳定 evidence_id；未知句柄丢弃，表格行丢失会被写入守卫拒绝。
-- **长任务后台化** — 导入、Wiki 编译、岗位分析、报告生成走持久化 Run + 独立 Worker；支持实时进度、断线续看、审批、取消、幂等与租约恢复。
-- **自陈测评可选** — 工作偏好、RIASEC 兴趣和大五 20 题均为项目自写；自填 MBTI 标签只作线索，不复制官方题库、不进入事实画像、不改匹配分。见[测评题库与许可](docs/assessments.md)。
-- **来源边界清晰** — 八平台当前页采集、用户导出文件、HTML/ZIP、公开链接证据卡和 GitHub 只读令牌按真实能力标注；互动只作兴趣线索，OAuth 未实现。见[接入、MCP 与安全](docs/integrations-and-security.md)。
-- **高风险工具默认不执行** — Agent 调用外部 MCP Server 需显式注册审核过的启动配置并启用；server 只在 AppContainer 内运行，结果受限，失败有明确错误码。见 [ADR 0033](docs/adr/0033-mcp-execution-in-appcontainer.md)。
-- **个人数据可控** — Scope Token、数据导出、单条删除、整账号清理，敏感操作只留不含原文的审计记录。
-
-## 功能地图
-
-| 你想看什么 | 先看 |
-| --- | --- |
-| 所有页面与真实截图：导入结果、画像、岗位、报告、Copilot、测评、质量、数据控制 | [界面展示](docs/showcase.md) |
-| 系统怎么跑：架构、数据、Agent、运行时、接口、配置 | [技术文档](docs/README.md) |
-| 自陈测评、MBTI 边界、三份自写量表与计分 | [测评题库与许可](docs/assessments.md) |
-| 用自备只读令牌导入 GitHub 仓库元数据与 README | [GitHub 仓库导入](docs/github-token-import.md) |
-| V4 持久 Agent：会话、消息、审批、runtime 状态、实时事件、计划与通知 | `/agent` 工作台（需启动 scheduler） · [ADR 0019](docs/adr/0019-agent-workbench-ui.md) · [ADR 0028](docs/adr/0028-agent-workbench-live-events.md) |
-| 桌面后台：开机自启（默认关闭）、托盘语义、日志滚动与数据库备份 | [ADR 0025](docs/adr/0025-desktop-autostart-and-wake.md) · [ADR 0027](docs/adr/0027-local-logs-and-backup.md) · `/settings` |
-| 八平台当前页采集、公开链接卡、XLSX/HTML/ZIP 等来源边界 | [接入、MCP 与安全](docs/integrations-and-security.md) |
-| Agent 在沙箱内调用外部 MCP Server、启动配置与错误码 | [ADR 0033](docs/adr/0033-mcp-execution-in-appcontainer.md) · [配置参考](docs/api-and-configuration.md#mcp-connector（agent-出站工具）) |
-| 从零跟做：概念课、源码课、画像与岗位实战 | [教程目录](#教程目录) · [在线教程站](https://wenmo-yu.github.io/careerlens/) |
-
-工作台分区：`#profile` 导入与画像、`#matching` 岗位与学习看板、`#report` 版本报告、`#copilot` 证据问答、`#assessment` 自我探索、`#quality` 质量门禁、`#privacy` 数据控制。
+[查看工作台、岗位对比、Agent 和桌面设置](docs/showcase.md)
 
 ## 快速开始
 
-需要 Docker Desktop（或 Docker Engine + Compose v2）。在仓库根目录：
+### Web 工作台
+
+准备 Docker Desktop，或 Docker Engine 与 Compose v2。在仓库根目录运行以下命令。
 
 ```powershell
 docker compose up -d --build
-.\scripts\docker-smoke.ps1
 ```
 
-第二条命令用一次性合成资料跑通主流程与后台任务，并在结束时清理测试账号（加 `-KeepData` 可保留）。首次构建需下载镜像与依赖。
+打开 [Web 工作台](http://localhost:3000/workspace)，用预填的虚构经历和岗位完成「导入 → 画像 → 岗位匹配 → 报告」。API 的 OpenAPI 交互文档在 [Swagger](http://localhost:8000/docs)。
 
-启动后访问：
+维护者可在 PowerShell 运行 `./scripts/docker-smoke.ps1`，用一次性合成数据验收 API、后台 Worker 和 MCP。向量服务出现异常时，可从 [API 与配置](docs/api-and-configuration.md#本地启动)核对当前检索模式及健康状态。
 
-| 服务 | 地址 |
-| --- | --- |
-| Web 工作台 | `http://localhost:3000/workspace` |
-| API 文档 | `http://localhost:8000/docs` |
-| MCP | `http://localhost:8001/mcp` |
-| Qdrant | `http://localhost:16333/dashboard` |
+### Windows 桌面源码版
 
-工作台已预填**虚构**经历与 JD，使用默认 Demo 模式即可走完整流程。更多启动方式（非 Docker、生产配置、真实模型）见[完整启动与配置指南](docs/api-and-configuration.md)。
+桌面宿主复用工作台界面，由 Tauri 托管窗口和托盘。源码启动器配置本机 SQLite，启动 API、Worker 和 scheduler。API 和桌面页面通过同一个回环地址提供。按[桌面构建与启动指南](desktop/README.md)准备 Python、Node.js 和 Rust 即可试用。
 
-## 界面预览
+### 持久 Agent 和教程
 
-![CareerLens 产品首页：证据驱动的职业决策](docs/assets/overview.jpg)
-
-上面是产品首页，用于快速理解项目；完整的交互在工作台。截图来自本地 Docker 环境，案例为虚构资料。[查看更多页面展示](docs/showcase.md)。
-
-## 工作流
-
-1. **导入经历**：粘贴自述、上传简历或平台导出 → 带来源与 ID 的 Evidence
-2. **构建画像**：结构化条目 + 置信度 + 证据引用
-3. **分析岗位**：逐条匹配判断、缺口与学习路线
-4. **生成报告**：八章节、可下载、保留历史版本
-5. **追问结论**：Career Copilot 多轮对话，可展开原始证据
-6. **修正记忆**：草案 → 确认后写入长期画像
-
-第 1、3、4 步与 Wiki 编译进入后台 Run，由 Worker 执行，工作台经 SSE 看进度并可在断线后续看；短对话仍走同步会话。完整的数据流与时序见[架构文档](docs/architecture.md#一次完整请求如何流转)。
+想看会话恢复、审批和实时事件，可以按[启动持久 Agent](docs/api-and-configuration.md#启动持久-agent)跑 `/agent`。想跟着项目写代码，从[在线教程](https://wenmo-yu.github.io/careerlens/)或[仓库学习路线](tutorials/README.md)开始。
 
 ## 系统架构
 
-CareerLens 分三层，职责清楚、可逐层替换：
+```mermaid
+flowchart LR
+  Web["浏览器 · Next.js"] --> API["FastAPI · 业务和事件 API"]
+  Desktop["Windows · Tauri WebView"] --> API
+  Desktop -. "命名管道" .-> Daemon["本机 daemon"]
+  Daemon -. "监督" .-> API
+  Daemon --> Worker["业务 Worker"]
+  Daemon --> Scheduler["Agent scheduler"]
+  API --> DB[("业务库")]
+  Worker <--> DB
+  Scheduler <--> DB
+  Scheduler --> CLI["每会话 Python Agent CLI"]
+  CLI -->|"模型和工具请求"| API
+  API --> Q[("Qdrant · 可重建索引")]
+```
 
-| 层 | 组成 | 职责 |
-| --- | --- | --- |
-| 客户端 | Next.js 工作台、MCP 客户端 | 导入、画像、匹配、报告、对话等交互；MCP 客户端用 Bearer + Scope 访问工具 |
-| 服务层 | FastAPI、MCP 服务、共享业务服务、Worker / Coordinator、LangGraph Copilot | HTTP 与 MCP 复用同一套业务规则和权限校验；长任务写入 Run，由 Worker 领取执行 |
-| 数据层 | PostgreSQL、Qdrant | PostgreSQL 保存业务、对话与 Run/Event。Qdrant 保存可由 Evidence 重建的检索索引 |
-
-工作台经 HTTP 调用 API、经 SSE 接收后台进度，聊天走 Copilot 路由；API 写 Run、Worker 领取并回写结果，索引更新经 outbox 进入 Qdrant。PostgreSQL 与 Qdrant 各有明确边界，API 与 MCP 共用业务服务。分层图、两条请求链与状态边界见[架构文档](docs/architecture.md)。
+Web 部署使用 PostgreSQL 和 Qdrant，Windows 源码版默认用 SQLite 和本地检索。Worker 执行文档导入、Wiki 编译、岗位分析与报告等后台工作。Scheduler 负责持久 Agent 会话，进度由 SSE 传回，结果落在业务库。更多进程边界、调用时序和配置见[系统架构](docs/architecture.md)。
 
 ## 技术栈
 
-| 层 | 技术 | 用途 |
-| --- | --- | --- |
-| Web | Next.js 16、React 19、TypeScript | 导入、画像、匹配、报告、对话、评测工作台 |
-| API / 数据 | FastAPI、Pydantic、SQLAlchemy Async、PostgreSQL、Alembic | 异步接口、持久化与版本化迁移 |
-| Agent | LangGraph、PostgreSQL Checkpoint | 意图理解、证据检索、回答生成与多轮上下文 |
-| 检索 | Qdrant、Hash / Dense / Sparse、RRF | 默认 `auto + hash`；本地回退与二阶段重排按需启用，诊断随响应返回 |
-| 知识组织 | WikiPage / WikiRevision、短句柄、表格行守卫 | 带引用的主题页、版本与回滚 |
-| 运行时 | Run / Step / Event、Worker、Coordinator、SSE | 幂等、租约恢复、fencing、取消、原子提交 |
-| 模型 | Demo / DeepSeek / OpenAI-compatible / 本地 Qwen | 无密钥可复现，角色绑定与串级重排可配置 |
-| 接入 | PDF / DOCX / XLSX / CSV / TSV / TXT / Markdown、HTML / ZIP、图片音视频、公开链接卡、GitHub 只读令牌、八个平台当前页采集 | 只处理用户主动提供或授权的内容；互动只作兴趣线索，XLSX 由标准库解析 |
-| 交付 | MCP SDK、Docker Compose、GitHub Actions | 工具接口、容器部署与质量门禁 |
-
-完整代码导航见[技术文档](docs/README.md)。
+| 技术 | 在项目里的用途 |
+| --- | --- |
+| Next.js 16 · React · Tauri 2 | Web 和 Windows 复用工作台，桌面增加托盘、开机自启和 Windows 通知。 |
+| FastAPI · SQLAlchemy · Alembic | API、鉴权、事务和数据库迁移。 |
+| LangGraph · Qdrant · RRF | Copilot 意图路由、混合排序和引用回查，支持 Wiki 和本地降级。 |
+| Python Agent CLI · Runtime JSONL v1 · SSE | 会话绑定、预热池、租约和 fencing、审批写入、事件重放与终态核对。TypeScript 的 Agent Core 提供独立协议原型和测试。 |
+| MCP · AppContainer | 支持外部客户端读取 CareerLens 工具。Windows 的持久 Agent 也能在 AppContainer 内调用已审核的外部只读工具。 |
+| GitHub Actions · Docsify · Prometheus | 测试、源码发布、在线教程和运行指标。 |
 
 ## 教程目录
 
@@ -146,24 +101,16 @@ CareerLens 分三层，职责清楚、可逐层替换：
 
 完整顺序与每篇的练习成果见[学习路径](https://wenmo-yu.github.io/careerlens/#/tutorials/README.md)。每篇都带可运行的练习与"先想想 → 参考思路 → 去哪核对"的闭环。
 
-## 验证
+## 版本与验证
 
-| 项目 | 结果 |
-| --- | --- |
-| 后端 | Ruff 与 pytest（394 项），含教程 DOCX 双来源回归；覆盖率门槛 78%，实测 79.85% |
-| 前端 | ESLint、TypeScript 类型检查、12 项 Node 单测、production build 通过 |
-| 端到端 | Playwright 5 项：导入 → 画像 → 岗位匹配（真实确认与 worker）→ 报告，另有文档上传、空状态、首页跳转与 404 |
-| CI | Quality Gate 四项（backend / frontend / e2e / docker-smoke）与 Dependency Audit 两项全绿；Pages 单独构建部署 |
-| 依赖与监控 | Dependabot 每周检查（uv / npm / actions）；`GET /metrics` 暴露请求计数、延迟直方图与并发数 |
-| 全栈冒烟 | 双 Worker + 真实 PostgreSQL 跑通导入→画像→岗位→报告→对话、后台 run 与 SSE |
-| 端到端实测 | 导入、画像、岗位、报告、三模式对话、Wiki 编译、后台 run、隐私导出逐项通过 |
-
-这些结果验证默认链路，**不代表真实模型、硬件或用户数据下的效果**；评测口径见[评测文档](docs/evaluation-and-operations.md)。
+- **`main`** 包含当前源码、Windows 源码启动和最新指南。仓库[技术文档](docs/README.md)按这里的实现维护。
+- **`v0.4.0`** 是第三期后台运行时的源码快照。该标签之后加入的画像增强与桌面功能需要使用包含相应变更的提交。查看 [GitHub Releases](https://github.com/wenmo-yu/careerlens/releases)和[变更记录](CHANGELOG.md)。
+- [Quality Gate](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml)覆盖后端、前端、Agent Core、Windows daemon 与 Agent、Playwright 和 Docker 全栈。桌面宿主在 [Desktop Host](https://github.com/wenmo-yu/careerlens/actions/workflows/desktop-release.yml)构建，在线站点在 [Docsify Pages](https://github.com/wenmo-yu/careerlens/actions/workflows/docs-pages.yml)校验部署。测试口径见[评测与运维](docs/evaluation-and-operations.md)。
 
 ## 参与贡献
 
-欢迎 Issue 与 PR。建议先读[贡献指南](CONTRIBUTING.md)，从 [good first issue](https://github.com/wenmo-yu/careerlens/issues) 入手；提交前请让全部检查通过（main 已启用分支保护）。讨论与问题请用 [GitHub Issues](https://github.com/wenmo-yu/careerlens/issues)。安全漏洞请按[安全政策](SECURITY.md)私下报告，不要公开提交。
+如果你在练习里发现一处断链、能提供去标识的失败样本，或想改进一个源码练习，可以先读[贡献指南](CONTRIBUTING.md)，再到 [Issues](https://github.com/wenmo-yu/careerlens/issues)附上使用版本、操作步骤和期望结果。安全问题请按[安全政策](SECURITY.md)报告。
 
 ## 许可
 
-[MIT](LICENSE)。本项目为学习和研究用途，求职决策仅供参考，不构成录用承诺或职业建议。
+[MIT](LICENSE)。本项目为学习和研究用途，求职决策仅供参考。

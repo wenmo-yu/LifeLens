@@ -1,73 +1,39 @@
-# CareerLens Desktop Host
+# CareerLens Windows 桌面源码版
 
-Tauri 2 shell for CareerLens. It owns the window, tray and daemon process
-lifecycle only. Business facts stay in FastAPI and the database; the Host never
-connects to the database directly.
+桌面版用 Tauri 2 和 WebView2 运行同一套 Next.js 界面。启动后可以使用职业工作台、持久 Agent 和桌面设置，本机数据库与 Web Docker 单独配置。
 
-## Build
+## 第一次启动
 
-Prerequisites: Node 22, pnpm 10, Rust stable with MSVC, WebView2 runtime, and the
-Windows SDK for the Windows bundle.
+需要 Windows 10/11 x64、WebView2、Python 3.12、Node.js 22、pnpm 10、Rust stable（MSVC）和 Visual Studio 的 C++ Build Tools 与 Windows SDK。依赖装完后重新开一个 PowerShell，在仓库根目录执行以下命令。
 
-```bash
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .\backend
 pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend build:desktop
-cargo check --manifest-path desktop/src-tauri/Cargo.toml
-cd desktop/src-tauri && pnpm dlx @tauri-apps/cli@2 build --ci
+.\desktop\scripts\start.ps1
 ```
 
-`frontend/next.config.ts` stays on `standalone`; the desktop build uses
-`frontend/next.desktop.config.ts` through `desktop/scripts/build-frontend.mjs`
-and writes only `frontend/out/` (gitignored).
+脚本生成静态前端、构建宿主并写入本机运行配置。宿主通过 daemon 自动迁移 SQLite，随后监督 API、Worker 和 scheduler。看到窗口后打开工作台，用预填的虚构材料导入和查看结果。打开 `/agent`，等调度器显示 `ok`，再建会话发一条消息。
 
-## Runtime configuration
+```powershell
+Invoke-RestMethod http://127.0.0.1:8123/health/ready
+Invoke-RestMethod 'http://127.0.0.1:8123/api/v1/runtime/status?user_id=demo-user'
+```
 
-| Variable | Meaning |
-| --- | --- |
-| `CAREERLENS_DAEMON_EXE` | Packaged daemon executable; empty disables autostart |
-| `CAREERLENS_API_EXE` | Packaged backend executable passed as `--api-exe` |
-| `CAREERLENS_DAEMON_PIPE` | Named pipe override; default `\\.\pipe\careerlens-daemon` |
-| `CAREERLENS_DESKTOP_NO_DAEMON` | `1` keeps the Host up without starting a daemon |
+第一条应返回 `status: ok`。第二条返回 Worker 和 scheduler 的心跳。两者启动后都应报告 `healthy: true`。
 
-The Host sends contract-v1 JSON frames on one named-pipe connection: `hello`,
-then `status`, `restart` or `stop`. It does not expose user content, tokens or
-prompts in logs.
+## 再次启动和本机数据
 
-## Autostart (off by default)
+- 改动 UI 或 Rust 后重新执行启动脚本。已有适配当前源码的二进制时可运行 `.\desktop\scripts\start.ps1 -SkipBuild`。脚本可用 `-Python` 指定已有环境。
+- 默认数据目录是 `%LOCALAPPDATA%\CareerLens\Desktop`，保存 `careerlens.sqlite3` 和 `logs/`。用 `-DataDir` 可以为演示选一个独立目录。
+- 桌面服务只监听 `127.0.0.1:8123`，从该地址提供静态页面和 API。宿主等自己的 daemon 报告服务就绪后打开页面。Windows 通知和开机自启只授权给桌面工作台和设置页。模型、鉴权和运行时设置见[配置参考](../docs/api-and-configuration.md)。
+- 关闭窗口会缩进托盘，从托盘退出会停止宿主启动的 daemon。`/settings` 可以打开当前用户的开机自启。登录启动仍使用首次构建写入的路径，移动代码目录后请重新运行脚本并核对自启路径。
+- 使用默认 Demo 试用时只导入虚构资料。需要处理私人材料或在共享机器使用时，先按[鉴权说明](../docs/api-and-configuration.md#鉴权与隐私控制)配置访问口令。
 
-The settings page (`/settings`) exposes one switch. Enabling it writes
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `CareerLens` with the
-value `"<exe>" --autostart`; disabling removes the value. Nothing in startup
-calls this: the user action is the only path.
+## 构建产物
 
-- It is per-user, needs no elevation, and shows up in Task Manager's startup tab.
-- `--autostart` starts the Host hidden in the tray instead of stealing focus.
-- If the install directory moves, the stored command no longer matches; the
-  settings page reports `matchesCurrentExe=false` and the user toggles it again.
-- Waking a sleeping machine is a separate Task Scheduler `WakeToRun` definition
-  (`backend/app/runtime/windows_tasks.py`). It is never registered automatically.
+GitHub 的 [Desktop Host 工作流](https://github.com/wenmo-yu/careerlens/actions/workflows/desktop-release.yml)构建 Windows 宿主并保存未签名 NSIS 产物及 SHA256。完整桌面体验按上面的源码流程运行。
 
-## Notifications
+宿主也支持已有的独立打包 daemon。设置 `CAREERLENS_DAEMON_EXE` 和 `CAREERLENS_API_EXE` 后优先使用这组路径。`CAREERLENS_DAEMON_PIPE` 可以改本机命名管道，`CAREERLENS_DESKTOP_NO_DAEMON=1` 可用于单独调试窗口。
 
-`notify(title, body)` shows a Windows toast through WinRT. The XML is built and
-escaped in Rust; the helper script only receives it through an environment
-variable and an encoded command payload, and runs without a console window.
-Title/body are length-capped, control characters are stripped, and failures are
-returned to the caller instead of being swallowed. The AUMID is
-`com.careerlens.desktop`.
-
-## Window and exit semantics
-
-- Closing the main window hides it to the tray; the daemon and API keep running.
-- Tray menu: open the window or quit.
-- Quit sends `stop` to the daemon. If the control plane is unreachable, the Host
-  exits anyway and only kills a daemon child it started itself.
-
-## Current boundaries
-
-- The installer is unsigned unless signing secrets are configured; unsigned
-  builds are release candidates, not stable.
-- Install/uninstall, upgrade/rollback, auto-update, code signing and a real
-  packaged daemon end-to-end run are not yet verified.
-- The Host is Windows-first. Non-Windows builds compile with a control-plane
-  stub that returns an explicit error.
+控制协议记录了 `hello`、`status`、`restart` 和 `stop` 的参数和错误码。进程职责、外接 MCP 和任务恢复见[桌面与持久 Agent](../docs/desktop-and-agent.md)。

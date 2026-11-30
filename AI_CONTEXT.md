@@ -1,6 +1,6 @@
 # CareerLens AI 上下文导航（AI 专用）
 
-> 更新时间：2026-11-28。这个文件是给 AI 查阅用的代码与公开文档索引。
+> 更新时间：2026-11-30。这个文件是给 AI 查阅用的代码与公开文档索引。
 > 目标：让 AI 在回答「某个功能在哪、以前怎么做、现在怎么做、改它要读什么」时，不必重新遍历整个仓库。
 > 入口规则见 [`AGENTS.md`](AGENTS.md)；仓库外的本地管理文档见 [`../AI查阅导航.md`](../AI查阅导航.md)。
 
@@ -10,16 +10,16 @@
 
 | 维度 | 当前值 |
 | --- | --- |
-| 产品版本 | v0.4.0；三期产品交付完成，`CHANGELOG.md` 已回填 |
+| 产品版本 | `v0.4.0` 是第三期运行时源码发布。`main` 包含其后的画像增强、Windows 源码版和持久 Agent，见 `CHANGELOG.md` |
 | 仓库 | https://github.com/wenmo-yu/careerlens |
 | 公开教程站 | https://wenmo-yu.github.io/careerlens/ |
-| 最新公开提交 | 本轮 Desktop V4 M5/M6/M8 合并前基线为 `b1c9948`；最终 SHA 以远端 `main` 与 Actions 为准 |
-| 验证基线 | 后端 394 项测试（覆盖率门槛 78%，实测 79.85%）、Quality Gate 7 个 job（backend / frontend / Agent Core / daemon-windows / agent-runtime-windows / e2e / docker-smoke）；新增 `desktop-release` 工作流；Docsify 站点 131 文件 / 452 链接 / 0 坏链（追加轮） |
-| 默认可运行方式 | Docker Compose；无需 API Key，使用确定性 Demo 模型与本地检索；Desktop 静态导出与 NSIS 构建已在本机通过 |
-| 仍未完成 | 真实供应商账号端到端、OS 文件/网络 broker、真实安装/签名/自动更新、系统级唤醒、真实多专家质量评测、真人试学与旧库迁移；这些是验证缺口，不是已完成的源码能力 |
+| 最新公开提交 | 以远端 `main`、对应 GitHub Actions 和 Pages 部署记录为准 |
+| 验证基线 | Quality Gate 七个 job，后端覆盖率门槛 78%。Desktop Host 和 Docsify Pages 独立运行，实时结果按对应提交查询 |
+| 默认可运行方式 | Web 用 Docker Compose 和 Demo。Windows `desktop/scripts/start.ps1` 启动 Tauri、SQLite、API、Worker 和 scheduler |
+| 交付边界 | 桌面采用源码启动。真实供应商、多专家质量与第三方 MCP 的实测范围见 `ROADMAP.md` |
 | 本地 git 状态 | 本地 `HEAD` 和 `ahead` 可能滞后；**远端 main + Actions + Pages 才是权威** |
 
-**一句话**：产品代码已到 v0.4.0，V4 M0–M6/M8 的核心切片已进入 `main` 候选工作树：自研 Runner、daemon、预热池、真实模型流式网关、写工具审批账本、多任务树、持久计划与 Tauri 宿主骨架；AI 查代码时优先相信本文件、`CHANGELOG.md`、`docs/README.md` 和源码，不要相信早期草案或本地 git 指针。
+Web 与 Desktop 共用业务 API。同步 Copilot 使用 LangGraph，Worker 跑结构化业务任务，scheduler 监督 Python Agent CLI。Windows 外部 MCP 工具在 AppContainer 内运行，普通会话从受信网关获取显式启用的只读工具。
 
 ---
 
@@ -116,7 +116,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | 文件 | 放的是什么代码 |
 | --- | --- |
 | `auth.py` | 注册、令牌 scope、有效期/受众和 `/me` 身份入口。运维签发或恢复账号见 `backend/app/security/provision.py` |
-| `health.py` | `/health` 与 `/health/ready`；依赖不可用时返回 503 + `degraded` |
+| `health.py` | `/health/live` 与 `/health/ready`。数据库不可用返回 503，`auto` 遇到向量库失败时可降级并返回 200 |
 | `evidence.py` | 证据导入、列表、来源、删除；上传文件与去重入口 |
 | `profile.py` | 画像读取、重建、条目操作 |
 | `jobs.py` | JD 分析入口 |
@@ -239,7 +239,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/runtime/agent/roles.py` | M8 持久角色配置、版本快照、工具 allowlist 收窄与触发；权限取交集、不提权 |
 | `backend/app/runtime/agent/inbox.py` | M8 通知派生（待审批/失败 Run/失败任务/跳过计划）+ 已读回执 + 用户隔离任务搜索 |
 | `backend/app/runtime/agent/mcp_connectors.py` | M8 MCP 准入策略：默认禁用、命名空间、配置指纹、默认 deny；纯判定不执行 |
-| `backend/app/runtime/agent/mcp_execution.py` | M8 MCP 受控执行适配：命名空间工具走准入、fail closed 返回 execution_unavailable（无沙箱） |
+| `backend/app/runtime/agent/mcp_execution.py` | 外部只读工具的会话定义、指纹绑定、容器执行、超时与结果裁剪 |
 | `backend/app/runtime/agent/wake.py` | M8 唤醒对账：`[last_seen,now]` 窗口内错过 due 交给普通 schedule 触发，写可解释报告 |
 | `backend/app/runtime/heartbeat.py` | worker/scheduler 心跳写入与 stale/not_started 判断 | 只表达 liveness，不是业务事实 |
 | `backend/app/runtime/sandbox.py` | AppContainer 启动、SID/ACL/loopback 豁免、一次性执行与 `popen()` 管道子进程 | 隔离由 OS 保证；日志泵每进程 2 线程 |
@@ -367,6 +367,8 @@ HTTP/MCP 请求
 | `docs/data-and-evidence.md` | Evidence、画像、JD、报告的生命周期与删除联动 |
 | `docs/phase-1-2-validation.md` | 第一/二期 A–D 验收、工作台操作、迁移配置 |
 | `docs/phase-3-runtime.md` | 第三期 Worker、Run/Step/Event、审批、取消、重放、索引补偿 |
+| `docs/desktop-and-agent.md` | 桌面源码入口、持久会话、调度、审批、重连、通知及外部工具 |
+| `docs/assets/agent-workbench.jpg` | Windows 源码运行的持久 Agent 页面，截图使用合成数据 |
 | `docs/job-matching-and-planning.md` | 评分权重、算例、排期、历史分析失效 |
 | `docs/profile-and-recommendations.md` | 画像推荐导入结果卡、证据类型统一、画像概览、Agent 清单、目录推荐、多 JD 对比、测评边界、多 Agent 并发边界 |
 | `docs/agent-and-retrieval.md` | LangGraph、混合检索、模型切换与降级、与 WeKnora/WorkBuddy 的实现对照 |
@@ -478,12 +480,14 @@ HTTP/MCP 请求
 | `.github/workflows/quality.yml` | PR/main 的后端、前端、Docker 冒烟质量门禁 |
 | `.github/workflows/docs-pages.yml` | Docsify 打包与 GitHub Pages 部署 |
 | `.github/workflows/release.yml` | Release 发布 |
-| `.github/workflows/desktop-release.yml` | Desktop 静态导出、Tauri NSIS 构建、SHA256 与未签名 RC 摘要 |
+| `.github/workflows/desktop-release.yml` | Desktop Host 在相关 PR 和 main 构建。检查静态导出、Rust 宿主、NSIS 与 SHA256 |
 | `.github/dependabot.yml` / `ISSUE_TEMPLATE/` / `pull_request_template.md` | 依赖更新与社区模板 |
 
 ---
 
 ## 10. 以前 → 现在：AI 必须知道的演进
+
+Windows 源码启动通过 `desktop/scripts/start.ps1` 构建宿主并由 daemon 启动本地三服务。桌面静态页与 API 同源使用 `127.0.0.1:8123`。Agent 提交用 scheduler 心跳做前置判断。实时面板从持久 Run 判终态，SSE 从最后序号续订。普通会话通过网关调用同工作区已审核的只读 MCP 工具。
 
 ### 10.1 产品代码版本线（以 `CHANGELOG.md` 为准）
 
@@ -550,7 +554,7 @@ HTTP/MCP 请求
 | MCP 容器内执行验收 | `tools/mcp_sandbox_e2e.py` → `sandbox.popen` → fixture MCP server | ADR 0033、`docs/evidence/mcp-sandbox-e2e.json` |
 | 任务重跑 | `runtime/agent/multi.retry_task` → `POST /agent/tasks/{id}/retry` → `/agent` 任务树 | ADR 0032、`tests/test_agent_multi_schedule.py` |
 | 通知投递 | `desktop/src-tauri/src/notifications.rs` → `lib/desktop.ts` → `/agent` | ADR 0030 |
-| 桌面宿主 / daemon 控制 | `desktop/src-tauri/src/main.rs` → `daemon.rs` → `tray.rs` → `tauri.conf.json` | ADR 0014、`contracts/daemon-control-v1.json`、`desktop/scripts/build-frontend.mjs` |
+| 桌面宿主 / daemon 控制 | `desktop/scripts/start.ps1` → `desktop/src-tauri/src/daemon.rs` → `runtime/daemon/__main__.py` → `lifecycle.py` | `desktop/README.md`、`docs/desktop-and-agent.md`、`contracts/daemon-control-v1.json`、`desktop/scripts/build-frontend.mjs` |
 | MCP 工具 | `mcp/server.py` → `services/*` → `security/auth.py` | `tests/test_mcp.py`、`07-A-MCP服务与ACP对照.md` |
 | 隐私与删除 | `services/privacy.py` → `models/account_deletion.py` → `runtime/index_outbox.py` | `tests/test_auth_privacy.py`、`docs/integrations-and-security.md` |
 | 测评题库与计分 | `backend/app/assessment/data/*.json` → `assessment/loader.py` → `assessment/scoring.py` → `api/routes/assessment.py` → `services/assessment.py` | `docs/assessments.md`、`tests/test_assessment_instruments.py`、`frontend/components/assessment-*.tsx` |

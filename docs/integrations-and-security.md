@@ -31,7 +31,7 @@ CareerLens 只应处理用户主动提交或明确授权导出的个人内容。
 
 ### Agent 调用外部 MCP Server
 
-方向相反的一条链是 Agent 通过带命名空间的 connector 工具（如 `docs.search`）调用外部 MCP Server。它默认 deny、注册后不启用、撤销永久生效；调用方 scope 来自可信 Run，模型自报无效。审核过的 `launch_command`/`launch_cwd` 进入配置指纹，执行时 server 作为 AppContainer 子进程启动，通过 stdio JSON-RPC 完成握手与一次调用后立即终止；主机环境变量与密钥不进容器，非文本结果不进入模型上下文。没有启动配置或沙箱时 fail closed，不会退回主机进程。实现、错误码与未验证项见 [ADR 0033](adr/0033-mcp-execution-in-appcontainer.md)，实测证据见 `docs/evidence/mcp-sandbox-e2e.json`。
+普通会话只会看到同工作区获准的只读连接器。网关使用 Run 身份校验用户、权限和配置指纹，`launch_command` 与 `launch_cwd` 都属于审核范围。已启用的服务在 Windows AppContainer 内通过 stdio JSON-RPC 完成握手和调用，执行完回收子进程。模型只收到有界的文本结果。角色会话继续使用冻结的内置工具清单。 [配置与错误码](api-and-configuration.md#agent-调用外部-mcp) · [执行边界](adr/0033-mcp-execution-in-appcontainer.md)
 
 ## API 权限模型
 

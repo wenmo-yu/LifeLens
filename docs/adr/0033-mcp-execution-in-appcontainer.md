@@ -4,6 +4,8 @@
 - 日期：2026-11-29
 - 相关：ADR 0022（准入层）、ADR 0029（隔离矩阵）、ADR 0031（容器内 CLI）；`backend/app/runtime/agent/mcp_client.py`、`mcp_execution.py`；`docs/evidence/mcp-sandbox-e2e.json`
 
+当前普通会话可由受信网关获取同工作区已启用的只读工具。网关把模型工具名绑定到配置指纹，并在调用时再次核对准入。进程启动、握手与调用共用配置中的超时预算。 [桌面与持久 Agent](../desktop-and-agent.md)
+
 ## 问题
 
 ADR 0022 把 MCP 的准入做成了默认 deny，但准入通过后仍返回 `execution_unavailable`。要判断"高风险工具能否开放"，必须证明外部 MCP server 的代码不在可信进程里运行，并且调用结果能安全回到网关。

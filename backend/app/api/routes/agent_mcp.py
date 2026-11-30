@@ -35,7 +35,7 @@ async def register_connector(
 ):
     await _authorize(session, payload.user_id, authorization, "manage")
     try:
-        return await connector_service.register(
+        record = await connector_service.register(
             session,
             user_id=payload.user_id,
             workspace_id=payload.workspace_id,
@@ -47,6 +47,8 @@ async def register_connector(
         )
     except connector_service.ConnectorConflict as exc:
         raise HTTPException(409, str(exc)) from exc
+    await session.commit()
+    return record
 
 
 @router.get("/agent/mcp/connectors", response_model=list[ConnectorRead])

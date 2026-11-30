@@ -1,6 +1,6 @@
 # 系统架构与设计取舍
 
-CareerLens 是个人职业画像与求职决策应用，不是自主执行的“多智能体平台”。它把用户授权的内容转成可追溯 Evidence，再分别服务于画像、JD 匹配、报告和对话。这里描述的是[当前仓库](../README.md)的实现。
+CareerLens 把用户提供的内容变成可回查的 Evidence，再把它用于画像、JD 匹配、报告和对话。共享业务 API 同时服务浏览器与 Windows 桌面，应用有同步问答、结构化后台任务和持久 Agent 三条执行路径。
 
 ## 组件视图
 
@@ -39,6 +39,45 @@ flowchart LR
 | Persistence | SQLAlchemy 模型、Alembic 迁移、Qdrant 索引 | [`backend/app/models/`](../backend/app/models/)、[`backend/migrations/`](../backend/migrations/) |
 | MCP | 共享业务服务的工具、资源和提示模板 | [`backend/app/mcp/server.py`](../backend/app/mcp/server.py) |
 | Observability | `GET /metrics` 的请求计数、延迟直方图与并发数；OpenTelemetry 追踪按需启用 | [`backend/app/observability/prometheus.py`](../backend/app/observability/prometheus.py)、[`backend/app/observability/tracing.py`](../backend/app/observability/tracing.py) |
+
+## Windows 桌面进程拓扑
+
+```mermaid
+flowchart LR
+  subgraph UI["Windows 桌面宿主"]
+    Host["Tauri 2 · 窗口和托盘"]
+    View["WebView2 · Next.js 静态页面"]
+  end
+  subgraph Local["本机 Python 服务"]
+    Daemon["daemon"]
+    Api["FastAPI · 页面和 API · 8123"]
+    Worker["业务 Worker"]
+    Scheduler["Agent scheduler"]
+    Cli["每会话 Agent CLI"]
+  end
+  Db[("SQLite · 业务和运行记录")]
+  Host -. "命名管道 v1" .-> Daemon
+  View <-->|"HTTP 和 SSE"| Api
+  Daemon -->|"监督"| Api
+  Daemon -->|"监督"| Worker
+  Daemon -->|"监督"| Scheduler
+  Api <--> Db
+  Worker <--> Db
+  Scheduler <--> Db
+  Scheduler <-->|"Runtime JSONL v1"| Cli
+  Cli -->|"模型和工具网关"| Api
+```
+
+源代码启动时，daemon 迁移本机 SQLite，再监督 API、Worker 与 scheduler。宿主通过命名管道核对自己启动的 daemon 和服务就绪状态。桌面静态页面、API 和 SSE 同源访问 `http://127.0.0.1:8123`。Windows 通知和自启命令只在对应桌面页面可用。Web 本机 API 默认使用 8000。 [桌面源码启动](../desktop/README.md) · [控制契约](../contracts/daemon-control-v1.json)
+
+| 模块 | 负责的状态 | 源码 |
+| --- | --- | --- |
+| 宿主和本机监督 | 窗口、托盘、进程启动与退出 | [Tauri 宿主](../desktop/src-tauri/src/main.rs) · [Daemon](../backend/app/runtime/daemon/) |
+| Scheduler | 计划触发、Run 领取、会话绑定与回收 | [Scheduler](../backend/app/runtime/agent/scheduler.py) |
+| Agent CLI | 模型回合、工具请求与结果回传 | [Python CLI](../backend/app/runtime/agent/cli.py) · [Runtime 契约](../contracts/agent-runtime-v1.json) |
+| 受信网关 | 模型钥匙、会话授权、工具范围、MCP 审核与执行 | [API 网关](../backend/app/api/routes/agent_internal.py) · [MCP 执行器](../backend/app/runtime/agent/mcp_execution.py) |
+
+TypeScript [Agent Core](../agent-runtime/)提供独立的 Runner 和 JSONL 验证。当前持久 Agent 由 scheduler 启动 Python CLI。
 
 ## 一次完整请求如何流转
 
@@ -93,9 +132,37 @@ sequenceDiagram
 
 这里有意区分两条证据路径：**JD 分析**将要求与已有 `ProfileItem` 对照，再通过画像上的 `evidence_ids` 追溯来源；**Career Copilot**会为问题实时检索 Evidence。同步 JD 服务没有针对每项要求独立查询 Qdrant，也没有复杂规划器或多个自主 Agent；后台运行时的专业角色、顺序依赖与受控并行见[后台任务与恢复](phase-3-runtime.md)。检索与路由细节见[Agent、检索与模型](agent-and-retrieval.md)。
 
-## 为什么 PostgreSQL 是真相源
+### 请求 C：持久 Agent、审批与恢复
 
-Evidence 原文、来源、画像、分析、报告和审计数据都持久化在 PostgreSQL。Qdrant 只保存供搜索使用的向量/载荷投影，可以通过 `POST /api/v1/evidence/reindex/{user_id}` 从数据库重建。这样业务数据不会被向量库的索引状态定义，但两个存储并非单一原子事务：数据库提交后索引可能失败，服务会返回诊断并允许重建。`auto` 检索模式在 Qdrant 异常时可退回本地检索；这属于可用性降级，不等于索引同步完全成功。
+```mermaid
+sequenceDiagram
+  participant W as Agent 工作台
+  participant A as FastAPI
+  participant D as 业务库
+  participant S as Scheduler
+  participant C as Agent CLI
+  W->>A: 提交消息与 Idempotency-Key
+  A->>D: 检查心跳后保存消息和 Run
+  A-->>W: 返回 Run ID
+  S->>D: 领取 Run 和 fencing token
+  S->>C: 绑定会话并启动回合
+  C->>A: 请求模型或工具
+  opt 内置写工具需要确认
+    C-->>S: 回传审批请求
+    S->>D: 持久化审批与恢复状态
+    W->>A: 批准或拒绝
+    S->>C: 读取决定并继续
+  end
+  S->>D: 提交终态和消息
+  W->>A: SSE 续订与 Run 详情
+  A-->>W: 事件和持久终态
+```
+
+普通会话可调用同工作区已启用的只读 MCP 连接器。网关提供模型工具名、核对准入并在 Windows AppContainer 内启动服务，模型接收限长文本。角色会话使用冻结的工具清单。 [持久 Agent 指南](desktop-and-agent.md)
+
+## 为什么业务库是事实源
+
+Evidence 原文、画像、分析、报告、会话、Run 和审计保存在业务库。全栈默认采用 PostgreSQL，桌面源码版采用 SQLite。Qdrant 保存用于搜索的索引，可通过 `POST /api/v1/evidence/reindex/{user_id}` 从 Evidence 重建。数据库提交后索引更新由 outbox 补偿。`auto` 模式在 Qdrant 异常时可用本地检索继续运行，调用结果会标明降级状态。
 
 ## 状态、权限和模型边界
 

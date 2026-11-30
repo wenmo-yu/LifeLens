@@ -51,7 +51,7 @@ async def list_notifications(session: AsyncSession, *, user_id: str) -> list[dic
                 "kind": "approval_pending",
                 "title": "待审批的工具调用",
                 "detail": f"工具 {row.tool} 等待你的决定",
-                "ref_id": row.id,
+                "ref_id": row.run_id,
                 "created_at": _iso(row.created_at),
             }
         )

@@ -4,6 +4,19 @@ All notable changes to CareerLens are documented here.
 
 ## Unreleased
 
+### Desktop and Agent usability
+
+- Windows 源码启动从同一个回环地址 `127.0.0.1:8123` 提供页面和 API。桌面宿主通过 daemon 迁移 SQLite 并监督 API、Worker 和 scheduler。
+- 持久 Agent 根据 scheduler 心跳接收新任务。不可用时返回 503，已有请求仍可按原 key 重放。实时面板从持久 Run 取状态，SSE 中断后从上次序号续订。待审批通知打开对应 Run。
+- Agent CLI 的管道输出显式使用 UTF-8 JSONL，Windows 的本地编码设置不会再使中文 Run 因解码失败重试。
+- 外部 MCP 连接器注册后立即持久化。普通会话可调用同工作区显式启用的只读工具，调用重查准入和配置指纹。握手、调用共享一次超时预算。
+- 修复公开文档里的岗位对比 HTTP 方法、面试故事写入方法、Qdrant 降级口径和 API 文档的站内启动锚点。
+
+### Documentation and delivery
+
+- GitHub 首页、技术文档和界面展示增加 Windows 源码启动、持久 Agent 和外部 MCP，补齐 Web 与桌面进程图及 Run 时序。
+- Desktop Host 在相关源码改动的 PR 和主分支运行，保留开发构建与校验值。新增标准源码 Release 时显式设置 Latest。
+
 ### Security and reliability
 
 - MCP 工具可在 AppContainer 内真实执行：connector 的启动命令与工作目录纳入配置指纹，stdio JSON-RPC 客户端完成握手、单次调用与进程收尾；失败返回可判定错误码，非文本结果不进入模型上下文。fixture server 已在容器内跑通，证据见 `docs/evidence/mcp-sandbox-e2e.json`。见 ADR 0033。

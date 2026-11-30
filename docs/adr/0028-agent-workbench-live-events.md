@@ -4,6 +4,8 @@
 - 日期：2026-11-28
 - 相关代码：`frontend/app/agent/page.tsx`、`frontend/lib/api.ts`
 
+当前实时面板在连接中断后从最后已收到的序号重连，通过 Run 详情核对终态。运行时未启用或 scheduler 心跳过期时，工作台暂停提交新消息。 [持久 Agent 使用指南](../desktop-and-agent.md)
+
 ## 背景
 
 ADR 0019 的 `/agent` 只有轮询：提交一轮后只能等下一次刷新看消息，看不到 `run.*` 事件，也没有计划与通知视图。这让"Run 正在执行"和"Run 卡住了"在界面上无法区分。

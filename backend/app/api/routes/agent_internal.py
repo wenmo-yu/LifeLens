@@ -114,12 +114,18 @@ async def complete(
     session: Session,
     capability: CapabilityHeader = None,
 ):
-    claim, _run, role_allowed = await _capability(session, capability)
+    claim, run, role_allowed = await _capability(session, capability)
     messages = [message.model_dump() for message in payload.messages]
     allowed = {tool["name"] for tool in tools.definitions()}
     if role_allowed is not None:
         allowed &= role_allowed
     offered = [tool for tool in payload.tools if tool.get("name") in allowed]
+    if role_allowed is None:
+        external = await mcp_execution.model_tools(
+            session, user_id=claim.user_id, session_id=claim.session_id,
+            caller_scopes=await _caller_scopes(session, run),
+        )
+        offered.extend(tool.definition() for tool in external)
     provider = get_settings().agent_model_provider
 
     async def generate():
@@ -158,15 +164,27 @@ async def invoke_tool(
             "code": "tool_not_allowed",
             "message": "Tool is not allowed for this role",
         }
-    # Namespaced MCP tools go through connector admission, never the built-in
-    # registry. With no reviewed executor this fails closed explicitly.
-    if mcp_execution.is_mcp_tool(payload.name):
+    qualified = payload.name
+    digest = None
+    model_alias = payload.name.startswith(mcp_execution.MODEL_TOOL_PREFIX)
+    if model_alias or mcp_execution.is_mcp_tool(payload.name):
+        caller_scopes = await _caller_scopes(session, run)
+        if model_alias:
+            registered = await mcp_execution.model_tools(
+                session, user_id=claim.user_id, session_id=claim.session_id,
+                caller_scopes=caller_scopes,
+            )
+            tool = next((item for item in registered if item.name == payload.name), None)
+            if tool is None:
+                return {"ok": False, "code": "tool_not_allowed", "message": "MCP tool unavailable"}
+            qualified, digest = tool.qualified_name, tool.config_digest
         decision = await mcp_execution.execute(
             session,
             user_id=claim.user_id,
-            qualified_name=payload.name,
+            qualified_name=qualified,
             arguments=payload.args,
-            caller_scopes=await _caller_scopes(session, run),
+            config_digest_supplied=digest,
+            caller_scopes=caller_scopes,
         )
         await session.commit()
         response = {"ok": decision.ok, "code": decision.code, "message": decision.message}

@@ -6,7 +6,7 @@
 // the desktop config there. `frontend/next.config.ts` is never modified.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,19 +15,7 @@ const frontendDir = join(repoRoot, "frontend");
 const workDir = join(frontendDir, ".desktop-export");
 const outputDir = join(frontendDir, "out");
 
-// The build tree contains hundreds of copied files and a node_modules junction.
-// Some sandboxes wrap fs.rmSync with a bulk-delete guard; use the platform
-// directory remover for this fixed, generated cache path instead.
-function removeTree(path) {
-  if (!existsSync(path)) return;
-  if (process.platform === "win32") {
-    execFileSync("cmd.exe", ["/c", "rmdir", "/s", "/q", path], { stdio: "ignore" });
-  } else {
-    execFileSync("rm", ["-rf", path], { stdio: "ignore" });
-  }
-}
-
-removeTree(workDir);
+rmSync(workDir, { recursive: true, force: true });
 mkdirSync(workDir, { recursive: true });
 
 try {
@@ -48,12 +36,13 @@ try {
 
   execFileSync(process.execPath, [join(frontendDir, "node_modules", "next", "dist", "bin", "next"), "build"], {
     cwd: workDir,
+    env: { ...process.env, NEXT_PUBLIC_API_URL: "http://127.0.0.1:8123/api/v1" },
     stdio: "inherit",
   });
 
-  removeTree(outputDir);
+  rmSync(outputDir, { recursive: true, force: true });
   cpSync(join(workDir, "out"), outputDir, { recursive: true });
   console.log(`[desktop] static export written to ${outputDir}`);
 } finally {
-  removeTree(workDir);
+  rmSync(workDir, { recursive: true, force: true });
 }

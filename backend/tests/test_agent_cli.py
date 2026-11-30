@@ -7,6 +7,7 @@ provider is involved in the CLI process itself.
 
 import asyncio
 import json
+import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,7 +63,7 @@ class StubGateway(BaseHTTPRequestHandler):
             else:
                 events = [
                     {"type": "delta", "text": "final "},
-                    {"type": "delta", "text": "answer"},
+                    {"type": "delta", "text": "答案"},
                     {"type": "done", "stop_reason": "completed", "usage": {"output_tokens": 2}},
                 ]
             body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
@@ -110,6 +111,7 @@ async def test_cli_warm_bind_runs_a_tool_and_settles():
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         cwd=str(BACKEND_ROOT),
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
     )
     try:
         ready = json.loads(await asyncio.wait_for(process.stdout.readline(), timeout=20))
@@ -148,6 +150,7 @@ async def test_cli_warm_bind_runs_a_tool_and_settles():
         events = []
         while True:
             line = await asyncio.wait_for(process.stdout.readline(), timeout=20)
+            assert line.endswith(b"\n") and not line.endswith(b"\r\n")
             frame = json.loads(line)
             events.append(frame)
             if frame.get("kind") == "run.settled":
@@ -158,7 +161,7 @@ async def test_cli_warm_bind_runs_a_tool_and_settles():
         assert "tool.completed" in kinds
         settled = events[-1]["payload"]
         assert settled["stop_reason"] == "completed"
-        assert settled["message"]["text"] == "final answer"
+        assert settled["message"]["text"] == "final 答案"
         assert settled["message"]["citations"] == [
             {"evidence_id": "e1", "source_name": None, "source_type": None}
         ]

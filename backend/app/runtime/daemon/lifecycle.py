@@ -9,6 +9,7 @@ one that has been validated (see ADR 0007).
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,13 +26,16 @@ from .control_ipc import ControlPlane, DaemonInfo, PipeServer
 from .supervisor import DEFAULT_ROLES, Child, Process, Role, Supervisor
 
 DEFAULT_MUTEX = "Global\\CareerLens.Daemon"
-DEFAULT_HEALTH_URL = "http://127.0.0.1:8123/health/live"
+DESKTOP_PORT = 8123
+DESKTOP_API_BASE = f"http://127.0.0.1:{DESKTOP_PORT}"
+DEFAULT_HEALTH_URL = f"{DESKTOP_API_BASE}/health/live"
 DEFAULT_VERSION = "0.2.0-m2"
+SOURCE_ROLES = (*DEFAULT_ROLES, Role("scheduler", "CAREERLENS_SCHEDULER"))
 
 
 @dataclass
 class DaemonConfig:
-    api_exe: str
+    api_exe: str | None
     version: str = DEFAULT_VERSION
     pipe_name: str = DEFAULT_PIPE_NAME
     health_url: str = DEFAULT_HEALTH_URL
@@ -182,10 +186,19 @@ def _extended_limit_info():  # pragma: no cover - ctypes struct wiring
 
 
 def build_spawner(config: DaemonConfig) -> Callable[[Role], Process]:
+    source_args = {
+        "api": ("uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(DESKTOP_PORT)),
+        "worker": ("app.runtime.worker",),
+        "scheduler": ("app.runtime.agent.scheduler",),
+    }
+
     def spawn(role: Role) -> Process:
         env = {**os.environ, **config.base_env, role.env_flag: "1"}
+        command = [config.api_exe] if config.api_exe else [
+            sys.executable, "-m", *source_args[role.name],
+        ]
         return subprocess.Popen(
-            [config.api_exe],
+            command,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -218,13 +231,29 @@ def run_daemon(config: DaemonConfig, *, log: Callable[[str], None] = print) -> i
         log("DAEMON_ALREADY_RUNNING")
         return 3
 
+    try:
+        if config.api_exe is None:
+            from app.migration_runner import run_migrations
+
+            # Refuse to point a desktop window at an unrelated local listener.
+            with socket.socket() as probe:
+                if sys.platform == "win32":
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                probe.bind(("127.0.0.1", DESKTOP_PORT))
+            run_migrations(config.base_env["DATABASE_URL"])
+        return _supervise(config, log)
+    finally:
+        lock.release()
+
+
+def _supervise(config: DaemonConfig, log: Callable[[str], None]) -> int:
     tree = ProcessTree()
     tree.attach()
     contract = load_contract()
     supervisor = Supervisor(
-        DEFAULT_ROLES,
+        SOURCE_ROLES if config.api_exe is None else DEFAULT_ROLES,
         spawn=build_spawner(config),
-        health=lambda: probe_health(config.health_url),
+        health=lambda: supervisor.running("api") and probe_health(config.health_url),
     )
     info = DaemonInfo(
         version=config.version,
@@ -266,7 +295,6 @@ def run_daemon(config: DaemonConfig, *, log: Callable[[str], None] = print) -> i
             server.wake()
             server.close()
         tree.close()
-        lock.release()
 
 
 __all__ = [
