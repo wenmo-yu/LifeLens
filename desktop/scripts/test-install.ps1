@@ -116,6 +116,8 @@ try {
     $evidenceBody = '{"user_id":"demo-user","content":"I used Python and SQL to analyze sales reports and check data quality."}'
     $evidence = Invoke-RestMethod "$base/api/v1/evidence/text" -Method Post -Headers $auth -ContentType 'application/json' -Body $evidenceBody
     if ($evidence.count -lt 1) { throw 'Installed evidence import failed' }
+    $profile = Invoke-RestMethod "$base/api/v1/profiles/demo-user/rebuild" -Method Post -Headers $auth
+    if ($profile.count -lt 1) { throw 'Installed profile rebuild failed' }
     $job = Start-Workflow @{
         user_id = 'demo-user'; operation = 'job_analysis'
         input = @{ title = 'Data analyst'; jd_text = 'Python and SQL for data quality and reporting.' }
