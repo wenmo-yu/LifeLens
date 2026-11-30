@@ -23,7 +23,7 @@ from app.models.agent import AgentSession
 from app.models.run import AgentRun
 from app.runtime import store as runtime_store
 from app.runtime.agent import capability as caps
-from app.runtime.agent import mcp_execution, model, tools
+from app.runtime.agent import file_broker, mcp_execution, model, multi, tools
 
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -54,6 +54,16 @@ class ToolInvoke(BaseModel):
     approval_id: str | None = Field(default=None, max_length=36)
     approved: bool = False
     args_digest: str | None = Field(default=None, max_length=64)
+    continuation: dict | None = None
+
+
+class ProgressCheckpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    next_turn: int = Field(ge=1, le=12)
+    history: list[ModelMessage] = Field(max_length=40)
+    usage: dict[str, int] = Field(max_length=2)
+    citations: list[dict] = Field(max_length=50)
 
 
 async def _capability(
@@ -69,6 +79,9 @@ async def _capability(
         # Token revocation and data deletion use the same user scope. Hold
         # this lock through the write and check the current actor afterward.
         await runtime_store.scope(session, claim.user_id)
+    now = runtime_store.now_seconds()
+    if claim.expires_at <= now:
+        raise HTTPException(401, "Capability expired")
     conditions = (
         AgentRun.id == claim.run_id,
         AgentRun.user_id == claim.user_id,
@@ -78,7 +91,7 @@ async def _capability(
         AgentRun.attempts == claim.attempt,
         AgentRun.fencing_token == claim.fencing_token,
         AgentRun.lease_owner.is_not(None),
-        AgentRun.lease_until > runtime_store.now_seconds(),
+        AgentRun.lease_until > now,
     )
     if writing:
         # Cancellation and lease takeover update this row. The predicate
@@ -93,12 +106,14 @@ async def _capability(
         .where(*conditions)
         .options(undefer(AgentRun.payload))
     )
-    generation = await session.scalar(select(AgentSession.runtime_generation).where(
+    identity = (await session.execute(select(
+        AgentSession.runtime_generation, AgentSession.workspace_id,
+    ).where(
         AgentSession.id == claim.session_id,
         AgentSession.user_id == claim.user_id,
         AgentSession.status == "active",
-    ))
-    if run is None or generation != claim.runtime_generation:
+    ))).one_or_none()
+    if run is None or identity is None or identity.runtime_generation != claim.runtime_generation:
         raise HTTPException(409, "Capability no longer matches an active run")
     try:
         await runtime_store.require_run_actor(session, run.user_id, run.actor_token_id)
@@ -118,6 +133,11 @@ async def _capability(
             for name in (role.get("tool_allowlist") or [])
             if name in tools.TOOLS
         }
+    if identity.workspace_id != "default":
+        # Existing business evidence and profile tables are account-wide. Only
+        # the default workspace has access to that shared collection.
+        allowed = set(tools.TOOLS) if allowed is None else allowed
+        allowed -= {"search_evidence", "get_profile"}
     return claim, run, allowed
 
 
@@ -143,7 +163,7 @@ async def complete(
     session: Session,
     capability: CapabilityHeader = None,
 ):
-    claim, run, role_allowed = await _capability(session, capability)
+    claim, run, role_allowed = await _capability(session, capability, writing=True)
     messages = [message.model_dump() for message in payload.messages]
     caller_scopes = await _caller_scopes(session, run)
     requested = {
@@ -155,8 +175,19 @@ async def complete(
         and (role_allowed is None or tool["name"] in role_allowed)
         and (
             "manage" in caller_scopes
-            or ("write" if tools.TOOLS[tool["name"]].side_effect == "write" else "read")
+            or ("write" if tool["side_effect"] != "read" else "read")
             in caller_scopes
+        )
+    ]
+    if multi.MAIL_TOOLS.intersection(tool["name"] for tool in offered):
+        member = await multi.member_for_run(session, run.id, run.session_id, run.user_id)
+        if member is None:
+            offered = [tool for tool in offered if tool["name"] not in multi.MAIL_TOOLS]
+    offered = [
+        tool for tool in offered
+        if tool["name"] not in file_broker.FILE_TOOLS or await file_broker.can_use(
+            session, claim.user_id, claim.session_id, run.actor_token_id,
+            writing=tool["side_effect"] == "write",
         )
     ]
     if role_allowed is None:
@@ -165,12 +196,65 @@ async def complete(
             caller_scopes=caller_scopes,
         )
         offered.extend(tool.definition() for tool in external)
-    provider = get_settings().agent_model_provider
+    settings = get_settings()
+    provider = settings.agent_model_provider
+    if provider not in {"demo", "scripted"}:
+        messages.insert(0, {
+            "role": "system",
+            "content": (
+                "只引用本轮工具返回的 Evidence ID。请把支持结论的原文放在「」内，"
+                "紧接 [Evidence: ID]。把个人推断、建议与引用原文分开。"
+            ),
+        })
+    next_payload = dict(run.payload or {})
+    if next_payload.get("model_inflight"):
+        raise HTTPException(409, "The previous model turn has no committed checkpoint")
+    limits = next_payload.get("agent_limits") or {}
+    model_calls = int(next_payload.get("model_calls", 0))
+    turn_limit = min(settings.agent_max_turns, int(limits.get("max_turns", 12)))
+    input_limit = min(
+        settings.agent_run_input_bytes, int(limits.get("max_input_bytes", 3_000_000))
+    )
+    input_bytes = len(json.dumps([messages, offered], ensure_ascii=False).encode("utf-8"))
+    total_input = int(next_payload.get("reserved_input_bytes", 0)) + input_bytes
+    reserved = int(next_payload.get("reserved_output_tokens", 0))
+    total_output = settings.agent_model_max_tokens * settings.agent_max_turns
+    output_limit = min(total_output, int(limits.get("max_output_tokens", total_output)))
+    grant = min(settings.agent_model_max_tokens, output_limit - reserved)
+    if total_input > input_limit or model_calls >= turn_limit:
+        grant = 0
+    if grant > 0:
+        next_payload.update({
+            "model_calls": model_calls + 1,
+            "reserved_input_bytes": total_input,
+            "reserved_output_tokens": reserved + grant,
+            "model_inflight": True,
+        })
+    run.payload = next_payload
+    await session.commit()
 
     async def generate():
+        if grant <= 0:
+            yield 'data: {"type":"done","stop_reason":"budget_exhausted"}\n\n'
+            yield "data: [DONE]\n\n"
+            return
         try:
-            async for event in model.stream_provider(messages, offered, provider=provider):
+            model_settings = settings.model_copy(update={"agent_model_max_tokens": grant})
+            async for event in model.stream_provider(
+                messages, offered, provider=provider, settings=model_settings,
+            ):
+                if event.get("type") == "done" and event.get("usage_known"):
+                    actual = int((event.get("usage") or {}).get("output_tokens", 0))
+                    if 0 <= actual < grant:
+                        _, active, _ = await _capability(session, capability, writing=True)
+                        accounting = dict(active.payload or {})
+                        accounting["reserved_output_tokens"] -= grant - actual
+                        active.payload = accounting
+                        await session.commit()
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        except HTTPException:
+            await session.rollback()
+            yield 'data: {"type":"done","stop_reason":"failed","error":"claim_lost"}\n\n'
         except ModelUnavailable as exc:
             failure = {"type": "done", "stop_reason": "model_unavailable", "error": exc.reason}
             yield f"data: {json.dumps(failure, ensure_ascii=False)}\n\n"
@@ -190,6 +274,27 @@ async def complete(
     )
 
 
+@router.post("/internal/agent/checkpoint")
+async def save_checkpoint(
+    payload: ProgressCheckpoint, session: Session, capability: CapabilityHeader = None,
+):
+    _, run, _ = await _capability(session, capability, writing=True)
+    checkpoint = payload.model_dump()
+    if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) > 90_000:
+        raise HTTPException(422, "Checkpoint exceeds the context budget")
+    stored = dict(run.payload or {})
+    if payload.next_turn <= (stored.get("runner_checkpoint") or {}).get("next_turn", 0):
+        raise HTTPException(409, "Checkpoint would move the run backwards")
+    for key in (
+        "pending_tool", "pending_turn", "pending_delegation",
+        "approval_requested", "model_inflight",
+    ):
+        stored.pop(key, None)
+    run.payload = {**stored, "runner_checkpoint": checkpoint}
+    await session.commit()
+    return {"ok": True}
+
+
 @router.post("/internal/agent/tools/invoke")
 async def invoke_tool(
     payload: ToolInvoke,
@@ -197,10 +302,15 @@ async def invoke_tool(
     capability: CapabilityHeader = None,
 ):
     spec = tools.TOOLS.get(payload.name)
-    writing = spec is not None and spec.side_effect == "write"
-    claim, run, role_allowed = await _capability(session, capability, writing=writing)
+    writing = spec is not None and spec.side_effect != "read"
+    claim, run, role_allowed = await _capability(session, capability, writing=True)
     if payload.session_id and payload.session_id != claim.session_id:
         raise HTTPException(409, "Tool session does not match the active run")
+    if payload.continuation and (
+        payload.name != "delegate_experts"
+        or len(json.dumps(payload.continuation, ensure_ascii=False).encode("utf-8")) > 90_000
+    ):
+        raise HTTPException(422, "Invalid tool continuation")
     if role_allowed is not None and payload.name not in role_allowed:
         return {
             "ok": False,
@@ -208,10 +318,23 @@ async def invoke_tool(
             "message": "Tool is not allowed for this role",
         }
     caller_scopes = await _caller_scopes(session, run)
+    if payload.name in multi.MAIL_TOOLS and not await multi.member_for_run(
+        session, run.id, run.session_id, run.user_id,
+    ):
+        return {"ok": False, "code": "team_required", "message": "Team membership is required"}
     if spec is not None and not {"manage", "write" if writing else "read"}.intersection(
         caller_scopes
     ):
         return {"ok": False, "code": "scope_insufficient", "message": "Tool scope is required"}
+    state = dict(run.payload or {})
+    calls = int(state.get("tool_calls_used", 0))
+    if calls >= get_settings().agent_run_tool_calls:
+        return {"ok": False, "code": "budget_exhausted", "message": "Tool budget exhausted"}
+    run.payload = {**state, "tool_calls_used": calls + 1}
+    # Only hold the scope lock through database-backed writes. External and
+    # read-only requests can then be cancelled without waiting on network I/O.
+    if not writing:
+        await session.commit()
     qualified = payload.name
     digest = None
     model_alias = payload.name.startswith(mcp_execution.MODEL_TOOL_PREFIX)
@@ -238,6 +361,16 @@ async def invoke_tool(
         if decision.result is not None:
             response["result"] = decision.result
         return response
+    async def reauthorize_write() -> None:
+        _, active_run, allowed = await _capability(session, capability, writing=True)
+        scopes = await _caller_scopes(session, active_run)
+        if (
+            active_run.actor_token_id != run.actor_token_id
+            or (allowed is not None and payload.name not in allowed)
+            or not {"write", "manage"}.intersection(scopes)
+        ):
+            raise HTTPException(403, "File write authority changed")
+
     try:
         result = await tools.invoke(
             session,
@@ -250,6 +383,10 @@ async def invoke_tool(
             approval_id=payload.approval_id,
             approved=payload.approved,
             args_digest=payload.args_digest,
+            actor_token_id=run.actor_token_id,
+            fencing_token=claim.fencing_token,
+            reauthorize=reauthorize_write if payload.name == "write_workspace_file" else None,
+            continuation=payload.continuation,
         )
     except tools.ToolRejected as exc:
         if exc.persist:

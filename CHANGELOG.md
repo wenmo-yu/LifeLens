@@ -4,6 +4,14 @@ All notable changes to CareerLens are documented here.
 
 ## Unreleased
 
+### Windows desktop preview
+
+- 安装构建随附 Python、API、Worker、scheduler、SQLite 迁移及静态工作台。安装包以独立的 desktop 预览标签发布，带 SHA256 和 Python 依赖清单。安装档改用 pypdf 解析文本 PDF。
+- 安装后默认建立本机身份和实例密钥。在设置页可连接使用 HTTPS 和账号令牌的 CareerLens 服务，也可在本机配置 Demo、兼容 API 或 Ollama。Windows 使用 DPAPI 保存本机模型密钥。
+- Agent 工作台按会话、对话与任务进度组织。可重开原任务、查看操作全文和证据原文，以及从进度自动打开专家任务。发送结果不确定时用同一请求键重试。
+- 生产 Agent 增加有界上下文、安全断点、主动取消和按 Run 累计的模型、输入及工具预算。专家独立会话使用父预算分配并通过团队邮箱汇报。
+- 文件 broker 逐用户和工作区授权，覆盖前核对来源版本。写入意图先持久化，恢复时核验磁盘结果。实例级进程统计使用独立运维权限。
+
 ### Desktop and Agent usability
 
 - 生产 Python CLI 按模型网关的 SSE 事件实时输出，并把工具调用和结果转换成兼容 API 所需格式。审批保存整轮剩余工具、已完成调用和累计用量。达到轮数上限、模型截断或流未结束时记录失败原因。
@@ -39,7 +47,7 @@ All notable changes to CareerLens are documented here.
 
 - V4 M5 模型网关：`stream_provider()` 接入 OpenAI-compatible / DeepSeek 流式 SSE，逐字 delta、完整工具调用装配、白名单、429/5xx/超时有限重试、usage 与成本计量；demo/scripted 事件形状保持兼容。见 `docs/adr/0012-m5-model-gateway-provider.md`。真实供应商账号端到端仍未验证。
 - V4 M5 写工具与审批闭环：新增 `agent_tool_ledger` / `agent_artifacts` 与 `save_career_note`；写工具必须经批准且 digest 匹配，同 invocation 只写一次；`pending_turn/pending_tool` 持久化到 Run payload，CLI/daemon 重启后只恢复原 invocation。见 `docs/adr/0013-m5-tool-ledger-and-approval.md`。这不是完整 OS 沙箱。
-- V4 M5 工作区文件 broker：`AGENT_WORKSPACE_ROOT` 显式启用，拒绝绝对路径、`..`、UNC、ADS、符号链接、非白名单扩展与超大文件；写文件沿用审批/digest/幂等账本并原子替换。新增 `contracts/agent-file-broker-v1.json` 与 ADR 0017；这是应用层边界，不是 OS 沙箱。
+- V4 M5 工作区文件 broker：`AGENT_WORKSPACE_ROOT` 配合 `AGENT_WORKSPACE_GRANTS` 启用。写文件要求审批、内容版本和幂等账本，采用原子替换。策略与实际进程隔离见 ADR 0017 和 ADR 0029。
 - V4 M6 Agent 工作台：`/agent` 最小界面可创建/选择会话、提交一轮、查看持久消息与待审批、批准/拒绝并展示 runtime/status/capabilities；轮询刷新，不另建前端事实源。见 `docs/adr/0019-agent-workbench-ui.md`。构建字体改为本地 CSS 栈，移除 `next/font/google` 网络依赖，离线/受限网络构建可复现。
 - V4 M6 多任务树：团队父任务与最多三个独立子任务、角色工具范围、结果投影与引用核验、团队邮箱 `(team_id, message_key)` 去重、父取消级联；新增 `agent_tasks` / `agent_team_messages` / `agent_task_budget_use`。见 `docs/adr/0015-m6-multi-agent-task-tree.md`。
 - V4 M8 持久计划：`agent_schedules` / `agent_schedule_occurrences`，`(schedule_id,due_at)` 幂等、`skip/run_once` 错过策略、禁用/撤销令牌拒绝触发，并接入调度器 tick 内部触发。见 `docs/adr/0016-m8-durable-schedules.md`。

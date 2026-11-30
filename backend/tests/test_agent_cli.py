@@ -13,8 +13,29 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from app.runtime.agent import capability, tools
+from app.runtime.agent import context as agent_context
 
 BACKEND_ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+
+
+def test_context_budget_keeps_current_question_tool_pair_and_evidence_id():
+    result = agent_context.compact_result({"items": [
+        {"evidence_id": "synthetic-id", "content": "事实" * 5000},
+    ]})
+    assert result["items"][0]["evidence_id"] == "synthetic-id"
+    assert result["truncated"] is True
+    messages = [
+        {"role": "user", "content": "旧输入" * 500},
+        {"role": "assistant", "content": "旧回答" * 500},
+        {"role": "user", "content": "引用原文，不猜经历。"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call", "name": "search"}]},
+        {"role": "tool", "content": json.dumps(result, ensure_ascii=False), "tool_call_id": "call"},
+    ]
+    retained = agent_context.pack(messages, 2000)
+    assert retained == messages[2:]
+    summary = agent_context.extract_prior_user_context(messages[:1])
+    assert summary["role"] == "user"
+    assert len(summary["content"].encode("utf-8")) < 600
 
 
 class StubGateway(BaseHTTPRequestHandler):
@@ -38,6 +59,9 @@ class StubGateway(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length) or b"{}")
         StubGateway.auth_headers.append(self.headers.get("X-Agent-Capability", ""))
+        if self.path.endswith("/checkpoint"):
+            self._send(200, b'{"ok": true}', "application/json")
+            return
         if self.path.endswith("/model/complete"):
             if StubGateway.fail_model:
                 self._send(503, b'{"detail": "down"}', "application/json")
@@ -316,6 +340,9 @@ class ApprovalStubGateway(StubGateway):
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length) or b"{}")
+        if self.path.endswith("/checkpoint"):
+            self._send(200, b'{"ok": true}', "application/json")
+            return
         if self.path.endswith("/model/complete"):
             ApprovalStubGateway.model_calls += 1
             ApprovalStubGateway.model_history = payload["messages"]

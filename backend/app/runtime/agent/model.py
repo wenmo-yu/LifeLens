@@ -65,6 +65,28 @@ def demo_turn(messages: list[dict], tools: list[dict]) -> ModelTurn:
 
     available = {tool["name"] for tool in tools}
     payloads = _tool_payloads(messages)
+    user_text = _last_user_text(messages)
+    if not payloads and "delegate_experts" in available and "专家协作" in user_text:
+        return ModelTurn(
+            tool_calls=[{
+                "id": "demo-experts", "name": "delegate_experts",
+                "args": {
+                    "title": "证据审查",
+                    "experts": [
+                        {"role": "researcher", "input": user_text},
+                        {"role": "reviewer", "input": user_text},
+                    ],
+                },
+            }],
+            stop_reason="tool_calls",
+        )
+    team = next((item["children"] for item in payloads if "children" in item), None)
+    if team is not None:
+        lines = [
+            f"- {item['role']}：{item.get('text') or item['status']}"
+            for item in team
+        ]
+        return ModelTurn(text="专家协作结果\n" + "\n".join(lines))
     if not payloads and "search_evidence" in available:
         return ModelTurn(
             tool_calls=[
@@ -90,7 +112,7 @@ def demo_turn(messages: list[dict], tools: list[dict]) -> ModelTurn:
     lines = [f"基于 {len(items)} 条证据："]
     for item in items[:3]:
         content = " ".join(str(item.get("content", "")).split())[:120]
-        lines.append(f"- {content}（证据 {item['evidence_id']}）")
+        lines.append(f"- 「{content}」[Evidence: {item['evidence_id']}]")
     return ModelTurn(
         text="\n".join(lines),
         usage={"input_tokens": 0, "output_tokens": len(lines)},

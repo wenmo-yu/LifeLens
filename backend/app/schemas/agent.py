@@ -67,6 +67,14 @@ class ApprovalDecision(BaseModel):
 
     user_id: str = Field(min_length=1, max_length=128)
     approve: bool
+    approval_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+
+class ApprovalPreview(BaseModel):
+    tool: Literal["save_career_note", "write_workspace_file"]
+    target: str
+    content: str
+    expected_version: str | None = None
 
 
 class ArtifactRead(BaseModel):

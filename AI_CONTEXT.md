@@ -16,7 +16,7 @@
 | 最新公开提交 | 以远端 `main`、对应 GitHub Actions 和 Pages 部署记录为准 |
 | 验证基线 | Quality Gate 七个 job，后端覆盖率门槛 78%。Desktop Host 和 Docsify Pages 独立运行，实时结果按对应提交查询 |
 | 默认可运行方式 | Web 用 Docker Compose 和 Demo。Windows `desktop/scripts/start.ps1` 启动 Tauri、SQLite、API、Worker 和 scheduler |
-| 交付边界 | 桌面采用源码启动。真实供应商、多专家质量与第三方 MCP 的实测范围见 `ROADMAP.md` |
+| 交付边界 | Windows 有源码与独立安装预览流程。成熟度、签名及外部服务验收范围见 `ROADMAP.md` |
 | 本地 git 状态 | 本地 `HEAD` 和 `ahead` 可能滞后；**远端 main + Actions + Pages 才是权威** |
 
 Web 与 Desktop 共用业务 API。同步 Copilot 使用 LangGraph，Worker 跑结构化业务任务，scheduler 监督 Python Agent CLI。Windows 外部 MCP 工具在 AppContainer 内运行，普通会话从受信网关获取显式启用的只读工具。
@@ -84,9 +84,9 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `contracts/` | V4 版本化机器可读契约：OpenAPI、API 基线、Runtime JSONL v1、daemon、agent runtime/multi/schedule/role/inbox/mcp-connector/wake/file broker | 改跨端/跨进程接口前先读；不要把 JSONL 日志当业务事实 |
 | `agent-runtime/` | 自研 Agent Core M0 原型：ScriptedModel、内存端口、JSONL 双向 RPC | 只用于验证状态机/协议；不要当生产运行时或安全边界 |
 | `desktop/` | Tauri 2 Host：daemon 自动启动、命名管道控制、托盘、关窗后台、NSIS 构建脚本 | 桌面壳与进程边界；不直连业务库、不替代 daemon |
-| `frontend/app/agent/page.tsx` | Agent 工作台：会话/消息/审批/runtime 状态/SSE 实时事件/计划/通知/只读检索 | V4 Agent UI 入口；不是完整三栏桌面 UI |
-| `frontend/app/settings/page.tsx` | 桌面设置：开机自启开关（默认关闭）、唤醒与托盘语义说明 | 只在 Tauri 内可写；浏览器只读 |
-| `frontend/lib/desktop.ts` | Tauri 桥接：`autostart_status` / `autostart_set`，非桌面环境降级为 null | 不新增前端依赖，直接走 `__TAURI_INTERNALS__.invoke` |
+| `frontend/app/agent/page.tsx` | Agent 工作台：会话、对话、任务进度、审批预览、证据以及专家任务 | 通过持久 API 与 SSE 恢复；窄窗口重排 |
+| `frontend/app/settings/page.tsx` | 桌面连接、本机模型、自启和托盘设置 | 服务器连接使用 HTTPS 和该服务的令牌 |
+| `frontend/lib/desktop.ts` | Tauri 本机身份桥接、连接选择、自启和通知 | `desktop_session` 只授予内嵌前端 |
 | `backend/app/runtime/daemon/` | 用户级 daemon：单实例、进程监督、Job Object、管道控制面 | 只管进程；不持业务事实，不跑 Agent Loop |
 | `backend/app/runtime/agent/` | M3–M8 agent plane：会话、capability、CLI、预热池、调度器、模型网关、工具账本、任务树、计划 | 不生成业务事实；Run/事件/审批的唯一权威仍是数据库 |
 | `tutorials/` | 零基础课程正文与练习 | 教学、概念解释、源码导读 |
@@ -524,6 +524,7 @@ Windows 源码启动通过 `desktop/scripts/start.ps1` 构建宿主并由 daemon
 | Wiki 编译与版本 | `wiki/compiler.py` → `wiki/handles.py` → `wiki/tables.py` → `services/wiki_pages.py` | `tests/test_wiki_compile.py`、`tests/test_wiki_schema.py`、`05-Wiki知识组织.md` |
 | 后台 Run / Worker / SSE | `runtime/store.py` → `runtime/worker.py` → `runtime/operations.py` → `api/routes/runs.py` | `models/run.py`、`components/run-center.tsx`、`tests/test_run_runtime.py` |
 | Agent 会话 / CLI / 调度 | `runtime/agent/store.py` → `scheduler.py` → `cli.py` → `pool.py` → `api/routes/agent.py` | `contracts/agent-runtime-v1.json`、`tests/test_agent_*.py`、ADR 0010/0011 |
+| Agent 上下文与安全断点 | `runtime/agent/context.py` → `cli.py` → `api/routes/agent_internal.py` | 配对压缩、累计预算、已提交断点与未知模型中断 |
 | 真实模型与写工具 | `runtime/agent/model.py` → `tools.py` → `agent_internal.py` → `contracts/agent-runtime-v1.json` | ADR 0012/0013、`tests/test_agent_gateway.py` |
 | 多任务 / 团队邮箱 / 计划 | `runtime/agent/multi.py` / `schedule.py` → `api/routes/agent_multi.py` → `models/multi.py` / `schedule.py` | ADR 0015/0016、`tests/test_agent_multi_schedule.py` |
 | 持久角色 / 工具收窄 | `runtime/agent/roles.py` → `api/routes/agent_roles.py` → `models/role.py`；网关 `api/routes/agent_internal.py` | ADR 0020、`contracts/agent-role-v1.json`、`tests/test_agent_roles.py` |
@@ -542,6 +543,7 @@ Windows 源码启动通过 `desktop/scripts/start.ps1` 构建宿主并由 daemon
 | 任务重跑 | `runtime/agent/multi.retry_task` → `POST /agent/tasks/{id}/retry` → `/agent` 任务树 | ADR 0032、`tests/test_agent_multi_schedule.py` |
 | 通知投递 | `desktop/src-tauri/src/notifications.rs` → `lib/desktop.ts` → `/agent` | ADR 0030 |
 | 桌面宿主 / daemon 控制 | `desktop/scripts/start.ps1` → `desktop/src-tauri/src/daemon.rs` → `runtime/daemon/__main__.py` → `lifecycle.py` | `desktop/README.md`、`docs/desktop-and-agent.md`、`contracts/daemon-control-v1.json`、`desktop/scripts/build-frontend.mjs` |
+| 安装版与私有设置 | `desktop/scripts/stage-runtime.py` → `desktop/src-tauri/tauri.bundle.conf.json` → `runtime/daemon/private_session.py` / `model_settings.py` | `.github/workflows/desktop-release.yml`、`desktop/scripts/test-install.ps1`、`desktop/scripts/test-installed-ui.mjs` |
 | MCP 工具 | `mcp/server.py` → `services/*` → `security/auth.py` | `tests/test_mcp.py`、`07-A-MCP服务与ACP对照.md` |
 | 隐私与删除 | `services/privacy.py` → `models/account_deletion.py` → `runtime/index_outbox.py` | `tests/test_auth_privacy.py`、`docs/integrations-and-security.md` |
 | 测评题库与计分 | `backend/app/assessment/data/*.json` → `assessment/loader.py` → `assessment/scoring.py` → `api/routes/assessment.py` → `services/assessment.py` | `docs/assessments.md`、`tests/test_assessment_instruments.py`、`frontend/components/assessment-*.tsx` |

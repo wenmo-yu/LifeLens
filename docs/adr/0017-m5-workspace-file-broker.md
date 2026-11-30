@@ -9,11 +9,11 @@
 
 Agent 的文件读写必须经过单一 broker，不能直接使用模型提供的绝对路径或任意用户目录。
 
-1. **显式工作区**：`AGENT_WORKSPACE_ROOT` 为空时 `read_workspace_file` 与 `write_workspace_file` 都拒绝，默认关闭。
+1. **显式工作区**。`AGENT_WORKSPACE_ROOT` 提供公共根目录，`AGENT_WORKSPACE_GRANTS` 授权当前 API 用户及会话工作区。每条授权使用独立目录，可单独启用写入。默认关闭。
 2. **路径白名单**：只接受非空、相对、POSIX 风格路径；拒绝 `..`、`.`、反斜杠、冒号、NUL、UNC `//`、绝对路径与 ADS。
 3. **解析后验证**：检查每个现有父组件与候选文件是否是符号链接，解析后仍必须位于 root 内，且只能是普通文件。
 4. **扩展与体积**：默认只允许 `.txt/.md/.json/.csv`，默认 1 MiB 上限；UTF-8 严格解码，超限或非法编码都明确失败。
-5. **写操作审批与账本**：`write_workspace_file` 是 side-effect=write 工具，走 M5 approval/digest 屏障。同一 `(run_id, invocation_id)` 同 digest 返回已存结果，不重复写；不同 digest 报 `tool_ledger_conflict`；未完成账本报 `tool_ledger_incomplete`。
+5. **写入版本与恢复**。`write_workspace_file` 校验已审批的参数及目标版本。API 提交账本意图后重新检查当前执行权限，再使用临时文件原子替换。已完成调用可返回存储结果。不同执行代际可以核查磁盘版本，未确认结果进入 `needs_review`。
 6. **原子写入**：先写 root 内的临时文件，fsync 后 `os.replace`，不在 root 外落盘；parent symlink 在写完前再次检查。
 
 ## 为什么不是完整沙箱

@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 
 from app.core.config import get_settings
+from app.runtime.agent import context as agent_context
 from app.runtime.agent import model as model_gateway
 from app.runtime.agent import tools as tool_registry
 
@@ -81,6 +82,7 @@ class Gateway:
         approval_id: str | None = None,
         args_digest: str | None = None,
         approved: bool = False,
+        continuation: dict | None = None,
     ) -> dict:
         body: dict[str, Any] = {"name": name, "args": args}
         if self.session_id:
@@ -93,6 +95,8 @@ class Gateway:
             body["args_digest"] = args_digest
         if approved:
             body["approved"] = True
+        if continuation is not None:
+            body["continuation"] = continuation
         try:
             async with self._client(timeout=60) as client:
                 response = await client.post("/internal/agent/tools/invoke", json=body)
@@ -126,6 +130,11 @@ class Gateway:
                     yield event
         raise httpx.RemoteProtocolError("Gateway stream closed before completion")
 
+    async def checkpoint(self, checkpoint: dict) -> None:
+        async with self._client(timeout=30) as client:
+            response = await client.post("/internal/agent/checkpoint", json=checkpoint)
+            response.raise_for_status()
+
 
 @dataclass
 class _Run:
@@ -137,6 +146,19 @@ class _Run:
         default_factory=lambda: {"input_tokens": 0, "output_tokens": 0}
     )
     citations: list[dict] = field(default_factory=list)
+
+    def checkpoint(self, next_turn: int) -> dict:
+        return {
+            "next_turn": next_turn,
+            "history": self.history[self.initial_messages:],
+            "usage": self.usage,
+            "citations": self.citations,
+        }
+
+    def restore(self, checkpoint: dict) -> None:
+        self.history.extend(checkpoint["history"])
+        self.usage.update(checkpoint["usage"])
+        self.citations.extend(checkpoint["citations"])
 
     def event(self, kind: str, payload: dict) -> None:
         self.seq += 1
@@ -163,7 +185,8 @@ class _Run:
         text: list[str] = []
         calls: list[dict] = []
         done = None
-        async for event in gateway.stream_model(self.history, definitions):
+        prompt = agent_context.pack(self.history, get_settings().ai_max_prompt_chars)
+        async for event in gateway.stream_model(prompt, definitions):
             if done is not None:
                 raise ValueError("Unexpected event after model completion")
             match event.get("type"):
@@ -226,8 +249,16 @@ class _Run:
                 approval_id=approval["approval_id"] if approved else None,
                 args_digest=digest if approved else None,
                 approved=approved,
+                continuation={
+                    "turn": turn, "tool_calls": calls, "text": text,
+                    "checkpoint": {**self.checkpoint(turn + 1), "index": index},
+                } if name == "delegate_experts" else None,
             )
             ok = bool(result.get("ok"))
+            payload = result.get("result") or {}
+            if ok and name == "delegate_experts" and payload.get("waiting"):
+                self.event("run.parked", {"team_id": payload["team_id"]})
+                return False  # The gateway durably parked the parent run.
             self.event("tool.completed", {
                 "invocation_id": call_id,
                 "status": "succeeded" if ok else "failed",
@@ -236,14 +267,25 @@ class _Run:
                 "error": None if ok else result.get("code", "tool_error"),
             })
             if not ok:
-                self.settle("failed", error=str(result.get("code") or "tool_error"), turns=turn + 1)
+                error = str(result.get("code") or "tool_error")
+                reason = "budget_exhausted" if error == "budget_exhausted" else "failed"
+                self.settle(reason, error=error, turns=turn + 1)
                 return False
-            payload = result.get("result") or {}
-            self.history.append(model_gateway.tool_result_message(call_id, name, payload))
-            if name != "search_evidence":
-                continue
-            for item in payload.get("items", []) or []:
-                if isinstance(item, dict) and item.get("evidence_id"):
+            bounded_result = agent_context.compact_result(payload)
+            self.history.append(model_gateway.tool_result_message(call_id, name, bounded_result))
+            references = payload.get("items", []) if name == "search_evidence" else []
+            if name == "delegate_experts":
+                references = [
+                    {"evidence_id": evidence_id}
+                    for task in payload.get("children", [])
+                    for evidence_id in task.get("citations", [])
+                ]
+            for item in references or []:
+                if (
+                    isinstance(item, dict) and item.get("evidence_id")
+                    and len(self.citations) < agent_context.MAX_EVIDENCE_REFS
+                    and not any(ref["evidence_id"] == item["evidence_id"] for ref in self.citations)
+                ):
                     self.citations.append({
                         "evidence_id": item["evidence_id"],
                         "source_name": item.get("source_name"),
@@ -277,30 +319,51 @@ async def run_turn(
     *,
     pending_tool: dict | None = None,
     pending_turn: dict | None = None,
+    checkpoint: dict | None = None,
+    pending_delegation: dict | None = None,
 ) -> None:
     state = _Run(run, list(messages), len(messages))
     definitions = tool_registry.definitions()
-    max_turns = get_settings().agent_max_turns
+    max_turns = min(get_settings().agent_max_turns, int(run.get("max_turns") or 12))
     start_turn = 0
     seen_calls: set[str] = set()
 
-    if pending_tool or pending_turn:
+    if checkpoint and not (pending_tool or pending_turn or pending_delegation):
         try:
+            start_turn = int(checkpoint["next_turn"])
+            if not 0 < start_turn < max_turns:
+                raise ValueError("Checkpoint turn exceeds the run budget")
+            state.restore(checkpoint)
+            for message in checkpoint["history"]:
+                if message.get("role") == "assistant":
+                    seen_calls.update(_tool_ids(message.get("tool_calls") or []))
+        except (TypeError, ValueError, KeyError):
+            state.settle("failed", error="invalid_run_checkpoint")
+            return
+
+    if pending_tool or pending_turn or pending_delegation:
+        try:
+            pending = pending_tool or pending_delegation
+            if pending_delegation:
+                pending_turn = pending_delegation["turn"]
             calls = list(pending_turn["tool_calls"])
             seen_calls = _tool_ids(calls)
             turn = int(pending_turn["turn"])
             checkpoint = pending_turn.get("checkpoint")
             text = str(pending_turn.get("text") or "")
-            call_id = pending_tool["invocation_id"]
+            call_id = pending["invocation_id"]
             call = next(call for call in calls if call["id"] == call_id)
             if (
-                not pending_tool.get("approval_id")
-                or call["name"] != pending_tool["tool"]
-                or tool_registry.digest_args(call["args"]) != pending_tool["args_digest"]
-                or tool_registry.digest_args(pending_tool["args"]) != pending_tool["args_digest"]
+                tool_registry.digest_args(call["args"]) != pending["args_digest"]
                 or not 0 <= turn < max_turns
+                or (pending_delegation is not None and call["name"] != "delegate_experts")
+                or (pending_tool is not None and (
+                    not pending_tool.get("approval_id")
+                    or call["name"] != pending_tool["tool"]
+                    or tool_registry.digest_args(pending_tool["args"]) != pending["args_digest"]
+                ))
             ):
-                raise ValueError("Approval does not match the pending tool call")
+                raise ValueError("Stored continuation does not match the tool invocation")
             index = 0
             if checkpoint is None:
                 # Legacy checkpoints paused before executing any tool in this turn.
@@ -309,11 +372,8 @@ async def run_turn(
                 index = int(checkpoint["index"])
                 if index < 0 or calls[index]["id"] != call_id:
                     raise ValueError("Approval does not match the checkpoint position")
-                generated = list(checkpoint["history"])
-                state.history.extend(generated)
-                state.usage.update(checkpoint["usage"])
-                state.citations.extend(checkpoint["citations"])
-                for message in generated:
+                state.restore(checkpoint)
+                for message in checkpoint["history"]:
                     if message.get("role") == "assistant":
                         seen_calls.update(_tool_ids(message.get("tool_calls") or []))
         except (TypeError, ValueError, KeyError, IndexError, StopIteration):
@@ -324,6 +384,11 @@ async def run_turn(
         ):
             return
         start_turn = turn + 1
+        try:
+            await gateway.checkpoint(state.checkpoint(start_turn))
+        except httpx.HTTPError:
+            state.settle("failed", error="checkpoint_unavailable", turns=start_turn)
+            return
 
     for turn in range(start_turn, max_turns):
         try:
@@ -346,7 +411,7 @@ async def run_turn(
             if reason in {"", "completed", "tool_calls"}:
                 error = "invalid_model_completion"
             state.settle(
-                "output_truncated" if reason == "output_truncated" else "failed",
+                reason if reason in {"output_truncated", "budget_exhausted"} else "failed",
                 error=str(error),
                 turns=turn + 1,
             )
@@ -355,6 +420,11 @@ async def run_turn(
             break
         state.history.append({"role": "assistant", "content": text, "tool_calls": calls})
         if not await state.execute_tools(gateway, calls, turn, text):
+            return
+        try:
+            await gateway.checkpoint(state.checkpoint(turn + 1))
+        except httpx.HTTPError:
+            state.settle("failed", error="checkpoint_unavailable", turns=turn + 1)
             return
 
     state.settle("budget_exhausted", turns=max_turns)
@@ -452,6 +522,7 @@ async def serve(*, warm: bool) -> int:
                 "run_id": params.get("run_id"),
                 "attempt": int(params.get("attempt", 1)),
                 "runtime_generation": bound["runtime_generation"],
+                "max_turns": params.get("max_turns", 12),
             }
             pending_tool = params.get("pending_tool") or None
             pending_turn = params.get("pending_turn") or None
@@ -463,11 +534,18 @@ async def serve(*, warm: bool) -> int:
                     gateway,
                     pending_tool=pending_tool,
                     pending_turn=pending_turn,
+                    checkpoint=params.get("checkpoint") or None,
+                    pending_delegation=params.get("pending_delegation") or None,
                 )
             )
         elif method == "runtime.ping":
             respond(request_id, ok=True, result={"pong": True, "bound": bound is not None})
         elif method == "run.cancel":
+            if params.get("run_id") and params["run_id"] != (bound or {}).get("run_id"):
+                respond(request_id, ok=False, error={
+                    "code": "invalid_params", "message": "The run is not bound to this runtime",
+                })
+                continue
             if task is not None:
                 task.cancel()
             respond(request_id, ok=True, result={"cancelled": task is not None})

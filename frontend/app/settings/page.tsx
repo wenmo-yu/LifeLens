@@ -2,19 +2,142 @@
 
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import {
+  connectDesktopServer,
+  getDesktopModel,
+  saveDesktopModel,
+  selectLocalDesktopServer,
+  type DesktopModelSettings,
+} from "@/lib/api";
+import {
   desktopAvailable,
+  desktopServer,
   getAutostartStatus,
   setAutostart,
   type AutostartStatus,
 } from "@/lib/desktop";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 
 // The desktop bridge only exists after hydration. useSyncExternalStore gives a
 // server snapshot (false) and a client snapshot without a setState-in-effect.
 const noopSubscribe = () => () => {};
 
+function ServerConnection({ server }: { server: string | null }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function connect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setPending(true);
+    setError("");
+    try {
+      await connectDesktopServer(
+        String(values.get("address")).trim(), String(values.get("token")).trim(),
+      );
+      window.location.reload();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "服务器连接失败。");
+      setPending(false);
+    }
+  }
+
+  return <div className="input-panel">
+    <div className="panel-title"><h3>工作区连接</h3><span>{server ? "服务器" : "本机"}</span></div>
+    <p>{server || "资料、会话和任务保存在这台电脑上的工作区。"}</p>
+    {server && <button type="button" className="secondary" disabled={pending} onClick={() => {
+      selectLocalDesktopServer();
+      window.location.reload();
+    }}>切回本机工作区</button>}
+    <details>
+      <summary>连接 CareerLens 服务器</summary>
+      <p>输入服务器的 HTTPS 地址和对应账号的访问令牌。连接后使用服务器上的资料和历史，本机资料继续保存在本机。</p>
+      <form className="agent-form" onSubmit={connect}>
+        <label>服务器地址<input name="address" type="url" defaultValue={server ?? ""} placeholder="https://career.example.com" required /></label>
+        <label>访问令牌<input name="token" type="password" autoComplete="off" required /></label>
+        <button type="submit" disabled={pending}>{pending ? "正在验证…" : "验证并切换"}</button>
+      </form>
+    </details>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+function LocalModel() {
+  const [saved, setSaved] = useState<DesktopModelSettings | null>(null);
+  const [active, setActive] = useState("");
+  const [error, setError] = useState("");
+  const [restart, setRestart] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getDesktopModel(controller.signal).then((next) => {
+      if (controller.signal.aborted) return;
+      setSaved(next);
+      setActive(next.active_model || next.active_provider);
+    }, () => {
+      if (!controller.signal.aborted) {
+        setError("请在已安装的 Windows 客户端中配置，源码版可使用环境变量。");
+      }
+    });
+    return () => controller.abort();
+  }, []);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!saved) return;
+    const values = new FormData(event.currentTarget);
+    setError("");
+    setBusy(true);
+    try {
+      await saveDesktopModel(saved, String(values.get("key") ?? ""));
+      setRestart(true);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "保存失败。");
+    } finally {
+      setBusy(false);
+      const input = event.target instanceof HTMLFormElement ? event.target.elements.namedItem("key") : null;
+      if (input instanceof HTMLInputElement) input.value = "";
+    }
+  }
+
+  return <div className="input-panel">
+    <div className="panel-title"><h3>本机模型</h3>{active && <span>当前 {active}</span>}</div>
+    {saved ? <form className="agent-form" onSubmit={save}>
+      <label>模型来源
+        <select value={saved.provider} onChange={(event) => {
+          const provider = event.target.value as DesktopModelSettings["provider"];
+          setSaved({
+            provider,
+            base_url: provider === "local" ? "http://127.0.0.1:11434/v1" : "",
+            model: "",
+          });
+        }}>
+          <option value="demo">Demo（离线演示）</option>
+          <option value="local">Ollama 或其他本机兼容服务</option>
+          <option value="openai_compatible">OpenAI 兼容 API</option>
+        </select>
+      </label>
+      {saved.provider !== "demo" && <>
+        <p>{saved.provider === "local"
+          ? "先启动本机模型服务。Ollama 的模型名称可在 ollama list 中查看。"
+          : "模型 API 会收到本轮输入和检索到的片段。请确认服务商后再使用个人资料。"}</p>
+        <label>模型 API 地址<input name="base_url" type="url" required value={saved.base_url}
+          onChange={(event) => setSaved({ ...saved, base_url: event.target.value })} /></label>
+        <label>模型名称<input name="model" required value={saved.model}
+          onChange={(event) => setSaved({ ...saved, model: event.target.value })} /></label>
+        {saved.provider === "openai_compatible" &&
+          <label>API 密钥<input name="key" type="password" required autoComplete="off" /></label>}
+      </>}
+      <button type="submit" disabled={busy}>保存本机模型</button>
+    </form> : !error && <p role="status">正在读取模型设置…</p>}
+    {restart && <p role="status">设置已保存。等后台任务结束后，从托盘退出并重新打开客户端。</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
 export default function SettingsPage() {
   const inDesktop = useSyncExternalStore(noopSubscribe, desktopAvailable, () => false);
+  const server = useSyncExternalStore(noopSubscribe, desktopServer, () => null);
   const [status, setStatus] = useState<AutostartStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -52,15 +175,21 @@ export default function SettingsPage() {
 
   return (
     <main className="site-page workspace-page">
-      <SiteHeader active="workspace" />
+      <SiteHeader active="settings" />
       <section className="workspace" id="settings" aria-label="桌面设置">
         <div className="section-heading light">
           <div>
-            <span>08 / SETTINGS</span>
-            <h2>桌面与后台</h2>
+            <h2>桌面设置</h2>
           </div>
-          <p>这些开关只影响本机桌面宿主，不改动业务数据；浏览器里打开时全部只读。</p>
+          {!inDesktop && <p>请在桌面客户端内修改连接、模型和后台设置。</p>}
         </div>
+
+        {inDesktop && <div className="two-column">
+          <ServerConnection server={server} />
+          {server
+            ? <div className="input-panel"><h3>服务器模型</h3><p>模型和工具由服务器管理员配置。</p></div>
+            : <LocalModel />}
+        </div>}
 
         <div className="two-column">
           <div className="input-panel">

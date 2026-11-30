@@ -9,8 +9,8 @@
 | Web 基础功能 | [快速开始](README.md#快速开始) | 导入、证据回查、画像、JD 逐条匹配、报告、Copilot 与 Wiki |
 | 第三期后台运行时 | [`v0.4.0` 源码发行](https://github.com/wenmo-yu/careerlens/releases/tag/v0.4.0) | 双 Worker、事件重放、审批、取消、租约恢复与索引补偿 |
 | 画像与推荐增强 | [`main` 的画像与推荐说明](docs/profile-and-recommendations.md) | 导入结果卡、画像视图、本地职业和课程目录、多 JD 对比、学习看板和三份自陈量表 |
-| Windows 桌面 | [源码启动](desktop/README.md) · [Desktop Host](https://github.com/wenmo-yu/careerlens/actions/workflows/desktop-release.yml) | Tauri 窗口与托盘、SQLite 迁移、本机 API、Worker 和 scheduler、日志与备份 |
-| 持久 Agent | [桌面与持久 Agent](docs/desktop-and-agent.md) | 会话、任务终态、SSE 续订、写入审批、计划、角色、任务树与通知 |
+| Windows 桌面 | [安装预览与源码启动](desktop/README.md) · [Desktop Host](https://github.com/wenmo-yu/careerlens/actions/workflows/desktop-release.yml) | Tauri、托盘、本机模型、HTTPS 服务器切换、私有 SQLite、后台进程及迁移备份 |
+| 持久 Agent | [桌面与持久 Agent](docs/desktop-and-agent.md) | 会话恢复、SSE 续订、审批预览、证据回查、专家子任务、角色、计划与通知 |
 | 外部 MCP | [Agent 配置](docs/api-and-configuration.md#agent-调用外部-mcp) | 普通会话使用已启用的同工作区只读工具，样例验证容器内协议，调用共用超时预算 |
 | 从零入门 | [在线教程](https://wenmo-yu.github.io/careerlens/) · [课程目录](tutorials/README.md) | 从证据题、运行工作台到阅读和跟做代码 |
 

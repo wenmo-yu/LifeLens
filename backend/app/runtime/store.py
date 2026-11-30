@@ -274,6 +274,12 @@ async def cancel(session: AsyncSession, user_id: str, run_id: str):
     await close_running_steps(session, run, "cancelled")
     run.fencing_token += 1
     await end(session, run, "cancelled", reason="cancelled_by_user")
+    if run.executor_kind == "agent":
+        from app.runtime.agent import multi
+
+        team = await multi.linked_team(session, run.id)
+        if team is not None:
+            await multi.cancel_task_tree(session, user_id=user_id, task_id=team.id)
     return run, "cancelled"
 
 

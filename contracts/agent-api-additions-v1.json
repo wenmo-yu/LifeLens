@@ -19,6 +19,22 @@
         ]
       }
     },
+    "/api/v1/agent/approvals/{approval_id}/preview": {
+      "get": {
+        "operationId": "preview_approval_api_v1_agent_approvals__approval_id__preview_get",
+        "tags": ["agent"]
+      }
+    },
+    "/api/v1/desktop/model": {
+      "get": {
+        "operationId": "read_desktop_model_api_v1_desktop_model_get",
+        "tags": ["agent"]
+      },
+      "put": {
+        "operationId": "save_desktop_model_api_v1_desktop_model_put",
+        "tags": ["agent"]
+      }
+    },
     "/api/v1/agent/sessions": {
       "get": {
         "operationId": "list_sessions_api_v1_agent_sessions_get",
@@ -183,6 +199,9 @@
     }
   },
   "schema_additions": {
+    "ApprovalDecision": {
+      "approval_id": "Optional for legacy callers. Supply the previewed approval id to reject stale decisions."
+    },
     "ConnectorCreate": {
       "launch_command": "optional list[str], max 32 items",
       "launch_cwd": "optional str, max 512 chars"

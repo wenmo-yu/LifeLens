@@ -12,12 +12,17 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-import pymupdf
 from docx import Document
 from docx.table import Table
 
 from app.ingestion.contract import ParsedBlock, ParsedDocument
 from app.ingestion.html_export import parse_export_zip, parse_html_export
+
+try:
+    import pymupdf
+except ModuleNotFoundError:
+    # The Windows distributable uses the BSD-licensed PDF engine.
+    pymupdf = None
 
 SUPPORTED_SUFFIXES = {
     ".pdf",
@@ -203,7 +208,7 @@ def _xlsx_blocks(content: bytes) -> tuple[list[tuple[str, str, dict]], dict]:
         return raw_blocks, {"row_count": total_rows, "sheet_count": len(raw_blocks)}
 
 
-def _page_is_scanned(page: pymupdf.Page) -> bool:
+def _page_is_scanned(page: "pymupdf.Page") -> bool:
     """Classify a page by image area coverage, not by character count alone."""
     page_area = abs(page.rect.width * page.rect.height) or 1.0
     image_area = 0.0
@@ -215,6 +220,48 @@ def _page_is_scanned(page: pymupdf.Page) -> bool:
     return ratio >= SCAN_IMAGE_AREA_RATIO or (
         text_len < SCAN_MIN_CHARS_PER_PAGE and ratio >= LOW_TEXT_IMAGE_RATIO
     )
+
+
+def _pdf_pages(content: bytes):
+    if pymupdf is not None:
+        try:
+            with pymupdf.open(stream=content, filetype="pdf") as document:
+                if len(document) > 500:
+                    raise ValueError("PDF exceeds the supported page limit")
+                for page in document:
+                    rect = page.rect
+                    yield page.get_text("text").strip(), _page_is_scanned(page), {
+                        "x0": rect.x0, "y0": rect.y0, "x1": rect.x1, "y1": rect.y1,
+                    }
+        except pymupdf.FileDataError as exc:
+            raise ValueError("File is not a readable PDF") from exc
+        return
+
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        if reader.is_encrypted:
+            raise ValueError("Unlock the PDF before importing it")
+        if len(reader.pages) > 500:
+            raise ValueError("PDF exceeds the supported page limit")
+        for page in reader.pages:
+            text = (page.extract_text() or "").strip()
+            resources = page.get("/Resources")
+            resources = resources.get_object() if resources is not None else {}
+            xobjects = resources.get("/XObject")
+            has_image = xobjects is not None and any(
+                item.get_object().get("/Subtype") == "/Image"
+                for item in xobjects.get_object().values()
+            )
+            rectangle = page.mediabox
+            yield text, has_image and len(text) < SCAN_MIN_CHARS_PER_PAGE, {
+                "x0": float(rectangle.left), "y0": float(rectangle.bottom),
+                "x1": float(rectangle.right), "y1": float(rectangle.top),
+            }
+    except PdfReadError as exc:
+        raise ValueError("File is not a readable PDF") from exc
 
 
 def _validate_office_archive(content: bytes) -> None:
@@ -252,41 +299,24 @@ def parse_document(filename: str, content: bytes) -> ParsedDocument:
     if suffix == ".pdf":
         blocks: list[ParsedBlock] = []
         scanned_pages: list[int] = []
-        with pymupdf.open(stream=content, filetype="pdf") as document:
-            page_count = len(document)
-            if page_count > 500:
-                raise ValueError("PDF exceeds the supported page limit")
-            for index, page in enumerate(document):
-                page_no = index + 1
-                if _page_is_scanned(page):
-                    scanned_pages.append(page_no)
-                    rect = page.rect
-                    blocks.append(
-                        ParsedBlock(
-                            content="",
-                            block_type="image",
-                            block_index=index,
-                            page_no=page_no,
-                            bbox={"x0": rect.x0, "y0": rect.y0, "x1": rect.x1, "y1": rect.y1},
-                            source_type="scanned_pdf_ocr",
-                            source_metadata={"page": page_no, "ocr_pending": True},
-                        )
-                    )
-                    continue
-                text = page.get_text("text").strip()
-                rect = page.rect
-                if text:
-                    blocks.append(
-                        ParsedBlock(
-                            content=text,
-                            block_type="text",
-                            block_index=index,
-                            page_no=page_no,
-                            bbox={"x0": rect.x0, "y0": rect.y0, "x1": rect.x1, "y1": rect.y1},
-                            source_type="pdf_text_layer",
-                            source_metadata={"page": page_no},
-                        )
-                    )
+        page_count = 0
+        for index, (text, scanned, bbox) in enumerate(_pdf_pages(content)):
+            page_count = index + 1
+            if scanned:
+                scanned_pages.append(page_count)
+            if scanned or text:
+                blocks.append(ParsedBlock(
+                    content="" if scanned else text,
+                    block_type="image" if scanned else "text",
+                    block_index=index,
+                    page_no=page_count,
+                    bbox=bbox,
+                    source_type="scanned_pdf_ocr" if scanned else "pdf_text_layer",
+                    source_metadata=(
+                        {"page": page_count, "ocr_pending": True}
+                        if scanned else {"page": page_count}
+                    ),
+                ))
         status = "partial" if scanned_pages else "parsed"
         return ParsedDocument(
             doc_id="",

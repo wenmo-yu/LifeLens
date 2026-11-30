@@ -138,7 +138,7 @@ python -m app.runtime.agent.scheduler
 **持久 Agent**
 - `POST /api/v1/agent/sessions`、`GET /agent/sessions`、`GET /agent/sessions/{id}/messages`：会话与历史。
 - `POST /api/v1/agent/sessions/{id}/runs` 提交一轮。新 Run 返回 202，重放相同 `Idempotency-Key` 返回原 Run。scheduler 不可用时新任务返回 503。
-- `GET /api/v1/agent/approvals`、`POST /agent/approvals/{run_id}/decision`：写工具审批；批准只表示允许一次幂等执行。
+- `GET /api/v1/agent/approvals` 列出待审批，`GET /api/v1/agent/approvals/{approval_id}/preview` 核对目标、内容和文件版本。调用 `POST /api/v1/agent/approvals/{run_id}/decision` 时传预览时读取的 `approval_id`，当前操作变动时返回 409。
 - `GET /api/v1/agent/artifacts`、`GET /agent/artifacts/{id}`：读取 `save_career_note` 产物。
 - `POST /api/v1/agent/teams`、`GET /agent/teams/{team_id}/tasks`、`POST /agent/tasks/{id}/cancel`：M6 子任务、结果投影与父取消级联。
 - `POST/GET /api/v1/agent/schedules`、`POST /agent/schedules/{id}/state`、`POST /agent/schedules/{id}/trigger`：M8 持久计划；`(schedule_id,due_at)` 幂等；`role_id` 可选绑定持久角色。
@@ -146,13 +146,17 @@ python -m app.runtime.agent.scheduler
 - `GET /api/v1/agent/notifications`、`POST /agent/notifications/read`、`GET /api/v1/agent/search`：派生通知（不外发）与只读任务搜索。
 - `POST/GET /api/v1/agent/mcp/connectors` 注册及列出连接器。`POST /api/v1/agent/mcp/connectors/{id}/state` 启用或停用，`/revoke` 撤销，`/admit` 核对准入。 [Agent 调用外部 MCP](#agent-调用外部-mcp)
 - `POST /api/v1/agent/wake/reconcile`、`GET /agent/wake/reports`：M8 唤醒对账。调度器启动时会自动以上一次心跳为窗口对账，这两个端点用于运维复算与解释；报告只是诊断证据。
-- `GET /api/v1/runtime/status`、`GET /api/v1/runtime/capabilities`：池/Run/审批/租约诊断、worker/scheduler 心跳与工具能力。心跳为 `ok/stale/not_started`，只表示进程是否定期报活；`/health/ready` 仍只检查数据库与检索依赖。
+- `GET /api/v1/runtime/status?user_id=...` 返回账号范围内的 Run、审批、过期租约及 Worker、scheduler 心跳。启用鉴权时，查询实例诊断需要 `instance=true` 和独立 `OPS_ACCESS_TOKEN`。`/health/ready` 检查数据库和检索依赖。
 - 运行 `/agent` 前完成[持久 Agent 启动配置](#启动持久-agent)，并在 `runtime/status` 检查 scheduler 心跳。
 - 真实模型需 `AGENT_MODEL_PROVIDER=openai_compatible|deepseek|local` 与 `AI_API_KEY`；Demo/scripted 离线可用。真实供应商计费与 usage 未对账。
 - 本地运维：`LOG_DIR` 控制 worker/scheduler 的滚动日志（空值表示只输出 stdout）；`python -m app.runtime.backup --database-url sqlite+aiosqlite:///... --out backups` 生成一致性快照，`--verify <file>` 校验完整性与迁移版本。PostgreSQL 请用 `pg_dump`，CLI 会明确拒绝。
 - 桌面客户端：开机自启默认关闭，在 `/settings` 打开后写入当前用户启动项；唤醒任务只提供 `WakeToRun` 定义，需要显式注册，应用不会自动创建。
 - 在 `backend/` 运行 `python tools/openai_conformance_server.py --port 8124`，把 `AI_BASE_URL` 指向 `http://127.0.0.1:8124/v1`，可以在本机复跑增量、工具分片、429 和超时。
-- 工作区文件工具默认关闭。设置 `AGENT_WORKSPACE_ROOT` 后才启用 `read_workspace_file` / `write_workspace_file`；仅允许相对路径、白名单扩展与 `AGENT_FILE_MAX_BYTES` 内的 UTF-8 文本。写文件仍走审批与幂等账本。这不是 OS 沙箱。
+- 工作区文件工具默认关闭。为持有效 API 令牌的用户设置 `AGENT_WORKSPACE_ROOT` 和 `AGENT_WORKSPACE_GRANTS`。每条授权包含用户、工作区、根目录下的不重叠子目录及写权限。例如 `[{"user_id":"linche","workspace_id":"default","directory":"linche","write":true}]`。文件须为字节预算内的 UTF-8 文本，扩展名由 `AGENT_FILE_ALLOW_EXTENSIONS` 限定。
+- 读取返回文件版本。覆盖时传入这个版本，新建传入 `null`。写入经过审批，先提交执行意图，再核对当前授权和版本并原子替换。中断后会检查磁盘上的版本，无法确认结果时报告 `needs_review`。
+- `AGENT_RUN_INPUT_BYTES` 和 `AGENT_RUN_TOOL_CALLS` 分别限制一个 Run 的序列化输入字节数和工具调用数。模型轮次和输出预留也随 Run 累计。供应商返回 usage 时按已知输出结算。专家从父轮次的剩余输入和输出预算中分配额度。
+- Evidence 和画像保存在账号的默认工作区。其它工作区可以按授权访问各自目录，Agent 的业务检索只在默认工作区可用。
+- `GET/PUT /api/v1/desktop/model` 面向已安装客户端的本机管理身份。响应仅返回模型配置的公开字段。DPAPI 保存的凭证在退出并重新打开客户端后生效。
 
 **Wiki、测评与评测**
 - `POST /api/v1/wiki/compile`、`GET /api/v1/wiki`、`GET /api/v1/wiki/{slug}`、`/{slug}/revert`、`/{slug}/revisions`：编译、读取、回滚与版本。

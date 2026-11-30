@@ -6,6 +6,11 @@ mod tray;
 use daemon::{DaemonState, SOURCE_URL};
 use tauri::{Manager, RunEvent, WindowEvent};
 
+#[tauri::command]
+fn desktop_session(state: tauri::State<'_, DaemonState>) -> Option<serde_json::Value> {
+    state.session()
+}
+
 fn main() {
     let launched_by_autostart = autostart::launched_by_autostart(std::env::args());
     let app = tauri::Builder::default()
@@ -16,17 +21,23 @@ fn main() {
             daemon::daemon_stop,
             autostart::autostart_status,
             autostart::autostart_set,
-            notifications::notify
+            notifications::notify,
+            desktop_session
         ])
         .setup(move |app| {
-            let source_pid = app.state::<DaemonState>().spawn_if_configured();
+            let resources = app.path().resource_dir().ok();
+            let startup = app.state::<DaemonState>().spawn_if_configured(resources.as_deref());
             tray::setup(app)?;
             if let Some(window) = app.get_webview_window("main") {
-                if let Some(pid) = source_pid {
+                if let Some(startup) = startup {
                     let handle = app.handle().clone();
                     std::thread::spawn(move || {
-                        if handle.state::<DaemonState>().wait_for_source(pid) {
-                            let url = SOURCE_URL.parse().expect("valid desktop loopback URL");
+                        if handle.state::<DaemonState>().wait_for_daemon(startup.pid) {
+                            let url = if startup.use_http_frontend {
+                                SOURCE_URL.parse().expect("valid desktop loopback URL")
+                            } else {
+                                window.url().expect("valid bundled frontend URL")
+                            };
                             let _ = window.navigate(url);
                         } else {
                             eprintln!("[careerlens] source startup did not reach a healthy API");

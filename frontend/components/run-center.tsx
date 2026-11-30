@@ -16,7 +16,7 @@ import { RunEventProtocolError } from "@/lib/run-events";
 
 const operations: Record<BackgroundRun["operation"], string> = {
   file_import: "文档导入", media_import: "媒体解析", wiki_compile: "Wiki 编译",
-  job_analysis: "岗位分析", report: "职业报告",
+  job_analysis: "岗位分析", report: "职业报告", agent_turn: "Agent 对话",
 };
 const statuses: Record<BackgroundRun["status"], string> = {
   queued: "排队中", running: "执行中", waiting_confirmation: "等待确认",

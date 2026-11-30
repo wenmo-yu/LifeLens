@@ -59,6 +59,13 @@ pub struct DaemonState {
     pipe_name: String,
     child: Mutex<Option<Child>>,
     stopping: AtomicBool,
+    private_session: Mutex<Option<PathBuf>>,
+    ready: AtomicBool,
+}
+
+pub struct Startup {
+    pub pid: u32,
+    pub use_http_frontend: bool,
 }
 
 impl DaemonState {
@@ -70,17 +77,19 @@ impl DaemonState {
                 .unwrap_or_else(|| DEFAULT_PIPE.to_string()),
             child: Mutex::new(None),
             stopping: AtomicBool::new(false),
+            private_session: Mutex::new(None),
+            ready: AtomicBool::new(false),
         }
     }
 
     /// Start the configured packaged daemon or the repository source runtime.
     /// The child's stdio is discarded so no business content reaches our stdout.
-    pub fn spawn_if_configured(&self) -> Option<u32> {
+    pub fn spawn_if_configured(&self, resources: Option<&Path>) -> Option<Startup> {
         if env::var("CAREERLENS_DESKTOP_NO_DAEMON").as_deref() == Ok("1") {
             eprintln!("[careerlens] daemon autostart disabled by environment");
             return None;
         }
-        let (mut command, source) = match self.configured_command() {
+        let (mut command, source) = match self.configured_command(resources) {
             Ok(Some(command)) => command,
             Ok(None) => {
                 eprintln!("[careerlens] daemon not configured; run desktop/scripts/start.ps1");
@@ -109,7 +118,8 @@ impl DaemonState {
                     *slot = Some(child);
                 }
                 eprintln!("[careerlens] daemon autostart requested");
-                source.then_some(pid)
+                let packaged = self.private_session.lock().ok().is_some_and(|slot| slot.is_some());
+                (source || packaged).then_some(Startup { pid, use_http_frontend: source })
             }
             Err(_) => {
                 eprintln!("[careerlens] daemon autostart failed");
@@ -118,10 +128,36 @@ impl DaemonState {
         }
     }
 
-    fn configured_command(&self) -> Result<Option<(Command, bool)>, String> {
+    fn configured_command(&self, resources: Option<&Path>) -> Result<Option<(Command, bool)>, String> {
         let daemon_exe = env::var("CAREERLENS_DAEMON_EXE").unwrap_or_default();
         if daemon_exe.is_empty() {
-            return source_command().map(|command| command.map(|value| (value, true)));
+            if let Some(command) = source_command()? {
+                return Ok(Some((command, true)));
+            }
+            let Some(root) = resources.map(|directory| directory.join("runtime")) else {
+                return Ok(None);
+            };
+            let python = root.join("python").join("python.exe");
+            let backend = root.join("backend");
+            if !python.is_file() || !backend.join("app").is_dir() {
+                return Ok(None);
+            }
+            let data = env::var_os("CAREERLENS_DESKTOP_DATA_DIR")
+                .map(PathBuf::from)
+                .or_else(|| env::var_os("LOCALAPPDATA").map(|value| {
+                    PathBuf::from(value).join("CareerLens").join("Desktop")
+                }))
+                .filter(|value| value.is_absolute())
+                .ok_or_else(|| "desktop data directory is unavailable".to_string())?;
+            let mut command = Command::new(python);
+            if let Ok(mut slot) = self.private_session.lock() {
+                *slot = Some(data.join("desktop-session.json"));
+            }
+            command
+                .args(["-E", "-m", "app.runtime.daemon", "--source", "--private", "--data-dir"])
+                .arg(data)
+                .current_dir(backend);
+            return Ok(Some((command, false)));
         }
         let api_exe = env::var("CAREERLENS_API_EXE").unwrap_or_default();
         if !Path::new(&daemon_exe).is_file() || !Path::new(&api_exe).is_file() {
@@ -132,19 +168,36 @@ impl DaemonState {
         Ok(Some((command, false)))
     }
 
-    pub fn wait_for_source(&self, pid: u32) -> bool {
+    pub fn session(&self) -> Option<Value> {
+        if !self.ready.load(Ordering::SeqCst) || !self.child_running() {
+            return None;
+        }
+        let path = self.private_session.lock().ok()?.clone()?;
+        let content = fs::read_to_string(path).ok()?;
+        let data: Value = serde_json::from_str(&content).ok()?;
+        Some(json!({
+            "token": data["token"].as_str()?,
+            "user_id": data["user_id"].as_str()?,
+        }))
+    }
+
+    fn child_running(&self) -> bool {
+        self.child.lock().ok().and_then(|mut slot| {
+            slot.as_mut().map(|child| matches!(child.try_wait(), Ok(None)))
+        }).unwrap_or(false)
+    }
+
+    pub fn wait_for_daemon(&self, pid: u32) -> bool {
         let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
-            let child_running = self.child.lock().ok().and_then(|mut slot| {
-                slot.as_mut().map(|child| matches!(child.try_wait(), Ok(None)))
-            }).unwrap_or(false);
-            if !child_running {
+            if !self.child_running() {
                 return false;
             }
             if let Ok(status) = control::send(&self.pipe_name, "status", json!({})) {
                 if status["daemon"]["pid"].as_u64() == Some(u64::from(pid))
                     && status["backend"]["healthy"].as_bool() == Some(true)
                 {
+                    self.ready.store(true, Ordering::SeqCst);
                     return true;
                 }
             }
@@ -155,6 +208,7 @@ impl DaemonState {
 
     /// Ask the daemon to stop. Idempotent from the Host's point of view.
     pub fn stop(&self) -> Result<Value, String> {
+        self.ready.store(false, Ordering::SeqCst);
         if self.stopping.swap(true, Ordering::SeqCst) {
             return Ok(json!({ "stopping": true, "already_requested": true }));
         }

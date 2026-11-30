@@ -65,6 +65,12 @@ async def test_team_mail_is_idempotent_and_rejects_key_reuse(client):
     assert second.status_code == 201
     assert first.json()["id"] == second.json()["id"]
 
+    unavailable = await client.post(
+        f"/api/v1/agent/teams/{team_id}/messages",
+        json={**body, "user_id": "another-account"},
+    )
+    assert unavailable.status_code == 409
+
     reused = await client.post(
         f"/api/v1/agent/teams/{team_id}/messages",
         json={**body, "payload": {"summary": "不同内容"}},

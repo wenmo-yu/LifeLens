@@ -1,8 +1,15 @@
 from datetime import datetime
 from functools import lru_cache
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class WorkspaceGrant(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+    workspace_id: str = Field(min_length=1, max_length=36)
+    directory: str = Field(min_length=1, max_length=500)
+    write: bool = False
 
 
 class Settings(BaseSettings):
@@ -10,6 +17,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_prefix: str = "/api/v1"
     desktop_frontend_dir: str = ""
+    desktop_model_settings_file: str = ""
+    desktop_user_id: str = ""
     # Long-running local processes (worker, scheduler) write rotating files here.
     # Empty means stdout only, which is what CI and tests want.
     log_dir: str = "logs"
@@ -90,6 +99,8 @@ class Settings(BaseSettings):
     agent_idle_bound_seconds: int = Field(default=300, ge=30, le=3600)
     agent_turn_timeout_seconds: int = Field(default=180, ge=5, le=900)
     agent_max_turns: int = Field(default=6, ge=1, le=12)
+    agent_run_input_bytes: int = Field(default=500_000, ge=2000, le=3_000_000)
+    agent_run_tool_calls: int = Field(default=64, ge=1, le=200)
     agent_pending_per_user: int = Field(default=6, ge=1, le=50)
     agent_cli_module: str = "app.runtime.agent.cli"
     agent_model_provider: str = "demo"
@@ -105,8 +116,9 @@ class Settings(BaseSettings):
     agent_capability_ttl_seconds: int = Field(default=120, ge=10, le=900)
     agent_api_base: str = "http://127.0.0.1:8000"
     agent_scheduler_poll_seconds: float = Field(default=0.25, gt=0, le=5)
-    # File broker is opt-in: an empty root disables workspace file tools.
+    # The common root alone does not authorize access to any files.
     agent_workspace_root: str = ""
+    agent_workspace_grants: list[WorkspaceGrant] = Field(default_factory=list, max_length=100)
     agent_file_allow_extensions: str = ".txt,.md,.json,.csv"
     agent_file_max_bytes: int = Field(default=1_048_576, ge=1024, le=20 * 1024 * 1024)
     auth_mode: str = "disabled"

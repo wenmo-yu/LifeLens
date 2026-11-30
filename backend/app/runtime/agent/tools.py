@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import AgentApproval, AgentArtifact, AgentToolLedger
 from app.models.audit import AuditEvent
 from app.models.evidence import Evidence
+from app.models.run import AgentRun
 from app.retrieval.service import search_evidence
-from app.runtime.agent import file_broker
+from app.runtime.agent import file_broker, multi
 from app.services.profile import read_profile
 
 MAX_NOTE_TITLE = 200
@@ -37,6 +38,10 @@ class ToolContext:
     approval_id: str | None = None
     approved: bool = False
     args_digest: str = ""
+    actor_token_id: str | None = None
+    fencing_token: int | None = None
+    reauthorize: Callable[[], Awaitable[None]] | None = None
+    continuation: dict | None = None
 
 
 ToolHandler = Callable[[AsyncSession, str, dict, ToolContext], Awaitable[dict]]
@@ -211,6 +216,57 @@ async def _save_career_note(
         raise ToolRejected("tool_write_failed", "artifact write failed", persist=True) from exc
 
 
+async def _delegate_experts(
+    session: AsyncSession, user_id: str, args: dict[str, Any], context: ToolContext,
+) -> dict:
+    run = await session.get(AgentRun, context.run_id)
+    if (
+        run is None or run.user_id != user_id or run.session_id != context.session_id
+        or run.status != "running" or not context.invocation_id
+    ):
+        raise ToolRejected("delegation_unavailable", "Delegation requires an active run")
+    try:
+        return await multi.delegate(
+            session, run=run, args=args, invocation_id=context.invocation_id,
+            args_digest=context.args_digest, continuation=context.continuation,
+        )
+    except multi.MultiAgentConflict as exc:
+        raise ToolRejected("delegation_unavailable", str(exc)) from exc
+
+
+async def _read_team_mail(
+    session: AsyncSession, user_id: str, args: dict, context: ToolContext,
+) -> dict:
+    member = await multi.member_for_run(session, context.run_id, context.session_id, user_id)
+    if member is None:
+        raise ToolRejected("team_required", "Mailbox is available to active team members")
+    rows = await multi.read_mail(
+        session, user_id=user_id, team_id=member.team_id, recipient_task_id=member.id, limit=8,
+    )
+    return {"messages": [row.payload for row in rows]}
+
+
+async def _send_team_update(
+    session: AsyncSession, user_id: str, args: dict, context: ToolContext,
+) -> dict:
+    member = await multi.member_for_run(session, context.run_id, context.session_id, user_id)
+    if member is None or not context.invocation_id:
+        raise ToolRejected("team_required", "Mailbox is available to active team members")
+    message = args.get("message")
+    if not isinstance(message, str) or not message.strip() or len(message) > 2000:
+        raise ToolRejected("invalid_args", "Team updates must contain 1-2000 characters")
+    try:
+        row = await multi.append_mail(
+            session, user_id=user_id, team_id=member.team_id,
+            message_key=f"{context.run_id}:{context.invocation_id}",
+            payload={"role": member.role, "message": message.strip()},
+            sender_task_id=member.id, recipient_task_id=member.parent_id,
+        )
+    except multi.MultiAgentConflict as exc:
+        raise ToolRejected("mail_conflict", str(exc)) from exc
+    return {"message_id": row.id}
+
+
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec
     for spec in (
@@ -265,7 +321,7 @@ TOOLS: dict[str, ToolSpec] = {
         ),
         ToolSpec(
             name="read_workspace_file",
-            description="Read a small UTF-8 file from the configured agent workspace.",
+            description="Read a small granted UTF-8 file and its version for a later write.",
             schema={
                 "type": "object",
                 "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 500}},
@@ -277,15 +333,66 @@ TOOLS: dict[str, ToolSpec] = {
             handler=file_broker.read_file,
         ),
         ToolSpec(
+            name="delegate_experts",
+            description="Ask 1–3 career experts for evidence review or synthesis.",
+            schema={
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "maxLength": 200},
+                    "experts": {
+                        "type": "array", "minItems": 1, "maxItems": 3,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"enum": list(multi.ROLE_SCOPES)},
+                                "input": {"type": "string", "maxLength": 20000},
+                            },
+                            "required": ["role", "input"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                "required": ["title", "experts"],
+                "additionalProperties": False,
+            },
+            side_effect="delegate",
+            scope="agent.delegate",
+            handler=_delegate_experts,
+        ),
+        ToolSpec(
+            name="read_team_mail",
+            description="Read the latest messages addressed to this team member.",
+            schema={"type": "object", "properties": {}, "additionalProperties": False},
+            side_effect="read",
+            scope="agent.team",
+            handler=_read_team_mail,
+        ),
+        ToolSpec(
+            name="send_team_update",
+            description="Send a progress update to the coordinator, or broadcast as coordinator.",
+            schema={
+                "type": "object",
+                "properties": {"message": {"type": "string", "minLength": 1, "maxLength": 2000}},
+                "required": ["message"],
+                "additionalProperties": False,
+            },
+            side_effect="coordination",
+            scope="agent.team",
+            handler=_send_team_update,
+        ),
+        ToolSpec(
             name="write_workspace_file",
-            description="Write a small UTF-8 file inside the configured agent workspace.",
+            description=(
+                "Write a granted UTF-8 file. Use the read version, or null for a new file."
+            ),
             schema={
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 500},
                     "content": {"type": "string", "minLength": 1, "maxLength": 1_048_576},
+                    "expected_version": {"type": ["string", "null"]},
                 },
-                "required": ["path", "content"],
+                "required": ["path", "content", "expected_version"],
                 "additionalProperties": False,
             },
             side_effect="write",
@@ -328,6 +435,10 @@ async def invoke(
     approval_id: str | None = None,
     approved: bool = False,
     args_digest: str | None = None,
+    actor_token_id: str | None = None,
+    fencing_token: int | None = None,
+    reauthorize: Callable[[], Awaitable[None]] | None = None,
+    continuation: dict | None = None,
 ) -> dict:
     spec = TOOLS.get(name)
     if spec is None:
@@ -348,6 +459,10 @@ async def invoke(
         approval_id=approval_id,
         approved=approved,
         args_digest=digest,
+        actor_token_id=actor_token_id,
+        fencing_token=fencing_token,
+        reauthorize=reauthorize,
+        continuation=continuation,
     )
     if spec.side_effect == "write":
         prior = await session.scalar(
@@ -383,7 +498,7 @@ async def invoke(
             raise ToolRejected(
                 "approval_mismatch", "Approval does not match this write invocation"
             )
-    elif spec.side_effect != "read":
+    elif spec.side_effect not in {"read", "delegate", "coordination"}:
         raise ToolRejected("approval_required", f"Unsupported side effect: {spec.side_effect}")
 
     try:

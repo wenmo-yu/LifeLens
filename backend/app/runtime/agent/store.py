@@ -21,14 +21,25 @@ from sqlalchemy.orm import aliased, undefer
 
 from app.core.config import get_settings
 from app.models.agent import AgentApproval, AgentMessage, AgentSession
+from app.models.evidence import Evidence
+from app.models.multi import AgentTask
 from app.models.run import TERMINAL, AgentRun, RunEvent
-from app.runtime.store import ACTIVE_QUEUE, DELETION, now_seconds, read_scope, require_run_actor
+from app.runtime.store import (
+    ACTIVE_QUEUE,
+    DELETION,
+    now_seconds,
+    read_scope,
+    require_run_actor,
+    scope,
+)
+from app.services.citations import supported_references
 
 # Must stay in sync with contracts/agent-runtime-v1.json (asserted in tests).
 RUN_EVENT_KINDS = (
     "run.queued",
     "run.started",
     "run.acknowledged",
+    "team.waiting",
     "message.delta",
     "message.completed",
     "tool.requested",
@@ -277,10 +288,14 @@ async def claim_agent_run(
 ) -> AgentClaim | None:
     """CAS-claim one queued agent run, respecting admission and session exclusivity."""
 
+    # Reserve the instance admission row before counting runs. An empty user
+    # id is reserved for this internal lock and cannot be issued an API token.
+    await scope(session, "", "agent_admission")
     now = now_seconds()
     expired = list(
         await session.scalars(
             select(AgentRun)
+            .options(undefer(AgentRun.payload))
             .where(
                 AgentRun.executor_kind == "agent",
                 AgentRun.status == "running",
@@ -293,6 +308,13 @@ async def claim_agent_run(
     )
     for run in expired:
         run.fencing_token += 1
+        uncertain = (run.payload or {}).get("model_inflight")
+        if uncertain or run.attempts >= run.max_attempts:
+            reason = "model_interrupted" if uncertain else "lease_expired"
+            await _append(session, run, None, "run.failed", {"reason": reason})
+            run.status, run.error_code, run.payload = "failed", reason, {}
+            run.lease_owner = run.lease_until = None
+            continue
         run.status = "interrupted"
         run.lease_owner = None
         run.lease_until = None
@@ -321,6 +343,11 @@ async def claim_agent_run(
             and_(older.created_at == AgentRun.created_at, older.id < AgentRun.id),
         ),
     ).exists()
+    waiting_for_team = select(AgentTask.id).where(
+        AgentTask.run_id == AgentRun.id,
+        AgentTask.parent_id.is_(None),
+        AgentTask.status == "waiting",
+    ).exists()
     query = (
         select(AgentRun)
         .options(undefer(AgentRun.payload))
@@ -328,6 +355,7 @@ async def claim_agent_run(
             AgentRun.executor_kind == "agent",
             AgentRun.status.in_(ACTIVE_QUEUE),
             ~has_predecessor,
+            ~waiting_for_team,
         )
     )
     if busy_sessions:
@@ -478,6 +506,17 @@ async def settle(
     acknowledged = (run.result or {}).get("acknowledged", {})
     if generation != acknowledged.get("runtime_generation"):
         raise StaleClaim("Cannot settle a run from a stale runtime generation")
+    if stop_reason == "completed":
+        cited_ids = {
+            str(item["evidence_id"]) for item in citations or [] if item.get("evidence_id")
+        }
+        visible = (await session.execute(select(Evidence.id, Evidence.content).where(
+            Evidence.user_id == claim.user_id, Evidence.id.in_(cited_ids),
+        ))).all() if cited_ids else []
+        try:
+            citations = supported_references(text, dict(visible))
+        except ValueError:
+            stop_reason, error, text, citations = "failed", "invalid_evidence_citation", "", []
     await _append(
         session,
         run,
@@ -570,6 +609,7 @@ async def wait_for_approval(
         and previous.get("approval_requested") == approval.id
     )
     stored = dict(previous)
+    stored.pop("model_inflight", None)
     if pending_turn is not None:
         stored["pending_turn"] = dict(pending_turn)
     if pending_tool is not None:
@@ -602,7 +642,8 @@ async def wait_for_approval(
 
 
 async def decide_approval(
-    session: AsyncSession, *, user_id: str, run_id: str, approve: bool
+    session: AsyncSession, *, user_id: str, run_id: str, approve: bool,
+    approval_id: str | None = None,
 ) -> AgentRun | None:
     run = await session.scalar(
         select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user_id).with_for_update()
@@ -618,6 +659,8 @@ async def decide_approval(
         )
         .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
     )
+    if approval is not None and approval_id is not None and approval.id != approval_id:
+        raise AgentConflict("The pending approval has changed. Review the new operation.")
     if approval is None:
         # 重复决策结果一致时幂等返回；结果冲突则是持久冲突（409），
         # 不重复写事件，也不产生第二次副作用。
@@ -627,7 +670,9 @@ async def decide_approval(
             .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
         )
         expected = "approved" if approve else "denied"
-        if decided is not None and decided.status == expected:
+        if decided is not None and decided.status == expected and (
+            approval_id is None or decided.id == approval_id
+        ):
             return run
         if decided is not None and decided.status in ("approved", "denied", "expired"):
             raise AgentConflict("Approval was already decided with a different outcome")
@@ -665,6 +710,8 @@ async def fail_claim(
     except StaleClaim:
         return
     run.fencing_token += 1
+    if retry and (run.payload or {}).get("model_inflight"):
+        retry, reason = False, "model_interrupted"
     if retry and run.attempts < run.max_attempts:
         run.status = "interrupted"
         run.error_code = reason

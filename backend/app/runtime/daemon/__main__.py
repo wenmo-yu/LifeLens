@@ -17,13 +17,16 @@ def main() -> int:
         "--data-dir", type=Path, help="local SQLite and logs directory for --source",
     )
     parser.add_argument("--frontend-dir", type=Path, help="Next.js static export for --source")
+    parser.add_argument("--private", action="store_true", help="require the local desktop token")
     parser.add_argument("--pipe", default=None, help="override the control pipe name")
     parser.add_argument("--health-url", default=None, help="override the health endpoint")
     args = parser.parse_args()
 
-    if args.source and (args.data_dir is None or args.frontend_dir is None or args.health_url):
-        parser.error("--source requires --data-dir and --frontend-dir and uses fixed port 8123")
-    if not args.source and (args.data_dir is not None or args.frontend_dir is not None):
+    if args.source and (args.data_dir is None or args.health_url):
+        parser.error("--source requires --data-dir and uses fixed port 8123")
+    if args.source and not args.private and args.frontend_dir is None:
+        parser.error("Source previews require --frontend-dir")
+    if not args.source and (args.data_dir or args.frontend_dir or args.private):
         parser.error("--data-dir and --frontend-dir require --source")
     config = DaemonConfig(api_exe=args.api_exe)
     if args.pipe:
@@ -31,13 +34,17 @@ def main() -> int:
     if args.health_url:
         config.health_url = args.health_url
     if args.source:
-        frontend = args.frontend_dir.resolve()
-        if not (frontend / "index.html").is_file() or not (frontend / "_next").is_dir():
+        frontend = args.frontend_dir.resolve() if args.frontend_dir else None
+        if frontend and not (
+            (frontend / "index.html").is_file() and (frontend / "_next").is_dir()
+        ):
             parser.error("--frontend-dir must point to the Next.js desktop export")
         data_dir = args.data_dir.resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
+        if args.private:
+            config.local_session_file = data_dir / "desktop-session.json"
         config.base_env = {
-            "DESKTOP_FRONTEND_DIR": str(frontend),
+            "DESKTOP_FRONTEND_DIR": str(frontend) if frontend else "",
             "DATABASE_URL": f"sqlite+aiosqlite:///{(data_dir / 'careerlens.sqlite3').as_posix()}",
             "AUTO_CREATE_SCHEMA": "false",
             "RETRIEVAL_BACKEND": "local",

@@ -1,4 +1,8 @@
 import { readRunEvents } from "./run-events";
+import {
+  desktopAvailable, desktopServer, desktopSessionToken, LOCAL_DESKTOP_API, normalizeDesktopServer,
+  selectDesktopServer,
+} from "./desktop";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 export const SESSION_CHANGE = "careerlens-session-change";
@@ -258,8 +262,36 @@ export type AccountDeletionResult = {
   created_at: string;
 };
 
-function accessToken() {
-  return typeof window === "undefined" ? null : window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+function accessTokenKey(server = desktopServer()) {
+  return server ? SESSION_STORAGE_KEY + ":" + server : SESSION_STORAGE_KEY;
+}
+
+function accessToken(key = accessTokenKey()) {
+  return typeof window === "undefined" ? null : window.sessionStorage.getItem(key);
+}
+
+export async function connectDesktopServer(address: string, token: string): Promise<WorkspaceSession> {
+  if (!desktopAvailable()) throw new Error("请在桌面客户端中切换连接。");
+  const server = normalizeDesktopServer(address);
+  const response = await fetch(server + "/auth/me", {
+    headers: { Authorization: "Bearer " + token },
+    redirect: "error", credentials: "omit", cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw await responseError(response);
+  const session = await response.json() as WorkspaceSession;
+  if (!session.user_id || !["optional", "required"].includes(session.mode)) {
+    throw new Error("服务器未确认此令牌对应的工作区身份。");
+  }
+  window.sessionStorage.setItem(accessTokenKey(server), token);
+  selectDesktopServer(server);
+  resetWorkspaceRequests();
+  return session;
+}
+
+export function selectLocalDesktopServer() {
+  selectDesktopServer(null);
+  resetWorkspaceRequests();
 }
 
 export function resetWorkspaceRequests() {
@@ -297,7 +329,8 @@ export type BackgroundRun = {
   id: string;
   user_id: string;
   cancel_outcome?: "cancelled" | "already_cancelled" | "already_terminal";
-  operation: RunRequest["operation"] | "file_import" | "media_import";
+  operation: RunRequest["operation"] | "file_import" | "media_import" | "agent_turn";
+  session_id?: string | null;
   status: RunStatus;
   confirmation: string;
   attempts: number;
@@ -334,6 +367,10 @@ export type RunEvent = {
     error_type?: string;
     fallback?: boolean;
     block_count?: number;
+    text?: string;
+    turn?: number;
+    tool?: string;
+    team_id?: string;
   };
 };
 
@@ -360,8 +397,10 @@ export function createUploadRun(userId: string, file: File, media: boolean, key:
   return upload<BackgroundRun>("/runs/uploads", form, { "Idempotency-Key": key });
 }
 
-export function listRuns(userId: string, signal?: AbortSignal) {
-  return request<BackgroundRun[]>(`/runs?${runQuery(userId)}`, { signal });
+export function listRuns(userId: string, signal?: AbortSignal, sessionId?: string) {
+  const query = new URLSearchParams({ user_id: userId });
+  if (sessionId) query.set("session_id", sessionId);
+  return request<BackgroundRun[]>("/runs?" + query, { signal });
 }
 
 export function getRun(userId: string, id: string, signal?: AbortSignal) {
@@ -402,27 +441,36 @@ export function getCareerReport(id: string) {
 }
 
 export function setAccessToken(token: string) {
-  window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+  window.sessionStorage.setItem(accessTokenKey(), token);
   resetWorkspaceRequests();
   window.dispatchEvent(new Event(SESSION_CHANGE));
 }
 
 export function clearAccessToken() {
-  window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  window.sessionStorage.removeItem(accessTokenKey());
   resetWorkspaceRequests();
   window.dispatchEvent(new Event(SESSION_CHANGE));
 }
 
 async function scopedFetch(path: string, init: RequestInit = {}) {
   const scope = requestScope.signal;
-  const token = accessToken();
+  const server = desktopServer();
+  const base = server ?? API_URL;
+  const key = accessTokenKey(server);
+  const localToken = base === LOCAL_DESKTOP_API ? await desktopSessionToken() : null;
+  const token = localToken ?? accessToken(key);
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API_URL}${path}`, {
+  scope.throwIfAborted();
+  const response = await fetch(base + path, {
     ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
+    ...(server || localToken ? { redirect: "error", credentials: "omit" } : {}),
   });
   scope.throwIfAborted();
-  if (response.status === 401 && token && token === accessToken()) {
+  if (response.status === 401 && localToken) {
+    throw new ApiError(401, "本机凭证已失效，请退出桌面客户端后重新打开。");
+  }
+  if (response.status === 401 && token && token === accessToken(key)) {
     clearAccessToken();
     throw new ApiError(401, "会话已失效，请重新连接。");
   }
@@ -603,6 +651,10 @@ export function getAgentManifest(userId: string) {
 export function listEvidence(userId: string, limit = 100) {
   const query = new URLSearchParams({ user_id: userId, limit: String(limit) });
   return request<EvidenceBatch>(`/evidence?${query}`);
+}
+
+export function getEvidence(id: string) {
+  return request<EvidenceItem>("/evidence/" + encodeURIComponent(id));
 }
 
 export type RoleTemplate = {
@@ -1073,12 +1125,20 @@ export type AgentMessage = {
 export type AgentApproval = {
   id: string;
   run_id: string;
+  session_id: string | null;
   invocation_id: string;
   tool: string;
   args_digest: string;
   scope: string;
   status: string;
   created_at: string;
+};
+
+export type ApprovalPreview = {
+  tool: "save_career_note" | "write_workspace_file";
+  target: string;
+  content: string;
+  expected_version: string | null;
 };
 
 export type RuntimeCapabilities = {
@@ -1136,10 +1196,15 @@ export function listAgentApprovals(userId: string) {
   return request<AgentApproval[]>(`/agent/approvals?user_id=${encodeURIComponent(userId)}`);
 }
 
-export function decideAgentApproval(userId: string, runId: string, approve: boolean) {
+export function previewAgentApproval(userId: string, id: string) {
+  const query = new URLSearchParams({ user_id: userId });
+  return request<ApprovalPreview>("/agent/approvals/" + encodeURIComponent(id) + "/preview?" + query);
+}
+
+export function decideAgentApproval(userId: string, approval: AgentApproval, approve: boolean) {
   return request<Record<string, unknown>>(
-    `/agent/approvals/${encodeURIComponent(runId)}/decision`,
-    { method: "POST", body: JSON.stringify({ user_id: userId, approve }) },
+    "/agent/approvals/" + encodeURIComponent(approval.run_id) + "/decision",
+    { method: "POST", body: JSON.stringify({ user_id: userId, approve, approval_id: approval.id }) },
   );
 }
 
@@ -1149,6 +1214,25 @@ export function getRuntimeCapabilities(userId: string) {
 
 export function getRuntimeStatus(userId: string) {
   return request<RuntimeStatus>(`/runtime/status?user_id=${encodeURIComponent(userId)}`);
+}
+
+export type DesktopModelProvider = "demo" | "openai_compatible" | "local";
+export type DesktopModelSettings = {
+  provider: DesktopModelProvider;
+  base_url: string;
+  model: string;
+};
+
+export function getDesktopModel(signal?: AbortSignal) {
+  return request<DesktopModelSettings & { active_provider: string; active_model: string }>(
+    "/desktop/model", { signal },
+  );
+}
+
+export function saveDesktopModel(settings: DesktopModelSettings, key: string) {
+  return request<{ restart_required: boolean }>("/desktop/model", {
+    method: "PUT", body: JSON.stringify({ ...settings, api_key: key }),
+  });
 }
 
 export type AgentNotification = {

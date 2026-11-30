@@ -89,7 +89,7 @@ async def test_submit_acks_and_commits_are_separate(session_factory):
             ("user", "find Docker evidence"),
             ("assistant", "final answer"),
         ]
-        assert messages[1].citations == [{"evidence_id": "e1"}]
+        assert messages[1].citations == []  # No citation appears in this answer.
 
 
 async def test_stale_claim_and_wrong_generation_are_rejected(session_factory):
