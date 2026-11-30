@@ -111,6 +111,7 @@ async def test_internal_gateway_requires_a_matching_capability(agent_api):
         run_id=run_id,
         attempt=claim.attempt,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     body = {"messages": [{"role": "user", "content": "Docker"}], "tools": []}
 
@@ -130,6 +131,7 @@ async def test_internal_gateway_requires_a_matching_capability(agent_api):
         run_id=run_id,
         attempt=claim.attempt + 1,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     response = await client.post(
         "/internal/agent/model/complete",
@@ -148,6 +150,7 @@ async def test_internal_model_streams_deltas_and_tool_calls(agent_api):
         run_id=run_id,
         attempt=claim.attempt,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     payload = {
         "messages": [{"role": "user", "content": "Docker 证据"}],
@@ -182,6 +185,7 @@ async def test_internal_tool_gateway_rejects_identity_and_returns_results(agent_
         run_id=run_id,
         attempt=claim.attempt,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     response = await client.post(
         "/internal/agent/tools/invoke",

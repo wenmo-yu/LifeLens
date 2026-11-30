@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import signal
 import sys
 import time
@@ -31,7 +32,7 @@ from app.models.multi import AgentTask
 from app.models.run import AgentRun
 from app.runtime import heartbeat as process_heartbeat
 from app.runtime import logs, sandbox
-from app.runtime.agent import capability, multi, store
+from app.runtime.agent import capability, multi, store, tools
 from app.runtime.agent import schedule as schedule_service
 from app.runtime.agent import wake as wake_service
 from app.runtime.agent.pool import Pool
@@ -312,31 +313,37 @@ class AgentScheduler:
             await self._spawn_warm(slot)
         except Exception as exc:
             LOG.warning("warm spawn failed: %s", type(exc).__name__)
-            self.pool.fault(slot, f"spawn_failed:{type(exc).__name__}")
-            await self._persist_slot(slot)
 
     async def _spawn_warm(self, slot) -> None:
-        await self._persist_slot(slot)
-        settings = get_settings()
-        if settings.agent_sandbox == "appcontainer":
-            process = await self._spawn_in_container(settings)
-        else:
-            process = await asyncio.create_subprocess_exec(
-                *self.cli_command,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=_cli_env(),
-            )
-        cli = CliProcess(slot.slot_id, process)
-        self.processes[slot.slot_id] = cli
-        frame = await cli.next_event(self.config.bind_timeout)
-        if frame.get("kind") != "runtime.ready":
-            await cli.stop()
-            self.processes.pop(slot.slot_id, None)
-            raise RuntimeError("CLI did not announce readiness")
-        self.pool.mark_warm(slot, pid=process.pid)
-        await self._persist_slot(slot)
+        try:
+            await self._persist_slot(slot)
+            settings = get_settings()
+            if settings.agent_sandbox == "appcontainer":
+                process = await self._spawn_in_container(settings)
+            else:
+                process = await asyncio.create_subprocess_exec(
+                    *self.cli_command,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=_cli_env(),
+                )
+            cli = CliProcess(slot.slot_id, process)
+            self.processes[slot.slot_id] = cli
+            frame = await cli.next_event(self.config.bind_timeout)
+            if frame.get("kind") != "runtime.ready":
+                raise RuntimeError("CLI did not announce readiness")
+            self.pool.mark_warm(slot, pid=process.pid)
+            await self._persist_slot(slot)
+        except (Exception, asyncio.CancelledError) as exc:
+            self.pool.fault(slot, f"spawn_failed:{type(exc).__name__}")
+            cli = self.processes.pop(slot.slot_id, None)
+            try:
+                if cli is not None:
+                    await cli.stop()
+            finally:
+                await self._persist_slot(slot)
+            raise
 
     async def _spawn_in_container(self, settings):
         """Start the CLI inside the AppContainer using the staged runtime.
@@ -406,6 +413,11 @@ class AgentScheduler:
                 run_id=claim.run_id,
                 attempt=claim.attempt,
                 runtime_generation=generation,
+                fencing_token=claim.fencing_token,
+                ttl_seconds=max(
+                    get_settings().agent_capability_ttl_seconds,
+                    math.ceil(self.config.bind_timeout + self.config.turn_timeout) + 1,
+                ),
             )
             await cli.request(
                 "runtime.bind",
@@ -501,6 +513,7 @@ class AgentScheduler:
                         text=str(message.get("text", "")),
                         citations=list(message.get("citations") or []),
                         usage=dict(payload.get("usage") or {}),
+                        error=str(payload.get("error") or ""),
                     )
                 return DriveResult("committed", stop_reason=str(payload.get("stop_reason")))
             if kind == "approval.requested":
@@ -518,6 +531,8 @@ class AgentScheduler:
                     "args_digest": str(payload.get("args_digest", "")),
                     "invocation_id": invocation_id,
                 }
+                if isinstance(payload.get("checkpoint"), dict):
+                    pending_turn["checkpoint"] = payload["checkpoint"]
                 pending_tool = {
                     "invocation_id": invocation_id,
                     "tool": str(payload.get("tool", "")),
@@ -562,8 +577,11 @@ class AgentScheduler:
         return (
             approval.run_id == claim.run_id
             and approval.user_id == claim.user_id
+            and approval.session_id == claim.session_id
+            and approval.tool == str(pending_tool.get("tool") or "")
             and approval.invocation_id == str(pending_tool.get("invocation_id") or "")
             and approval.args_digest == str(pending_tool.get("args_digest") or "")
+            and approval.args_digest == tools.digest_args(pending_tool.get("args") or {})
             and approval.status == "approved"
         )
 
@@ -618,19 +636,25 @@ class AgentScheduler:
                 )
 
     async def _history(self, claim: store.AgentClaim) -> list[dict]:
+        through_seq = claim.payload.get("input_message_seq")
+        if not isinstance(through_seq, int):
+            # Older queued turns did not record which history row was theirs.
+            # Their durable input is the unambiguous prompt for recovery.
+            return [{"role": "user", "content": claim.text}]
         async with self.factory() as session:
             rows = await store.read_messages(
                 session,
                 user_id=claim.user_id,
                 session_id=claim.session_id,
-                after_seq=0,
                 limit=self.config.history_limit,
+                latest=True,
+                through_seq=through_seq,
             )
             return [
                 {"role": row.role, "content": row.content}
                 for row in rows
                 if row.role in ("user", "assistant")
-            ][-self.config.history_limit :]
+            ]
 
     async def _fail(self, claim: store.AgentClaim, reason: str, *, retry: bool) -> None:
         try:

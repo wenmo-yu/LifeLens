@@ -226,6 +226,7 @@ async def test_gateway_routes_namespaced_tool_through_admission(api):
     token = capability.issue(
         user_id="u1", session_id="sess-1", run_id=run_id,
         attempt=claim.attempt, runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     response = await client.post(
         "/internal/agent/tools/invoke",
@@ -277,6 +278,7 @@ async def test_gateway_scopes_come_from_the_run_token(api):
     token = capability.issue(
         user_id="u1", session_id="sess-2", run_id=run_id,
         attempt=claim.attempt, runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     response = await client.post(
         "/internal/agent/tools/invoke",
@@ -332,6 +334,7 @@ async def test_gateway_passes_execution_result_to_the_cli(api, monkeypatch):
     token = capability.issue(
         user_id="u1", session_id="sess-3", run_id=run_id,
         attempt=claim.attempt, runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     response = await client.post(
         "/internal/agent/tools/invoke",
@@ -371,6 +374,7 @@ async def test_cli_round_trip_uses_registered_read_only_connector(api, monkeypat
     token = capability.issue(
         user_id="u1", session_id=record.id, run_id=run.id,
         attempt=claim.attempt, runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     headers = {"X-Agent-Capability": token}
     tool_names = []
@@ -395,26 +399,12 @@ async def test_cli_round_trip_uses_registered_read_only_connector(api, monkeypat
     monkeypatch.setattr(model, "stream_provider", mock_model)
     output = Mock()
     monkeypatch.setattr(cli, "emit", output)
-    loop = asyncio.get_running_loop()
-
-    class Gateway:
-        async def stream_model(self, messages, tools):
-            response = await client.post("/internal/agent/model/complete", headers=headers, json={
-                "messages": messages, "tools": tools,
-            })
-            response.raise_for_status()
-            return [
-                json.loads(line[6:]) for line in response.text.splitlines()
-                if line.startswith("data: ") and line != "data: [DONE]"
-            ]
-
-        def tool(self, name, args):
-            result = asyncio.run_coroutine_threadsafe(client.post(
-                "/internal/agent/tools/invoke", headers=headers, json={"name": name, "args": args},
-            ), loop).result(timeout=5)
-            return result.json()
-
-    await cli.run_turn({"run_id": run.id}, [{"role": "user", "content": "Lookup note"}], Gateway())
+    gateway = cli.Gateway("http://test", token, record.id)
+    monkeypatch.setattr(gateway, "_client", lambda *, timeout: httpx.AsyncClient(
+        base_url="http://test", headers=headers, timeout=timeout,
+        transport=httpx.ASGITransport(app=app),
+    ))
+    await cli.run_turn({"run_id": run.id}, [{"role": "user", "content": "Lookup note"}], gateway)
     assert output.call_args.args[:2] == ("run.settled", {
         "stop_reason": "completed",
         "message": {"text": "I found the sample note.", "citations": []},

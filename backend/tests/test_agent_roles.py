@@ -219,6 +219,7 @@ async def test_gateway_narrows_tools_for_role_run(api):
         run_id=run_id,
         attempt=claim.attempt,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     headers = {"X-Agent-Capability": token}
 

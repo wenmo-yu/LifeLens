@@ -20,6 +20,7 @@ from app.models.run import AgentRun
 from app.runtime import heartbeat
 from app.runtime.agent import roles as role_service
 from app.runtime.agent import store, tools
+from app.runtime.store import RunAccessRevoked
 from app.schemas.agent import (
     ApprovalDecision,
     ApprovalRead,
@@ -127,7 +128,7 @@ async def submit_turn(
         ) from exc
     except store.AgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
-    except store.RunAccessRevoked as exc:
+    except RunAccessRevoked as exc:
         raise HTTPException(403, "Run permission was revoked") from exc
     data = RunRead.model_validate(run).model_dump(mode="json")
     await session.commit()

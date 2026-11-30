@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from app.core.config import get_settings
 
-VERSION = 1
+VERSION = 2
 
 
 class CapabilityError(Exception):
@@ -29,6 +29,7 @@ class Capability:
     run_id: str
     attempt: int
     runtime_generation: int
+    fencing_token: int
     expires_at: int
 
 
@@ -54,6 +55,7 @@ def issue(
     run_id: str,
     attempt: int,
     runtime_generation: int,
+    fencing_token: int,
     ttl_seconds: int | None = None,
 ) -> str:
     ttl = ttl_seconds or get_settings().agent_capability_ttl_seconds
@@ -64,6 +66,7 @@ def issue(
         "rid": run_id,
         "att": attempt,
         "gen": runtime_generation,
+        "fence": fencing_token,
         "exp": int(time.time()) + ttl,
     }
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
@@ -96,6 +99,7 @@ def verify(token: str) -> Capability:
             run_id=str(payload["rid"]),
             attempt=int(payload["att"]),
             runtime_generation=int(payload["gen"]),
+            fencing_token=int(payload["fence"]),
             expires_at=int(payload["exp"]),
         )
     except (KeyError, TypeError, ValueError) as exc:

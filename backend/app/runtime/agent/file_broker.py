@@ -118,7 +118,8 @@ async def read_file(
     path = _resolve(policy, str(args.get("path", "")), writing=False)
     if not path.exists():
         raise BrokerRejected("file_not_found", "file does not exist")
-    data = path.read_bytes()
+    with path.open("rb") as handle:
+        data = handle.read(policy.max_bytes + 1)
     if len(data) > policy.max_bytes:
         raise BrokerRejected("file_too_large", "file exceeds the workspace budget")
     try:

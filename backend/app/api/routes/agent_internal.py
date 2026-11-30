@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
@@ -19,7 +19,9 @@ from app.core.config import get_settings
 from app.core.database import get_session
 from app.llm.provider import ModelUnavailable
 from app.models.access_token import AccessToken
+from app.models.agent import AgentSession
 from app.models.run import AgentRun
+from app.runtime import store as runtime_store
 from app.runtime.agent import capability as caps
 from app.runtime.agent import mcp_execution, model, tools
 
@@ -55,7 +57,7 @@ class ToolInvoke(BaseModel):
 
 
 async def _capability(
-    session: AsyncSession, token: str | None
+    session: AsyncSession, token: str | None, *, writing: bool = False,
 ) -> tuple[caps.Capability, AgentRun, set[str] | None]:
     if not token:
         raise HTTPException(401, "Missing agent capability")
@@ -63,21 +65,48 @@ async def _capability(
         claim = caps.verify(token)
     except caps.CapabilityError as exc:
         raise HTTPException(401, str(exc)) from exc
-    # payload is deferred; load it eagerly because the role allowlist lives there.
+    if writing:
+        # Token revocation and data deletion use the same user scope. Hold
+        # this lock through the write and check the current actor afterward.
+        await runtime_store.scope(session, claim.user_id)
+    conditions = (
+        AgentRun.id == claim.run_id,
+        AgentRun.user_id == claim.user_id,
+        AgentRun.session_id == claim.session_id,
+        AgentRun.executor_kind == "agent",
+        AgentRun.status == "running",
+        AgentRun.attempts == claim.attempt,
+        AgentRun.fencing_token == claim.fencing_token,
+        AgentRun.lease_owner.is_not(None),
+        AgentRun.lease_until > runtime_store.now_seconds(),
+    )
+    if writing:
+        # Cancellation and lease takeover update this row. The predicate
+        # and the write lock belong to the same database transaction.
+        held = await session.execute(
+            update(AgentRun).where(*conditions).values(fencing_token=AgentRun.fencing_token)
+        )
+        if held.rowcount != 1:
+            raise HTTPException(409, "Capability no longer matches an active run")
     run = await session.scalar(
         select(AgentRun)
-        .where(AgentRun.id == claim.run_id)
+        .where(*conditions)
         .options(undefer(AgentRun.payload))
     )
-    if (
-        run is None
-        or run.user_id != claim.user_id
-        or run.session_id != claim.session_id
-        or run.executor_kind != "agent"
-        or run.status != "running"
-        or run.attempts != claim.attempt
-    ):
+    generation = await session.scalar(select(AgentSession.runtime_generation).where(
+        AgentSession.id == claim.session_id,
+        AgentSession.user_id == claim.user_id,
+        AgentSession.status == "active",
+    ))
+    if run is None or generation != claim.runtime_generation:
         raise HTTPException(409, "Capability no longer matches an active run")
+    try:
+        await runtime_store.require_run_actor(session, run.user_id, run.actor_token_id)
+    except runtime_store.RunAccessRevoked as exc:
+        raise HTTPException(403, "Run permission was revoked") from exc
+    deletion_epoch = await runtime_store.read_scope(session, run.user_id, runtime_store.DELETION)
+    if run.input_epoch != deletion_epoch:
+        raise HTTPException(409, "Run inputs were deleted")
     # A role narrows the tool set at the trusted gateway. The CLI cannot widen
     # it: both the model's offered tools and every invocation are intersected
     # with the frozen allowlist recorded in the run payload.
@@ -116,14 +145,24 @@ async def complete(
 ):
     claim, run, role_allowed = await _capability(session, capability)
     messages = [message.model_dump() for message in payload.messages]
-    allowed = {tool["name"] for tool in tools.definitions()}
-    if role_allowed is not None:
-        allowed &= role_allowed
-    offered = [tool for tool in payload.tools if tool.get("name") in allowed]
+    caller_scopes = await _caller_scopes(session, run)
+    requested = {
+        tool["name"] for tool in payload.tools if isinstance(tool.get("name"), str)
+    }
+    offered = [
+        tool for tool in tools.definitions()
+        if tool["name"] in requested
+        and (role_allowed is None or tool["name"] in role_allowed)
+        and (
+            "manage" in caller_scopes
+            or ("write" if tools.TOOLS[tool["name"]].side_effect == "write" else "read")
+            in caller_scopes
+        )
+    ]
     if role_allowed is None:
         external = await mcp_execution.model_tools(
             session, user_id=claim.user_id, session_id=claim.session_id,
-            caller_scopes=await _caller_scopes(session, run),
+            caller_scopes=caller_scopes,
         )
         offered.extend(tool.definition() for tool in external)
     provider = get_settings().agent_model_provider
@@ -157,18 +196,26 @@ async def invoke_tool(
     session: Session,
     capability: CapabilityHeader = None,
 ):
-    claim, run, role_allowed = await _capability(session, capability)
+    spec = tools.TOOLS.get(payload.name)
+    writing = spec is not None and spec.side_effect == "write"
+    claim, run, role_allowed = await _capability(session, capability, writing=writing)
+    if payload.session_id and payload.session_id != claim.session_id:
+        raise HTTPException(409, "Tool session does not match the active run")
     if role_allowed is not None and payload.name not in role_allowed:
         return {
             "ok": False,
             "code": "tool_not_allowed",
             "message": "Tool is not allowed for this role",
         }
+    caller_scopes = await _caller_scopes(session, run)
+    if spec is not None and not {"manage", "write" if writing else "read"}.intersection(
+        caller_scopes
+    ):
+        return {"ok": False, "code": "scope_insufficient", "message": "Tool scope is required"}
     qualified = payload.name
     digest = None
     model_alias = payload.name.startswith(mcp_execution.MODEL_TOOL_PREFIX)
     if model_alias or mcp_execution.is_mcp_tool(payload.name):
-        caller_scopes = await _caller_scopes(session, run)
         if model_alias:
             registered = await mcp_execution.model_tools(
                 session, user_id=claim.user_id, session_id=claim.session_id,
@@ -198,7 +245,7 @@ async def invoke_tool(
             name=payload.name,
             args=payload.args,
             run_id=claim.run_id,
-            session_id=payload.session_id or "",
+            session_id=claim.session_id,
             invocation_id=payload.invocation_id,
             approval_id=payload.approval_id,
             approved=payload.approved,

@@ -10,9 +10,9 @@
 
 ## 从消息到一次 Run
 
-1. 在 `/agent` 选择会话后提交消息。API 先核对 scheduler 心跳，再把消息和 Run 写进同一事务。重复请求使用同一个 `Idempotency-Key` 时返回原 Run。
-2. Scheduler 领取 Run，绑定一个 Python CLI，向它传入本轮身份与会话信息。CLI 用 JSONL 回传 ACK 和事件，模型与工具请求走 FastAPI 内部网关。
-3. 内置写工具如 `save_career_note` 需要用户审批。允许一次写入后由工具账本记录结果，进程重启时可以继续恢复。
+1. 在 `/agent` 选择会话后提交消息。API 核对 scheduler 心跳，将用户输入保存在待领取的 Run 中。重复请求使用同一个 `Idempotency-Key` 时返回原 Run。
+2. Scheduler 领取 Run 时将输入追加到会话，再把截至本轮输入的最新历史交给 Python CLI。CLI 用 JSONL 回传 ACK 和增量事件，模型与工具请求走 FastAPI 内部网关。
+3. 内置写工具如 `save_career_note` 需要用户审批。等待审批时会话仍保留这一轮。批准后，CLI 从检查点继续执行本轮工具，账本记录已批准写入的结果。
 4. 工作台接收 SSE 事件，用最后一条序号重连。终态以 `GET /api/v1/runs/{run_id}` 为准。收到答复时可同时检查消息区与实时面板。
 
 计划以数据库保存下次时间和错过策略，角色配置按 Run 固定版本。工作台展示计划状态、待处理通知及搜索结果。创建和绑定角色、计划可从 [API 参考](api-and-configuration.md#启动持久-agent)找到入口。

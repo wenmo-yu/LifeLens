@@ -17,16 +17,17 @@ import asyncio
 import json
 import sys
 import threading
-import urllib.error
-import urllib.request
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from typing import Any
+
+import httpx
 
 from app.core.config import get_settings
 from app.runtime.agent import model as model_gateway
 from app.runtime.agent import tools as tool_registry
 
 MAX_FRAME = 1_048_576
-DELTA_BATCH_CHARS = 72
 PROTOCOL = 1
 
 
@@ -63,18 +64,15 @@ class Gateway:
         self.capability = capability
         self.session_id = session_id
 
-    def _request(self, path: str, body: dict) -> urllib.request.Request:
-        return urllib.request.Request(
-            f"{self.base_url}{path}",
-            data=json.dumps(body, ensure_ascii=False).encode(),
-            headers={
-                "Content-Type": "application/json",
-                "X-Agent-Capability": self.capability,
-            },
-            method="POST",
+    def _client(self, *, timeout: float) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self.base_url,
+            headers={"X-Agent-Capability": self.capability},
+            timeout=timeout,
+            trust_env=False,
         )
 
-    def tool(
+    async def tool(
         self,
         name: str,
         args: dict,
@@ -96,49 +94,180 @@ class Gateway:
         if approved:
             body["approved"] = True
         try:
-            with urllib.request.urlopen(
-                self._request("/internal/agent/tools/invoke", body),
-                timeout=60,
+            async with self._client(timeout=60) as client:
+                response = await client.post("/internal/agent/tools/invoke", json=body)
+                response.raise_for_status()
+                result = response.json()
+                if isinstance(result, dict):
+                    return result
+        except httpx.HTTPStatusError as exc:
+            return {
+                "ok": False, "code": "gateway_error", "message": f"HTTP {exc.response.status_code}",
+            }
+        except httpx.RequestError:
+            return {"ok": False, "code": "gateway_unreachable"}
+        except ValueError:
+            pass
+        return {"ok": False, "code": "invalid_tool_response"}
+
+    async def stream_model(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[dict]:
+        async with self._client(timeout=120) as client:
+            async with client.stream(
+                "POST", "/internal/agent/model/complete",
+                json={"messages": messages, "tools": tools},
             ) as response:
-                return json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            try:
-                return json.loads(exc.read())
-            except json.JSONDecodeError:
-                return {"ok": False, "code": "gateway_error", "message": f"HTTP {exc.code}"}
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            return {"ok": False, "code": "gateway_unreachable", "message": str(exc)}
+                response.raise_for_status()
+                async for frame in model_gateway.iter_sse_data(response):
+                    if frame == "[DONE]":
+                        return
+                    event = json.loads(frame)
+                    if not isinstance(event, dict):
+                        raise ValueError("Expected an object in the model stream")
+                    yield event
+        raise httpx.RemoteProtocolError("Gateway stream closed before completion")
 
-    async def stream_model(self, messages: list[dict], tools: list[dict]) -> list[dict]:
-        """Read the gateway SSE stream and return parsed events (blocking I/O off-loop)."""
-        return await asyncio.to_thread(self._stream_model_blocking, messages, tools)
 
-    def _stream_model_blocking(self, messages: list[dict], tools: list[dict]) -> list[dict]:
-        events: list[dict] = []
-        request = self._request(
-            "/internal/agent/model/complete", {"messages": messages, "tools": tools}
+@dataclass
+class _Run:
+    identity: dict
+    history: list[dict]
+    initial_messages: int
+    seq: int = 0
+    usage: dict[str, int] = field(
+        default_factory=lambda: {"input_tokens": 0, "output_tokens": 0}
+    )
+    citations: list[dict] = field(default_factory=list)
+
+    def event(self, kind: str, payload: dict) -> None:
+        self.seq += 1
+        emit(kind, payload, run=self.identity, seq=self.seq)
+
+    def settle(self, reason: str, *, text: str = "", error: str = "", turns: int = 0) -> None:
+        if reason == "completed":
+            self.event("message.completed", {
+                "turn": "final", "text": text, "citation_count": len(self.citations),
+            })
+        payload = {
+            "stop_reason": reason,
+            "message": {"text": text, "citations": self.citations if text else []},
+            "usage": self.usage,
+            "turns": turns,
+        }
+        if error:
+            payload["error"] = error
+        self.event("run.settled", payload)
+
+    async def read_model(
+        self, gateway: Gateway, definitions: list[dict], turn: int
+    ) -> tuple[str, list[dict], dict]:
+        text: list[str] = []
+        calls: list[dict] = []
+        done = None
+        async for event in gateway.stream_model(self.history, definitions):
+            if done is not None:
+                raise ValueError("Unexpected event after model completion")
+            match event.get("type"):
+                case "delta":
+                    chunk = str(event.get("text") or "")
+                    if chunk:
+                        text.append(chunk)
+                        self.event("message.delta", {"text": chunk, "turn": turn})
+                case "tool_call":
+                    calls.append(event)
+                case "done":
+                    done = event
+        if done is None:
+            raise ValueError("Missing model completion event")
+        for key in self.usage:
+            self.usage[key] += int((done.get("usage") or {}).get(key) or 0)
+        return "".join(text), calls, done
+
+    async def execute_tools(
+        self,
+        gateway: Gateway,
+        calls: list[dict],
+        turn: int,
+        text: str,
+        *,
+        start: int = 0,
+        approval: dict | None = None,
+    ) -> bool:
+        self.event(
+            "tool.requested",
+            {"invocation_ids": [call["id"] for call in calls[start:]], "turn": turn},
         )
-        try:
-            with urllib.request.urlopen(request, timeout=120) as response:
-                for raw in response:
-                    line = raw.decode("utf-8", "strict").strip()
-                    if not line.startswith("data:"):
-                        continue
-                    payload = line[5:].strip()
-                    if payload == "[DONE]":
-                        break
-                    events.append(json.loads(payload))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", "replace")[:300]
-            raise RuntimeError(f"gateway_http_{exc.code}:{body}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise RuntimeError(f"gateway_unreachable:{exc}") from exc
-        return events
+        for index, call in enumerate(calls[start:], start=start):
+            call_id, name, args = call["id"], call["name"], call["args"]
+            digest = tool_registry.digest_args(args)
+            approved = approval is not None and approval["invocation_id"] == call_id
+            spec = tool_registry.TOOLS.get(name)
+            if spec is not None and spec.side_effect == "write" and not approved:
+                self.event("approval.requested", {
+                    "invocation_id": call_id,
+                    "tool": name,
+                    "args_digest": digest,
+                    "scope": spec.scope,
+                    "args": args,
+                    "tool_calls": calls,
+                    "text": text,
+                    "turn": turn,
+                    "checkpoint": {
+                        "history": self.history[self.initial_messages:],
+                        "index": index,
+                        "usage": self.usage,
+                        "citations": self.citations,
+                    },
+                })
+                return False
+            result = await gateway.tool(
+                name,
+                args,
+                invocation_id=call_id,
+                approval_id=approval["approval_id"] if approved else None,
+                args_digest=digest if approved else None,
+                approved=approved,
+            )
+            ok = bool(result.get("ok"))
+            self.event("tool.completed", {
+                "invocation_id": call_id,
+                "status": "succeeded" if ok else "failed",
+                "tool": name,
+                "args_digest": digest,
+                "error": None if ok else result.get("code", "tool_error"),
+            })
+            if not ok:
+                self.settle("failed", error=str(result.get("code") or "tool_error"), turns=turn + 1)
+                return False
+            payload = result.get("result") or {}
+            self.history.append(model_gateway.tool_result_message(call_id, name, payload))
+            if name != "search_evidence":
+                continue
+            for item in payload.get("items", []) or []:
+                if isinstance(item, dict) and item.get("evidence_id"):
+                    self.citations.append({
+                        "evidence_id": item["evidence_id"],
+                        "source_name": item.get("source_name"),
+                        "source_type": item.get("source_type"),
+                    })
+        return True
 
 
-def _digest(args: dict) -> str:
-    # Must match the gateway's canonical digest so an approval can be verified.
-    return tool_registry.digest_args(args)
+def _tool_ids(calls: list[dict]) -> set[str]:
+    ids: set[str] = set()
+    for call in calls:
+        if not isinstance(call, dict):
+            raise ValueError("Expected a tool intent object")
+        call_id = call.get("id")
+        if (
+            not isinstance(call_id, str)
+            or not call_id
+            or call_id in ids
+            or not isinstance(call.get("name"), str)
+            or not isinstance(call.get("args"), dict)
+        ):
+            raise ValueError("Invalid or duplicate tool intent")
+        ids.add(call_id)
+    return ids
 
 
 async def run_turn(
@@ -149,260 +278,86 @@ async def run_turn(
     pending_tool: dict | None = None,
     pending_turn: dict | None = None,
 ) -> None:
-    tools = tool_registry.definitions()
-    history = list(messages)
-    usage_total = {"input_tokens": 0, "output_tokens": 0}
-    seq = 0
-    text_parts: list[str] = []
-    citations: list[dict] = []
+    state = _Run(run, list(messages), len(messages))
+    definitions = tool_registry.definitions()
     max_turns = get_settings().agent_max_turns
-    restored_ids: set[str] = set()
     start_turn = 0
+    seen_calls: set[str] = set()
 
-    if pending_tool and pending_turn:
-        # Replay exactly the approved invocation once, then continue from the
-        # following model turn. Recovery can never request approval again.
-        call_id = str(pending_tool.get("invocation_id") or "")
-        name = str(pending_tool.get("tool") or "")
-        args = dict(pending_tool.get("args") or {})
-        digest = str(pending_tool.get("args_digest") or _digest(args))
-        approval_id = str(pending_tool.get("approval_id") or "")
-        turn = int(pending_turn.get("turn", 0) or 0)
-        seq += 1
-        emit(
-            "tool.requested",
-            {"invocation_ids": [call_id], "turn": turn},
-            run=run,
-            seq=seq,
-        )
-        history.append(
-            {
-                "role": "assistant",
-                "content": str(pending_turn.get("text") or ""),
-                "tool_calls": list(pending_turn.get("tool_calls") or []),
-            }
-        )
-        result = await asyncio.to_thread(
-            gateway.tool,
-            name,
-            args,
-            invocation_id=call_id,
-            approval_id=approval_id,
-            args_digest=digest,
-            approved=True,
-        )
-        ok = bool(result.get("ok", False))
-        seq += 1
-        emit(
-            "tool.completed",
-            {
-                "invocation_id": call_id,
-                "status": "succeeded" if ok else "failed",
-                "tool": name,
-                "args_digest": digest,
-                "error": None if ok else result.get("code", "tool_error"),
-            },
-            run=run,
-            seq=seq,
-        )
-        if not ok:
-            emit(
-                "run.settled",
-                {
-                    "stop_reason": "failed",
-                    "message": {"text": "", "citations": []},
-                    "usage": usage_total,
-                    "error": result.get("code", "tool_error"),
-                },
-                run=run,
-                seq=seq + 1,
-            )
+    if pending_tool or pending_turn:
+        try:
+            calls = list(pending_turn["tool_calls"])
+            seen_calls = _tool_ids(calls)
+            turn = int(pending_turn["turn"])
+            checkpoint = pending_turn.get("checkpoint")
+            text = str(pending_turn.get("text") or "")
+            call_id = pending_tool["invocation_id"]
+            call = next(call for call in calls if call["id"] == call_id)
+            if (
+                not pending_tool.get("approval_id")
+                or call["name"] != pending_tool["tool"]
+                or tool_registry.digest_args(call["args"]) != pending_tool["args_digest"]
+                or tool_registry.digest_args(pending_tool["args"]) != pending_tool["args_digest"]
+                or not 0 <= turn < max_turns
+            ):
+                raise ValueError("Approval does not match the pending tool call")
+            index = 0
+            if checkpoint is None:
+                # Legacy checkpoints paused before executing any tool in this turn.
+                state.history.append({"role": "assistant", "content": text, "tool_calls": calls})
+            else:
+                index = int(checkpoint["index"])
+                if index < 0 or calls[index]["id"] != call_id:
+                    raise ValueError("Approval does not match the checkpoint position")
+                generated = list(checkpoint["history"])
+                state.history.extend(generated)
+                state.usage.update(checkpoint["usage"])
+                state.citations.extend(checkpoint["citations"])
+                for message in generated:
+                    if message.get("role") == "assistant":
+                        seen_calls.update(_tool_ids(message.get("tool_calls") or []))
+        except (TypeError, ValueError, KeyError, IndexError, StopIteration):
+            state.settle("failed", error="invalid_approval_checkpoint")
             return
-        payload_result = result.get("result") or {}
-        for item in payload_result.get("items", []) or []:
-            if item.get("evidence_id"):
-                citations.append(
-                    {
-                        "evidence_id": item["evidence_id"],
-                        "source_name": item.get("source_name"),
-                        "source_type": item.get("source_type"),
-                    }
-                )
-        history.append(model_gateway.tool_result_message(call_id, name, payload_result))
-        restored_ids.add(call_id)
+        if not await state.execute_tools(
+            gateway, calls, turn, text, start=index, approval=pending_tool,
+        ):
+            return
         start_turn = turn + 1
 
-    for turn_index in range(start_turn, max_turns):
+    for turn in range(start_turn, max_turns):
         try:
-            events = await gateway.stream_model(history, tools)
-        except Exception as exc:  # provider/gateway failure is a failed turn, not a hang
+            text, calls, done = await state.read_model(gateway, definitions, turn)
+            ids = _tool_ids(calls)
+            if seen_calls & ids:
+                raise ValueError("Model reused a tool invocation ID in this run")
+            seen_calls.update(ids)
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             log("model.failed", error=type(exc).__name__)
-            emit(
-                "run.settled",
-                {
-                    "stop_reason": "failed",
-                    "message": {"text": "", "citations": []},
-                    "usage": usage_total,
-                    "error": "model_gateway_failed",
-                },
-                run=run,
-                seq=seq + 1,
-            )
+            state.settle("failed", error="model_gateway_failed", turns=turn + 1)
             return
-        buffered = ""
-        tool_calls: list[dict] = []
-        stop_reason = "completed"
-        done_error = None
-        for event in events:
-            kind = event.get("type")
-            if kind == "delta":
-                buffered += str(event.get("text", ""))
-                while len(buffered) >= DELTA_BATCH_CHARS:
-                    chunk, buffered = buffered[:DELTA_BATCH_CHARS], buffered[DELTA_BATCH_CHARS:]
-                    seq += 1
-                    text_parts.append(chunk)
-                    emit("message.delta", {"text": chunk, "turn": turn_index}, run=run, seq=seq)
-            elif kind == "tool_call":
-                tool_calls.append(event)
-            elif kind == "done":
-                stop_reason = str(event.get("stop_reason", stop_reason))
-                done_error = event.get("error")
-                usage = event.get("usage") or {}
-                for key in usage_total:
-                    usage_total[key] += int(usage.get(key, 0) or 0)
-        if buffered:
-            seq += 1
-            text_parts.append(buffered)
-            emit("message.delta", {"text": buffered, "turn": turn_index}, run=run, seq=seq)
 
-        if stop_reason in {
-            "model_unavailable",
-            "invalid_request",
-            "tool_not_allowed",
-            "invalid_tool_args",
-        }:
-            emit(
-                "run.settled",
-                {
-                    "stop_reason": "failed",
-                    "message": {"text": "", "citations": []},
-                    "usage": usage_total,
-                    "error": str(done_error or stop_reason),
-                },
-                run=run,
-                seq=seq + 1,
+        reason = str(done.get("stop_reason") or "")
+        if reason == "completed" and not calls and text.strip():
+            state.settle(reason, text=text, turns=turn + 1)
+            return
+        if reason != "tool_calls" or not calls:
+            error = done.get("error") or reason
+            if reason in {"", "completed", "tool_calls"}:
+                error = "invalid_model_completion"
+            state.settle(
+                "output_truncated" if reason == "output_truncated" else "failed",
+                error=str(error),
+                turns=turn + 1,
             )
             return
-        if not tool_calls:
+        if turn + 1 == max_turns:
             break
-
-        history.append(
-            {"role": "assistant", "content": "".join(text_parts), "tool_calls": tool_calls}
-        )
-        seq += 1
-        emit(
-            "tool.requested",
-            {"invocation_ids": [call["id"] for call in tool_calls], "turn": turn_index},
-            run=run,
-            seq=seq,
-        )
-        write_call = None
-        write_scope = ""
-        for call in tool_calls:
-            spec = tool_registry.TOOLS.get(call.get("name"))
-            if (
-                spec is not None
-                and spec.side_effect == "write"
-                and call.get("id") not in restored_ids
-            ):
-                write_call = call
-                write_scope = spec.scope
-                break
-        if write_call is not None:
-            # 写工具先停在审批屏障：本轮不执行，也不 emit run.settled。
-            seq += 1
-            emit(
-                "approval.requested",
-                {
-                    "invocation_id": write_call["id"],
-                    "tool": write_call["name"],
-                    "args_digest": _digest(write_call.get("args") or {}),
-                    "scope": write_scope,
-                    "args": write_call.get("args") or {},
-                    "tool_calls": tool_calls,
-                    "text": "".join(text_parts),
-                    "turn": turn_index,
-                },
-                run=run,
-                seq=seq,
-            )
+        state.history.append({"role": "assistant", "content": text, "tool_calls": calls})
+        if not await state.execute_tools(gateway, calls, turn, text):
             return
-        for call in tool_calls:
-            if call["id"] in restored_ids:
-                continue  # 已恢复的 invocation 绝不重复执行
-            result = await asyncio.to_thread(gateway.tool, call["name"], call.get("args") or {})
-            ok = bool(result.get("ok", False))
-            seq += 1
-            emit(
-                "tool.completed",
-                {
-                    "invocation_id": call["id"],
-                    "status": "succeeded" if ok else "failed",
-                    "tool": call["name"],
-                    "args_digest": _digest(call.get("args") or {}),
-                    "error": None if ok else result.get("code", "tool_error"),
-                },
-                run=run,
-                seq=seq,
-            )
-            if not ok:
-                emit(
-                    "run.settled",
-                    {
-                        "stop_reason": "failed",
-                        "message": {"text": "", "citations": []},
-                        "usage": usage_total,
-                        "error": result.get("code", "tool_error"),
-                    },
-                    run=run,
-                    seq=seq + 1,
-                )
-                return
-            payload = result.get("result", {})
-            for item in payload.get("items", []) or []:
-                if item.get("evidence_id"):
-                    citations.append(
-                        {
-                            "evidence_id": item["evidence_id"],
-                            "source_name": item.get("source_name"),
-                            "source_type": item.get("source_type"),
-                        }
-                    )
-            history.append(
-                model_gateway.tool_result_message(call["id"], call["name"], payload)
-            )
-        # A tool turn produced no user-visible final answer yet; keep looping.
-        text_parts = []
 
-    seq += 1
-    emit(
-        "message.completed",
-        {"turn": "final", "text": "".join(text_parts), "citation_count": len(citations)},
-        run=run,
-        seq=seq,
-    )
-    seq += 1
-    emit(
-        "run.settled",
-        {
-            "stop_reason": "completed",
-            "message": {"text": "".join(text_parts), "citations": citations},
-            "usage": usage_total,
-            "turns": turn_index + 1 if "turn_index" in locals() else 0,
-        },
-        run=run,
-        seq=seq,
-    )
+    state.settle("budget_exhausted", turns=max_turns)
 
 
 async def serve(*, warm: bool) -> int:
@@ -454,9 +409,16 @@ async def serve(*, warm: bool) -> int:
         params = frame.get("params") or {}
 
         if method == "runtime.bind":
+            if bound is not None:
+                respond(request_id, ok=False, error={
+                    "code": "duplicate_request", "message": "Runtime has already been bound",
+                })
+                continue
             bound = {
                 "session_id": params.get("session_id"),
                 "runtime_generation": params.get("runtime_generation"),
+                "run_id": params.get("run_id"),
+                "attempt": params.get("attempt"),
                 "api_base": params.get("api_base"),
                 "capability": params.get("capability"),
                 "messages": params.get("messages") or [],
@@ -472,6 +434,19 @@ async def serve(*, warm: bool) -> int:
                     ok=False,
                     error={"code": "not_ready", "message": "bind before run.start"},
                 )
+                continue
+            if task is not None:
+                respond(request_id, ok=False, error={
+                    "code": "run_busy", "message": "Runtime already accepted a run",
+                })
+                continue
+            if any(
+                bound.get(key) is not None and params.get(key, bound[key]) != bound[key]
+                for key in ("run_id", "attempt", "runtime_generation")
+            ):
+                respond(request_id, ok=False, error={
+                    "code": "stale_generation", "message": "Run differs from the bound identity",
+                })
                 continue
             run = {
                 "run_id": params.get("run_id"),

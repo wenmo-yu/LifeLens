@@ -25,6 +25,7 @@ async def _approval(session, *, args, user="u1", run="r1", invocation="call-1", 
     record = AgentApproval(
         run_id=run,
         user_id=user,
+        session_id="s1",
         invocation_id=invocation,
         tool="write_workspace_file",
         args_digest=tools.digest_args(args),

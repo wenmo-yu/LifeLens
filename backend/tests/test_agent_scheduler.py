@@ -184,6 +184,31 @@ async def test_shutdown_kills_spawned_processes(session_factory):
     assert scheduler.processes == {}
 
 
+async def test_warm_process_that_never_announces_readiness_is_reaped(
+    session_factory, monkeypatch,
+):
+    scheduler = make_scheduler(session_factory, bind_timeout=0.15)
+    scheduler.cli_command = [sys.executable, "-c", "import time; time.sleep(20)"]
+    spawned = []
+    create_process = asyncio.create_subprocess_exec
+
+    async def record_process(*args, **kwargs):
+        process = await create_process(*args, **kwargs)
+        spawned.append(process)
+        return process
+
+    monkeypatch.setattr(scheduler_module.asyncio, "create_subprocess_exec", record_process)
+    try:
+        await scheduler._refill_warm()
+        assert len(spawned) == 1 and spawned[0].returncode is not None
+        assert not scheduler.processes
+        async with session_factory() as session:
+            slot = await session.scalar(select(AgentRuntimeSlot))
+            assert slot.state == "faulted"
+    finally:
+        await scheduler.shutdown()
+
+
 async def test_six_queued_runs_never_exceed_admission_or_process_cap(session_factory):
     run_ids = []
     for index in range(6):

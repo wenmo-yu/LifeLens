@@ -15,7 +15,8 @@ from app.runtime.agent import capability, model, tools
 
 def test_capability_roundtrip_and_tamper_detection():
     token = capability.issue(
-        user_id="u1", session_id="s1", run_id="r1", attempt=2, runtime_generation=3
+        user_id="u1", session_id="s1", run_id="r1", attempt=2, runtime_generation=3,
+        fencing_token=1,
     )
     claim = capability.verify(token)
     assert (claim.user_id, claim.session_id, claim.run_id) == ("u1", "s1", "r1")
@@ -32,7 +33,8 @@ def test_capability_roundtrip_and_tamper_detection():
 def test_capability_expires(monkeypatch):
     monkeypatch.setattr(capability.time, "time", lambda: 1000)
     token = capability.issue(
-        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=1, ttl_seconds=10
+        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=1, ttl_seconds=10,
+        fencing_token=1,
     )
     monkeypatch.setattr(capability.time, "time", lambda: 1011)
     with pytest.raises(capability.CapabilityError):
@@ -461,6 +463,7 @@ async def _approved_note(
     record = AgentApproval(
         run_id=run,
         user_id=user,
+        session_id="s1",
         invocation_id=invocation,
         tool="save_career_note",
         args_digest=tools.digest_args(args),

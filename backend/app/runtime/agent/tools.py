@@ -338,7 +338,9 @@ async def invoke(
         if forbidden in args:
             raise ToolRejected("identity_in_args", f"{forbidden} must not be supplied by the model")
 
-    digest = args_digest or digest_args(args)
+    digest = digest_args(args)
+    if args_digest is not None and args_digest != digest:
+        raise ToolRejected("invalid_digest", "Tool arguments do not match the supplied digest")
     context = ToolContext(
         run_id=run_id,
         session_id=session_id,
@@ -355,7 +357,10 @@ async def invoke(
             )
         )
         if prior is not None and (
-            prior.args_digest != digest or prior.tool != name
+            prior.args_digest != digest
+            or prior.tool != name
+            or prior.user_id != user_id
+            or (prior.session_id or "") != session_id
         ):
             raise ToolRejected(
                 "tool_ledger_conflict", "invocation was already recorded by another tool or digest"
@@ -367,7 +372,9 @@ async def invoke(
                 AgentApproval.id == approval_id,
                 AgentApproval.run_id == run_id,
                 AgentApproval.user_id == user_id,
+                AgentApproval.session_id == session_id,
                 AgentApproval.invocation_id == invocation_id,
+                AgentApproval.tool == name,
                 AgentApproval.args_digest == digest,
                 AgentApproval.status == "approved",
             )

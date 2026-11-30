@@ -232,7 +232,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/runtime/reindex.py` | 维护窗口内全量重建并核对 Qdrant 目标集合 |
 | `backend/app/runtime/agent/model.py` | 自研模型网关：demo/scripted 兼容、OpenAI-compatible SSE、工具分片装配、重试与成本指标 |
 | `backend/app/runtime/agent/tools.py` | 工具注册表：只读 `search_evidence/get_profile` + 写工具 `save_career_note`；approval/digest/ledger 校验 |
-| `backend/app/runtime/agent/cli.py` | 每会话 CLI：JSONL v1、审批屏障、批准后单 invocation 恢复、模型流消费 |
+| `backend/app/runtime/agent/cli.py` | 生产 Python Agent Core、JSONL v1、实时模型流、顺序工具调用和整轮审批续跑 |
 | `backend/app/runtime/agent/scheduler.py` | 调度器：预热/准入/租约/代际、审批恢复、schedule tick 触发、启动时唤醒对账、心跳 |
 | `backend/app/runtime/agent/multi.py` | M6 任务树、邮箱去重、预算累计、结果投影与父取消级联 |
 | `backend/app/runtime/agent/schedule.py` | M8 计划创建、occurrence 幂等、misfire 策略与 due 触发；绑定角色时用角色会话/prompt 并写工具快照 |
@@ -485,6 +485,7 @@ Windows 源码启动通过 `desktop/scripts/start.ps1` 构建宿主并由 daemon
 | v0.4.0 | 持久后台 Run、Worker/Coordinator、SSE、审批取消、租约恢复、fencing、索引 outbox、任务中心 | 长任务以 `runtime/` + `api/routes/runs.py` + `components/run-center.tsx` 为准；不要把长任务当成请求线程里的同步调用 |
 | 未发布整改 | 分离 API/MCP/实例运维身份，靠持久任务清理外部副本，聊天上下文改用关系表，向量集合检查指纹 | 升级先运行迁移，维护窗口内重建旧向量集合；生产配置和恢复命令以 `docs/api-and-configuration.md` 为准 |
 | V4 M0–M8（未发布） | 自研 Runner/JSONL、daemon、预热池、模型网关、写工具审批账本、任务树、计划与 Tauri 宿主 | Agent 面以 `backend/app/runtime/agent/` + `contracts/agent-*` + `desktop/` 为准；M7 职业体验沿用既有业务层，不另起一套 |
+| V4 生产运行时复核 | 验收直接运行 Python CLI。模型适配、整轮工具审批、最新历史和会话排队进入回归，网关核对租约与授权 | 旧 TypeScript Runner 仍是 M0 原型。生产行为以 `cli.py`、`model.py`、`scheduler.py`、Agent store 和内网网关为准 |
 
 ### 10.2 教程与站点（2026-11-24 → 2026-11-25）
 

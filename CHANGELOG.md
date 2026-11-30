@@ -6,6 +6,8 @@ All notable changes to CareerLens are documented here.
 
 ### Desktop and Agent usability
 
+- 生产 Python CLI 按模型网关的 SSE 事件实时输出，并把工具调用和结果转换成兼容 API 所需格式。审批保存整轮剩余工具、已完成调用和累计用量。达到轮数上限、模型截断或流未结束时记录失败原因。
+- 排队输入随 Run 持久化，在调度领取后才追加进会话。运行和待审批的轮次都独占同一会话，模型读取截至本轮输入的最新历史。预热 CLI 未就绪时回收进程。
 - Windows 源码启动从同一个回环地址 `127.0.0.1:8123` 提供页面和 API。桌面宿主通过 daemon 迁移 SQLite 并监督 API、Worker 和 scheduler。
 - 持久 Agent 根据 scheduler 心跳接收新任务。不可用时返回 503，已有请求仍可按原 key 重放。实时面板从持久 Run 取状态，SSE 中断后从上次序号续订。待审批通知打开对应 Run。
 - Agent CLI 的管道输出显式使用 UTF-8 JSONL，Windows 的本地编码设置不会再使中文 Run 因解码失败重试。
@@ -18,6 +20,8 @@ All notable changes to CareerLens are documented here.
 - Desktop Host 在相关源码改动的 PR 和主分支运行，保留开发构建与校验值。新增标准源码 Release 时显式设置 Latest。
 
 ### Security and reliability
+
+- 工具网关自行计算参数摘要，并核对审批绑定的工具和会话。Capability 同时核对有效租约、当前代际、fencing token、调用者权限和删除代际，数据库写入期间持有用户 scope 与 Run 锁。文件读取按字节上限读入。
 
 - MCP 工具可在 AppContainer 内真实执行：connector 的启动命令与工作目录纳入配置指纹，stdio JSON-RPC 客户端完成握手、单次调用与进程收尾；失败返回可判定错误码，非文本结果不进入模型上下文。fixture server 已在容器内跑通，证据见 `docs/evidence/mcp-sandbox-e2e.json`。见 ADR 0033。
 - 分离租户、MCP 与实例运维权限。生产默认关闭注册和指标抓取，数据服务解除宿主机端口映射。新增令牌有效期、受众绑定、轮换窗口与可信运维签发。
