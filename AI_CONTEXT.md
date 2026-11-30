@@ -167,7 +167,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/models/assessment.py` | 画像推荐 `AssessmentResult` / `UserConstraint`：自陈测评与约束，独立于事实画像 |
 | `backend/app/models/profile_extension.py` | 画像推荐 `DimensionDefinition` / `ProfileExtension`：用户可选画像维度 |
 | `backend/app/schemas/*.py` | Pydantic 请求/响应契约：auth、chat、evidence、job、profile、report、run、wiki、evaluation、privacy；画像推荐新增 catalog、profile_overview、assessment（快测/量表/约束/维度/画像模式/故事） |
-| `backend/migrations/versions/*.py` | Alembic 迁移：初始表、会话、SourceDocument/ParsedBlock、content_hash、report version 唯一、suppression、Wiki、Run、血缘保留；agent plane 链路 `a9b8c7d6e5f4`（M3）→ `b5c6d7e8f9a0`（M5 ledger/artifacts）→ `c7d8e9f0a1b2`（M6/M8 tasks/schedules）→ `d3e4f5a6b7c8`（心跳）→ `e7f8a9b0c1d2`（M8 roles）→ `f8a9b0c1d2e3`（M8 通知已读）→ `a9b0c1d2e3f4`（M8 MCP 准入）→ `b0c1d2e3f4a5`（M8 角色-计划联动）→ `c1d2e3f4a5b6`（M8 唤醒对账，当前 head） |
+| `backend/migrations/versions/*.py` | Alembic 迁移：初始表、会话、SourceDocument/ParsedBlock、content_hash、report version 唯一、suppression、Wiki、Run、血缘保留；agent plane 链路 `a9b8c7d6e5f4`（M3）→ `b5c6d7e8f9a0`（M5 ledger/artifacts）→ `c7d8e9f0a1b2`（M6/M8 tasks/schedules）→ `d3e4f5a6b7c8`（心跳）→ `e7f8a9b0c1d2`（M8 roles）→ `f8a9b0c1d2e3`（M8 通知已读）→ `a9b0c1d2e3f4`（M8 MCP 准入）→ `b0c1d2e3f4a5`（M8 角色-计划联动）→ `c1d2e3f4a5b6`（M8 唤醒对账）→ `d2e3f4a5b6c7`（M8 MCP 启动配置纳入指纹，当前 head） |
 
 ### 4.4 业务服务（`backend/app/services/`）
 
