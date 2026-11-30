@@ -90,14 +90,16 @@ Web 部署使用 PostgreSQL 和 Qdrant，Windows 源码版默认用 SQLite 和�
 
 | 阶段 | 内容 | 在线阅读 |
 | --- | --- | --- |
-| 入门 | 3 分钟证据判断题、八篇概念课（Agent、提示词与证据、RAG、数据模型、LangGraph、LangChain、混合检索、Wiki） | [从这里开始](https://wenmo-yu.github.io/careerlens/#/tutorials/从这里开始.md) · [概念课目录](https://wenmo-yu.github.io/careerlens/#/tutorials/00-foundations/00-1-Agent是什么.md) |
-| 跑产品 | 本机第一次运行，接上真实工作台 | [第一次跑起来](https://wenmo-yu.github.io/careerlens/#/tutorials/01-第一次跑起来.md) |
-| Agent 源码 | 从空目录写证据助手，再逐节读请求状态、路由、工具、MCP、会话、子 Agent 与综合跟做 | [入门练习](https://wenmo-yu.github.io/careerlens/#/tutorials/01-agent-design/入门练习-从零写证据助手.md) · [源码课目录](https://wenmo-yu.github.io/careerlens/#/tutorials/01-agent-design/README.md) |
-| 数据与知识库 | 数据模型、文件解析、证据去重、检索引用、Wiki 编译/版本/回滚 | [第四章目录](https://wenmo-yu.github.io/careerlens/#/tutorials/04-knowledge-base/README.md) |
-| 任务与接入 | 后台运行时、匹配排期、MCP 服务 | [后台运行时](https://wenmo-yu.github.io/careerlens/#/tutorials/06-后台运行时.md) · [MCP](https://wenmo-yu.github.io/careerlens/#/tutorials/07-A-MCP服务与ACP对照.md) |
-| 画像实战 | 用同一份合成材料做导入回查、岗位对比与学习进度 | [导入与可回查画像](https://wenmo-yu.github.io/careerlens/#/tutorials/10-导入与可回查画像.md) · [岗位对比与学习计划](https://wenmo-yu.github.io/careerlens/#/tutorials/11-岗位对比与学习计划.md) |
-| 进阶 | 真实模型配置、评测、自陈测评与 GitHub 导入、贡献与结课 | [真实模型](https://wenmo-yu.github.io/careerlens/#/tutorials/08-advanced/08-1-真实模型.md) · [自陈测评](https://wenmo-yu.github.io/careerlens/#/tutorials/09-画像与自陈测评.md) |
-| 查阅 | 术语表、常见问题、静态观察路线、更新记录 | [术语表](https://wenmo-yu.github.io/careerlens/#/tutorials/术语表.md) · [常见问题](https://wenmo-yu.github.io/careerlens/#/tutorials/常见问题.md) |
+| 入门 | 3 分钟证据判断题、八篇概念课（Agent、提示词与证据、RAG、数据模型、LangGraph、LangChain、混合检索、Wiki） | [从这里开始](https://wenmo-yu.github.io/careerlens/#/tutorials/从这里开始.md) · [概念课目录](https://wenmo-yu.github.io/careerlens/#/tutorials/入门/01-什么是Agent与证据.md) |
+| 跑产品 | 本机第一次运行，接上真实工作台 | [第一次跑起来](https://wenmo-yu.github.io/careerlens/#/tutorials/上手/09-第一次跑起来.md) |
+| Agent 源码 | 从空目录写证据助手，再逐节读请求状态、路由、工具、MCP、会话、子 Agent 与综合跟做 | [入门练习](https://wenmo-yu.github.io/careerlens/#/tutorials/Agent基础/13-从空目录写证据助手.md) · [源码课目录](https://wenmo-yu.github.io/careerlens/#/tutorials/Agent基础/README.md) |
+| 数据与知识库 | 数据模型、文件解析、证据去重、检索引用、Wiki 编译/版本/回滚 | [第四章目录](https://wenmo-yu.github.io/careerlens/#/tutorials/数据与知识库/README.md) |
+| 任务与接入 | 后台运行时、匹配排期、MCP 服务 | [后台运行时](https://wenmo-yu.github.io/careerlens/#/tutorials/运行时/35-后台任务Run与幂等.md) · [MCP](https://wenmo-yu.github.io/careerlens/#/tutorials/接入与边界/38-MCP服务与ACP对照.md) |
+| Agent 运行时 | 工作台、会话结算、模型网关、审批账本、角色、计划、任务树、通知、搜索 | [第 7 章目录](https://wenmo-yu.github.io/careerlens/#/tutorials/Agent运行时/README.md) |
+| 受控执行 | MCP 准入、容器内调用、AppContainer 攻击矩阵、桌面 daemon | [第 8 章目录](https://wenmo-yu.github.io/careerlens/#/tutorials/受控执行/README.md) |
+| 画像实战 | 用同一份合成材料做导入回查、岗位对比与学习进度 | [导入与可回查画像](https://wenmo-yu.github.io/careerlens/#/tutorials/画像与成长/54-导入与可回查画像.md) · [岗位对比与学习计划](https://wenmo-yu.github.io/careerlens/#/tutorials/画像与成长/55-岗位对比与学习计划.md) |
+| 进阶 | 真实模型配置、评测、自陈测评与 GitHub 导入、贡献与结课 | [真实模型](https://wenmo-yu.github.io/careerlens/#/tutorials/接入与边界/39-真实模型与一致性服务器.md) · [自陈测评](https://wenmo-yu.github.io/careerlens/#/tutorials/画像与成长/53-自陈测评与约束.md) |
+| 查阅 | 术语表、常见问题、更新记录、旧编号跳转表 | [术语表](https://wenmo-yu.github.io/careerlens/#/tutorials/附/术语表.md) · [常见问题](https://wenmo-yu.github.io/careerlens/#/tutorials/附/常见问题.md) · [旧编号跳转表](https://wenmo-yu.github.io/careerlens/#/tutorials/附/旧编号跳转表.md) |
 
 完整顺序与每篇的练习成果见[学习路径](https://wenmo-yu.github.io/careerlens/#/tutorials/README.md)。每篇都带可运行的练习与"先想想 → 参考思路 → 去哪核对"的闭环。
 

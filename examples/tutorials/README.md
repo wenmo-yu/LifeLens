@@ -2,7 +2,7 @@
 
 这里有六个练习。01–04 用 Python 标准库调用本机 Demo API。05 用标准库离线算排名。06 离线调用项目的评测代码，需要安装后端 Python 依赖。
 
-跑 01–04 前，先按 [01 第一次跑起来](../../tutorials/01-第一次跑起来.md) 启动默认 Compose（`AUTH_MODE=disabled`）。
+跑 01–04 前，先按 [01 第一次跑起来](../../tutorials/上手/09-第一次跑起来.md) 启动默认 Compose（`AUTH_MODE=disabled`）。
 
 ## 运行方式
 
@@ -24,23 +24,23 @@ python3 examples/tutorials/lesson-01-evidence/main.py
 python3 examples/tutorials/lesson-01-evidence/main.py http://localhost:8000
 ```
 
-没装 Python？先按[准备 Python](../../tutorials/setup/Python准备.md)确认命令能运行。06 用的是已安装项目依赖的解释器，命令见下方。
+没装 Python？先按[准备 Python](../../tutorials/上手/12-Python准备.md)确认命令能运行。06 用的是已安装项目依赖的解释器，命令见下方。
 
 ## 四个联网例子（要先开服务）
 
 | 例子 | 核对什么（不背固定输出） | 对应课程 |
 | --- | --- | --- |
-| [lesson-01-evidence](lesson-01-evidence/) | 写入一条合成自述，打印非空 Evidence ID | [03 解析层](../../tutorials/03-解析层.md) |
-| [lesson-02-dedup](lesson-02-dedup/) | 同用户导入两次比对 ID；不同用户不复用 | [03 解析层](../../tutorials/03-解析层.md) |
-| [lesson-03-chat-modes](lesson-03-chat-modes/) | 比较三种检索模式，核对实际命中和原始证据 | [04 检索 Agent](../../tutorials/04-检索Agent.md) |
-| [lesson-04-events](lesson-04-events/) | 同键返回同一任务；验证成功结果与事件；可跑缺画像负例 | [06 运行时](../../tutorials/06-后台运行时.md) |
+| [lesson-01-evidence](lesson-01-evidence/) | 写入一条合成自述，打印非空 Evidence ID | [03 解析层](../../tutorials/数据与知识库/26-文件解析与定位.md) |
+| [lesson-02-dedup](lesson-02-dedup/) | 同用户导入两次比对 ID；不同用户不复用 | [03 解析层](../../tutorials/数据与知识库/26-文件解析与定位.md) |
+| [lesson-03-chat-modes](lesson-03-chat-modes/) | 比较三种检索模式，核对实际命中和原始证据 | [04 检索 Agent](../../tutorials/数据与知识库/28-检索Agent.md) |
+| [lesson-04-events](lesson-04-events/) | 同键返回同一任务；验证成功结果与事件；可跑缺画像负例 | [06 运行时](../../tutorials/运行时/35-后台任务Run与幂等.md) |
 
 ## 两个离线例子
 
 | 例子 | 核对什么 | 对应课程 |
 | --- | --- | --- |
-| [lesson-05-rrf](lesson-05-rrf/) | 用标准库算排名融合，比对默认、改 k、少一次命中和自定义榜单 | [04 检索](../../tutorials/04-检索Agent.md) |
-| [lesson-06-eval](lesson-06-eval/main.py) | 用后端依赖跑两份数据，对照 Top-2 与 Recall@2 | [08-2 评测](../../tutorials/08-advanced/08-2-评测.md) |
+| [lesson-05-rrf](lesson-05-rrf/) | 用标准库算排名融合，比对默认、改 k、少一次命中和自定义榜单 | [04 检索](../../tutorials/数据与知识库/28-检索Agent.md) |
+| [lesson-06-eval](lesson-06-eval/main.py) | 用后端依赖跑两份数据，对照 Top-2 与 Recall@2 | [37 评测](../../tutorials/运行时/37-评测与质量观测.md) |
 
 ```bash
 python3 examples/tutorials/lesson-05-rrf/main.py            # 默认回归
@@ -49,12 +49,12 @@ python3 examples/tutorials/lesson-05-rrf/main.py --drop-b   # 只移除榜 A 的
 python3 examples/tutorials/lesson-05-rrf/main.py --rankings "A,X,Y,B" "C,U,V,B"
 ```
 
-06 沿用[动手准备](../../tutorials/setup/动手准备.md)里的后端 Python。从仓库根运行 `python examples/tutorials/lesson-06-eval/main.py`。预期打印两组召回率 `1.0` 和 `0.5`。
+06 沿用[动手准备](../../tutorials/上手/11-环境与编号.md)里的后端 Python。从仓库根运行 `python examples/tutorials/lesson-06-eval/main.py`。预期打印两组召回率 `1.0` 和 `0.5`。
 
 ## MCP 与测评的额外练习
 
-- [读取实际报告的 MCP 客户端](read_mcp_report.py)接第 07 课生成的教学报告，按 [07-A](../../tutorials/07-A-MCP服务与ACP对照.md)从工具与资源各读取一次。
-- [四维合成答案](fixtures/work-style-neutral.json)与[两维六题量表](fixtures/my_scale.json)供 [09](../../tutorials/09-画像与自陈测评.md)提交与校验。
+- [读取实际报告的 MCP 客户端](read_mcp_report.py)接第 07 课生成的教学报告，按 [07-A](../../tutorials/接入与边界/38-MCP服务与ACP对照.md)从工具与资源各读取一次。
+- [四维合成答案](fixtures/work-style-neutral.json)与[两维六题量表](fixtures/my_scale.json)供 [09](../../tutorials/画像与成长/53-自陈测评与约束.md)提交与校验。
 
 ## 合成夹具
 

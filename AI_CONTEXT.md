@@ -404,55 +404,41 @@ HTTP/MCP 请求
 
 ## 8. tutorials/：公开课程地图
 
+2026-11-30 重构为十章、课号 01–57 连续。课名统一为 `NN-主题.md`，章目录用中文主题命名；旧编号不再用作标题，仅用于检索，见 `tutorials/附/旧编号跳转表.md`。
+
 ### 8.1 入口与支撑文件
 
 | 文件 | 用途 |
 | --- | --- |
-| `tutorials/README.md` | 第一章八篇概念 → 跑产品 → 最小实现与 Agent 源码 → 知识库 → 任务与接入 → 画像和学习实战 → 选做与结课 |
-| `tutorials/setup/动手准备.md` | 终端、编辑器、统一 Python 环境与 8000 / 8030 / 8031 的账号、数据交接 |
+| `tutorials/README.md` | 十章学习路径总入口，标注浏览器 / Python / Docker / Windows 环境 |
 | `tutorials/从这里开始.md` | Docsify 首页；3 分钟证据判断题 |
-| `tutorials/术语表.md` | 术语口径 |
-| `tutorials/常见问题.md` | FAQ |
-| `tutorials/更新记录.md` | 教程版本与修订过程，查「以前怎么改到现在」 |
-| `tutorials/试学走查指南.md` / `试学模拟记录.md` | 模拟读者路线与卡点；不是真人验收 |
-| `tutorials/静态观察路线.md` | 不能装 Docker 时的替代路线 |
-| `tutorials/结课模板.md` | 可复跑结课交付模板 |
+| `tutorials/<章>/README.md` | 每章定位、先修、课文表、环境、做完能检查什么与边界 |
+| `tutorials/附/` | 术语表、常见问题、更新记录、结课模板、试学走查指南、试学模拟记录、旧编号跳转表 |
 
-### 8.2 第一章：八篇概念课（`00-foundations/`）
+### 8.2 十章地图
 
-| 文件 | 主题 |
+| 章 | 课号 | 内容 | 环境 |
+| --- | --- | --- | --- |
+| `入门/` | 01–08 | 证据驱动 Agent、提示词、RAG、数据模型、LangGraph、LangChain、混合检索、Wiki | 浏览器 |
+| `上手/` | 09–12 | 第一次跑起来、静态观察、环境与编号、Python 准备 | Docker / 浏览器 |
+| `Agent基础/` | 13–24 | 从空目录写证据助手到请求、路由、工具、MCP、引用、会话、长期画像、子 Agent、模型配置、综合跟做 | Python |
+| `数据与知识库/` | 25–34 | 数据模型、解析、去重、检索 Agent、检索源码、Wiki 编译、短句柄、表格守卫、版本、查询 | Python |
+| `运行时/` | 35–37 | Run/幂等、匹配分与学习排期、评测与质量观测 | Python |
+| `接入与边界/` | 38–39 | CareerLens 对外 MCP server 与 ACP 对照、真实模型与一致性服务器 | Python |
+| `Agent运行时/` | 40–48 | 工作台、三阶段结算、模型网关与 SSE、审批账本、持久角色、持久计划、任务树与邮箱、通知与实时事件、搜索与唤醒对账 | Python |
+| `受控执行/` | 49–52 | MCP 连接器准入、容器内 MCP 调用、AppContainer 与攻击矩阵、桌面 daemon 与托盘 | Windows |
+| `画像与成长/` | 53–55 | 自陈测评与约束、导入结果卡与可回查画像、岗位对比与学习计划 | 浏览器 / Docker |
+| `作品/` | 56–57 | 贡献与结课、做一个别人能复跑的练习 | 任选 |
+
+第 7/8 章是 2026-11-30 新增，覆盖 V4 的持久 Agent 与受控执行；每课 19–22KB，含"只改一个变量""换个输入检验""能证明什么 / 不能证明什么"。`接入与边界/38` 讲的是 CareerLens 对外暴露 MCP server，`受控执行/49–50` 讲的是 Agent 调用外部 connector，方向相反。
+
+### 8.3 实验脚本
+
+| 路径 | 用途 |
 | --- | --- |
-| `00-1-Agent是什么.md` | 从林澈材料出发理解证据驱动 Agent |
-| `00-2-提示词与证据.md` | 提示词、证据边界、不可编造结论 |
-| `00-3-RAG与检索.md` | RAG 基础与项目里的检索位置 |
-| `00-4-数据模型大白话.md` | Evidence / Profile / JD / Report 的关系 |
-| `00-5-LangGraph与工作流.md` | 状态图、节点、边、checkpoint |
-| `00-6-LangChain与模型工具.md` | **LangChain 入门教程**：模型、prompt、tool、chain 与项目使用 LangGraph 的关系；不是「项目没用 LangChain」的防御性说明 |
-| `00-7-混合RAG与排名融合.md` | Dense + Sparse、RRF、reranker |
-| `00-8-Wiki知识组织.md` | Wiki 编译、短句柄、表格守卫、版本 |
-
-### 8.3 主章节与子系列
-
-| 路径 | 内容 |
-| --- | --- |
-| `01-第一次跑起来.md` | 零基础安装、Docker、首次工作台操作 |
-| `02-数据模型.md` | 数据模型与去重实验 |
-| `03-解析层.md` | 多格式解析与 ParsedBlock |
-| `04-检索Agent.md` | 检索 Agent、模式切换、RRF 实验（样板课） |
-| `05-Wiki知识组织.md` | Wiki 编译、引用、版本、回滚 |
-| `06-后台运行时.md` | Run/Step/Event、Worker、SSE、取消与恢复 |
-| `07-接入与验证.md` | 工作台操作、API、评测与验证 |
-| `07-A-MCP服务与ACP对照.md` | MCP 服务与 ACP 架构对照 |
-| `08-advanced/08-1-真实模型.md` | 真实模型与 OCR/ASR 边界 |
-| `08-advanced/08-2-评测.md` | 评测实验与指标 |
-| `08-advanced/08-3-贡献与结课.md` | 贡献流程与结课交付 |
-| `09-画像与自陈测评.md` | 自陈与事实对照、三份量表、约束与自定义维度、可选 GitHub 导入 |
-| `10-导入与可回查画像.md` | HTML 导入和回查、收藏对照、覆盖度、显示偏好和面试故事 |
-| `11-岗位对比与学习计划.md` | 延续第 10 篇账号，对比两份岗位、查找课程并保存进度 |
-| `01-agent-design/` | 10 篇 Agent 源码课 + README + `lab/`；从请求状态、路由、工具、MCP、引用、会话到子 Agent 与综合跟做 |
-| `01-agent-design/入门练习-从零写证据助手.md` | 从空目录写证据、检索和引用的最小实现，选做 FastAPI |
-| `04-knowledge-base/` | 6 篇数据知识库课 + README + `lab/kb_practice.py`；去重、检索、Wiki 编译、表格保护、版本回滚、综合验收 |
-| `setup/Python准备.md` | 选做 Python 环境准备 |
+| `tutorials/Agent基础/lab/practice.py` | Agent 源码课练习启动器（`new`/`open`/`check`/`serve`/`worker`），副本默认在 `.cache/agent-practice/` |
+| `tutorials/Agent基础/lab/mcp_tool_check.py` | 第 18 课 MCP 工具注册与调用测试 |
+| `tutorials/数据与知识库/lab/kb_practice.py` | 知识库七关练习启动器，副本默认在 `.cache/knowledge-practice/`，端口 8031 |
 
 ---
 
