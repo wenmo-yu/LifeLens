@@ -3,6 +3,77 @@
    ============================================================ */
 .workspace-page { background: var(--bg); }
 
+.workspace.agent-workspace {
+  max-width: 1440px;
+  padding-inline: clamp(16px, 3vw, 44px);
+}
+
+.agent-workbench {
+  display: grid;
+  grid-template-columns: minmax(176px, 0.82fr) minmax(300px, 2.35fr) minmax(236px, 1.15fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.agent-workbench > *, .agent-inspector, .agent-conversation {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-rail, .agent-inspector, .agent-form, .agent-list {
+  display: grid;
+  gap: 10px;
+}
+
+.agent-rail details, .agent-inspector details {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.agent-workbench summary { cursor: pointer; font-weight: 600; }
+.agent-demouser { margin-bottom: 12px; }
+.agent-form { margin-top: 8px; }
+.agent-form label { display: grid; gap: 4px; }
+.agent-form button { justify-self: start; }
+.agent-form input, .agent-form select { width: 100%; min-width: 0; }
+
+.agent-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.agent-list > li { display: grid; gap: 5px; }
+.agent-list button { text-align: left; white-space: normal; }
+.agent-list [aria-pressed="true"] { border-color: var(--pine); background: var(--pine-soft); }
+.agent-list > .agent-child { border-left: 2px solid var(--line); margin-left: 8px; padding-left: 10px; }
+.agent-toggle { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.agent-history { display: grid; gap: 14px; margin-block: 14px; }
+
+.agent-message {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.agent-message-user { background: var(--surface-2); }
+.agent-message-assistant { border-left: 3px solid var(--pine); }
+.agent-message > p, .agent-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.agent-citation { color: var(--pine); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.agent-citation button { color: inherit; }
+.agent-steps { padding-inline-start: 1.2rem; }
+.agent-steps li { padding: 4px 0; }
+.agent-steps small { display: block; color: var(--muted); }
+.agent-preview pre { max-height: 20rem; overflow: auto; padding: 8px; background: var(--surface-2); }
+.agent-feedback { margin-block: 8px; }
+
+@media (max-width: 1060px) {
+  .agent-workbench { grid-template-columns: minmax(160px, 0.9fr) minmax(0, 2.3fr); }
+  .agent-inspector { grid-column: 2; }
+}
+@media (max-width: 680px) {
+  .agent-workbench { grid-template-columns: minmax(0, 1fr); }
+  .agent-inspector { grid-column: 1; }
+}
+
 .workspace-page section[id] { scroll-margin-top: 132px; }
 
 .workspace {

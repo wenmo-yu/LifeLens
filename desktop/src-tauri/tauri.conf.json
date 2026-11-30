@@ -29,7 +29,8 @@
           "windows": ["main"],
           "permissions": [
             "allow-daemon-status", "allow-daemon-restart", "allow-daemon-stop",
-            "allow-autostart-status", "allow-autostart-set", "allow-notify"
+            "allow-autostart-status", "allow-autostart-set", "allow-notify",
+            "allow-desktop-session"
           ]
         },
         {
@@ -42,7 +43,7 @@
           "permissions": ["allow-autostart-status", "allow-autostart-set", "allow-notify"]
         }
       ],
-      "csp": "default-src 'self' http://tauri.localhost; img-src 'self' asset: http://asset.localhost data: http://tauri.localhost http://127.0.0.1:8123; font-src 'self' data:; style-src 'self' 'unsafe-inline' http://tauri.localhost; script-src 'self' 'unsafe-inline' http://tauri.localhost; connect-src 'self' ipc: http://ipc.localhost http://tauri.localhost http://127.0.0.1:8123"
+      "csp": "default-src 'self' http://tauri.localhost; img-src 'self' asset: http://asset.localhost data: http://tauri.localhost http://127.0.0.1:8123; font-src 'self' data:; style-src 'self' 'unsafe-inline' http://tauri.localhost; script-src 'self' 'unsafe-inline' http://tauri.localhost; connect-src 'self' ipc: http://ipc.localhost http://tauri.localhost http://127.0.0.1:8123 https:"
     }
   },
   "bundle": {

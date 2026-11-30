@@ -1,15 +1,19 @@
+import asyncio
+
 import httpx
 import pytest_asyncio
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.routes import agent as agent_routes
 from app.core.config import get_settings
 from app.core.database import Base, get_session
 from app.main import app
+from app.models.evidence import Evidence
 from app.models.heartbeat import RuntimeHeartbeat
+from app.models.run import AgentRun
 from app.runtime import heartbeat
-from app.runtime.agent import capability, store
+from app.runtime.agent import capability, cli, model, multi, store, tools
 
 
 @pytest_asyncio.fixture
@@ -54,8 +58,13 @@ async def test_unavailable_scheduler_rejects_new_turn_without_losing_idempotent_
     assert len(history.json()) == 1
 
 
-async def create_turn(client, factory, *, user="agent-user", text="Docker 证据"):
-    response = await client.post("/api/v1/agent/sessions", json={"user_id": user, "title": "t"})
+async def create_turn(
+    client, factory, *, user="agent-user", text="Docker 证据", workspace="default",
+):
+    response = await client.post(
+        "/api/v1/agent/sessions",
+        json={"user_id": user, "title": "t", "workspace_id": workspace},
+    )
     assert response.status_code == 201
     session_id = response.json()["id"]
     response = await client.post(
@@ -111,6 +120,7 @@ async def test_internal_gateway_requires_a_matching_capability(agent_api):
         run_id=run_id,
         attempt=claim.attempt,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     body = {"messages": [{"role": "user", "content": "Docker"}], "tools": []}
 
@@ -130,6 +140,7 @@ async def test_internal_gateway_requires_a_matching_capability(agent_api):
         run_id=run_id,
         attempt=claim.attempt + 1,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     response = await client.post(
         "/internal/agent/model/complete",
@@ -148,6 +159,7 @@ async def test_internal_model_streams_deltas_and_tool_calls(agent_api):
         run_id=run_id,
         attempt=claim.attempt,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     payload = {
         "messages": [{"role": "user", "content": "Docker 证据"}],
@@ -172,6 +184,172 @@ async def test_internal_model_streams_deltas_and_tool_calls(agent_api):
     assert '"name": "search_evidence"' in body
     assert "[DONE]" in body
 
+    repeated = await client.post(
+        "/internal/agent/model/complete", json=payload, headers={"X-Agent-Capability": token},
+    )
+    assert repeated.status_code == 409
+
+
+async def test_other_workspace_cannot_read_account_wide_business_tools(agent_api):
+    client, factory = agent_api
+    _, run_id, claim, generation = await create_turn(client, factory, workspace="files-only")
+    token = capability.issue(
+        user_id=claim.user_id, session_id=claim.session_id, run_id=run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )
+    response = await client.post(
+        "/internal/agent/tools/invoke",
+        json={"name": "search_evidence", "args": {"query": "Docker"}},
+        headers={"X-Agent-Capability": token},
+    )
+    assert response.json()["code"] == "tool_not_allowed"
+
+
+async def test_model_checkpoint_preserves_usage_and_allows_the_next_call(agent_api, monkeypatch):
+    client, factory = agent_api
+    _, run_id, claim, generation = await create_turn(client, factory)
+    token = capability.issue(
+        user_id=claim.user_id, session_id=claim.session_id, run_id=run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )
+    headers = {"X-Agent-Capability": token}
+
+    async def stream(*_args, **_kwargs):
+        yield {
+            "type": "done", "stop_reason": "tool_calls", "usage_known": True,
+            "usage": {"input_tokens": 4, "output_tokens": 3},
+        }
+
+    monkeypatch.setattr(model, "stream_provider", stream)
+    body = {"messages": [{"role": "user", "content": "synthetic"}], "tools": []}
+    response = await client.post("/internal/agent/model/complete", json=body, headers=headers)
+    assert response.status_code == 200
+    checkpoint = {"next_turn": 1, "history": [], "usage": {"output_tokens": 3}, "citations": []}
+    response = await client.post("/internal/agent/checkpoint", json=checkpoint, headers=headers)
+    assert response.status_code == 200
+    stale = await client.post("/internal/agent/checkpoint", json=checkpoint, headers=headers)
+    assert stale.status_code == 409
+    response = await client.post("/internal/agent/model/complete", json=body, headers=headers)
+    assert response.status_code == 200
+    async with factory() as session:
+        state = await session.scalar(select(AgentRun.payload).where(AgentRun.id == run_id))
+        assert state["reserved_output_tokens"] == 6
+        assert state["model_calls"] == 2
+        assert state["runner_checkpoint"]["usage"]["output_tokens"] == 3
+
+
+async def test_cancelling_run_closes_a_silent_upstream_model(agent_api, monkeypatch):
+    client, factory = agent_api
+    _, run_id, claim, generation = await create_turn(client, factory)
+    token = capability.issue(
+        user_id=claim.user_id, session_id=claim.session_id, run_id=run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )
+    started, closed = asyncio.Event(), asyncio.Event()
+
+    async def stalled_stream(*_args, **_kwargs):
+        try:
+            started.set()
+            yield {"type": "delta", "text": "partial response"}
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(model, "stream_provider", stalled_stream)
+    request = asyncio.create_task(client.post(
+        "/internal/agent/model/complete", headers={"X-Agent-Capability": token},
+        json={"messages": [{"role": "user", "content": "synthetic"}]},
+    ))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        response = await client.post(
+            f"/api/v1/runs/{run_id}/cancel", params={"user_id": claim.user_id},
+        )
+        assert response.json()["status"] == "cancelled"
+        response = await asyncio.wait_for(request, timeout=3)
+        assert "claim_lost" in response.text
+        assert closed.is_set()
+    finally:
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_bound_expert_can_update_only_its_team_mailbox(agent_api):
+    client, factory = agent_api
+    user = "expert-user"
+    async with factory.begin() as session:
+        parent, children = await multi.create_team(
+            session, user_id=user, workspace_id="default", title="Synthetic team",
+            inputs=[{"role": "researcher", "input": "Read career evidence"}], token_id=None,
+        )
+        child = children[0]
+        claim = await store.claim_agent_run(session, owner="scheduler", max_running=1)
+        generation = await store.bind_generation(session, claim=claim)
+    token = capability.issue(
+        user_id=user, session_id=child.session_id, run_id=child.run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )
+    headers = {"X-Agent-Capability": token}
+    invoke = "/internal/agent/tools/invoke"
+    send = {"name": "send_team_update", "invocation_id": "update", "args": {"message": "Two facts"}}
+    first = await client.post(invoke, json=send, headers=headers)
+    assert first.json()["ok"] is True, first.text
+    replay = await client.post(invoke, json=send, headers=headers)
+    assert replay.json() == first.json()
+    blocked = await client.post(invoke, headers=headers, json={"name": "write_workspace_file"})
+    assert blocked.json()["code"] == "tool_not_allowed"
+    await client.post(
+        f"/api/v1/agent/teams/{parent.team_id}/messages",
+        json={"user_id": user, "message_key": "broadcast", "payload": {"message": "Good"}},
+    )
+    inbox = await client.post(invoke, headers=headers, json={"name": "read_team_mail"})
+    assert inbox.json()["result"] == {"messages": [{"message": "Good"}]}
+    async with factory() as session:
+        coordinator = await multi.read_mail(
+            session, user_id=user, team_id=parent.team_id, recipient_task_id=parent.id,
+        )
+        assert {item.payload["message"] for item in coordinator} == {"Two facts", "Good"}
+
+
+async def test_production_turn_delivers_paired_result_and_verified_citation(agent_api, monkeypatch):
+    client, factory = agent_api
+    _, run_id, claim, generation = await create_turn(client, factory)
+    async with factory.begin() as session:
+        session.add(Evidence(
+            id="docker-fixture", user_id=claim.user_id, source_type="self_statement",
+            source_name="Synthetic work", content="我用 Docker 部署服务。",
+        ))
+    token = capability.issue(
+        user_id=claim.user_id, session_id=claim.session_id, run_id=run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )
+    gateway = cli.Gateway("http://test", token, claim.session_id)
+    monkeypatch.setattr(gateway, "_client", lambda **_kwargs: httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+        headers={"X-Agent-Capability": token},
+    ))
+    frames = []
+    monkeypatch.setattr(
+        cli, "emit", lambda kind, payload, **_kwargs: frames.append((kind, payload)),
+    )
+    await cli.run_turn(
+        {"run_id": run_id}, [{"role": "user", "content": "Docker 证据"}], gateway,
+    )
+    kinds = [kind for kind, _ in frames]
+    assert kinds.index("tool.completed") < kinds.index("message.delta")
+    settled = frames[-1][1]
+    assert settled["stop_reason"] == "completed"
+    message = settled["message"]
+    async with factory.begin() as session:
+        run = await store.settle(
+            session, claim=claim, generation=generation, stop_reason="completed",
+            text=message["text"], citations=message["citations"],
+        )
+        assert run.status == "succeeded"
+        [citation] = run.result["citations"]
+        assert citation["evidence_id"] == "docker-fixture"
+        assert citation["support"] == "exact_quote"
+
 
 async def test_internal_tool_gateway_rejects_identity_and_returns_results(agent_api):
     client, factory = agent_api
@@ -182,6 +360,7 @@ async def test_internal_tool_gateway_rejects_identity_and_returns_results(agent_
         run_id=run_id,
         attempt=claim.attempt,
         runtime_generation=generation,
+        fencing_token=claim.fencing_token,
     )
     response = await client.post(
         "/internal/agent/tools/invoke",
@@ -244,7 +423,9 @@ async def test_runtime_capabilities_reports_limits(agent_api):
     assert response.status_code == 200
     payload = response.json()
     assert payload["executor_kinds"] == ["workflow", "agent"]
-    assert payload["read_only_tools"] == ["get_profile", "read_workspace_file", "search_evidence"]
+    assert payload["read_only_tools"] == [
+        "get_profile", "read_team_mail", "read_workspace_file", "search_evidence",
+    ]
     assert payload["limits"]["max_running"] >= 1
 
 
@@ -278,6 +459,8 @@ async def test_reconnect_replays_events_and_messages_after_cursor(agent_api):
 async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
     client, factory = agent_api
     _, run_id, claim, generation = await create_turn(client, factory, user="m5-user")
+    args = {"title": "职业笔记", "content": "合成资料"}
+    digest = tools.digest_args(args)
     async with factory.begin() as session:
         await store.wait_for_approval(
             session,
@@ -285,15 +468,19 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
             generation=generation,
             invocation_id="call-10",
             tool="save_career_note",
-            args_digest="d" * 64,
+            args_digest=digest,
             scope="agent.artifact.write",
+            pending_tool={
+                "tool": "save_career_note", "invocation_id": "call-10",
+                "args": args, "args_digest": digest,
+            },
         )
     response = await client.get("/api/v1/agent/approvals", params={"user_id": "m5-user"})
     assert response.status_code == 200
     item = response.json()[0]
     assert item["invocation_id"] == "call-10"
     assert item["tool"] == "save_career_note"
-    assert item["args_digest"] == "d" * 64
+    assert item["args_digest"] == digest
     assert item["scope"] == "agent.artifact.write"
     assert "created_at" in item
 
@@ -303,12 +490,25 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
     payload = response.json()
     assert payload["write_tools"] == ["save_career_note", "write_workspace_file"]
     assert payload["tool_ledger"] is True
-    assert payload["read_only_tools"] == ["get_profile", "read_workspace_file", "search_evidence"]
+    assert payload["read_only_tools"] == [
+        "get_profile", "read_team_mail", "read_workspace_file", "search_evidence",
+    ]
+    preview_url = f"/api/v1/agent/approvals/{item['id']}/preview"
+    preview = await client.get(preview_url, params={"user_id": "m5-user"})
+    assert preview.status_code == 200
+    assert preview.json()["content"] == args["content"]
+    foreign = await client.get(preview_url, params={"user_id": "other-user"})
+    assert foreign.status_code == 404
+    stale = await client.post(
+        f"/api/v1/agent/approvals/{run_id}/decision",
+        json={"user_id": "m5-user", "approve": True, "approval_id": "other-approval"},
+    )
+    assert stale.status_code == 409
 
     for _ in range(2):
         decision = await client.post(
             f"/api/v1/agent/approvals/{run_id}/decision",
-            json={"user_id": "m5-user", "approve": True},
+            json={"user_id": "m5-user", "approve": True, "approval_id": item["id"]},
         )
         assert decision.status_code == 200
         assert decision.json()["status"] == "queued"

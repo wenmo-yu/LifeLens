@@ -1,12 +1,14 @@
 import Link from "next/link";
 
-type Page = "home" | "demo" | "architecture" | "start" | "workspace";
+type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings";
 
 const links: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
   { href: "/demo", label: "案例体验", page: "demo" },
   { href: "/architecture", label: "系统设计", page: "architecture" },
   { href: "/start", label: "快速开始", page: "start" },
+  { href: "/agent", label: "职业 Agent", page: "agent" },
+  { href: "/settings", label: "设置", page: "settings" },
 ];
 
 const crumbs: Record<Page, string> = {
@@ -15,6 +17,8 @@ const crumbs: Record<Page, string> = {
   architecture: "系统设计",
   start: "快速开始",
   workspace: "工作台",
+  agent: "职业 Agent",
+  settings: "设置",
 };
 
 export function SiteHeader({ active }: { active: Page }) {

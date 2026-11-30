@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import signal
 import sys
 import time
@@ -31,7 +32,8 @@ from app.models.multi import AgentTask
 from app.models.run import AgentRun
 from app.runtime import heartbeat as process_heartbeat
 from app.runtime import logs, sandbox
-from app.runtime.agent import capability, multi, store
+from app.runtime.agent import capability, multi, store, tools
+from app.runtime.agent import context as agent_context
 from app.runtime.agent import schedule as schedule_service
 from app.runtime.agent import wake as wake_service
 from app.runtime.agent.pool import Pool
@@ -261,6 +263,7 @@ class AgentScheduler:
         # agent runs, so they stay on the same authority path as user turns.
         async with self.factory.begin() as session:
             await schedule_service.trigger_due(session)
+            await multi.reconcile_finished_children(session)
         for slot in self.pool.evict_idle():
             await self._retire(slot, "evicted")
         await self._refill_warm()
@@ -312,31 +315,37 @@ class AgentScheduler:
             await self._spawn_warm(slot)
         except Exception as exc:
             LOG.warning("warm spawn failed: %s", type(exc).__name__)
-            self.pool.fault(slot, f"spawn_failed:{type(exc).__name__}")
-            await self._persist_slot(slot)
 
     async def _spawn_warm(self, slot) -> None:
-        await self._persist_slot(slot)
-        settings = get_settings()
-        if settings.agent_sandbox == "appcontainer":
-            process = await self._spawn_in_container(settings)
-        else:
-            process = await asyncio.create_subprocess_exec(
-                *self.cli_command,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=_cli_env(),
-            )
-        cli = CliProcess(slot.slot_id, process)
-        self.processes[slot.slot_id] = cli
-        frame = await cli.next_event(self.config.bind_timeout)
-        if frame.get("kind") != "runtime.ready":
-            await cli.stop()
-            self.processes.pop(slot.slot_id, None)
-            raise RuntimeError("CLI did not announce readiness")
-        self.pool.mark_warm(slot, pid=process.pid)
-        await self._persist_slot(slot)
+        try:
+            await self._persist_slot(slot)
+            settings = get_settings()
+            if settings.agent_sandbox == "appcontainer":
+                process = await self._spawn_in_container(settings)
+            else:
+                process = await asyncio.create_subprocess_exec(
+                    *self.cli_command,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=_cli_env(),
+                )
+            cli = CliProcess(slot.slot_id, process)
+            self.processes[slot.slot_id] = cli
+            frame = await cli.next_event(self.config.bind_timeout)
+            if frame.get("kind") != "runtime.ready":
+                raise RuntimeError("CLI did not announce readiness")
+            self.pool.mark_warm(slot, pid=process.pid)
+            await self._persist_slot(slot)
+        except (Exception, asyncio.CancelledError) as exc:
+            self.pool.fault(slot, f"spawn_failed:{type(exc).__name__}")
+            cli = self.processes.pop(slot.slot_id, None)
+            try:
+                if cli is not None:
+                    await cli.stop()
+            finally:
+                await self._persist_slot(slot)
+            raise
 
     async def _spawn_in_container(self, settings):
         """Start the CLI inside the AppContainer using the staged runtime.
@@ -377,6 +386,7 @@ class AgentScheduler:
     async def _drive(self, claim: store.AgentClaim) -> DriveResult:
         slot = None
         heartbeat: asyncio.Task | None = None
+        consumer: asyncio.Task | None = None
         try:
             payload = claim.payload or {}
             pending_tool = dict(payload.get("pending_tool") or {})
@@ -406,6 +416,11 @@ class AgentScheduler:
                 run_id=claim.run_id,
                 attempt=claim.attempt,
                 runtime_generation=generation,
+                fencing_token=claim.fencing_token,
+                ttl_seconds=max(
+                    get_settings().agent_capability_ttl_seconds,
+                    math.ceil(self.config.bind_timeout + self.config.turn_timeout) + 1,
+                ),
             )
             await cli.request(
                 "runtime.bind",
@@ -428,10 +443,15 @@ class AgentScheduler:
                 "attempt": claim.attempt,
                 "runtime_generation": generation,
                 "input": claim.text,
+                "max_turns": (payload.get("agent_limits") or {}).get("max_turns", 12),
             }
             if recovering:
                 start_params["pending_tool"] = pending_tool
                 start_params["pending_turn"] = pending_turn
+            elif payload.get("runner_checkpoint"):
+                start_params["checkpoint"] = payload["runner_checkpoint"]
+            if payload.get("pending_delegation"):
+                start_params["pending_delegation"] = payload["pending_delegation"]
             await cli.request("run.start", start_params, self.config.bind_timeout)
             async with self.factory.begin() as session:
                 await store.acknowledge(
@@ -441,7 +461,21 @@ class AgentScheduler:
             await self._persist_slot(slot)
 
             heartbeat = asyncio.create_task(self._keep_lease(claim))
-            result = await self._consume(cli, claim, generation)
+            consumer = asyncio.create_task(self._consume(cli, claim, generation))
+            finished, _ = await asyncio.wait(
+                (heartbeat, consumer), return_when=asyncio.FIRST_COMPLETED,
+            )
+            if consumer in finished:
+                result = consumer.result()
+            else:
+                heartbeat.result()
+                consumer.cancel()
+                await asyncio.gather(consumer, return_exceptions=True)
+                try:
+                    await cli.request("run.cancel", {"run_id": claim.run_id}, 1)
+                except (TimeoutError, EOFError, OSError, RuntimeError):
+                    pass  # The owned process is retired below even without its ACK.
+                result = DriveResult("stopped", error="lease_lost")
             await self._sync_task(claim)
             return result
         except store.StaleClaim:
@@ -467,9 +501,10 @@ class AgentScheduler:
             await self._fail(claim, f"internal:{type(exc).__name__}", retry=True)
             return DriveResult("failed", error=type(exc).__name__)
         finally:
-            if heartbeat is not None:
-                heartbeat.cancel()
-                await asyncio.gather(heartbeat, return_exceptions=True)
+            running = [task for task in (heartbeat, consumer) if task is not None]
+            for task in running:
+                task.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
             if slot is not None:
                 await self._retire(slot, "run_finished")
 
@@ -490,6 +525,10 @@ class AgentScheduler:
                 raise store.StaleClaim("event from a stale runtime generation")
             kind = str(frame.get("kind", ""))
             payload = frame.get("payload") or {}
+            if kind == "run.parked":
+                if await self._expert_wait_committed(claim):
+                    return DriveResult("waiting_experts")
+                raise store.StaleClaim("Expert wait is not current")
             if kind == "run.settled":
                 message = payload.get("message") or {}
                 async with self.factory.begin() as session:
@@ -501,6 +540,7 @@ class AgentScheduler:
                         text=str(message.get("text", "")),
                         citations=list(message.get("citations") or []),
                         usage=dict(payload.get("usage") or {}),
+                        error=str(payload.get("error") or ""),
                     )
                 return DriveResult("committed", stop_reason=str(payload.get("stop_reason")))
             if kind == "approval.requested":
@@ -518,6 +558,8 @@ class AgentScheduler:
                     "args_digest": str(payload.get("args_digest", "")),
                     "invocation_id": invocation_id,
                 }
+                if isinstance(payload.get("checkpoint"), dict):
+                    pending_turn["checkpoint"] = payload["checkpoint"]
                 pending_tool = {
                     "invocation_id": invocation_id,
                     "tool": str(payload.get("tool", "")),
@@ -540,14 +582,30 @@ class AgentScheduler:
             if kind not in ALLOWED_EVENTS:
                 LOG.warning("ignoring unregistered agent event %s", kind)
                 continue
-            async with self.factory.begin() as session:
-                await store.append_event(
-                    session,
-                    claim=claim,
-                    generation=generation,
-                    kind=kind,
-                    data=payload,
-                )
+            try:
+                async with self.factory.begin() as session:
+                    await store.append_event(
+                        session,
+                        claim=claim,
+                        generation=generation,
+                        kind=kind,
+                        data=payload,
+                    )
+            except store.StaleClaim:
+                # The gateway may have parked the run before its earlier
+                # progress frames reached the scheduler.
+                if await self._expert_wait_committed(claim):
+                    return DriveResult("waiting_experts")
+                raise
+
+    async def _expert_wait_committed(self, claim: store.AgentClaim) -> bool:
+        async with self.factory() as session:
+            return await session.scalar(select(AgentRun.id).where(
+                AgentRun.id == claim.run_id,
+                AgentRun.fencing_token == claim.fencing_token,
+                AgentRun.status == "interrupted",
+                AgentRun.error_code == "awaiting_experts",
+            )) is not None
 
     async def _approval_is_valid(
         self, claim: store.AgentClaim, pending_tool: dict
@@ -562,13 +620,16 @@ class AgentScheduler:
         return (
             approval.run_id == claim.run_id
             and approval.user_id == claim.user_id
+            and approval.session_id == claim.session_id
+            and approval.tool == str(pending_tool.get("tool") or "")
             and approval.invocation_id == str(pending_tool.get("invocation_id") or "")
             and approval.args_digest == str(pending_tool.get("args_digest") or "")
+            and approval.args_digest == tools.digest_args(pending_tool.get("args") or {})
             and approval.status == "approved"
         )
 
     async def _keep_lease(self, claim: store.AgentClaim) -> None:
-        interval = max(1.0, get_settings().agent_lease_seconds / 3)
+        interval = min(1.0, get_settings().agent_lease_seconds / 3)
         while True:
             await asyncio.sleep(interval)
             async with self.factory.begin() as session:
@@ -580,31 +641,18 @@ class AgentScheduler:
 
         async with self.factory.begin() as session:
             task = await session.scalar(
-                select(AgentTask).where(AgentTask.run_id == claim.run_id)
+                select(AgentTask).where(
+                    AgentTask.run_id == claim.run_id, AgentTask.parent_id.is_not(None)
+                )
             )
             if task is None:
                 return
             run = await session.get(AgentRun, claim.run_id)
             if run is None:
                 return
-            task.status = {
-                "succeeded": "succeeded",
-                "failed": "failed",
-                "cancelled": "cancelled",
-                "waiting_confirmation": "waiting",
-                "interrupted": "queued",
-            }.get(run.status, "running")
+            multi.record_run_result(task, run)
             result = run.result or {}
             if result:
-                task.result = {
-                    "text": str(result.get("message", "")),
-                    "citations": [
-                        str(item.get("evidence_id"))
-                        for item in result.get("citations", []) or []
-                        if isinstance(item, dict) and item.get("evidence_id")
-                    ],
-                    "usage": result.get("usage") or {},
-                }
                 await multi.record_budget(
                     session,
                     task_id=task.id,
@@ -618,19 +666,30 @@ class AgentScheduler:
                 )
 
     async def _history(self, claim: store.AgentClaim) -> list[dict]:
+        through_seq = claim.payload.get("input_message_seq")
+        if not isinstance(through_seq, int):
+            # Older queued turns did not record which history row was theirs.
+            # Their durable input is the unambiguous prompt for recovery.
+            return [{"role": "user", "content": claim.text}]
         async with self.factory() as session:
             rows = await store.read_messages(
                 session,
                 user_id=claim.user_id,
                 session_id=claim.session_id,
-                after_seq=0,
-                limit=self.config.history_limit,
+                limit=self.config.history_limit + 40,
+                latest=True,
+                through_seq=through_seq,
             )
-            return [
+            messages = [
                 {"role": row.role, "content": row.content}
                 for row in rows
                 if row.role in ("user", "assistant")
-            ][-self.config.history_limit :]
+            ]
+            recent = messages[-self.config.history_limit:]
+            excerpt = agent_context.extract_prior_user_context(
+                messages[:-self.config.history_limit]
+            )
+            return [excerpt, *recent] if excerpt else recent
 
     async def _fail(self, claim: store.AgentClaim, reason: str, *, retry: bool) -> None:
         try:
@@ -676,8 +735,15 @@ class AgentScheduler:
 def _cli_env() -> dict:
     import os
 
-    env = dict(os.environ)
-    env.setdefault("PYTHONUNBUFFERED", "1")
+    required = {"SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "TMPDIR", "PYTHONPATH"}
+    env = {name: value for name, value in os.environ.items() if name.upper() in required}
+    settings = get_settings()
+    env.update({
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1",
+        "AGENT_MAX_TURNS": str(settings.agent_max_turns),
+        "AI_MAX_PROMPT_CHARS": str(settings.ai_max_prompt_chars),
+    })
     return env
 
 
@@ -696,6 +762,8 @@ def _sandbox_cli_env(settings) -> dict:
     return {
         "PYTHONPATH": os.pathsep.join([str(runtime / "backend"), str(runtime / "site-packages")]),
         "PYTHONUNBUFFERED": "1",
+        "AGENT_MAX_TURNS": str(settings.agent_max_turns),
+        "AI_MAX_PROMPT_CHARS": str(settings.ai_max_prompt_chars),
     }
 
 

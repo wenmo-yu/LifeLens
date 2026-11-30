@@ -16,6 +16,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -56,7 +57,7 @@ def backup(database_url: str, out_dir: Path, *, stamp: datetime | None = None) -
         raise BackupError(f"refusing to overwrite existing backup: {target}")
 
     # VACUUM INTO quotes the target itself, so bind it as a parameter.
-    with sqlite3.connect(source) as connection:
+    with closing(sqlite3.connect(source)) as connection:
         connection.execute("VACUUM INTO ?", (str(target),))
     report = verify(target)
     if not report["ok"]:
@@ -71,7 +72,7 @@ def verify(path: Path) -> dict:
     if not path.exists():
         return {"ok": False, "detail": "file missing", "path": str(path)}
     try:
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
             integrity = connection.execute("PRAGMA integrity_check").fetchone()
             if not integrity or integrity[0] != "ok":
                 return {

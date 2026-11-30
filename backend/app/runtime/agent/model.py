@@ -65,6 +65,28 @@ def demo_turn(messages: list[dict], tools: list[dict]) -> ModelTurn:
 
     available = {tool["name"] for tool in tools}
     payloads = _tool_payloads(messages)
+    user_text = _last_user_text(messages)
+    if not payloads and "delegate_experts" in available and "专家协作" in user_text:
+        return ModelTurn(
+            tool_calls=[{
+                "id": "demo-experts", "name": "delegate_experts",
+                "args": {
+                    "title": "证据审查",
+                    "experts": [
+                        {"role": "researcher", "input": user_text},
+                        {"role": "reviewer", "input": user_text},
+                    ],
+                },
+            }],
+            stop_reason="tool_calls",
+        )
+    team = next((item["children"] for item in payloads if "children" in item), None)
+    if team is not None:
+        lines = [
+            f"- {item['role']}：{item.get('text') or item['status']}"
+            for item in team
+        ]
+        return ModelTurn(text="专家协作结果\n" + "\n".join(lines))
     if not payloads and "search_evidence" in available:
         return ModelTurn(
             tool_calls=[
@@ -90,7 +112,7 @@ def demo_turn(messages: list[dict], tools: list[dict]) -> ModelTurn:
     lines = [f"基于 {len(items)} 条证据："]
     for item in items[:3]:
         content = " ".join(str(item.get("content", "")).split())[:120]
-        lines.append(f"- {content}（证据 {item['evidence_id']}）")
+        lines.append(f"- 「{content}」[Evidence: {item['evidence_id']}]")
     return ModelTurn(
         text="\n".join(lines),
         usage={"input_tokens": 0, "output_tokens": len(lines)},
@@ -154,7 +176,7 @@ def tool_result_message(call_id: str, name: str, payload: dict[str, Any]) -> dic
 
 _REMOTE_PROVIDERS = {"openai_compatible", "deepseek", "local"}
 _RETRYABLE = {"rate_limit", "upstream_error", "timeout", "connection_error"}
-_FINISH_REASONS = {"stop": "completed", "tool_calls": "tool_calls", "length": "completed"}
+_FINISH_REASONS = {"stop": "completed", "tool_calls": "tool_calls", "length": "output_truncated"}
 
 
 @dataclass(frozen=True)
@@ -244,10 +266,35 @@ def _failure_reason(exc: BaseException) -> str:
     return "response_invalid"
 
 
+def _provider_messages(messages: list[dict]) -> list[dict]:
+    """Translate internal tool intents into Chat Completions messages."""
+
+    converted = []
+    for message in messages:
+        role = message["role"]
+        wire = {"role": role, "content": message.get("content", "")}
+        if role == "assistant" and message.get("tool_calls"):
+            wire["tool_calls"] = [
+                {
+                    "id": call["id"],
+                    "type": "function",
+                    "function": {
+                        "name": call["name"],
+                        "arguments": json.dumps(call["args"], ensure_ascii=False),
+                    },
+                }
+                for call in message["tool_calls"]
+            ]
+        if role == "tool":
+            wire["tool_call_id"] = message["tool_call_id"]
+        converted.append(wire)
+    return converted
+
+
 def _request_payload(cfg: _RemoteConfig, messages: list[dict], tools: list[dict]) -> dict:
     payload: dict[str, Any] = {
         "model": cfg.model,
-        "messages": messages,
+        "messages": _provider_messages(messages),
         "temperature": cfg.temperature,
         "max_tokens": cfg.max_tokens,
         "stream": True,  # httpx streams the response; the API also needs the flag.
@@ -304,40 +351,18 @@ def _consume_frame(
     return text, finish, usage if known else None
 
 
-def _decode_frame(
-    frame: str, calls: dict[int, dict]
-) -> tuple[str, str, dict[str, int] | None] | None:
-    if frame == "[DONE]":
-        return None
-    try:
-        body = json.loads(frame)
-    except json.JSONDecodeError:
-        return "", "", None
-    return _consume_frame(body, calls)
+async def iter_sse_data(response: httpx.Response) -> AsyncIterator[str]:
+    """Yield complete SSE data events, preserving multiline JSON payloads."""
 
-
-async def _iter_frames(
-    response: httpx.Response, calls: dict[int, dict]
-) -> AsyncIterator[tuple[str, str, dict[str, int] | None]]:
     pending: list[str] = []
-    async for raw_line in response.aiter_lines():
-        line = raw_line.strip()
-        if line.startswith(":"):
-            continue
-        if not line:
-            if pending:
-                decoded = _decode_frame("".join(pending), calls)
-                pending = []
-                if decoded is None:
-                    return
-                yield decoded
-            continue
+    async for line in response.aiter_lines():
         if line.startswith("data:"):
-            pending.append(line[5:].lstrip())
+            pending.append(line[5:].removeprefix(" "))
+        elif not line and pending:
+            yield "\n".join(pending)
+            pending.clear()
     if pending:
-        decoded = _decode_frame("".join(pending), calls)
-        if decoded is not None:
-            yield decoded
+        raise httpx.RemoteProtocolError("Stream closed during an SSE event")
 
 
 def _finalize_tool_calls(
@@ -346,11 +371,16 @@ def _finalize_tool_calls(
     """Only emit complete, whitelisted calls; a single failure drops them all."""
 
     ready: list[dict] = []
+    invocation_ids: set[str] = set()
     for index in sorted(calls):
         call = calls[index]
         name = call["name"]
+        call_id = call["id"]
         if not name or name not in allowed:
             return [], "tool_not_allowed"
+        if not call_id or call_id in invocation_ids:
+            return [], "invalid_tool_calls"
+        invocation_ids.add(call_id)
         raw = call["arguments"].strip()
         try:
             args = json.loads(raw) if raw else {}
@@ -358,7 +388,7 @@ def _finalize_tool_calls(
             return [], "invalid_tool_args"
         if not isinstance(args, dict):
             return [], "invalid_tool_args"
-        ready.append({"id": call["id"] or f"call-{index}", "name": name, "args": args})
+        ready.append({"id": call_id, "name": name, "args": args})
     return ready, None
 
 
@@ -428,7 +458,10 @@ async def stream_provider(
     if not cfg.model.strip():
         raise ValueError("Agent model requires AGENT_MODEL_NAME or AI_MODEL")
 
-    payload = _request_payload(cfg, messages, tools)
+    try:
+        payload = _request_payload(cfg, messages, tools)
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Invalid internal model message") from exc
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {cfg.api_key}",
@@ -461,8 +494,13 @@ async def stream_provider(
 
                     calls: dict[int, dict] = {}
                     finish_reason = ""
+                    terminated = False
 
-                    async for text, finish, frame_usage in _iter_frames(response, calls):
+                    async for frame in iter_sse_data(response):
+                        if frame == "[DONE]":
+                            terminated = True
+                            break
+                        text, finish, frame_usage = _consume_frame(json.loads(frame), calls)
                         if text:
                             emitted = True
                             yield {"type": "delta", "text": text}
@@ -471,18 +509,22 @@ async def stream_provider(
                         if frame_usage is not None:
                             usage, usage_known = frame_usage, True
 
-                ready, tool_error = _finalize_tool_calls(calls, allowed)
-                if tool_error:
-                    stop_reason = tool_error
-                    done_error = tool_error
-                elif ready:
-                    stop_reason = "tool_calls"
-                    for call in ready:
-                        yield {"type": "tool_call", **call}
+                if not terminated or not finish_reason:
+                    raise httpx.RemoteProtocolError("Model stream closed before completion")
+                if finish_reason == "tool_calls":
+                    ready, tool_error = _finalize_tool_calls(calls, allowed)
+                    if not ready:
+                        stop_reason = done_error = tool_error or "invalid_tool_calls"
+                    else:
+                        stop_reason = "tool_calls"
+                        for call in ready:
+                            yield {"type": "tool_call", **call}
+                elif calls and finish_reason == "stop":
+                    stop_reason = done_error = "invalid_tool_calls"
                 else:
-                    stop_reason = _FINISH_REASONS.get(finish_reason, finish_reason or "completed")
-                status = "success"
-                failure = None
+                    stop_reason = _FINISH_REASONS.get(finish_reason, finish_reason)
+                status = "success" if stop_reason in {"completed", "tool_calls"} else "error"
+                failure = None if status == "success" else stop_reason
                 break
             except (
                 httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError,

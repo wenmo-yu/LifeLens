@@ -13,8 +13,29 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from app.runtime.agent import capability, tools
+from app.runtime.agent import context as agent_context
 
 BACKEND_ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+
+
+def test_context_budget_keeps_current_question_tool_pair_and_evidence_id():
+    result = agent_context.compact_result({"items": [
+        {"evidence_id": "synthetic-id", "content": "事实" * 5000},
+    ]})
+    assert result["items"][0]["evidence_id"] == "synthetic-id"
+    assert result["truncated"] is True
+    messages = [
+        {"role": "user", "content": "旧输入" * 500},
+        {"role": "assistant", "content": "旧回答" * 500},
+        {"role": "user", "content": "引用原文，不猜经历。"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call", "name": "search"}]},
+        {"role": "tool", "content": json.dumps(result, ensure_ascii=False), "tool_call_id": "call"},
+    ]
+    retained = agent_context.pack(messages, 2000)
+    assert retained == messages[2:]
+    summary = agent_context.extract_prior_user_context(messages[:1])
+    assert summary["role"] == "user"
+    assert len(summary["content"].encode("utf-8")) < 600
 
 
 class StubGateway(BaseHTTPRequestHandler):
@@ -38,6 +59,9 @@ class StubGateway(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length) or b"{}")
         StubGateway.auth_headers.append(self.headers.get("X-Agent-Capability", ""))
+        if self.path.endswith("/checkpoint"):
+            self._send(200, b'{"ok": true}', "application/json")
+            return
         if self.path.endswith("/model/complete"):
             if StubGateway.fail_model:
                 self._send(503, b'{"detail": "down"}', "application/json")
@@ -99,7 +123,8 @@ async def test_cli_warm_bind_runs_a_tool_and_settles():
     StubGateway.done_error = ""
     server, base = start_stub()
     token = capability.issue(
-        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2
+        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2,
+        fencing_token=1,
     )
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -186,7 +211,8 @@ async def test_cli_settles_failed_when_gateway_is_down():
     StubGateway.fail_model = True
     server, base = start_stub()
     token = capability.issue(
-        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2
+        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2,
+        fencing_token=1,
     )
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -247,7 +273,8 @@ async def test_cli_settles_failed_for_a_model_done_error():
     StubGateway.done_error = "rate_limit"
     server, base = start_stub()
     token = capability.issue(
-        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2
+        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2,
+        fencing_token=1,
     )
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -307,22 +334,34 @@ async def test_cli_settles_failed_for_a_model_done_error():
 
 class ApprovalStubGateway(StubGateway):
     model_calls = 0
+    model_history: list[dict] = []
     tool_bodies: list[dict] = []
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length) or b"{}")
+        if self.path.endswith("/checkpoint"):
+            self._send(200, b'{"ok": true}', "application/json")
+            return
         if self.path.endswith("/model/complete"):
             ApprovalStubGateway.model_calls += 1
+            ApprovalStubGateway.model_history = payload["messages"]
             if ApprovalStubGateway.model_calls == 1:
                 events = [
+                    {
+                        "type": "tool_call",
+                        "id": "call-before",
+                        "name": "search_evidence",
+                        "args": {"query": "Docker"},
+                    },
                     {
                         "type": "tool_call",
                         "id": "call-write",
                         "name": "save_career_note",
                         "args": {"title": "t", "content": "c"},
                     },
-                    {"type": "done", "stop_reason": "tool_calls", "usage": {}},
+                    {"type": "tool_call", "id": "call-after", "name": "get_profile", "args": {}},
+                    {"type": "done", "stop_reason": "tool_calls", "usage": {"input_tokens": 4}},
                 ]
             else:
                 events = [
@@ -335,7 +374,10 @@ class ApprovalStubGateway(StubGateway):
             return
         if self.path.endswith("/tools/invoke"):
             ApprovalStubGateway.tool_bodies.append(payload)
-            result = {"artifact_id": "a1", "title": "t", "evidence_count": 0}
+            result = (
+                {"artifact_id": "a1", "title": "t", "evidence_count": 0}
+                if payload["name"] == "save_career_note" else {"items": []}
+            )
             self._send(
                 200, json.dumps({"ok": True, "result": result}).encode(), "application/json"
             )
@@ -405,7 +447,8 @@ async def test_cli_stops_at_approval_and_recovers_only_once():
     ApprovalStubGateway.tool_bodies = []
     server, base = start_approval_stub()
     token = capability.issue(
-        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2
+        user_id="u1", session_id="s1", run_id="r1", attempt=1, runtime_generation=2,
+        fencing_token=1,
     )
     digest = tools.digest_args({"title": "t", "content": "c"})
     first = await spawn_cli()
@@ -425,9 +468,13 @@ async def test_cli_stops_at_approval_and_recovers_only_once():
         assert request["tool"] == "save_career_note"
         assert request["args_digest"] == digest
         assert request["scope"] == "agent.artifact.write"
-        assert request["tool_calls"][0]["id"] == "call-write"
+        assert [item["id"] for item in request["tool_calls"]] == [
+            "call-before", "call-write", "call-after",
+        ]
         assert request["text"] == "" and request["turn"] == 0
-        assert ApprovalStubGateway.tool_bodies == []  # 写工具没有被执行
+        assert [body["invocation_id"] for body in ApprovalStubGateway.tool_bodies] == [
+            "call-before",
+        ]
         await stop_cli(first)
     finally:
         if first.returncode is None:
@@ -449,6 +496,7 @@ async def test_cli_stops_at_approval_and_recovers_only_once():
             "text": request["text"],
             "turn": request["turn"],
             "args_digest": digest,
+            "checkpoint": request["checkpoint"],
         }
         accepted = await bind_and_start(
             second,
@@ -465,10 +513,17 @@ async def test_cli_stops_at_approval_and_recovers_only_once():
                 break
         kinds = [item["kind"] for item in events]
         assert "approval.requested" not in kinds  # 恢复不再触发审批
-        assert kinds.count("tool.completed") == 1
+        assert kinds.count("tool.completed") == 2
         assert events[-1]["payload"]["stop_reason"] == "completed"
-        assert len(ApprovalStubGateway.tool_bodies) == 1
-        body = ApprovalStubGateway.tool_bodies[0]
+        assert events[-1]["payload"]["usage"] == {"input_tokens": 4, "output_tokens": 1}
+        assert [body["invocation_id"] for body in ApprovalStubGateway.tool_bodies] == [
+            "call-before", "call-write", "call-after",
+        ]
+        assert [
+            entry["tool_call_id"] for entry in ApprovalStubGateway.model_history
+            if entry["role"] == "tool"
+        ] == ["call-before", "call-write", "call-after"]
+        body = ApprovalStubGateway.tool_bodies[1]
         assert body["invocation_id"] == "call-write"
         assert body["approval_id"] == "ap-1"
         assert body["args_digest"] == digest
@@ -479,3 +534,66 @@ async def test_cli_stops_at_approval_and_recovers_only_once():
         if second.returncode is None:
             second.kill()
             await second.wait()
+
+
+class SlowStreamGateway(StubGateway):
+    finish = threading.Event()
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        first = b'data: {"type":"delta","text":"First part"}\n\n'
+        last = b'data: {"type":"done","stop_reason":"completed"}\n\ndata: [DONE]\n\n'
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(first) + len(last)))
+        self.end_headers()
+        self.wfile.write(first)
+        self.wfile.flush()
+        if self.finish.wait(10):
+            self.wfile.write(last)
+
+
+async def test_cli_emits_text_before_gateway_finishes():
+    SlowStreamGateway.finish.clear()
+    with ThreadingHTTPServer(("127.0.0.1", 0), SlowStreamGateway) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        process = await spawn_cli()
+        try:
+            await bind_and_start(process, f"http://127.0.0.1:{server.server_port}", "test-token")
+            delta = json.loads(await asyncio.wait_for(process.stdout.readline(), timeout=5))
+            assert delta["kind"] == "message.delta"
+            assert delta["payload"]["text"] == "First part"
+            SlowStreamGateway.finish.set()
+            frames = [
+                json.loads(await asyncio.wait_for(process.stdout.readline(), timeout=5))
+                for _ in range(2)
+            ]
+            assert frames[-1]["kind"] == "run.settled"
+            assert frames[-1]["payload"]["stop_reason"] == "completed"
+            await stop_cli(process)
+        finally:
+            SlowStreamGateway.finish.set()
+            server.shutdown()
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+
+async def test_cli_settles_for_budget_before_an_unfinishable_tool_round(monkeypatch):
+    monkeypatch.setenv("AGENT_MAX_TURNS", "1")
+    monkeypatch.setattr(StubGateway, "model_calls", 0)
+    server, base = start_stub()
+    process = await spawn_cli()
+    try:
+        await bind_and_start(process, base, "test-token")
+        frame = json.loads(await asyncio.wait_for(process.stdout.readline(), timeout=10))
+        assert frame["kind"] == "run.settled"
+        assert frame["payload"]["stop_reason"] == "budget_exhausted"
+        assert frame["payload"]["message"]["text"] == ""
+        await stop_cli(process)
+    finally:
+        server.shutdown()
+        if process.returncode is None:
+            process.kill()
+            await process.wait()

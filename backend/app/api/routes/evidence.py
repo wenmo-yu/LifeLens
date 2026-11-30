@@ -14,7 +14,6 @@ from fastapi import (
     UploadFile,
     status,
 )
-from pymupdf import FileDataError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -168,7 +167,7 @@ async def ingest_file(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(504, "Document parsing exceeded its time limit") from exc
-    except (ValueError, FileDataError) as exc:
+    except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await _document_import_result(session, user_id, source_hash, records)
 

@@ -8,6 +8,7 @@ one that has been validated (see ADR 0007).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 import subprocess
@@ -20,6 +21,7 @@ import urllib.request
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .contract import DEFAULT_PIPE_NAME, load_contract
 from .control_ipc import ControlPlane, DaemonInfo, PipeServer
@@ -42,6 +44,7 @@ class DaemonConfig:
     base_env: dict[str, str] = field(default_factory=dict)
     ready_timeout: float = 60.0
     tick_seconds: float = 0.4
+    local_session_file: Path | None = None
 
 
 class SingleInstance:
@@ -194,9 +197,11 @@ def build_spawner(config: DaemonConfig) -> Callable[[Role], Process]:
 
     def spawn(role: Role) -> Process:
         env = {**os.environ, **config.base_env, role.env_flag: "1"}
-        command = [config.api_exe] if config.api_exe else [
-            sys.executable, "-m", *source_args[role.name],
-        ]
+        command = [config.api_exe] if config.api_exe else [sys.executable]
+        if not config.api_exe:
+            if config.local_session_file:
+                command.append("-E")
+            command.extend(("-m", *source_args[role.name]))
         return subprocess.Popen(
             command,
             env=env,
@@ -240,7 +245,21 @@ def run_daemon(config: DaemonConfig, *, log: Callable[[str], None] = print) -> i
                 if sys.platform == "win32":
                     probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 probe.bind(("127.0.0.1", DESKTOP_PORT))
-            run_migrations(config.base_env["DATABASE_URL"])
+            run_migrations(config.base_env["DATABASE_URL"], backup_before_upgrade=True)
+            if config.local_session_file:
+                from .model_settings import load
+                from .private_session import prepare
+
+                model_file = config.local_session_file.with_name("desktop-model.dpapi")
+                config.base_env.update(load(model_file).environment())
+                config.base_env.update({
+                    "DESKTOP_MODEL_SETTINGS_FILE": str(model_file),
+                    "AGENT_WORKSPACE_ROOT": "",
+                    "AGENT_WORKSPACE_GRANTS": "[]",
+                    "METRICS_ENABLED": "false",
+                    "OTEL_ENABLED": "false",
+                })
+                asyncio.run(prepare(config.local_session_file, config.base_env))
         return _supervise(config, log)
     finally:
         lock.release()

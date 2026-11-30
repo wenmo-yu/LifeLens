@@ -45,9 +45,9 @@ docker compose up -d --build
 
 维护者可在 PowerShell 运行 `./scripts/docker-smoke.ps1`，用一次性合成数据验收 API、后台 Worker 和 MCP。向量服务出现异常时，可从 [API 与配置](docs/api-and-configuration.md#本地启动)核对当前检索模式及健康状态。
 
-### Windows 桌面源码版
+### Windows 桌面
 
-桌面宿主复用工作台界面，由 Tauri 托管窗口和托盘。源码启动器配置本机 SQLite，启动 API、Worker 和 scheduler。API 和桌面页面通过同一个回环地址提供。按[桌面构建与启动指南](desktop/README.md)准备 Python、Node.js 和 Rust 即可试用。
+Windows 客户端复用 Web 工作台。安装预览包含本机运行环境和 SQLite，打开后即可在 Demo 中试用。桌面设置可配置本机模型，也可连接已有 CareerLens HTTPS 服务。在 GitHub Releases 找 `desktop-v*` 预览及校验值，或者按桌面指南从源码启动。 [安装与源码指南](desktop/README.md) · [GitHub Releases](https://github.com/wenmo-yu/careerlens/releases)
 
 ### 持久 Agent 和教程
 
@@ -58,7 +58,7 @@ docker compose up -d --build
 ```mermaid
 flowchart LR
   Web["浏览器 · Next.js"] --> API["FastAPI · 业务和事件 API"]
-  Desktop["Windows · Tauri WebView"] --> API
+  Desktop["Windows · Tauri WebView"] -->|"本机回环或 HTTPS"| API
   Desktop -. "命名管道" .-> Daemon["本机 daemon"]
   Daemon -. "监督" .-> API
   Daemon --> Worker["业务 Worker"]
@@ -66,12 +66,12 @@ flowchart LR
   API --> DB[("业务库")]
   Worker <--> DB
   Scheduler <--> DB
-  Scheduler --> CLI["每会话 Python Agent CLI"]
+  Scheduler --> CLI["绑定单轮的 Python Agent CLI"]
   CLI -->|"模型和工具请求"| API
   API --> Q[("Qdrant · 可重建索引")]
 ```
 
-Web 部署使用 PostgreSQL 和 Qdrant，Windows 源码版默认用 SQLite 和本地检索。Worker 执行文档导入、Wiki 编译、岗位分析与报告等后台工作。Scheduler 负责持久 Agent 会话，进度由 SSE 传回，结果落在业务库。更多进程边界、调用时序和配置见[系统架构](docs/architecture.md)。
+Web 部署使用 PostgreSQL 和 Qdrant，本机工作区使用 SQLite 和本地检索。Worker 执行文档导入、Wiki 编译、岗位分析和报告。Scheduler 负责持久 Agent 会话，进度通过 SSE 传回，写入需要审批。Agent 可以委派职业专家查证，用户可从工作台打开对应的证据原文。 [系统架构](docs/architecture.md) · [桌面与持久 Agent](docs/desktop-and-agent.md)
 
 ## 技术栈
 
@@ -105,7 +105,7 @@ Web 部署使用 PostgreSQL 和 Qdrant，Windows 源码版默认用 SQLite 和�
 
 ## 版本与验证
 
-- **`main`** 包含当前源码、Windows 源码启动和最新指南。仓库[技术文档](docs/README.md)按这里的实现维护。
+- **`main`** 发布当前 Web、桌面源码和技术文档。**`desktop-v*`** 单独标记 Windows 安装预览。 [技术文档](docs/README.md)
 - **`v0.4.0`** 是第三期后台运行时的源码快照。该标签之后加入的画像增强与桌面功能需要使用包含相应变更的提交。查看 [GitHub Releases](https://github.com/wenmo-yu/careerlens/releases)和[变更记录](CHANGELOG.md)。
 - [Quality Gate](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml)覆盖后端、前端、Agent Core、Windows daemon 与 Agent、Playwright 和 Docker 全栈。桌面宿主在 [Desktop Host](https://github.com/wenmo-yu/careerlens/actions/workflows/desktop-release.yml)构建，在线站点在 [Docsify Pages](https://github.com/wenmo-yu/careerlens/actions/workflows/docs-pages.yml)校验部署。测试口径见[评测与运维](docs/evaluation-and-operations.md)。
 

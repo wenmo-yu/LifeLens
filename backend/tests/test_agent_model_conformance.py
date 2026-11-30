@@ -6,10 +6,12 @@ timeouts are exercised. They are still *not* vendor verification: see the
 server docstring.
 """
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.runtime.agent import model
@@ -148,3 +150,64 @@ async def test_missing_api_key_fails_before_any_request(conformance):
             settings=settings_for(conformance, ai_api_key=""),
         ):
             pass
+
+
+@pytest.mark.asyncio
+async def test_provider_receives_openai_tool_history_with_paired_results():
+    request_body = {}
+
+    def handle(request):
+        request_body.update(json.loads(request.content))
+        return httpx.Response(200, text=(
+            'data: {"choices":[{"delta":{"content":"Verified"},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n"
+        ))
+
+    history = [
+        {"role": "user", "content": "Find evidence"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"type": "tool_call", "id": "evidence", "name": "search_evidence",
+             "args": {"query": "岗位"}},
+            {"type": "tool_call", "id": "profile", "name": "get_profile", "args": {}},
+        ]},
+        model.tool_result_message("evidence", "search_evidence", {"items": []}),
+        model.tool_result_message("profile", "get_profile", {"items": []}),
+    ]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        events = [event async for event in model.stream_provider(
+            history, [], provider="openai_compatible", client=client,
+            settings=settings_for("http://provider.test"),
+        )]
+    sent = request_body["messages"]
+    assert sent[1]["tool_calls"] == [
+        {"id": "evidence", "type": "function",
+         "function": {"name": "search_evidence", "arguments": '{"query": "岗位"}'}},
+        {"id": "profile", "type": "function",
+         "function": {"name": "get_profile", "arguments": "{}"}},
+    ]
+    assert [message["tool_call_id"] for message in sent[2:]] == ["evidence", "profile"]
+    assert events[-1]["stop_reason"] == "completed"
+
+
+@pytest.mark.parametrize(("finish_reason", "marker", "expected"), [
+    ("length", "data: [DONE]\n\n", "output_truncated"),
+    ("stop", "", "model_unavailable"),
+    (None, "data: [DONE]\n\n", "model_unavailable"),
+])
+@pytest.mark.asyncio
+async def test_provider_does_not_complete_truncated_or_incomplete_streams(
+    finish_reason, marker, expected,
+):
+    payload = {
+        "choices": [{"delta": {"content": "Partial answer"}, "finish_reason": finish_reason}],
+    }
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, text=f"data: {json.dumps(payload)}\n\n{marker}")
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        events = [event async for event in model.stream_provider(
+            [{"role": "user", "content": "hello"}], [], provider="openai_compatible",
+            client=client, settings=settings_for("http://provider.test"),
+        )]
+    assert text_of(events) == "Partial answer"
+    assert events[-1]["stop_reason"] == expected

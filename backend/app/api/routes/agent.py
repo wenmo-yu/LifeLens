@@ -4,7 +4,9 @@ The API owns durable state. It never runs the loop; it records the turn and
 returns 202, then the scheduler drives a CLI and commits the outcome.
 """
 
+import asyncio
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
@@ -20,8 +22,11 @@ from app.models.run import AgentRun
 from app.runtime import heartbeat
 from app.runtime.agent import roles as role_service
 from app.runtime.agent import store, tools
+from app.runtime.daemon import model_settings
+from app.runtime.store import RunAccessRevoked
 from app.schemas.agent import (
     ApprovalDecision,
+    ApprovalPreview,
     ApprovalRead,
     ArtifactRead,
     MessageRead,
@@ -31,6 +36,7 @@ from app.schemas.agent import (
 )
 from app.schemas.run import RunRead
 from app.security import authorize_user
+from app.security.auth import authorize_ops
 
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -43,6 +49,38 @@ async def _authorize(session: AsyncSession, user_id: str, authorization: str | N
     return await authorize_user(
         session, user_id=user_id, authorization=authorization, required_scope=scope, touch=False
     )
+
+
+async def _local_model_path(session: AsyncSession, authorization: str | None) -> Path:
+    settings = get_settings()
+    if not settings.desktop_model_settings_file or not settings.desktop_user_id:
+        raise HTTPException(404, "Installed desktop model settings are unavailable")
+    if settings.auth_mode != "required":
+        raise HTTPException(403, "Desktop model settings require local authentication")
+    await _authorize(session, settings.desktop_user_id, authorization, "manage")
+    return Path(settings.desktop_model_settings_file)
+
+
+@router.get("/desktop/model")
+async def read_desktop_model(session: Session, authorization: Authorization = None):
+    path = await _local_model_path(session, authorization)
+    saved = await asyncio.to_thread(model_settings.load, path)
+    settings = get_settings()
+    return {
+        **saved.model_dump(exclude={"api_key"}),
+        "active_provider": settings.agent_model_provider,
+        "active_model": settings.agent_model_name,
+    }
+
+
+@router.put("/desktop/model")
+async def save_desktop_model(
+    payload: model_settings.DesktopModelSettings, session: Session,
+    authorization: Authorization = None,
+):
+    path = await _local_model_path(session, authorization)
+    await asyncio.to_thread(model_settings.save, path, payload)
+    return {"restart_required": True}
 
 
 @router.post("/agent/sessions", response_model=SessionRead, status_code=201)
@@ -127,7 +165,7 @@ async def submit_turn(
         ) from exc
     except store.AgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
-    except store.RunAccessRevoked as exc:
+    except RunAccessRevoked as exc:
         raise HTTPException(403, "Run permission was revoked") from exc
     data = RunRead.model_validate(run).model_dump(mode="json")
     await session.commit()
@@ -142,6 +180,46 @@ async def list_approvals(
     return await store.pending_approvals(session, user_id=user_id)
 
 
+@router.get("/agent/approvals/{approval_id}/preview", response_model=ApprovalPreview)
+async def preview_approval(
+    approval_id: str, session: Session, user_id: User, authorization: Authorization = None,
+):
+    await _authorize(session, user_id, authorization, "write")
+    entry = (await session.execute(
+        select(AgentApproval, AgentRun.payload)
+        .join(AgentRun, AgentRun.id == AgentApproval.run_id)
+        .where(
+            AgentApproval.id == approval_id, AgentApproval.user_id == user_id,
+            AgentRun.user_id == user_id, AgentApproval.status == "pending",
+            AgentRun.status == "waiting_confirmation",
+        )
+    )).one_or_none()
+    if entry is None:
+        raise HTTPException(404, "This approval is no longer pending")
+    approval, state = entry
+    pending = (state or {}).get("pending_tool") or {}
+    args = pending.get("args") or {}
+    if (
+        pending.get("approval_id") != approval.id
+        or pending.get("tool") != approval.tool
+        or pending.get("invocation_id") != approval.invocation_id
+        or tools.digest_args(args) != approval.args_digest
+    ):
+        raise HTTPException(409, "The stored operation could not be verified")
+    if approval.tool == "save_career_note":
+        return ApprovalPreview(
+            tool=approval.tool, target=str(args.get("title") or "职业笔记"),
+            content=str(args.get("content") or ""),
+        )
+    if approval.tool == "write_workspace_file":
+        return ApprovalPreview(
+            tool=approval.tool, target=str(args.get("path") or ""),
+            content=str(args.get("content") or ""),
+            expected_version=args.get("expected_version"),
+        )
+    raise HTTPException(409, "This operation does not support a verified preview")
+
+
 @router.post("/agent/approvals/{run_id}/decision", response_model=RunRead)
 async def decide_approval(
     run_id: str,
@@ -152,7 +230,8 @@ async def decide_approval(
     await _authorize(session, payload.user_id, authorization, "write")
     try:
         run = await store.decide_approval(
-            session, user_id=payload.user_id, run_id=run_id, approve=payload.approve
+            session, user_id=payload.user_id, run_id=run_id, approve=payload.approve,
+            approval_id=payload.approval_id,
         )
     except store.AgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -230,41 +309,44 @@ async def runtime_capabilities(
 
 @router.get("/runtime/status")
 async def runtime_status(
-    session: Session, user_id: User, authorization: Authorization = None
+    session: Session, user_id: User, authorization: Authorization = None,
+    instance: bool = False,
 ):
     """Pool and admission diagnostics from durable state (no daemon IPC needed)."""
 
-    await _authorize(session, user_id, authorization, "read")
-    slots = list(
-        await session.execute(
-            select(AgentRuntimeSlot.state, func.count())
-            .group_by(AgentRuntimeSlot.state)
-        )
-    )
-    runs = list(
-        await session.execute(
-            select(AgentRun.status, func.count())
-            .where(AgentRun.executor_kind == "agent")
-            .group_by(AgentRun.status)
-        )
-    )
+    if instance:
+        await authorize_ops(session, authorization=authorization)
+    else:
+        await _authorize(session, user_id, authorization, "read")
+    settings = get_settings()
+    slots = []
+    if instance or (settings.auth_mode == "disabled" and settings.app_env != "production"):
+        slots = list(await session.execute(
+            select(AgentRuntimeSlot.state, func.count()).group_by(AgentRuntimeSlot.state)
+        ))
+    run_scope = [AgentRun.executor_kind == "agent"]
+    approval_scope = [AgentApproval.status == "pending"]
+    if not instance:
+        run_scope.append(AgentRun.user_id == user_id)
+        approval_scope.append(AgentApproval.user_id == user_id)
+    runs = list(await session.execute(
+        select(AgentRun.status, func.count()).where(*run_scope).group_by(AgentRun.status)
+    ))
     approvals = await session.scalar(
-        select(func.count())
-        .select_from(AgentApproval)
-        .where(AgentApproval.status == "pending")
+        select(func.count()).select_from(AgentApproval).where(*approval_scope)
     )
     expired = await session.scalar(
         select(func.count())
         .select_from(AgentRun)
         .where(
-            AgentRun.executor_kind == "agent",
+            *run_scope,
             AgentRun.status == "running",
             AgentRun.lease_until.is_not(None),
             AgentRun.lease_until <= int(datetime.now(UTC).timestamp()),
         )
     )
     heartbeats = await heartbeat.read_status(
-        session, stale_after_seconds=get_settings().agent_lease_seconds * 3
+        session, stale_after_seconds=settings.agent_lease_seconds * 3
     )
     return {
         "protocol": 1,

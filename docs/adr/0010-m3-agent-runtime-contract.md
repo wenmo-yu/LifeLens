@@ -29,7 +29,7 @@ M0 只证明了自研状态机和 JSONL 帧可行，但没有持久会话、消�
 
 ### 3. 每会话一个 CLI 进程，生产实现用 Python
 
-生产 Runner 是 `python -m app.runtime.agent.cli --warm`，每个活跃会话一个进程，stdio 上仍使用冻结的 Runtime JSONL v1 帧（`runtime.bind`、`run.start`、`run.cancel`、`runtime.ping`、`runtime.shutdown`）。
+生产 Runner 是 `python -m app.runtime.agent.cli --warm`。调度器为已领取的 Run 绑定 CLI，完成或等待审批后回收进程。stdio 使用 Runtime JSONL v1 帧（`runtime.bind`、`run.start`、`run.cancel`、`runtime.ping`、`runtime.shutdown`）。生产回归直接运行这条 Python 链路。
 
 选择 Python 而不是把 M0 的 TypeScript 原型直接产品化，理由：
 
@@ -41,12 +41,12 @@ M0 只证明了自研状态机和 JSONL 帧可行，但没有持久会话、消�
 
 ### 4. 每轮一个短期 capability
 
-Scheduler 在绑定会话时签发 HMAC capability，绑定 `user_id/session_id/run_id/attempt/runtime_generation/exp`。CLI 用 `X-Agent-Capability` 调用两个内部端点：
+Scheduler 在绑定会话时签发 HMAC capability，绑定 `user_id/session_id/run_id/attempt/runtime_generation/fencing_token/exp`。CLI 用 `X-Agent-Capability` 调用两个内部端点。
 
 - `POST /internal/agent/model/complete`：SSE 流式返回 delta、tool_call、done；
 - `POST /internal/agent/tools/invoke`：只读工具。
 
-capability 每次请求都会核对 Run 仍在运行且 attempt 一致；Run 终态或换 attempt 后旧凭证立即失效。内部端点不进入公开 OpenAPI，也不接受模型传入的 `user_id`。
+每次请求都核对 Run 的有效租约、attempt、fencing token、会话代际、原始授权和删除代际。数据库写工具在同一事务里锁住用户 scope 和 Run。内部端点的身份来自 capability。
 
 ### 5. 只读职业工具与模型网关
 

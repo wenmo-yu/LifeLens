@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import os
 import sys
 import time
 from pathlib import Path
@@ -14,6 +15,19 @@ from app.runtime.agent import store, tools
 from app.runtime.agent.scheduler import AgentScheduler, SchedulerConfig
 
 FAKE_CLI = Path(__file__).with_name("fake_agent_cli.py")
+
+
+@pytest.fixture(autouse=True)
+def pass_fixture_flags(monkeypatch):
+    real_env = scheduler_module._cli_env
+
+    def fixture_env():
+        return {**real_env(), **{
+            name: os.environ[name]
+            for name in ("FAKE_CLI_MODE", "FAKE_CLI_MARKER") if name in os.environ
+        }}
+
+    monkeypatch.setattr(scheduler_module, "_cli_env", fixture_env)
 
 
 def key(user: str, session: str, text: str) -> str:
@@ -95,7 +109,7 @@ async def test_two_concurrent_sessions_commit_and_release_shells(session_factory
                     )
                 )
                 assert messages[-1].content == "hello world"
-                assert messages[-1].citations == [{"evidence_id": "e1"}]
+                assert messages[-1].citations == []  # The fake answer has no cited statement.
             slots = list(await session.scalars(select(AgentRuntimeSlot)))
             assert slots
             assert all(slot.state in ("terminated", "faulted") for slot in slots)
@@ -182,6 +196,31 @@ async def test_shutdown_kills_spawned_processes(session_factory):
     assert scheduler.processes
     await scheduler.shutdown()
     assert scheduler.processes == {}
+
+
+async def test_warm_process_that_never_announces_readiness_is_reaped(
+    session_factory, monkeypatch,
+):
+    scheduler = make_scheduler(session_factory, bind_timeout=0.15)
+    scheduler.cli_command = [sys.executable, "-c", "import time; time.sleep(20)"]
+    spawned = []
+    create_process = asyncio.create_subprocess_exec
+
+    async def record_process(*args, **kwargs):
+        process = await create_process(*args, **kwargs)
+        spawned.append(process)
+        return process
+
+    monkeypatch.setattr(scheduler_module.asyncio, "create_subprocess_exec", record_process)
+    try:
+        await scheduler._refill_warm()
+        assert len(spawned) == 1 and spawned[0].returncode is not None
+        assert not scheduler.processes
+        async with session_factory() as session:
+            slot = await session.scalar(select(AgentRuntimeSlot))
+            assert slot.state == "faulted"
+    finally:
+        await scheduler.shutdown()
 
 
 async def test_six_queued_runs_never_exceed_admission_or_process_cap(session_factory):

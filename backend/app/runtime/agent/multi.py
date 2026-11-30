@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.models.evidence import Evidence
 from app.models.multi import (
     TERMINAL_TASK_STATES,
@@ -29,16 +30,19 @@ from app.models.multi import (
 )
 from app.models.run import TERMINAL as TERMINAL_RUN_STATES
 from app.models.run import AgentRun
+from app.runtime import store as runtime_store
 from app.runtime.agent import store
 
+MAIL_TOOLS = frozenset({"read_team_mail", "send_team_update"})
 ROLE_SCOPES: dict[str, tuple[str, ...]] = {
-    "researcher": ("search_evidence", "get_profile"),
-    "reviewer": ("search_evidence", "get_profile"),
-    "synthesizer": ("search_evidence", "get_profile"),
+    "researcher": ("search_evidence", "get_profile", *sorted(MAIL_TOOLS)),
+    "reviewer": ("search_evidence", "get_profile", *sorted(MAIL_TOOLS)),
+    "synthesizer": ("search_evidence", "get_profile", *sorted(MAIL_TOOLS)),
 }
 DEFAULT_ROLES = ("researcher", "reviewer", "synthesizer")
 MAX_CHILDREN = 3
 MAX_PROJECTION_CHARS = 2000
+DEFAULT_TEAM_OUTPUT_TOKENS = 18_000
 
 
 class MultiAgentConflict(ValueError):
@@ -68,6 +72,7 @@ async def create_team(
     inputs: list[dict[str, Any]],
     token_id: str | None,
     budget: dict[str, Any] | None = None,
+    parent_tools: set[str] | None = None,
 ) -> tuple[AgentTask, list[AgentTask]]:
     """Create one parent and up to three role-scoped child runs.
 
@@ -79,6 +84,18 @@ async def create_team(
         raise MultiAgentConflict("title must contain 1-200 characters")
     if not 1 <= len(inputs) <= MAX_CHILDREN:
         raise MultiAgentConflict(f"a team needs 1-{MAX_CHILDREN} child inputs")
+    if not all(isinstance(item, dict) for item in inputs):
+        raise MultiAgentConflict("Every expert input must be an object")
+    limits = budget or {}
+    turn_limit = limits.get("max_turns", 6)
+    output_limit = limits.get("max_output_tokens", DEFAULT_TEAM_OUTPUT_TOKENS)
+    input_limit = limits.get("max_input_bytes", get_settings().agent_run_input_bytes)
+    if type(turn_limit) is not int or not 1 <= turn_limit <= 12:
+        raise MultiAgentConflict("max_turns must be an integer from 1 to 12")
+    if type(output_limit) is not int or not 1024 <= output_limit <= 100_000:
+        raise MultiAgentConflict("max_output_tokens must be an integer from 1024 to 100000")
+    if type(input_limit) is not int or not 6000 <= input_limit <= 3_000_000:
+        raise MultiAgentConflict("Invalid shared prompt budget")
     roles = [str(item.get("role", "")).strip() for item in inputs]
     if len(set(roles)) != len(roles) or any(role not in ROLE_SCOPES for role in roles):
         raise MultiAgentConflict("child roles must be unique and registered")
@@ -99,6 +116,9 @@ async def create_team(
     children: list[AgentTask] = []
     for item in inputs:
         role = str(item["role"])
+        allowed = set(ROLE_SCOPES[role])
+        if parent_tools is not None:
+            allowed.intersection_update(parent_tools)
         text = str(item.get("input", "")).strip()
         if not text or len(text) > 20_000:
             raise MultiAgentConflict(f"{role} input must contain 1-20000 characters")
@@ -114,6 +134,15 @@ async def create_team(
             token_id=token_id,
             request_key=request_key,
         )
+        run.payload = {
+            **(run.payload or {}),
+            "role": {"tool_allowlist": sorted(allowed), "expert": role},
+            "agent_limits": {
+                "max_turns": turn_limit,
+                "max_output_tokens": output_limit // len(inputs),
+                "max_input_bytes": input_limit // len(inputs),
+            },
+        }
         child = AgentTask(
             user_id=user_id,
             workspace_id=workspace_id,
@@ -124,8 +153,10 @@ async def create_team(
             input=text,
             status="queued",
             budget={
-                "tool_scopes": list(ROLE_SCOPES[role]),
-                "max_turns": (budget or {}).get("max_turns", 6),
+                "tool_scopes": sorted(allowed),
+                "max_turns": turn_limit,
+                "max_output_tokens": output_limit // len(inputs),
+                "max_input_bytes": input_limit // len(inputs),
             },
             session_id=child_session.id,
             run_id=run.id,
@@ -136,6 +167,84 @@ async def create_team(
         children.append(child)
     await session.flush()
     return parent, children
+
+
+async def linked_team(session: AsyncSession, run_id: str) -> AgentTask | None:
+    return await session.scalar(select(AgentTask).where(
+        AgentTask.run_id == run_id, AgentTask.parent_id.is_(None),
+    ))
+
+
+async def member_for_run(
+    session: AsyncSession, run_id: str, session_id: str, user_id: str,
+) -> AgentTask | None:
+    return await session.scalar(select(AgentTask).where(
+        AgentTask.user_id == user_id, AgentTask.run_id == run_id,
+        AgentTask.session_id == session_id,
+    ))
+
+
+async def delegate(
+    session: AsyncSession, *, run: AgentRun, args: dict, invocation_id: str,
+    args_digest: str, continuation: dict | None,
+) -> dict:
+    parent = await linked_team(session, run.id)
+    if parent is not None:
+        if (
+            parent.budget.get("invocation") != invocation_id
+            or parent.budget.get("args_digest") != args_digest
+        ):
+            raise MultiAgentConflict("This run already delegated a team")
+        if parent.status == "waiting":
+            return {"team_id": parent.team_id, "waiting": True}
+        mail = await read_mail(
+            session, user_id=run.user_id, team_id=parent.team_id, recipient_task_id=parent.id,
+            limit=8,
+        )
+        return {
+            **(parent.result or {}), "team_id": parent.team_id, "status": parent.status,
+            "mail": [item.payload for item in mail],
+        }
+    if not continuation or not isinstance(args.get("experts"), list):
+        raise MultiAgentConflict("Delegation requires a tool continuation and expert inputs")
+    owner = await store.get_session(session, run.user_id, run.session_id)
+    if owner is None:
+        raise MultiAgentConflict("The parent session is unavailable")
+    payload = dict(run.payload or {})
+    settings = get_settings()
+    reserved_input = int(payload.get("reserved_input_bytes", 0))
+    reserved_output = int(payload.get("reserved_output_tokens", 0))
+    # Allocate at most half the remaining shared budget so the parent can
+    # consume the results and write a conclusion after the team settles.
+    input_budget = (settings.agent_run_input_bytes - reserved_input) // 2
+    remaining_output = settings.agent_model_max_tokens * settings.agent_max_turns - reserved_output
+    output_budget = min(100_000, remaining_output // 2)
+    if input_budget < 6000 or output_budget < 1024:
+        raise MultiAgentConflict("The parent run has insufficient budget for experts")
+    role = payload.get("role")
+    parent_tools = set(role.get("tool_allowlist", [])) if role else None
+    parent, _ = await create_team(
+        session, user_id=run.user_id, workspace_id=owner.workspace_id,
+        title=str(args.get("title") or ""), inputs=args["experts"], token_id=run.actor_token_id,
+        budget={
+            "invocation": invocation_id, "args_digest": args_digest,
+            "max_input_bytes": input_budget, "max_output_tokens": output_budget,
+        },
+        parent_tools=parent_tools,
+    )
+    parent.run_id, parent.session_id = run.id, run.session_id
+    payload["reserved_input_bytes"] = reserved_input + input_budget
+    payload["reserved_output_tokens"] = reserved_output + output_budget
+    for key in ("model_inflight", "pending_tool", "pending_turn"):
+        payload.pop(key, None)
+    payload["pending_delegation"] = {
+        "invocation_id": invocation_id, "args_digest": args_digest, "turn": continuation,
+    }
+    run.payload = payload
+    run.status, run.error_code = "interrupted", "awaiting_experts"
+    run.lease_owner = run.lease_until = None
+    await store._append(session, run, None, "team.waiting", {"team_id": parent.team_id})
+    return {"team_id": parent.team_id, "waiting": True}
 
 
 async def get_task(
@@ -232,18 +341,28 @@ async def append_mail(
 
     if not message_key or len(message_key) > 128:
         raise MultiAgentConflict("message_key must contain 1-128 characters")
+    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > 16_000:
+        raise MultiAgentConflict("Mailbox payload exceeds the size limit")
+    await runtime_store.scope(session, user_id)
+    members = {task.id for task in await list_team_tasks(session, user_id=user_id, team_id=team_id)}
+    if not members:
+        raise MultiAgentConflict("Team not found")
+    if any(member not in members for member in (sender_task_id, recipient_task_id) if member):
+        raise MultiAgentConflict("Mailbox sender and recipient must belong to this team")
     existing = await session.scalar(
         select(AgentTeamMessage).where(
             AgentTeamMessage.team_id == team_id, AgentTeamMessage.message_key == message_key
         )
     )
     if existing is not None:
-        if _digest(existing.payload) != _digest(payload):
+        if (
+            _digest(existing.payload) != _digest(payload)
+            or existing.sender_task_id != sender_task_id
+            or existing.recipient_task_id != recipient_task_id
+            or existing.citations != list(citations or [])
+        ):
             raise MultiAgentConflict("message_key was reused with a different payload")
         return existing
-    team_tasks = await list_team_tasks(session, user_id=user_id, team_id=team_id)
-    if not team_tasks:
-        raise MultiAgentConflict("Team not found")
     message = AgentTeamMessage(
         team_id=team_id,
         task_id=sender_task_id,
@@ -259,17 +378,24 @@ async def append_mail(
 
 
 async def read_mail(
-    session: AsyncSession, *, user_id: str, team_id: str, recipient_task_id: str | None = None
+    session: AsyncSession, *, user_id: str, team_id: str, recipient_task_id: str | None = None,
+    limit: int = 100,
 ) -> list[AgentTeamMessage]:
-    query = select(AgentTeamMessage).where(AgentTeamMessage.team_id == team_id)
+    membership = select(AgentTask.team_id).where(
+        AgentTask.user_id == user_id, AgentTask.team_id == team_id,
+    )
+    query = select(AgentTeamMessage).where(
+        AgentTeamMessage.team_id == team_id, AgentTeamMessage.team_id.in_(membership),
+    )
     if recipient_task_id:
         query = query.where(
             (AgentTeamMessage.recipient_task_id == recipient_task_id)
             | (AgentTeamMessage.recipient_task_id.is_(None))
         )
-    return list(
-        await session.scalars(query.order_by(AgentTeamMessage.created_at, AgentTeamMessage.id))
+    rows = await session.scalars(
+        query.order_by(AgentTeamMessage.created_at.desc(), AgentTeamMessage.id.desc()).limit(limit)
     )
+    return list(reversed(rows.all()))
 
 
 async def _verified_citations(
@@ -342,7 +468,10 @@ async def _cancel_run(session: AsyncSession, run_id: str | None, *, reason: str)
     await session.execute(
         update(AgentRun)
         .where(AgentRun.id == run_id, AgentRun.status.not_in(TERMINAL_RUN_STATES))
-        .values(status="cancelled", error_code=reason, lease_owner=None, lease_until=None)
+        .values(
+            status="cancelled", error_code=reason, lease_owner=None, lease_until=None, payload={},
+            fencing_token=AgentRun.fencing_token + 1,
+        )
     )
 
 
@@ -404,3 +533,43 @@ async def refresh_parent(
         parent.error = "child_task_failed"
     await session.flush()
     return parent
+
+
+async def reconcile_finished_children(session: AsyncSession) -> None:
+    """Repair task projections when a scheduler exits after committing a Run."""
+    rows = (await session.execute(
+        select(AgentTask, AgentRun).join(AgentRun, AgentTask.run_id == AgentRun.id).where(
+            AgentTask.parent_id.is_not(None),
+            AgentTask.status.not_in(TERMINAL_TASK_STATES),
+            AgentRun.status.in_(TERMINAL_RUN_STATES),
+        ).limit(30)
+    )).all()
+    parents: set[tuple[str, str]] = set()
+    for task, run in rows:
+        record_run_result(task, run)
+        result = run.result or {}
+        await record_budget(
+            session, task_id=task.id, run_id=run.id, attempt=run.attempts,
+            usage=result.get("usage") or {},
+        )
+        parents.add((task.user_id, task.parent_id))
+    for user_id, parent_id in sorted(parents):
+        await refresh_parent(session, user_id=user_id, parent_id=parent_id)
+
+
+def record_run_result(task: AgentTask, run: AgentRun) -> None:
+    task.status = {
+        "succeeded": "succeeded", "failed": "failed", "cancelled": "cancelled",
+        "waiting_confirmation": "waiting", "interrupted": "queued",
+    }.get(run.status, "running")
+    task.error = run.error_code
+    if run.result:
+        task.result = {
+            **(task.result or {}),
+            "text": str(run.result.get("message", "")),
+            "citations": [
+                str(item["evidence_id"]) for item in run.result.get("citations") or []
+                if isinstance(item, dict) and item.get("evidence_id")
+            ],
+            "usage": run.result.get("usage") or {},
+        }

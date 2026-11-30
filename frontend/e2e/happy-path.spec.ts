@@ -126,10 +126,11 @@ test("unknown routes render the 404 page instead of a blank screen", async ({ pa
 test("Agent blocks offline submission and resumes a Run after a partial event stream", async ({ page }) => {
   let schedulerReady = false;
   const cursors: string[] = [];
+  const submissions: string[] = [];
   let submitted = false;
   const runId = "agent-e2e-run";
   const sessionId = "agent-e2e-session";
-  await page.context().route(/\/api\/v1\/(agent|runtime|runs|auth)\//, async (route) => {
+  await page.context().route(/\/api\/v1\/(agent|runtime|runs|auth)(\/|\?)/, async (route) => {
     const { pathname } = new URL(route.request().url());
     const path = pathname.replace("/api/v1", "");
     const headers = {
@@ -152,6 +153,8 @@ test("Agent blocks offline submission and resumes a Run after a partial event st
     });
     if (path === `/agent/sessions/${sessionId}/runs`) {
       submitted = true;
+      submissions.push(route.request().headers()["idempotency-key"]);
+      if (submissions.length === 1) return route.abort("failed");
       return send({ id: runId, status: "queued" }, 202);
     }
     if (path === `/runs/${runId}`) {
@@ -181,7 +184,13 @@ test("Agent blocks offline submission and resumes a Run after a partial event st
   schedulerReady = true;
   await expect(submit).toBeEnabled();
   await submit.click();
-  await expect(page.getByText("Run 已终态：succeeded", { exact: false })).toBeVisible();
-  await expect(page.getByText("#2 run.committed", { exact: true })).toBeVisible();
+  await expect(page.locator(".agent-feedback[role='alert']")).toBeVisible();
+  await expect(message).toHaveValue("请核对一条证据。");
+  await submit.click();
+  await expect(page.getByText("已完成", { exact: true })).toBeVisible();
+  await expect(page.getByText("已完成并保存回答", { exact: true })).toBeVisible();
+  expect(submissions).toHaveLength(2);
+  expect(submissions[0]).toBeTruthy();
+  expect(submissions[0]).toBe(submissions[1]);
   expect(cursors).toEqual(["0", "1"]);
 });

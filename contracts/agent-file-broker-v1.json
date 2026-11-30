@@ -6,13 +6,15 @@
   "version": 1,
   "scope": "Workspace-scoped UTF-8 text files for the self-developed agent plane",
   "configuration": {
-    "root": "AGENT_WORKSPACE_ROOT (empty disables read/write workspace tools)",
+    "root": "AGENT_WORKSPACE_ROOT (common directory; empty disables tools)",
+    "grants": "AGENT_WORKSPACE_GRANTS, a JSON list of user_id, workspace_id, directory and write",
     "extensions": "AGENT_FILE_ALLOW_EXTENSIONS (default .txt,.md,.json,.csv)",
     "max_bytes": "AGENT_FILE_MAX_BYTES (default 1048576)"
   },
   "path_rules": [
     "Paths must be non-empty, relative, POSIX-style and may not contain '..', '.', backslashes, colons, NUL or a leading //",
-    "The resolved path must stay under the configured root",
+    "A live API actor and its session workspace must match an explicit non-overlapping grant",
+    "The resolved path must stay under that grant's directory",
     "Symlinks, junctions and non-regular files are denied at every checked component",
     "Extensions outside the allowlist and files over the byte budget are denied"
   ],
@@ -22,21 +24,25 @@
   ],
   "write_rules": [
     "Write calls require a matching approved invocation and canonical args_digest",
+    "Reads return the version of the observed file. Writes require expected_version, or null for creation",
+    "The intent is committed before replacement. The live gateway revalidates authorization in the next transaction",
     "The durable ledger key is (run_id, invocation_id)",
     "A replay with the same digest returns the stored result and never overwrites the file",
+    "A new fenced attempt reconciles a pending intent by inspecting the observed version. A mismatch requires review",
     "A different digest returns tool_ledger_conflict",
     "Writes use a temporary file plus atomic replace inside the workspace root"
   ],
   "error_codes": [
     "workspace_not_configured",
+    "workspace_not_authorized",
     "path_denied",
     "extension_denied",
     "file_not_found",
     "file_too_large",
     "invalid_encoding",
     "tool_ledger_conflict",
-    "tool_ledger_incomplete",
-    "tool_write_failed"
+    "file_version_conflict",
+    "needs_review"
   ],
   "boundaries": [
     "This is a narrowly scoped file broker, not a complete OS sandbox.",

@@ -7,7 +7,10 @@ on:
       - "desktop/**"
       - "frontend/**"
       - "backend/app/runtime/daemon/**"
-      - "contracts/daemon-control-v1.json"
+      - "backend/app/**"
+      - "backend/migrations/**"
+      - "backend/pyproject.toml"
+      - "contracts/**"
       - ".github/workflows/desktop-release.yml"
     tags:
       - "desktop-v*"
@@ -16,7 +19,10 @@ on:
       - "desktop/**"
       - "frontend/**"
       - "backend/app/runtime/daemon/**"
-      - "contracts/daemon-control-v1.json"
+      - "backend/app/**"
+      - "backend/migrations/**"
+      - "backend/pyproject.toml"
+      - "contracts/**"
       - ".github/workflows/desktop-release.yml"
   workflow_dispatch:
 
@@ -48,9 +54,17 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Stage installed Python runtime
+        run: python desktop/scripts/stage-runtime.py
+
       - name: Tauri build (NSIS)
         working-directory: desktop
-        run: pnpm dlx @tauri-apps/cli@2 build --ci
+        run: pnpm dlx @tauri-apps/cli@2 build --ci --config src-tauri/tauri.bundle.conf.json
 
       - name: Test Windows Host
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
@@ -70,8 +84,14 @@ jobs:
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## CareerLens Desktop $env:GITHUB_REF_NAME" -Encoding utf8
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- Artifact: $($installer.Name)" -Encoding utf8
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- SHA256: ``$hash``" -Encoding utf8
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- Unsigned Host build for CI verification. Use the source guide to start the backend." -Encoding utf8
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- Unsigned Desktop preview with bundled runtime." -Encoding utf8
         id: bundle
+
+      - name: Verify installer and bundled runtime
+        shell: pwsh
+        # Hosted Windows does not expose a WebView2 CDP endpoint.
+        # Use -VerifyWebView for the same smoke on interactive Windows.
+        run: ./desktop/scripts/test-install.ps1 -Installer '${{ steps.bundle.outputs.installer }}'
 
       - name: Upload NSIS installer and checksum
         uses: actions/upload-artifact@v4
@@ -80,4 +100,36 @@ jobs:
           path: |
             desktop/src-tauri/target/release/bundle/nsis/*setup.exe
             desktop/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
+            desktop/.bundle/THIRD-PARTY.json
           if-no-files-found: error
+
+  publish-preview:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: windows-bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: careerlens-desktop-nsis-${{ github.sha }}
+          path: preview
+      - name: Publish versioned Windows preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r '.version' desktop/src-tauri/tauri.bundle.conf.json)
+          if [[ "$GITHUB_REF_NAME" != "desktop-v$version" || "$version" != *-rc.* ]]; then
+            echo "Tag must match the desktop release-candidate version" >&2
+            exit 1
+          fi
+          mapfile -t assets < <(find preview -type f -print)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release already exists for this immutable tag" >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+            --verify-tag --prerelease --latest=false \
+            --title "CareerLens Desktop $version (Windows x64)" \
+            --notes "Windows x64 desktop preview with bundled Python runtime. The NSIS installer is unsigned. Verify SHA256SUMS.txt before running it. See desktop/README.md for data and recovery."

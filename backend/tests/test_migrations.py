@@ -16,6 +16,7 @@ from app.models.account_deletion import AccountDeletionReceipt
 from app.models.conversation import ConversationMessage, ConversationThread
 from app.models.parsed_block import ParsedBlock
 from app.models.source_document import SourceDocument
+from app.runtime.backup import verify
 
 
 def _head_revision() -> str:
@@ -152,7 +153,11 @@ def test_previous_revision_upgrades_live_records(tmp_path, dialect):
             await engine.dispose()
 
     asyncio.run(seed())
-    run_migrations(url)
+    run_migrations(url, backup_before_upgrade=dialect == "sqlite")
+    if dialect == "sqlite":
+        backups = list((tmp_path / "backups").glob("*.db"))
+        assert len(backups) == 1
+        assert verify(backups[0])["revision"] == "d0e1f2a3b4c5"
     asyncio.run(validate())
 
 

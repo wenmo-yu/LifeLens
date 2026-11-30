@@ -1,11 +1,14 @@
 """M5 workspace file broker policy and idempotent writes."""
 
+import hashlib
 from types import SimpleNamespace
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import select
 
-from app.models.agent import AgentApproval, AgentToolLedger
+from app.core.config import WorkspaceGrant
+from app.models.agent import AgentApproval, AgentSession, AgentToolLedger
 from app.runtime.agent import file_broker, tools
 
 
@@ -15,16 +18,26 @@ def configure(monkeypatch, root, *, extensions=".txt,.md", max_bytes=1024):
         "get_settings",
         lambda: SimpleNamespace(
             agent_workspace_root=str(root),
+            agent_workspace_grants=[
+                WorkspaceGrant(user_id="u1", workspace_id="default", directory=".", write=True),
+            ],
             agent_file_allow_extensions=extensions,
             agent_file_max_bytes=max_bytes,
         ),
     )
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def workspace_session(session_factory):
+    async with session_factory.begin() as session:
+        session.add(AgentSession(id="s1", user_id="u1", workspace_id="default", title="Files"))
+
+
 async def _approval(session, *, args, user="u1", run="r1", invocation="call-1", status="approved"):
     record = AgentApproval(
         run_id=run,
         user_id=user,
+        session_id="s1",
         invocation_id=invocation,
         tool="write_workspace_file",
         args_digest=tools.digest_args(args),
@@ -36,18 +49,24 @@ async def _approval(session, *, args, user="u1", run="r1", invocation="call-1", 
     return record
 
 
-async def _invoke(session, *, args, approval, user="u1", run="r1"):
+async def _invoke(session, *, args, approval, fence=1, reauthorize=None):
+    async def check_session():
+        assert await session.get(AgentSession, "s1") is not None
+
     return await tools.invoke(
         session,
-        user_id=user,
+        user_id="u1",
         name="write_workspace_file",
         args=args,
-        run_id=run,
+        run_id="r1",
         session_id="s1",
         invocation_id=approval.invocation_id,
         approval_id=approval.id,
         approved=approval.status == "approved",
         args_digest=tools.digest_args(args),
+        actor_token_id="test-actor",
+        fencing_token=fence,
+        reauthorize=reauthorize or check_session,
     )
 
 
@@ -59,8 +78,12 @@ async def test_read_file_accepts_clean_relative_path(session_factory, tmp_path, 
         result = await tools.invoke(
             session, user_id="u1", name="read_workspace_file",
             args={"path": "notes/a.txt"}, run_id="r1",
+            session_id="s1", actor_token_id="test-actor",
         )
-    assert result == {"path": "notes/a.txt", "content": "证据内容", "bytes": 12}
+    assert result == {
+        "path": "notes/a.txt", "content": "证据内容", "bytes": 12,
+        "version": hashlib.sha256("证据内容".encode()).hexdigest(),
+    }
 
 
 @pytest.mark.parametrize(
@@ -86,6 +109,7 @@ async def test_read_file_denies_unsafe_paths(
             await tools.invoke(
                 session, user_id="u1", name="read_workspace_file",
                 args={"path": path}, run_id="r1",
+                session_id="s1", actor_token_id="test-actor",
             )
     assert exc.value.code == code
 
@@ -104,6 +128,7 @@ async def test_read_file_denies_symlink_escape(session_factory, tmp_path, monkey
             await tools.invoke(
                 session, user_id="u1", name="read_workspace_file",
                 args={"path": "link.txt"}, run_id="r1",
+                session_id="s1", actor_token_id="test-actor",
             )
     assert exc.value.code == "path_denied"
     outside.unlink(missing_ok=True)
@@ -117,6 +142,7 @@ async def test_read_file_denies_oversized_file(session_factory, tmp_path, monkey
             await tools.invoke(
                 session, user_id="u1", name="read_workspace_file",
                 args={"path": "big.txt"}, run_id="r1",
+                session_id="s1", actor_token_id="test-actor",
             )
     assert exc.value.code == "file_too_large"
 
@@ -125,8 +151,8 @@ async def test_write_file_requires_approval_and_is_idempotent(
     session_factory, tmp_path, monkeypatch
 ):
     configure(monkeypatch, tmp_path)
-    args = {"path": "notes/a.md", "content": "第一条"}
-    async with session_factory.begin() as session:
+    args = {"path": "notes/a.md", "content": "第一条", "expected_version": None}
+    async with session_factory() as session:
         with pytest.raises(tools.ToolRejected) as missing:
             await tools.invoke(
                 session, user_id="u1", name="write_workspace_file",
@@ -137,6 +163,7 @@ async def test_write_file_requires_approval_and_is_idempotent(
         first = await _invoke(session, args=args, approval=approval)
         second = await _invoke(session, args=args, approval=approval)
         ledger = list(await session.scalars(select(AgentToolLedger)))
+        await session.commit()
     assert first == second
     assert first["overwritten"] is False
     assert len(ledger) == 1 and ledger[0].status == "succeeded"
@@ -147,10 +174,11 @@ async def test_write_file_digest_conflict_does_not_overwrite(
     session_factory, tmp_path, monkeypatch
 ):
     configure(monkeypatch, tmp_path)
-    original = {"path": "a.txt", "content": "原文"}
-    async with session_factory.begin() as session:
+    original = {"path": "a.txt", "content": "原文", "expected_version": None}
+    async with session_factory() as session:
         approval = await _approval(session, args=original)
         await _invoke(session, args=original, approval=approval)
+        await session.commit()
         with pytest.raises(tools.ToolRejected) as conflict:
             await tools.invoke(
                 session,
@@ -177,7 +205,7 @@ async def test_write_file_denies_symlinked_parent(session_factory, tmp_path, mon
         outside.rmdir()
         pytest.skip(f"symlink creation is not available on this host: {exc}")
     configure(monkeypatch, tmp_path)
-    args = {"path": "escape/a.txt", "content": "x"}
+    args = {"path": "escape/a.txt", "content": "x", "expected_version": None}
     async with session_factory.begin() as session:
         approval = await _approval(session, args=args)
         with pytest.raises(tools.ToolRejected) as exc:
@@ -186,3 +214,53 @@ async def test_write_file_denies_symlinked_parent(session_factory, tmp_path, mon
     assert not (outside / "a.txt").exists()
     (tmp_path / "escape").unlink()
     outside.rmdir()
+
+
+async def test_pending_file_effect_recovers_observed_result(session_factory, tmp_path, monkeypatch):
+    configure(monkeypatch, tmp_path)
+    args = {"path": "journal.txt", "content": "Reviewed update", "expected_version": None}
+    async with session_factory() as session:
+        approval = await _approval(session, args=args)
+
+        def stop_after_replace(*values):
+            actual_replace(*values)
+            raise InterruptedError("Test stops before committing the result")
+
+        actual_replace = file_broker._replace
+        with monkeypatch.context() as patch:
+            patch.setattr(file_broker, "_replace", stop_after_replace)
+            with pytest.raises(tools.ToolRejected) as interrupted:
+                await _invoke(session, args=args, approval=approval)
+            assert interrupted.value.code == "needs_review"
+            await session.rollback()
+        await session.refresh(approval)
+        # The effect is visible on disk and the first transaction survived.
+        ledger = await session.scalar(select(AgentToolLedger))
+        assert ledger.status == "pending"
+        assert (tmp_path / "journal.txt").read_text(encoding="utf-8") == "Reviewed update"
+
+        def unexpected_replace(*_):
+            pytest.fail("A recovered effect must not write the file again")
+
+        monkeypatch.setattr(file_broker, "_replace", unexpected_replace)
+        recovered = await _invoke(session, args=args, approval=approval, fence=2)
+        await session.commit()
+    assert recovered["version"] == hashlib.sha256(b"Reviewed update").hexdigest()
+
+
+async def test_rejects_an_update_after_the_file_version_changes(
+    session_factory, tmp_path, monkeypatch,
+):
+    configure(monkeypatch, tmp_path)
+    path = tmp_path / "journal.txt"
+    path.write_bytes(b"Updated in the editor")
+    args = {
+        "path": path.name, "content": "Approved text",
+        "expected_version": hashlib.sha256(b"Earlier draft").hexdigest(),
+    }
+    async with session_factory() as session:
+        approval = await _approval(session, args=args)
+        with pytest.raises(tools.ToolRejected) as changed:
+            await _invoke(session, args=args, approval=approval)
+        assert changed.value.code == "file_version_conflict"
+    assert path.read_bytes() == b"Updated in the editor"

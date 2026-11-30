@@ -132,11 +132,14 @@ async def upload_run(
 async def list_runs(
     session: Session, user_id: User, authorization: Authorization = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    session_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
 ):
     await _authorize(session, user_id, authorization, "read")
+    query = select(AgentRun).where(AgentRun.user_id == user_id)
+    if session_id is not None:
+        query = query.where(AgentRun.session_id == session_id, AgentRun.executor_kind == "agent")
     return list(await session.scalars(
-        select(AgentRun).where(AgentRun.user_id == user_id)
-        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc()).limit(limit)
+        query.order_by(AgentRun.created_at.desc(), AgentRun.id.desc()).limit(limit)
     ))
 
 

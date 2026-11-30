@@ -46,6 +46,8 @@ async def test_container_launch_uses_staged_runtime_only(tmp_path, monkeypatch):
         agent_sandbox="appcontainer",
         agent_sandbox_runtime=str(root),
         agent_cli_module="app.runtime.agent.cli",
+        agent_max_turns=6,
+        ai_max_prompt_chars=120_000,
     )
 
     process = await make_scheduler(tmp_path)._spawn_in_container(settings)
@@ -83,7 +85,9 @@ async def test_container_launch_refuses_incomplete_runtime(tmp_path):
 
 
 def test_sandbox_env_carries_no_credentials():
-    settings = SimpleNamespace(agent_sandbox_runtime=r"C:\runtime")
+    settings = SimpleNamespace(
+        agent_sandbox_runtime=r"C:\runtime", agent_max_turns=6, ai_max_prompt_chars=120_000,
+    )
     env = scheduler_module._sandbox_cli_env(settings)
     assert "AI_API_KEY" not in env
     assert "PATH" not in env  # inherited from the whitelist, not the host env

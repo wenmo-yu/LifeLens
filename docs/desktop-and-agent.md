@@ -1,19 +1,25 @@
 # Windows 桌面与持久 Agent
 
-网页和桌面共享 Next.js 工作台。Windows 桌面增加了本机进程监督、托盘、开机自启和系统通知。持久会话可从任一端的 `/agent` 使用，只需连接到启用了 scheduler 的 API。
+网页和桌面共享 Next.js 工作台。Windows 预览可以使用自带的本机服务，或在「设置」连接启用了鉴权的 HTTPS 服务。网页与连接同一服务器的客户端可使用同一个账号和历史。Windows 桌面还负责本机进程监督、托盘、开机自启和系统通知。
 
 | 需求 | 入口 | 能看到什么 |
 | --- | --- | --- |
-| 在 Windows 运行源码版 | [桌面构建与启动](../desktop/README.md) | Tauri 窗口、后台服务、本机 SQLite 及日志 |
+| 在 Windows 安装预览或运行源码 | [桌面安装与源码指南](../desktop/README.md) | Tauri 窗口、本机私有工作区、模型设置及日志 |
 | 在浏览器运行 Agent | [启动持久 Agent](api-and-configuration.md#启动持久-agent) | 会话、审批、事件、运行时心跳与计划 |
 | 查看路径和权限 | [系统架构](architecture.md) · [API 与配置](api-and-configuration.md) | API、Worker、scheduler、CLI 与模型网关的边界 |
 
 ## 从消息到一次 Run
 
-1. 在 `/agent` 选择会话后提交消息。API 先核对 scheduler 心跳，再把消息和 Run 写进同一事务。重复请求使用同一个 `Idempotency-Key` 时返回原 Run。
-2. Scheduler 领取 Run，绑定一个 Python CLI，向它传入本轮身份与会话信息。CLI 用 JSONL 回传 ACK 和事件，模型与工具请求走 FastAPI 内部网关。
-3. 内置写工具如 `save_career_note` 需要用户审批。允许一次写入后由工具账本记录结果，进程重启时可以继续恢复。
-4. 工作台接收 SSE 事件，用最后一条序号重连。终态以 `GET /api/v1/runs/{run_id}` 为准。收到答复时可同时检查消息区与实时面板。
+1. 在 `/agent` 选择会话后提交消息。API 核对 scheduler 心跳，将用户输入保存在待领取的 Run 中。重复请求使用同一个 `Idempotency-Key` 时返回原 Run。
+2. Scheduler 领取 Run 时将输入追加到会话，再把截至本轮输入的最新历史交给 Python CLI。CLI 用 JSONL 回传 ACK 和增量事件，模型与工具请求走 FastAPI 内部网关。
+3. 内置写工具如 `save_career_note` 需要用户审批。等待审批时会话仍保留这一轮。批准后，CLI 从检查点继续执行本轮工具，账本记录已批准写入的结果。
+4. 工作台从 SSE 读取生成中的文字和步骤，用最后一条序号重连。重新打开会话可从历史任务继续看。终态以 `GET /api/v1/runs/{run_id}` 为准。
+
+模型可用 `delegate_experts` 委派最多三个专家。父 Run 保存工具断点，让出调度槽位，随后用各专家独立会话的结果和邮箱摘要继续。专家使用分配的预算和受限工具。取消父 Run 会传播到相关子任务。
+
+取消执行中的 Run 时，网关会重新核对租约并关闭仍在等待的上游模型流。工作台最终以业务库的取消状态为准。
+
+工作台审批预览显示完整的拟写入内容。文件覆盖还绑定读取时的版本。证据卡可以打开当前账号仍有权访问的原文与来源。标记为逐字引用的片段经过原文核对，建议与结论仍由使用者判断。
 
 计划以数据库保存下次时间和错过策略，角色配置按 Run 固定版本。工作台展示计划状态、待处理通知及搜索结果。创建和绑定角色、计划可从 [API 参考](api-and-configuration.md#启动持久-agent)找到入口。
 

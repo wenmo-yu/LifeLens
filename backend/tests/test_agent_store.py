@@ -89,7 +89,7 @@ async def test_submit_acks_and_commits_are_separate(session_factory):
             ("user", "find Docker evidence"),
             ("assistant", "final answer"),
         ]
-        assert messages[1].citations == [{"evidence_id": "e1"}]
+        assert messages[1].citations == []  # No citation appears in this answer.
 
 
 async def test_stale_claim_and_wrong_generation_are_rejected(session_factory):
@@ -152,8 +152,71 @@ async def test_idempotent_turn_does_not_duplicate_messages(session_factory):
         assert created is True and created_again is False
         assert first.id == second.id
     async with session_factory() as session:
+        queued = await store.read_messages(session, user_id="u1", session_id=session_id)
+        assert queued == []
+    assert (await claim(session_factory)).run_id == first.id
+    async with session_factory() as session:
         messages = await store.read_messages(session, user_id="u1", session_id=session_id)
-        assert len(messages) == 1
+        assert [(message.content, message.run_id) for message in messages] == [
+            ("same text", first.id),
+        ]
+
+
+async def test_claim_loads_recent_context_and_waiting_turn_keeps_session(session_factory):
+    async with session_factory.begin() as session:
+        record = await store.create_session(session, user_id="u1")
+        session_id = record.id
+        for index in range(1, 56):
+            await store.append_message(
+                session, record=record, role="user", content=f"Earlier message {index}",
+            )
+        first, _ = await store.submit_turn(
+            session, user_id="u1", session_id=session_id, text="First input",
+            token_id=None, request_key="first",
+        )
+        second, _ = await store.submit_turn(
+            session, user_id="u1", session_id=session_id, text="Second input",
+            token_id=None, request_key="second",
+        )
+
+    current = await claim(session_factory)
+    assert current.run_id == first.id
+    boundary = current.payload["input_message_seq"]
+    async with session_factory() as session:
+        context = await store.read_messages(
+            session, user_id="u1", session_id=session_id, latest=True, limit=20,
+            through_seq=boundary,
+        )
+        assert context[0].content == "Earlier message 37"
+        assert context[-1].content == "First input"
+        assert len(context) == 20
+
+    generation = await bind_and_ack(session_factory, current)
+    async with session_factory.begin() as session:
+        await store.wait_for_approval(
+            session, claim=current, generation=generation, invocation_id="note",
+            tool="save_career_note", args_digest="d" * 64,
+        )
+    assert await claim(session_factory) is None
+    async with session_factory.begin() as session:
+        await store.decide_approval(session, user_id="u1", run_id=first.id, approve=True)
+    resumed = await claim(session_factory)
+    assert resumed.run_id == first.id and resumed.payload["input_message_seq"] == boundary
+    generation = await bind_and_ack(session_factory, resumed)
+    async with session_factory.begin() as session:
+        await store.settle(
+            session, claim=resumed, generation=generation, stop_reason="completed",
+            text="Completed first input",
+        )
+    following = await claim(session_factory)
+    assert following.run_id == second.id
+    async with session_factory() as session:
+        tail = await store.read_messages(
+            session, user_id="u1", session_id=session_id, after_seq=55,
+        )
+        assert [message.content for message in tail] == [
+            "First input", "Completed first input", "Second input",
+        ]
 
 
 async def test_denied_approval_cancels_and_approved_requeues(session_factory):

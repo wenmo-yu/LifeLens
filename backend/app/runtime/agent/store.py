@@ -15,20 +15,31 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import undefer
+from sqlalchemy.orm import aliased, undefer
 
 from app.core.config import get_settings
 from app.models.agent import AgentApproval, AgentMessage, AgentSession
+from app.models.evidence import Evidence
+from app.models.multi import AgentTask
 from app.models.run import TERMINAL, AgentRun, RunEvent
-from app.runtime.store import ACTIVE_QUEUE, now_seconds, require_run_actor
+from app.runtime.store import (
+    ACTIVE_QUEUE,
+    DELETION,
+    now_seconds,
+    read_scope,
+    require_run_actor,
+    scope,
+)
+from app.services.citations import supported_references
 
 # Must stay in sync with contracts/agent-runtime-v1.json (asserted in tests).
 RUN_EVENT_KINDS = (
     "run.queued",
     "run.started",
     "run.acknowledged",
+    "team.waiting",
     "message.delta",
     "message.completed",
     "tool.requested",
@@ -146,20 +157,27 @@ async def append_message(
 
 
 async def read_messages(
-    session: AsyncSession, *, user_id: str, session_id: str, after_seq: int = 0, limit: int = 100
+    session: AsyncSession,
+    *,
+    user_id: str,
+    session_id: str,
+    after_seq: int = 0,
+    limit: int = 100,
+    latest: bool = False,
+    through_seq: int | None = None,
 ) -> list[AgentMessage]:
-    return list(
-        await session.scalars(
-            select(AgentMessage)
-            .where(
-                AgentMessage.session_id == session_id,
-                AgentMessage.user_id == user_id,
-                AgentMessage.message_seq > after_seq,
-            )
-            .order_by(AgentMessage.message_seq)
-            .limit(limit)
-        )
+    query = select(AgentMessage).where(
+        AgentMessage.session_id == session_id,
+        AgentMessage.user_id == user_id,
+        AgentMessage.message_seq > after_seq,
     )
+    if through_seq is not None:
+        query = query.where(AgentMessage.message_seq <= through_seq)
+    sort_key = AgentMessage.message_seq.desc() if latest else AgentMessage.message_seq
+    rows = list(await session.scalars(query.order_by(sort_key).limit(limit)))
+    if latest:
+        rows.reverse()
+    return rows
 
 
 async def submit_turn(
@@ -172,7 +190,7 @@ async def submit_turn(
     request_key: str,
     accept_new: bool = True,
 ) -> tuple[AgentRun, bool]:
-    """Persist a user message and an idempotent agent run in one transaction."""
+    """Queue input durably. Claiming the run appends it to the session history."""
 
     record = await get_session(session, user_id, session_id, lock=True)
     if record is None:
@@ -208,20 +226,19 @@ async def submit_turn(
     if pending >= get_settings().agent_pending_per_user:
         raise AgentConflict("Too many active agent runs for this user")
 
-    await append_message(
-        session, record=record, role="user", content=text, run_id=None
-    )
     run = AgentRun(
         user_id=user_id,
         actor_token_id=token_id,
         request_key=request_key,
         request_hash=digest,
-        payload={"session_id": session_id, "text": text},
+        payload={"session_id": session_id, "text": text, "user_input_pending": True},
         operation="agent_turn",
         executor_kind="agent",
         session_id=session_id,
         status="queued",
         confirmation="none",
+        created_at=datetime.now(UTC),
+        input_epoch=await read_scope(session, user_id, DELETION),
     )
     session.add(run)
     await session.flush()
@@ -271,10 +288,14 @@ async def claim_agent_run(
 ) -> AgentClaim | None:
     """CAS-claim one queued agent run, respecting admission and session exclusivity."""
 
+    # Reserve the instance admission row before counting runs. An empty user
+    # id is reserved for this internal lock and cannot be issued an API token.
+    await scope(session, "", "agent_admission")
     now = now_seconds()
     expired = list(
         await session.scalars(
             select(AgentRun)
+            .options(undefer(AgentRun.payload))
             .where(
                 AgentRun.executor_kind == "agent",
                 AgentRun.status == "running",
@@ -287,6 +308,13 @@ async def claim_agent_run(
     )
     for run in expired:
         run.fencing_token += 1
+        uncertain = (run.payload or {}).get("model_inflight")
+        if uncertain or run.attempts >= run.max_attempts:
+            reason = "model_interrupted" if uncertain else "lease_expired"
+            await _append(session, run, None, "run.failed", {"reason": reason})
+            run.status, run.error_code, run.payload = "failed", reason, {}
+            run.lease_owner = run.lease_until = None
+            continue
         run.status = "interrupted"
         run.lease_owner = None
         run.lease_until = None
@@ -295,21 +323,40 @@ async def claim_agent_run(
     if expired:
         await session.flush()
 
-    active = list(
-        await session.scalars(
-            select(AgentRun.session_id).where(
-                AgentRun.executor_kind == "agent", AgentRun.status == "running"
-            )
+    owning_states = ("running", "waiting_confirmation")
+    active = (await session.execute(
+        select(AgentRun.session_id, AgentRun.status).where(
+            AgentRun.executor_kind == "agent", AgentRun.status.in_(owning_states)
         )
-    )
-    if len(active) >= max_running:
+    )).all()
+    if sum(status == "running" for _, status in active) >= max_running:
         return None
-    busy_sessions = {value for value in active if value}
+    busy_sessions = {session_id for session_id, _ in active if session_id}
 
+    older = aliased(AgentRun)
+    has_predecessor = select(older.id).where(
+        older.session_id == AgentRun.session_id,
+        older.executor_kind == "agent",
+        older.status.in_(ACTIVE_QUEUE),
+        or_(
+            older.created_at < AgentRun.created_at,
+            and_(older.created_at == AgentRun.created_at, older.id < AgentRun.id),
+        ),
+    ).exists()
+    waiting_for_team = select(AgentTask.id).where(
+        AgentTask.run_id == AgentRun.id,
+        AgentTask.parent_id.is_(None),
+        AgentTask.status == "waiting",
+    ).exists()
     query = (
         select(AgentRun)
         .options(undefer(AgentRun.payload))
-        .where(AgentRun.executor_kind == "agent", AgentRun.status.in_(ACTIVE_QUEUE))
+        .where(
+            AgentRun.executor_kind == "agent",
+            AgentRun.status.in_(ACTIVE_QUEUE),
+            ~has_predecessor,
+            ~waiting_for_team,
+        )
     )
     if busy_sessions:
         query = query.where(AgentRun.session_id.not_in(busy_sessions))
@@ -320,12 +367,42 @@ async def claim_agent_run(
         return None
     if not run.session_id:
         raise AgentConflict("Agent run has no session")
+    # Updating the session serializes claims from separate schedulers on both
+    # PostgreSQL and SQLite; recheck ownership after obtaining the write lock.
+    locked = await session.execute(
+        update(AgentSession)
+        .where(AgentSession.id == run.session_id, AgentSession.status == "active")
+        .values(updated_at=AgentSession.updated_at)
+    )
+    if locked.rowcount != 1:
+        raise AgentConflict("Session is not active")
+    owner_exists = await session.scalar(
+        select(AgentRun.id).where(
+            AgentRun.session_id == run.session_id,
+            AgentRun.executor_kind == "agent",
+            AgentRun.status.in_(owning_states),
+        ).limit(1)
+    )
+    if owner_exists:
+        return None
+    # Another SQLite scheduler may have changed the selected row while this
+    # transaction was acquiring the session write lock.
+    await session.refresh(run, ["status", "attempts", "payload", "fencing_token"])
+    if run.status not in ACTIVE_QUEUE:
+        return None
+    payload = dict(run.payload or {})
+    if payload.pop("user_input_pending", False):
+        record = await get_session(session, run.user_id, run.session_id)
+        message = await append_message(
+            session, record=record, role="user", content=str(payload.get("text", "")),
+            run_id=run.id,
+        )
+        payload["input_message_seq"] = message.message_seq
     run.status = "running"
     run.fencing_token += 1
     run.attempts += 1
     run.lease_owner = owner
     run.lease_until = now + get_settings().agent_lease_seconds
-    payload = run.payload or {}
     run.payload = payload
     await _append(
         session,
@@ -421,6 +498,7 @@ async def settle(
     text: str,
     citations: list | None = None,
     usage: dict | None = None,
+    error: str = "",
 ) -> AgentRun:
     """Persist settled + committed and only then move the run to terminal."""
 
@@ -428,12 +506,23 @@ async def settle(
     acknowledged = (run.result or {}).get("acknowledged", {})
     if generation != acknowledged.get("runtime_generation"):
         raise StaleClaim("Cannot settle a run from a stale runtime generation")
+    if stop_reason == "completed":
+        cited_ids = {
+            str(item["evidence_id"]) for item in citations or [] if item.get("evidence_id")
+        }
+        visible = (await session.execute(select(Evidence.id, Evidence.content).where(
+            Evidence.user_id == claim.user_id, Evidence.id.in_(cited_ids),
+        ))).all() if cited_ids else []
+        try:
+            citations = supported_references(text, dict(visible))
+        except ValueError:
+            stop_reason, error, text, citations = "failed", "invalid_evidence_citation", "", []
     await _append(
         session,
         run,
         claim,
         "run.settled",
-        {"stop_reason": stop_reason, "usage": usage or {}},
+        {"stop_reason": stop_reason, "usage": usage or {}, **({"error": error} if error else {})},
         generation=generation,
     )
     record = await get_session(session, claim.user_id, claim.session_id, lock=True)
@@ -455,7 +544,7 @@ async def settle(
         generation=generation,
     )
     run.status = "succeeded" if stop_reason == "completed" else "failed"
-    run.error_code = None if stop_reason == "completed" else stop_reason
+    run.error_code = None if stop_reason == "completed" else (error or stop_reason)[:40]
     run.result = {
         "acknowledged": acknowledged,
         "message": text,
@@ -483,14 +572,20 @@ async def wait_for_approval(
     pending_tool: dict | None = None,
 ) -> AgentApproval:
     run = await _lock_claim(session, claim)
+    if generation != (run.result or {}).get("acknowledged", {}).get("runtime_generation"):
+        raise StaleClaim("Cannot request approval from a stale runtime generation")
     approval = await session.scalar(
         select(AgentApproval).where(
             AgentApproval.run_id == run.id, AgentApproval.invocation_id == invocation_id
         )
     )
-    if approval is not None and approval.args_digest != args_digest:
+    if approval is not None and (
+        approval.args_digest != args_digest
+        or approval.tool != tool
+        or approval.session_id != claim.session_id
+    ):
         raise AgentConflict(
-            "Approval already exists for this invocation with a different digest"
+            "Approval already exists for this invocation with different parameters"
         )
     if approval is None:
         approval = AgentApproval(
@@ -514,6 +609,7 @@ async def wait_for_approval(
         and previous.get("approval_requested") == approval.id
     )
     stored = dict(previous)
+    stored.pop("model_inflight", None)
     if pending_turn is not None:
         stored["pending_turn"] = dict(pending_turn)
     if pending_tool is not None:
@@ -546,7 +642,8 @@ async def wait_for_approval(
 
 
 async def decide_approval(
-    session: AsyncSession, *, user_id: str, run_id: str, approve: bool
+    session: AsyncSession, *, user_id: str, run_id: str, approve: bool,
+    approval_id: str | None = None,
 ) -> AgentRun | None:
     run = await session.scalar(
         select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user_id).with_for_update()
@@ -562,6 +659,8 @@ async def decide_approval(
         )
         .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
     )
+    if approval is not None and approval_id is not None and approval.id != approval_id:
+        raise AgentConflict("The pending approval has changed. Review the new operation.")
     if approval is None:
         # 重复决策结果一致时幂等返回；结果冲突则是持久冲突（409），
         # 不重复写事件，也不产生第二次副作用。
@@ -571,7 +670,9 @@ async def decide_approval(
             .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
         )
         expected = "approved" if approve else "denied"
-        if decided is not None and decided.status == expected:
+        if decided is not None and decided.status == expected and (
+            approval_id is None or decided.id == approval_id
+        ):
             return run
         if decided is not None and decided.status in ("approved", "denied", "expired"):
             raise AgentConflict("Approval was already decided with a different outcome")
@@ -609,6 +710,8 @@ async def fail_claim(
     except StaleClaim:
         return
     run.fencing_token += 1
+    if retry and (run.payload or {}).get("model_inflight"):
+        retry, reason = False, "model_interrupted"
     if retry and run.attempts < run.max_attempts:
         run.status = "interrupted"
         run.error_code = reason

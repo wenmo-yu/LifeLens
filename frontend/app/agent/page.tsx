@@ -1,10 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import {
   ApiError,
+  SESSION_CHANGE,
+  cancelAgentTask,
+  cancelRun,
   createAgentSession,
   decideAgentApproval,
+  getEvidence,
   getRun,
   getRuntimeCapabilities,
   getRuntimeStatus,
@@ -13,15 +18,17 @@ import {
   listAgentMessages,
   listAgentNotifications,
   listAgentSchedules,
-  cancelAgentTask,
   listAgentSessions,
+  listRuns,
   listTeamTasks,
-  retryAgentTask,
   markAgentNotificationsRead,
+  previewAgentApproval,
+  retryAgentTask,
   searchAgentFacts,
   streamRun,
   submitAgentTurn,
   terminalRun,
+  workspaceRequestSignal,
   type AgentApproval,
   type AgentMessage,
   type AgentNotification,
@@ -29,611 +36,587 @@ import {
   type AgentSearchResult,
   type AgentSession,
   type AgentTask,
+  type ApprovalPreview,
+  type BackgroundRun,
+  type EvidenceItem,
   type RunEvent,
-  type RunStatus,
-  type RuntimeCapabilities,
-  type RuntimeStatus,
 } from "@/lib/api";
-import { desktopAvailable, notify } from "@/lib/desktop";
+import { desktopServer, notify } from "@/lib/desktop";
 import { RunEventProtocolError } from "@/lib/run-events";
-import {
-  useCallback,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type FormEvent,
-} from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
-const subscribeStorage = (onChange: () => void) => {
-  window.addEventListener("storage", onChange);
-  return () => window.removeEventListener("storage", onChange);
+const statusLabel: Record<string, string> = {
+  queued: "排队中", running: "执行中", waiting: "等待专家",
+  waiting_confirmation: "待审批", interrupted: "等待恢复",
+  succeeded: "已完成", failed: "失败", cancelled: "已取消",
 };
+const eventLabel: Record<string, string> = {
+  "run.queued": "加入队列", "run.started": "开始执行", "run.acknowledged": "已连接执行进程",
+  "tool.requested": "准备调用工具", "tool.completed": "工具已返回",
+  "approval.requested": "等待确认操作", "approval.resolved": "审批已处理",
+  "team.waiting": "已委派专家", "team.resumed": "已收齐专家结果",
+  "run.interrupted": "后台任务中断", "run.committed": "已完成并保存回答",
+  "run.failed": "任务失败", "run.cancelled": "任务已取消",
+};
+const errors: Record<string, string> = {
+  model_interrupted: "模型调用中断。可重新提问以发起新任务。",
+  budget_exhausted: "本轮已达到执行预算。",
+  cli_timeout: "执行超时。可缩小问题范围后再试。",
+  output_truncated: "模型输出达到长度上限。",
+  needs_review: "文件状态需要核对，请先检查目标文件。",
+  revoked: "本轮执行权限已撤销。",
+};
+const describeError = (error: unknown, fallback: string) =>
+  error instanceof Error ? error.message : fallback;
+function subscribeStorage(listener: () => void) {
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
+}
 
-const readDnd = () => window.localStorage.getItem("careerlens-dnd") === "1";
+async function submissionSlot(userId: string, sessionId: string, text: string) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const fingerprint = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const storageKey = ["careerlens-agent-submit", desktopServer() ?? "default", userId, sessionId].join(":");
+  const storage = window.sessionStorage;
+  const unresolved = JSON.parse(storage.getItem(storageKey) ?? "{}") as Record<string, string>;
+  const key = unresolved[fingerprint] ?? crypto.randomUUID();
+  unresolved[fingerprint] = key;
+  storage.setItem(storageKey, JSON.stringify(Object.fromEntries(Object.entries(unresolved).slice(-20))));
+  return {
+    key,
+    clear() {
+      const current = JSON.parse(storage.getItem(storageKey) ?? "{}") as Record<string, string>;
+      if (current[fingerprint] !== key) return;
+      delete current[fingerprint];
+      storage.setItem(storageKey, JSON.stringify(current));
+    },
+  };
+}
 
 export default function AgentPage() {
-  const [userId, setUserId] = useState("demo-user");
-  const [title, setTitle] = useState("Agent 会话");
+  const [identity, setIdentity] = useState("");
+  const [demo, setDemo] = useState(false);
+  const [demoUser, setDemoUser] = useState("demo-user");
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let controller: AbortController;
+    function readIdentity() {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      setIdentity("");
+      setDemo(false);
+      setError("");
+      setRevision((value) => value + 1);
+      void getWorkspaceSession(signal).then((session) => {
+        if (signal.aborted) return;
+        if (session.user_id) setIdentity(session.user_id);
+        else if (session.mode !== "required" && !desktopServer()) setDemo(true);
+        else setError("请先连接工作台账号。");
+      }, (caught: unknown) => {
+        if (!signal.aborted) setError(describeError(caught, "无法连接工作区。"));
+      });
+    }
+    queueMicrotask(() => { if (!controller) readIdentity(); });
+    window.addEventListener(SESSION_CHANGE, readIdentity);
+    return () => {
+      if (!controller) controller = new AbortController();
+      controller.abort();
+      window.removeEventListener(SESSION_CHANGE, readIdentity);
+    };
+  }, []);
+
+  const userId = identity || (demo ? demoUser.trim() : "");
+  return <main className="site-page workspace-page">
+    <SiteHeader active="agent" />
+    <section className="workspace agent-workspace" aria-label="Agent 工作台">
+      <div className="section-heading light">
+        <div><h2>职业 Agent</h2></div>
+        <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>
+      </div>
+      {demo && <details className="agent-demouser">
+        <summary>演示账号</summary>
+        <label>用户标识<input value={demoUser} maxLength={128} onChange={(event) => setDemoUser(event.target.value)} /></label>
+      </details>}
+      {error && <p role="alert">{error} <Link href="/workspace">打开工作台</Link></p>}
+      {!userId && !error && !demo && <p role="status">正在确认工作区身份…</p>}
+      {userId && <Workbench key={revision + ":" + userId} userId={userId} />}
+    </section>
+    <SiteFooter />
+  </main>;
+}
+
+function Workbench({ userId }: { userId: string }) {
+  const [title, setTitle] = useState("");
   const [input, setInput] = useState("");
   const [sessions, setSessions] = useState<AgentSession[]>([]);
-  const [selectedId, setSelectedId] = useState("");
+  const [selected, setSelected] = useState("");
   const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [runs, setRuns] = useState<BackgroundRun[]>([]);
+  const [manualRun, setManualRun] = useState("");
+  const [runtime, setRuntime] = useState({ ready: false, model: "" });
   const [approvals, setApprovals] = useState<AgentApproval[]>([]);
-  const [capabilities, setCapabilities] = useState<RuntimeCapabilities | null>(null);
-  const [status, setStatus] = useState<RuntimeStatus | null>(null);
+  const [preview, setPreview] = useState<{ id: string; data: ApprovalPreview } | null>(null);
+  const [notifications, setNotifications] = useState<AgentNotification[]>([]);
+  const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
+  const [evidence, setEvidence] = useState<EvidenceItem | null>(null);
+  const [results, setResults] = useState<AgentSearchResult | null>(null);
+  const [live, setLive] = useState<{
+    id: string; run?: BackgroundRun; steps: RunEvent[];
+    draft: string; turn?: number; team: string; offline: boolean;
+  } | null>(null);
+  const [teamOverride, setTeamOverride] = useState("");
+  const [tasks, setTasks] = useState<AgentTask[]>([]);
+  const storedDnd = useSyncExternalStore(
+    subscribeStorage, () => window.localStorage.getItem("careerlens-dnd") === "1", () => false,
+  );
+  const [dndOverride, setDndOverride] = useState<boolean | null>(null);
+  const dnd = dndOverride ?? storedDnd;
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [liveTarget, setLiveTarget] = useState<{ id: string; userId: string } | null>(null);
-  const [liveStatus, setLiveStatus] = useState<RunStatus | "">("");
-  const [liveEvents, setLiveEvents] = useState<RunEvent[]>([]);
-  const [liveError, setLiveError] = useState("");
-  const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
-  const [notifications, setNotifications] = useState<AgentNotification[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [searchResult, setSearchResult] = useState<AgentSearchResult | null>(null);
-  const [teamId, setTeamId] = useState("");
-  const [tasks, setTasks] = useState<AgentTask[]>([]);
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  // Persisted preference read through useSyncExternalStore: no setState in an
-  // effect, and the server snapshot is always "off".
-  const storedDnd = useSyncExternalStore(subscribeStorage, readDnd, () => false);
-  const [dndOverride, setDndOverride] = useState<boolean | null>(null);
-  const dnd = dndOverride ?? storedDnd;
-  const [activeNotification, setActiveNotification] = useState("");
-  const showLiveRun = liveTarget?.userId === userId;
-  const scheduler = status?.heartbeats?.scheduler;
-  const canSubmit = Boolean(capabilities?.agent_runtime_enabled && scheduler?.healthy);
+  const submitting = useRef(false);
+  const openedEvidence = useRef("");
+  const seen = useRef(new Set<string>());
 
-  const refresh = useCallback(async (id: string) => {
-    if (!id) return;
-    try {
-      const [nextSessions, nextApprovals, nextCaps, nextStatus] = await Promise.all([
-        listAgentSessions(id),
-        listAgentApprovals(id),
-        getRuntimeCapabilities(id),
-        getRuntimeStatus(id),
-      ]);
-      setSessions(nextSessions);
-      setApprovals(nextApprovals);
-      setCapabilities(nextCaps);
-      setStatus(nextStatus);
-      if (selectedId) {
-        setMessages(await listAgentMessages(id, selectedId));
+  const selectedSession = sessions.find((session) => session.id === selected);
+  const runId = manualRun || (selected && runs.find((run) => run.session_id === selected)?.id) || "";
+  const current = live?.id === runId ? live : null;
+  const teamId = teamOverride || current?.team || "";
+
+  useEffect(() => {
+    let mounted = true;
+    let pending = false;
+    async function refresh() {
+      if (pending || !mounted) return;
+      pending = true;
+      try {
+        const [nextSessions, nextApprovals, capabilities, status, inbox, upcoming] = await Promise.all([
+          listAgentSessions(userId), listAgentApprovals(userId), getRuntimeCapabilities(userId),
+          getRuntimeStatus(userId), listAgentNotifications(userId), listAgentSchedules(userId),
+        ]);
+        if (!mounted) return;
+        setSessions(nextSessions);
+        setApprovals(nextApprovals);
+        setRuntime({
+          ready: capabilities.agent_runtime_enabled && Boolean(status.heartbeats?.scheduler?.healthy),
+          model: capabilities.model_provider,
+        });
+        setNotifications(inbox);
+        setSchedules(upcoming);
+      } catch (caught) {
+        if (mounted) setError(describeError(caught, "刷新工作区失败。"));
+      } finally {
+        pending = false;
       }
-      const [nextSchedules, nextNotifications] = await Promise.all([
-        listAgentSchedules(id),
-        listAgentNotifications(id),
-      ]);
-      setSchedules(nextSchedules);
-      setNotifications(nextNotifications);
-      setError("");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "刷新 Agent 状态失败。");
     }
-  }, [selectedId]);
+    queueMicrotask(() => void refresh());
+    const timer = setInterval(refresh, 2500);
+    return () => { mounted = false; clearInterval(timer); };
+  }, [userId]);
 
   useEffect(() => {
+    if (!selected) return;
     const controller = new AbortController();
-    void getWorkspaceSession(controller.signal).then((session) => {
-      if (!controller.signal.aborted && session.user_id) setUserId(session.user_id);
-    }, () => undefined);
-    return () => controller.abort();
-  }, []);
+    let polling = false;
+    async function refresh() {
+      if (controller.signal.aborted || polling) return;
+      polling = true;
+      try {
+        const [history, nextRuns] = await Promise.all([
+          listAgentMessages(userId, selected), listRuns(userId, controller.signal, selected),
+        ]);
+        if (!controller.signal.aborted) { setMessages(history); setRuns(nextRuns); }
+      } catch (caught) {
+        if (!controller.signal.aborted) setError(describeError(caught, "刷新会话失败。"));
+      } finally {
+        polling = false;
+      }
+    }
+    queueMicrotask(() => void refresh());
+    const timer = setInterval(refresh, 2000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [selected, userId]);
 
   useEffect(() => {
-    queueMicrotask(() => void refresh(userId));
-  }, [refresh, userId]);
-
-  useEffect(() => {
-    if (!userId) return;
-    const timer = window.setInterval(() => void refresh(userId), 2500);
-    return () => window.clearInterval(timer);
-  }, [refresh, userId]);
-
-  // Deliver one OS toast per new unread notification. The in-app list stays the
-  // source of truth; a failed toast is not retried in a loop.
-  useEffect(() => {
-    if (!desktopAvailable() || !notifications.length || dnd) return;
-    const seen = new Set(
-      JSON.parse(window.localStorage.getItem("careerlens-toast-seen") ?? "[]") as string[],
-    );
-    const fresh = notifications.find((item) => !item.read && !seen.has(item.fact_key));
-    if (!fresh) return;
-    seen.add(fresh.fact_key);
-    window.localStorage.setItem(
-      "careerlens-toast-seen",
-      JSON.stringify([...seen].slice(-200)),
-    );
-    void notify(fresh.title, fresh.detail);
-  }, [notifications, dnd]);
-
-  useEffect(() => {
-    if (!liveTarget || liveTarget.userId !== userId) return;
-    const runId = liveTarget.id;
+    if (!runId) return;
     const controller = new AbortController();
+    const { signal } = controller;
     let cursor = 0;
     let confirmedSeq = -1;
     let terminal = false;
     let failures = 0;
     let reconnect: ReturnType<typeof setTimeout> | undefined;
-
+    const update = (apply: (state: NonNullable<typeof live>) => NonNullable<typeof live>) => {
+      if (!signal.aborted) setLive((state) => apply(state?.id === runId ? state : {
+        id: runId, steps: [], draft: "", team: "", offline: false,
+      }));
+    };
     const sync = async () => {
-      const run = await getRun(userId, runId, controller.signal);
-      if (controller.signal.aborted || run.event_seq < confirmedSeq) return;
+      const run = await getRun(userId, runId, signal);
+      if (signal.aborted || run.event_seq < confirmedSeq) return;
       confirmedSeq = run.event_seq;
       terminal = terminalRun(run.status);
-      setLiveStatus(run.status);
+      update((state) => ({ ...state, run }));
     };
-    const poll = window.setInterval(() => void sync().catch(() => undefined), 2500);
-    const consume = async () => {
+    const poll = setInterval(() => void sync().catch(() => undefined), 2200);
+    async function consume() {
       try {
         await streamRun(userId, runId, cursor, AbortSignal.any([
-          controller.signal, AbortSignal.timeout(55_000),
+          signal, AbortSignal.timeout(55_000),
         ]), (event) => {
-          if (controller.signal.aborted || event.seq <= cursor) return;
+          if (signal.aborted || event.seq <= cursor) return;
           if (event.run_id !== runId || event.seq !== cursor + 1) {
             throw new RunEventProtocolError("任务事件序号不连续");
           }
           cursor = event.seq;
           failures = 0;
-          setLiveError("");
-          setLiveEvents((current) => [...current, event].slice(-40));
+          update((state) => {
+            const base = { ...state, offline: false };
+            if (event.event_type === "message.delta") return {
+              ...base,
+              draft: ((state.turn === event.data.turn ? state.draft : "") + (event.data.text ?? "")).slice(-32000),
+              turn: event.data.turn,
+            };
+            return {
+              ...base,
+              steps: eventLabel[event.event_type] ? [...state.steps, event].slice(-30) : state.steps,
+              team: event.data.team_id ?? state.team,
+            };
+          });
         });
         await sync();
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) {
-          window.clearInterval(poll);
-          setLiveError(error.message);
+      } catch (caught) {
+        if (signal.aborted) return;
+        if (caught instanceof ApiError && [401, 403, 404, 410].includes(caught.status)) {
+          clearInterval(poll);
+          setError(caught.message);
           return;
         }
         failures += 1;
-        setLiveError("实时连接已中断，正在重连并查询任务状态。");
+        update((state) => ({ ...state, offline: true }));
       }
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       if (terminal && cursor >= confirmedSeq) {
-        window.clearInterval(poll);
-        setLiveError("");
-        return;
+        clearInterval(poll);
+        update((state) => ({ ...state, offline: false }));
+      } else {
+        reconnect = setTimeout(consume, Math.min(8000, 500 * 2 ** failures));
       }
-      reconnect = setTimeout(() => void consume(), Math.min(8000, 500 * 2 ** failures));
-    };
+    }
     void sync().catch(() => undefined);
     void consume();
     return () => {
       controller.abort();
-      window.clearInterval(poll);
+      clearInterval(poll);
       clearTimeout(reconnect);
     };
-  }, [liveTarget, userId]);
+  }, [runId, userId]);
 
-  function watchRun(id: string, initial: RunStatus | "" = "") {
-    setLiveEvents([]);
-    setLiveStatus(initial);
-    setLiveError("");
-    setLiveTarget({ id, userId });
+  useEffect(() => {
+    if (!teamId) return;
+    let mounted = true;
+    async function refresh() {
+      const team = await listTeamTasks(userId, teamId).catch(() => []);
+      if (mounted) setTasks(team);
+    }
+    queueMicrotask(() => void refresh());
+    const timer = setInterval(refresh, 2200);
+    return () => { mounted = false; clearInterval(timer); };
+  }, [teamId, userId]);
+
+  useEffect(() => {
+    if (dnd) return;
+    const key = "careerlens-toast-seen:" + (desktopServer() ?? "default") + ":" + userId;
+    for (const value of JSON.parse(window.localStorage.getItem(key) ?? "[]") as string[]) {
+      seen.current.add(value);
+    }
+    for (const item of notifications) {
+      if (item.read || seen.current.has(item.fact_key)) continue;
+      seen.current.add(item.fact_key);
+      window.localStorage.setItem(key, JSON.stringify([...seen.current].slice(-200)));
+      void notify(item.title, item.detail);
+      break;
+    }
+  }, [notifications, dnd, userId]);
+
+  function select(id: string) {
+    if (id === selected) return;
+    setSelected(id);
+    setLive(null);
+    setManualRun("");
+    setTeamOverride("");
+    setEvidence(null);
+    openedEvidence.current = "";
+    setMessages([]);
+    setRuns([]);
+    setInput("");
   }
 
-  async function createSession(event: FormEvent<HTMLFormElement>) {
+  async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const created = await createAgentSession(userId, title || "Agent 会话");
-      setSelectedId(created.id);
-      setNotice(`已创建会话 ${created.id.slice(0, 8)}。`);
-      await refresh(userId);
+      const session = await createAgentSession(userId, title.trim() || "新会话");
+      setSessions((items) => [session, ...items.filter((item) => item.id !== session.id)]);
+      setTitle("");
+      select(session.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "创建会话失败。");
-    } finally {
-      setBusy(false);
-    }
+      setError(describeError(caught, "创建会话失败。"));
+    } finally { setBusy(false); }
   }
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSubmit || !selectedId || !input.trim()) return;
+    const text = input.trim();
+    if (!runtime.ready || !selected || !text || busy || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
+    const signal = workspaceRequestSignal();
     try {
-      const run = await submitAgentTurn(
-        userId, selectedId, input.trim(), crypto.randomUUID(),
-      );
+      const submission = await submissionSlot(userId, selected, text);
+      signal.throwIfAborted();
+      const run = await submitAgentTurn(userId, selected, text, submission.key);
+      submission.clear();
       setInput("");
-      watchRun(run.id, run.status);
-      setNotice("已提交；Run 由 scheduler 异步执行，下面会实时显示事件。");
-      await refresh(userId);
+      setTeamOverride("");
+      setManualRun(run.id);
+      setNotice("消息已提交。可关闭窗口，稍后查看进度。");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "提交失败。");
-    } finally {
-      setBusy(false);
-    }
+      if (!signal.aborted) setError(caught instanceof ApiError
+        ? caught.message
+        : "尚未确认提交结果。保留当前消息重试可找回同一提交。");
+    } finally { setBusy(false); submitting.current = false; }
   }
 
-  async function decide(runId: string, approve: boolean) {
+  async function inspectApproval(item: AgentApproval) {
+    setPreview(null);
+    setError("");
+    try {
+      setPreview({ id: item.id, data: await previewAgentApproval(userId, item.id) });
+    } catch (caught) { setError(describeError(caught, "读取审批预览失败。")); }
+  }
+
+  async function decide(item: AgentApproval, approve: boolean) {
+    if (approve && preview?.id !== item.id) return;
     setBusy(true);
     setError("");
     try {
-      await decideAgentApproval(userId, runId, approve);
-      setNotice(approve ? "已批准；写工具将只执行一次。" : "已拒绝；不会执行写工具。");
-      await refresh(userId);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "审批失败。");
-    } finally {
-      setBusy(false);
-    }
+      await decideAgentApproval(userId, item, approve);
+      setApprovals((items) => items.filter((record) => item.id !== record.id));
+      setPreview(null);
+      setNotice(approve ? "已批准所展示的操作，等待后台执行。" : "已拒绝该操作。");
+    } catch (caught) { setError(describeError(caught, "处理审批失败。")); }
+    finally { setBusy(false); }
   }
 
-  async function runSearch(event: FormEvent<HTMLFormElement>) {
+  async function inspectEvidence(id: string) {
+    openedEvidence.current = id;
+    setEvidence(null);
+    setError("");
+    try {
+      const item = await getEvidence(id);
+      if (openedEvidence.current === id) setEvidence(item);
+    } catch (caught) { setError(describeError(caught, "证据已不可访问。")); }
+  }
+
+  async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!searchTerm.trim()) return;
-    try {
-      setSearchResult(await searchAgentFacts(userId, searchTerm.trim()));
-      setError("");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "搜索失败。");
-    }
+    const query = String(new FormData(event.currentTarget).get("query") ?? "").trim();
+    if (!query) return;
+    try { setResults(await searchAgentFacts(userId, query)); }
+    catch (caught) { setError(describeError(caught, "搜索失败。")); }
   }
 
-  async function loadTasks(event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
-    if (!teamId.trim()) return;
-    try {
-      setTasks(await listTeamTasks(userId, teamId.trim()));
-      setError("");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "读取任务树失败。");
+  async function acknowledge(item: AgentNotification) {
+    if (item.ref_id && (item.kind === "approval_pending" || item.kind === "run_failed")) {
+      setTeamOverride("");
+      setManualRun(item.ref_id);
     }
+    if (item.read) return;
+    try {
+      await markAgentNotificationsRead(userId, [item.fact_key]);
+      setNotifications((items) => items.map((row) => row.fact_key === item.fact_key ? { ...row, read: true } : row));
+    } catch (caught) { setError(describeError(caught, "标记已读失败。")); }
   }
 
-  async function markOne(factKey: string) {
+  async function actOnTask(task: AgentTask, retry: boolean) {
     try {
-      await markAgentNotificationsRead(userId, [factKey]);
-      setNotifications(await listAgentNotifications(userId));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "标记已读失败。");
-    }
-  }
-
-  function toggleDnd(next: boolean) {
-    setDndOverride(next);
-    window.localStorage.setItem("careerlens-dnd", next ? "1" : "0");
-    setNotice(next ? "已开启免打扰：不再弹系统通知。" : "已关闭免打扰。");
-  }
-
-  async function cancelTask(taskId: string) {
-    try {
-      await cancelAgentTask(userId, taskId);
-      await loadTasks();
-      setNotice("已取消该任务及其子任务。");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "取消失败。");
-    }
-  }
-
-  async function retryTask(taskId: string) {
-    try {
-      const created = await retryAgentTask(userId, taskId);
-      setTeamId(created.team_id);
-      setTasks(await listTeamTasks(userId, created.team_id));
-      setNotice("已创建重跑团队；原团队记录保持不变。");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "重跑失败。");
-    }
+      if (retry) setTeamOverride((await retryAgentTask(userId, task.id)).team_id);
+      else await cancelAgentTask(userId, task.id);
+    } catch (caught) { setError(describeError(caught, "操作专家任务失败。")); }
   }
 
   async function markAllRead() {
-    const unread = notifications.filter((item) => !item.read).map((item) => item.fact_key);
-    if (!unread.length) return;
+    const ids = notifications.filter((item) => !item.read).map((item) => item.fact_key);
+    if (!ids.length) return;
     try {
-      await markAgentNotificationsRead(userId, unread);
-      setNotifications(await listAgentNotifications(userId));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "标记已读失败。");
-    }
+      await markAgentNotificationsRead(userId, ids);
+      setNotifications((items) => items.map((item) => ids.includes(item.fact_key) ? { ...item, read: true } : item));
+    } catch (caught) { setError(describeError(caught, "标记已读失败。")); }
   }
 
-  return (
-    <main className="site-page workspace-page">
-      <SiteHeader active="workspace" />
-      <section className="workspace" id="agent" aria-label="Agent 工作台">
-        <div className="section-heading light">
-          <div><span>07 / AGENT</span><h2>持久 Agent 会话</h2></div>
-          <p>会话、消息、审批与运行时状态都来自业务库；关闭窗口不会中断后台 Run。</p>
-        </div>
-
-        <div className="two-column">
-          <form className="input-panel" onSubmit={createSession}>
-            <div className="panel-title"><h3>连接与新建会话</h3><span>LOCAL</span></div>
-            <label>用户标识<input value={userId} required onChange={(e) => setUserId(e.target.value)} /></label>
-            <label>会话标题<input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></label>
-            <button type="submit" disabled={busy || !userId.trim()}>新建会话</button>
+  const status = current?.run?.status;
+  const waitingForExperts = current?.run?.error_code === "awaiting_experts";
+  return <>
+    {error && <p className="agent-feedback" role="alert">{error}</p>}
+    {notice && <p className="agent-feedback" role="status">{notice}</p>}
+    <div className="agent-workbench">
+      <aside className="input-panel agent-rail" aria-label="会话与通知">
+        <h3>会话</h3>
+        <form className="agent-form" onSubmit={create}>
+          <label>会话标题<input value={title} onChange={(event) => setTitle(event.target.value)}
+            maxLength={200} placeholder="例如，准备数据分析岗位" /></label>
+          <button type="submit" disabled={busy}>新建会话</button>
+        </form>
+        <ul className="agent-list">
+          {sessions.map((session) => <li key={session.id}>
+            <button type="button" className="secondary" aria-pressed={selected === session.id}
+              disabled={busy} onClick={() => select(session.id)}>{session.title || "未命名会话"}</button>
+          </li>)}
+        </ul>
+        <details>
+          <summary>搜索工作区</summary>
+          <form className="agent-form" onSubmit={search}>
+            <label>关键词<input name="query" required /></label><button type="submit">搜索</button>
           </form>
+          {results && <ul className="agent-list">
+            {results.sessions.map((item) => <li key={item.id}>
+              <button type="button" className="secondary" onClick={() => select(item.id)}>{item.title || "会话"}</button>
+            </li>)}
+            {results.tasks.map((item) => <li key={item.id}>
+              <button type="button" className="secondary" onClick={() => setTeamOverride(item.team_id)}>
+                查看专家团队 · {item.title || item.status}
+              </button>
+            </li>)}
+            {results.schedules.map((item) => <li key={item.id}>{item.name}</li>)}
+            {results.roles.map((item) => <li key={item.id}>{item.name}</li>)}
+          </ul>}
+        </details>
+        <details>
+          <summary>通知（{notifications.filter((item) => !item.read).length} 未读）</summary>
+          <label className="agent-toggle"><input type="checkbox" checked={dnd} onChange={(event) => {
+            setDndOverride(event.target.checked);
+            window.localStorage.setItem("careerlens-dnd", event.target.checked ? "1" : "0");
+          }} />免打扰</label>
+          <label className="agent-toggle"><input type="checkbox" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)} />只看未读</label>
+          <ul className="agent-list">
+            {notifications.filter((item) => !unreadOnly || !item.read).slice(0, 12).map((item) => <li key={item.fact_key}>
+              <button type="button" className="secondary" onClick={() => void acknowledge(item)}>{item.title}</button>
+              <small>{item.detail}</small>
+            </li>)}
+          </ul>
+          <button type="button" className="secondary" onClick={() => void markAllRead()}>全部标记已读</button>
+        </details>
+        {!!schedules.length && <details>
+          <summary>计划（{schedules.length}）</summary>
+          <ul className="agent-list">{schedules.map((item) => <li key={item.id}>
+            <strong>{item.name}</strong>
+            <small>{item.state === "active" ? "已启用" : item.state} · {new Date(item.next_due * 1000).toLocaleString()}</small>
+          </li>)}</ul>
+        </details>}
+      </aside>
 
-          <div className="input-panel">
-            <div className="panel-title"><h3>会话列表</h3><span>{sessions.length}</span></div>
-            <div className="skill-list">
-              {sessions.map((session) => (
-                <article key={session.id}>
-                  <button type="button" className="secondary" onClick={() => setSelectedId(session.id)}>
-                    <strong>{session.title || session.id.slice(0, 8)}</strong>
+      <section className="input-panel agent-conversation" aria-label="对话">
+        <div className="panel-title">
+          <h3>{selectedSession?.title || "对话"}</h3>
+          {!!runtime.model && <span>{runtime.model === "demo" ? "Demo" : "已配置模型"}</span>}
+        </div>
+        {!selected && <p>新建会话或打开一个已有会话，继续整理职业资料。</p>}
+        {selected && <div className="agent-history" aria-live="polite">
+          {messages.filter((message) => message.session_id === selected && message.role !== "tool").map((message) => (
+            <article key={message.id} className={"agent-message agent-message-" + message.role}>
+              <strong>{message.role === "user" ? "你" : "Agent"}</strong>
+              <p>{message.content}</p>
+              {message.citations.map((ref, index) => typeof ref.evidence_id === "string" && (
+                <div key={index} className="agent-citation">
+                  {typeof ref.quote === "string" && ref.quote && <q>{ref.quote}</q>}
+                  <button type="button" className="linklike" onClick={() => void inspectEvidence(String(ref.evidence_id))}>
+                    {ref.support === "exact_quote" ? "查看证据原文" : "查看关联证据"} {index + 1}
                   </button>
-                  <small>{session.status} · rev {session.head_revision} · gen {session.runtime_generation}</small>
-                </article>
+                </div>
               ))}
-              {!sessions.length && <p>还没有会话。先新建一个，再发送消息。</p>}
-            </div>
-          </div>
-        </div>
-
-        <div className="two-column">
-          <form className="input-panel" onSubmit={send}>
-            <div className="panel-title"><h3>发送消息</h3><span>{selectedId.slice(0, 8) || "未选择"}</span></div>
-            <label>
-              消息
-              <textarea
-                value={input}
-                rows={5}
-                maxLength={20000}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(event) => {
-                  // Ctrl/Cmd+Enter submits; plain Enter keeps newline semantics.
-                  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                placeholder="向 Agent 提问或让它整理证据…（Ctrl+Enter 提交）"
-              />
-            </label>
-            <button type="submit" disabled={busy || !canSubmit || !selectedId || !input.trim()}>提交一轮</button>
-          </form>
-
-          <div className="input-panel">
-            <div className="panel-title"><h3>消息历史</h3><span>{messages.length}</span></div>
-            <div className="skill-list">
-              {messages.map((message) => (
-                <article key={message.id}>
-                  <strong>{message.role}</strong>
-                  <small>{message.content}</small>
-                  <small>seq {message.message_seq}{message.citations.length ? ` · ${message.citations.length} 条引用` : ""}</small>
-                </article>
-              ))}
-              {!messages.length && <p>选择会话后这里会显示持久消息历史。</p>}
-            </div>
-          </div>
-        </div>
-
-        <div className="two-column">
-          <div className="input-panel">
-            <div className="panel-title"><h3>待审批</h3><span>{approvals.length}</span></div>
-            <div className="skill-list">
-              {approvals.map((item) => (
-                <article key={item.id}>
-                  <strong>{item.tool}</strong>
-                  <small>{item.scope} · digest {item.args_digest.slice(0, 12)}</small>
-                  <small>Run {item.run_id.slice(0, 8)}</small>
-                  <div className="capture-review-actions">
-                    <button type="button" disabled={busy} onClick={() => void decide(item.run_id, true)}>批准</button>
-                    <button type="button" className="secondary" disabled={busy} onClick={() => void decide(item.run_id, false)}>拒绝</button>
-                  </div>
-                </article>
-              ))}
-              {!approvals.length && <p>没有待审批工具。</p>}
-            </div>
-          </div>
-
-          <div className="input-panel">
-            <div className="panel-title"><h3>运行时状态</h3><span>v1</span></div>
-            <p>启用：{capabilities ? String(capabilities.agent_runtime_enabled) : "未知"} · 模型：{capabilities?.model_provider ?? "未知"}</p>
-            <p>Run：{status ? JSON.stringify(status.runs) : "未知"} · 待审批：{status?.pending_approvals ?? "未知"}</p>
-            <p>只读工具：{capabilities?.read_only_tools.join(", ") || "未知"}</p>
-            <p>写工具：{capabilities?.write_tools.join(", ") || "未知"}</p>
-            <small>调度器：{scheduler?.state ?? "未知"}。</small>
-            {!canSubmit && <p>启动 API 和 scheduler 并开启 Agent 运行时后即可提交。<a href="https://github.com/wenmo-yu/careerlens/blob/main/docs/api-and-configuration.md#启动持久-agent">查看启动方式</a></p>}
-          </div>
-        </div>
-
-        <div className="two-column">
-          <div className="input-panel">
-            <div className="panel-title">
-              <h3>实时事件</h3>
-              <span>{(showLiveRun && liveStatus) || "未连接"}</span>
-            </div>
-            <div className="skill-list" aria-live="polite">
-              {showLiveRun && liveEvents.map((event) => (
-                <article key={`${event.seq}-${event.event_type}`}>
-                  <strong>#{event.seq} {event.event_type}</strong>
-                  <small>{JSON.stringify(event.data)}</small>
-                </article>
-              ))}
-              {(!showLiveRun || !liveEvents.length) && (
-                <p>提交一轮后，这里会按 seq 显示 SSE 事件；断线会从上次 seq 续看。</p>
-              )}
-            </div>
-            {showLiveRun && liveError && <small role="status">{liveError}</small>}
-            {showLiveRun && liveStatus && terminalRun(liveStatus) ? (
-              <small>Run 已终态：{liveStatus}。消息与审批以上面的持久数据为准。</small>
-            ) : null}
-          </div>
-
-          <div className="input-panel">
-            <div className="panel-title">
-              <h3>计划</h3>
-              <span>{schedules.length}</span>
-            </div>
-            <div className="skill-list">
-              {schedules.map((schedule) => (
-                <article key={schedule.id}>
-                  <strong>{schedule.name}</strong>
-                  <small>
-                    {schedule.state} · {schedule.misfire_policy} · 每 {schedule.interval_seconds}s
-                  </small>
-                  <small>下次到期 {new Date(schedule.next_due * 1000).toLocaleString()}</small>
-                </article>
-              ))}
-              {!schedules.length && <p>还没有计划；计划由 API 创建，到点由 scheduler 触发。</p>}
-            </div>
-          </div>
-        </div>
-
-        <div className="two-column">
-          <form className="input-panel" onSubmit={loadTasks}>
-            <div className="panel-title">
-              <h3>任务树</h3>
-              <span>{tasks.length}</span>
-            </div>
-            <label>
-              团队 ID
-              <input
-                value={teamId}
-                onChange={(e) => setTeamId(e.target.value)}
-                placeholder="从检索结果里选一个团队的 id"
-              />
-            </label>
-            <button type="submit" disabled={!teamId.trim()}>读取任务树</button>
-            <div className="skill-list">
-              {tasks
-                .filter((task) => !task.parent_id)
-                .map((parent) => (
-                  <article key={parent.id}>
-                    <strong>{parent.title || parent.id.slice(0, 8)}</strong>
-                    <small>{parent.role} · {parent.status} · 预算 {String(parent.budget?.attempts ?? 0)} 次尝试</small>
-                    <small>Run {parent.run_id ? parent.run_id.slice(0, 8) : "未绑定"}</small>
-                    <div className="task-actions">
-                      <button type="button" className="secondary" onClick={() => void retryTask(parent.id)}>
-                        重跑整个团队
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              {tasks
-                .filter((task) => task.parent_id)
-                .map((child) => (
-                  <article key={child.id} className="task-child">
-                    <strong>↳ {child.title || child.id.slice(0, 8)}</strong>
-                    <small>{child.role} · {child.status}</small>
-                    <small>{child.error ? `错误：${child.error}` : "无错误"}</small>
-                    <div className="task-actions">
-                      {["queued", "running", "waiting"].includes(child.status) ? (
-                        <button type="button" className="secondary" onClick={() => void cancelTask(child.id)}>
-                          取消
-                        </button>
-                      ) : null}
-                      {["failed", "cancelled"].includes(child.status) ? (
-                        <button type="button" onClick={() => void retryTask(child.id)}>
-                          重跑
-                        </button>
-                      ) : null}
-                    </div>
-                  </article>
-                ))}
-              {!tasks.length && <p>输入团队 ID 后显示父子任务与各自状态；任务结果仍以任务详情为准。</p>}
-            </div>
-          </form>
-
-          <div className="input-panel">
-            <div className="panel-title">
-              <h3>通知</h3>
-              <span>{notifications.filter((item) => !item.read).length} 未读</span>
-            </div>
-            <div className="task-actions">
-              <button
-                type="button"
-                className={unreadOnly ? "" : "secondary"}
-                aria-pressed={unreadOnly}
-                onClick={() => setUnreadOnly((current) => !current)}
-              >
-                只看未读
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={dnd}
-                aria-label="免打扰"
-                className={dnd ? "" : "secondary"}
-                onClick={() => toggleDnd(!dnd)}
-              >
-                {dnd ? "免打扰已开" : "免打扰"}
-              </button>
-            </div>
-            <div className="skill-list" aria-live="polite">
-              {(unreadOnly ? notifications.filter((item) => !item.read) : notifications)
-                .slice(0, 10)
-                .map((item) => (
-                  <article key={item.fact_key} className={activeNotification === item.fact_key ? "is-active" : ""}>
-                    <button
-                      type="button"
-                      className="linklike"
-                      onClick={() => {
-                        setActiveNotification(item.fact_key);
-                        // Click-through: a run reference loads it into the live
-                        // panel; the notification itself stays in the list.
-                        if (item.ref_id && (item.kind === "approval_pending" || item.kind === "run_failed")) {
-                          watchRun(item.ref_id);
-                        }
-                        if (!item.read) void markOne(item.fact_key);
-                      }}
-                    >
-                      <strong>{item.title}</strong>
-                    </button>
-                    <small>{item.detail}</small>
-                    <small>{item.read ? "已读" : "未读"} · {item.kind}</small>
-                  </article>
-                ))}
-              {!notifications.length && <p>没有通知。通知由待审批、失败 Run、失败任务与跳过计划派生。</p>}
-              {unreadOnly && notifications.length > 0 && !notifications.some((item) => !item.read) ? (
-                <p>没有未读通知。</p>
-              ) : null}
-            </div>
-            <button type="button" className="secondary" onClick={() => void markAllRead()}>
-              全部标记已读
-            </button>
-          </div>
-
-          <form className="input-panel" onSubmit={runSearch}>
-            <div className="panel-title">
-              <h3>检索</h3>
-              <span>READ ONLY</span>
-            </div>
-            <label>
-              关键词
-              <input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="会话、任务、角色或计划" />
-            </label>
-            <button type="submit" disabled={!searchTerm.trim()}>搜索</button>
-            {searchResult ? (
-              <div className="skill-list">
-                <small>会话 {searchResult.sessions.length} · 任务 {searchResult.tasks.length} · 角色 {searchResult.roles.length} · 计划 {searchResult.schedules.length}</small>
-                {searchResult.sessions.map((item) => (
-                  <article key={`s-${item.id}`}>
-                    <strong>{item.title || item.id.slice(0, 8)}</strong>
-                    <small>会话 · {item.status}</small>
-                  </article>
-                ))}
-                {searchResult.tasks.map((item) => (
-                  <article key={`t-${item.id}`}>
-                    <strong>{item.title || item.id.slice(0, 8)}</strong>
-                    <small>任务 · {item.status} · 团队 {item.team_id.slice(0, 8)}</small>
-                  </article>
-                ))}
-                {searchResult.schedules.map((item) => (
-                  <article key={`p-${item.id}`}>
-                    <strong>{item.name}</strong>
-                    <small>计划 · {item.state}</small>
-                  </article>
-                ))}
-              </div>
-            ) : (
-              <p>搜索只读、按用户隔离，每类结果有上限。</p>
-            )}
-          </form>
-        </div>
-
-        {error && <p role="alert">{error}</p>}
-        {notice && <p role="status">{notice}</p>}
+            </article>
+          ))}
+        </div>}
+        {selected && status === "running" && current?.draft && <article className="agent-message">
+          <strong>正在生成</strong><p>{current.draft}</p>
+        </article>}
+        {selected && <form className="agent-form" onSubmit={send}>
+          <label>消息<textarea value={input} rows={4} maxLength={20000} disabled={busy}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }} placeholder="例如，找出我能写进项目经历的三条证据" /></label>
+          <button type="submit" disabled={busy || !runtime.ready || !input.trim()}>提交一轮</button>
+          {!runtime.ready && <small>后台调度器暂不可用。检查客户端连接或服务器状态后再提交。</small>}
+        </form>}
       </section>
-      <SiteFooter />
-    </main>
-  );
+
+      <aside className="agent-inspector" aria-label="任务进度、审批和证据">
+        <section className="input-panel">
+          <div className="panel-title"><h3>任务进度</h3>{status && <span>{waitingForExperts ? "等待专家" : statusLabel[status]}</span>}</div>
+          {runId && status && !terminalRun(status) && <button type="button" className="secondary" onClick={() => {
+            void cancelRun(userId, runId).catch((caught: unknown) => setError(describeError(caught, "取消任务失败。")));
+          }}>取消本轮</button>}
+          {current?.offline && <small role="status">实时连接已断开，正在续读。</small>}
+          {current?.run?.error_code && !waitingForExperts && <p role="status">{errors[current.run.error_code] ?? "任务未完成，可查看执行步骤。"}</p>}
+          {current?.steps.length ? <ol className="agent-steps">
+            {current.steps.map((step) => <li key={step.seq}>
+              {eventLabel[step.event_type]}{step.data.tool && <small>{step.data.tool}</small>}
+            </li>)}
+          </ol> : <p>{runId ? "正在读取任务记录…" : "提交消息后可查看执行步骤。"}</p>}
+          {!!runs.length && <details>
+            <summary>历史任务</summary>
+            <ul className="agent-list">{runs.filter((run) => run.session_id === selected).map((run) => <li key={run.id}>
+              <button type="button" className="secondary" aria-pressed={runId === run.id} onClick={() => {
+                setManualRun(run.id); setTeamOverride("");
+              }}>{statusLabel[run.status]} · {new Date(run.created_at).toLocaleTimeString()}</button>
+            </li>)}</ul>
+          </details>}
+        </section>
+        {!!approvals.length && <section className="input-panel">
+          <h3>待审批</h3>
+          <ul className="agent-list">{approvals.map((item) => <li key={item.id}>
+            <strong>{item.tool === "write_workspace_file" ? "写入工作区文件" : "保存职业笔记"}</strong>
+            <small>{sessions.find((session) => session.id === item.session_id)?.title ?? "后台会话"}</small>
+            {preview?.id === item.id ? <div className="agent-preview">
+              <p>目标 {preview.data.target}</p>
+              {preview.data.tool === "write_workspace_file" &&
+                <small>{preview.data.expected_version ? "替换已核对版本 " + preview.data.expected_version : "创建新文件"}</small>}
+              <pre tabIndex={0}>{preview.data.content}</pre>
+              <button type="button" disabled={busy} onClick={() => void decide(item, true)}>批准此操作</button>
+            </div> : <button type="button" className="secondary" onClick={() => void inspectApproval(item)}>核对操作内容</button>}
+            <button type="button" className="secondary" disabled={busy} onClick={() => void decide(item, false)}>拒绝</button>
+          </li>)}</ul>
+        </section>}
+        {teamId && <section className="input-panel">
+          <h3>专家任务</h3>
+          <ul className="agent-list">{tasks.filter((task) => task.team_id === teamId).map((task) => <li key={task.id} className={task.parent_id ? "agent-child" : undefined}>
+            <strong>{task.title || task.role}</strong>
+            <small>{statusLabel[task.status] || task.status}</small>
+            {typeof task.result.text === "string" && task.result.text && <details><summary>查看结果</summary><p>{task.result.text}</p></details>}
+            {task.parent_id && ["queued", "running", "waiting"].includes(task.status) &&
+              <button type="button" className="secondary" onClick={() => void actOnTask(task, false)}>取消专家任务</button>}
+            {["failed", "cancelled"].includes(task.status) &&
+              <button type="button" className="secondary" onClick={() => void actOnTask(task, true)}>重跑任务</button>}
+          </li>)}</ul>
+        </section>}
+        {evidence && <section className="input-panel agent-preview" aria-label="证据原文">
+          <div className="panel-title"><h3>证据原文</h3><button type="button" className="secondary" onClick={() => setEvidence(null)}>关闭</button></div>
+          <p>{evidence.source_name} · {evidence.source_type}</p>
+          <pre tabIndex={0}>{evidence.content}</pre>
+        </section>}
+      </aside>
+    </div>
+  </>;
 }

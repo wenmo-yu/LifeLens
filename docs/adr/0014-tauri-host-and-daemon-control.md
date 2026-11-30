@@ -1,6 +1,6 @@
 # ADR 0014：Tauri 2 桌面宿主与 Daemon 控制面骨架
 
-当前 Windows 源码启动见[桌面构建与启动指南](../../desktop/README.md)。启动器使用 `127.0.0.1:8123`，由 daemon 监督 API、Worker 与 scheduler。后续内容记录宿主骨架阶段的决策和验收。
+当前 Windows 安装预览和源码启动见桌面指南。安装版从内嵌资源加载界面，在对应 daemon 就绪后才通过 Tauri 命令接收本机身份。daemon 仍监督 API、Worker 与 scheduler。下文记录宿主骨架阶段的历史决策与验收。 [桌面安装与源码指南](../../desktop/README.md)
 
 - 状态：Accepted（骨架实现；安装包签名与升级未验证）
 - 日期：2026-11-28

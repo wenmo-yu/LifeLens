@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.runtime.daemon import lifecycle
+from app.core.config import get_settings
+from app.core.database import Base, build_engine
+from app.runtime.daemon import lifecycle, model_settings
 from app.runtime.daemon.lifecycle import (
     DaemonConfig,
     ProcessTree,
@@ -17,7 +21,53 @@ from app.runtime.daemon.lifecycle import (
     run_daemon,
     wait_ready,
 )
+from app.runtime.daemon.private_session import prepare
 from app.runtime.daemon.supervisor import Role
+from app.security.auth import verify_access_token
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI requires the Windows identity")
+def test_installed_model_configuration_uses_current_windows_identity(tmp_path):
+    blob = tmp_path / "model.dpapi"
+    settings = model_settings.DesktopModelSettings(
+        provider="openai_compatible",
+        base_url="https://example.invalid/v1",
+        model="synthetic-model",
+        api_key="synthetic-key",
+    )
+    model_settings.save(blob, settings)
+    assert b"synthetic-key" not in blob.read_bytes()
+    assert model_settings.load(blob).environment()["AI_API_KEY"] == "synthetic-key"
+    model_settings.save(blob, model_settings.DesktopModelSettings())
+    assert model_settings.load(blob).environment()["AGENT_MODEL_PROVIDER"] == "demo"
+
+
+async def test_private_desktop_reuses_instance_identity_and_token(tmp_path, monkeypatch):
+    for key in (
+        "AUTH_MODE", "AUTH_TOKEN_PEPPER", "AUTH_TOKEN_LIFETIME_HOURS",
+        "AUTH_REGISTRATION_ENABLED", "AUTH_TOKEN_PREVIOUS_PEPPER", "MCP_AUTH_MODE", "APP_ENV",
+    ):
+        monkeypatch.setenv(key, "")
+    url = f"sqlite+aiosqlite:///{(tmp_path / 'desktop.db').as_posix()}"
+    engine = build_engine(url)
+    session_file = tmp_path / "desktop-session.json"
+    env = {"DATABASE_URL": url}
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        await prepare(session_file, env)
+        identity = json.loads(session_file.read_text(encoding="utf-8"))
+        assert env["AUTH_MODE"] == "required"
+        assert env["AUTH_REGISTRATION_ENABLED"] == "false"
+        assert len(identity["pepper"]) >= 48
+        async with async_sessionmaker(engine)() as session:
+            token = await verify_access_token(session, identity["token"])
+            assert token.user_id == env["DESKTOP_USER_ID"]
+        await prepare(session_file, env)
+        assert json.loads(session_file.read_text(encoding="utf-8")) == identity
+    finally:
+        await engine.dispose()
+        get_settings.cache_clear()
 
 
 def test_single_instance_is_exclusive_until_released(tmp_path, monkeypatch):

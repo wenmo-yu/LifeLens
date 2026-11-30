@@ -33,6 +33,45 @@ export function desktopAvailable(): boolean {
   return bridge() !== null;
 }
 
+export const LOCAL_DESKTOP_API = "http://127.0.0.1:8123/api/v1";
+const DESKTOP_SERVER = "careerlens_desktop_server";
+
+export function desktopServer(): string | null {
+  const stored = desktopAvailable() ? window.sessionStorage.getItem(DESKTOP_SERVER) : null;
+  if (!stored) return null;
+  try {
+    return normalizeDesktopServer(stored) === stored ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+export function selectDesktopServer(base: string | null) {
+  if (!desktopAvailable()) throw new Error("请在桌面客户端中切换连接。");
+  if (base) window.sessionStorage.setItem(DESKTOP_SERVER, base);
+  else window.sessionStorage.removeItem(DESKTOP_SERVER);
+}
+
+export function normalizeDesktopServer(input: string): string {
+  const url = new URL(input.trim());
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+    throw new Error("请输入不含凭据、查询参数或片段的 HTTPS 地址。");
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  return url.origin + (path.endsWith("/api/v1") ? path : path + "/api/v1");
+}
+
+export async function desktopSessionToken(): Promise<string | null> {
+  const invoke = bridge();
+  if (!invoke) return null;
+  try {
+    const value = await invoke("desktop_session") as { token?: unknown } | null;
+    return typeof value?.token === "string" ? value.token : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalize(raw: unknown): AutostartStatus | null {
   if (!raw || typeof raw !== "object") return null;
   const value = raw as RawAutostartStatus;

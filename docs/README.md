@@ -1,6 +1,6 @@
 # CareerLens 技术文档
 
-这里按使用场景组织文档。可以先[运行 Web](api-and-configuration.md#本地启动)、[启动 Windows 源码版](../desktop/README.md)，或用[界面展示](showcase.md)了解一份资料如何走到岗位分析。版本关系见 [GitHub 仓库首页](https://github.com/wenmo-yu/careerlens#版本与验证)。
+可以先运行 Web 或 Windows 安装预览，使用合成资料体验从导入到岗位分析。桌面与 Web 各自的运行和发行入口见下面的文档。 [Web 启动](api-and-configuration.md#本地启动) · [Windows 安装与源码](../desktop/README.md) · [界面展示](showcase.md) · [版本与验证](https://github.com/wenmo-yu/careerlens#版本与验证)
 
 | 文档 | 主要内容 |
 | --- | --- |
