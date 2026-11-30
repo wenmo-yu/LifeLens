@@ -37,8 +37,10 @@ def _deterministic_actions(analysis: JobAnalysis) -> list[str]:
     return actions
 
 
-async def _generate_narrative(context: dict[str, Any], allowed_ids: set[str]) -> tuple[dict, dict]:
-    provider = get_llm_provider("analysis")
+async def _generate_narrative(
+    context: dict[str, Any], allowed_ids: set[str], *, provider=None,
+) -> tuple[dict, dict]:
+    provider = provider or get_llm_provider("analysis")
     fallback = {
         "executive_summary": context["summary"],
         "interview_pitch": (
@@ -182,12 +184,14 @@ async def generate_report(
 
 
 async def draft_report(
-    session: AsyncSession, *, user_id: str, job_analysis_id: str,
+    session: AsyncSession, *, user_id: str, job_analysis_id: str, provider=None,
 ) -> tuple[dict, str, dict]:
     context, content, title = await report_inputs(
         session, user_id=user_id, job_analysis_id=job_analysis_id,
     )
-    narrative, diagnostics = await _generate_narrative(context, set(context["evidence_ids"]))
+    narrative, diagnostics = await _generate_narrative(
+        context, set(context["evidence_ids"]), provider=provider,
+    )
     return report_content(content, narrative), title, diagnostics
 
 
@@ -270,6 +274,13 @@ def report_content(content: dict, narrative: dict) -> dict:
         "interview_pitch": narrative["interview_pitch"],
         "referenced_evidence_ids": narrative["cited_evidence_ids"],
     }
+
+
+def preview_markdown(title: str, content: dict) -> str:
+    """Display the exact report sections before a version is allocated."""
+    return _render_markdown(title, 0, content).replace(
+        "CareerLens Report v0 · Evidence-grounded", "CareerLens Report · 待保存", 1,
+    )
 
 
 async def persist_report(

@@ -1,12 +1,13 @@
 import hashlib
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.access_token import AccessToken
 from app.models.account_deletion import AccountDeletionReceipt, DeletionWork
+from app.models.agent import AgentSession, AgentToolResult
 from app.models.assessment import AssessmentResult, UserConstraint
 from app.models.audit import AuditEvent
 from app.models.career_report import CareerReport
@@ -476,6 +477,12 @@ async def delete_evidence_record(
 ) -> dict:
     await scope(session, record.user_id, bump=True)
     await scope(session, record.user_id, DELETION, bump=True)
+    await session.execute(
+        update(AgentSession).where(AgentSession.user_id == record.user_id).values(
+            context_memory=None,
+        )
+    )
+    await session.execute(delete(AgentToolResult).where(AgentToolResult.user_id == record.user_id))
     locked = await session.scalar(
         select(Evidence.id).where(Evidence.id == record.id).with_for_update()
     )
@@ -718,6 +725,10 @@ async def delete_user_account(
         "run_steps": await _count_user_records(session, RunStep, user_id),
         "run_events": await _count_user_records(session, RunEvent, user_id),
     }
+    await session.execute(delete(AgentToolResult).where(AgentToolResult.user_id == user_id))
+    await session.execute(
+        update(AgentSession).where(AgentSession.user_id == user_id).values(context_memory=None)
+    )
 
     pending_ids = set(await session.scalars(
         select(EvidenceIndexWork.evidence_id).where(EvidenceIndexWork.user_id == user_id)

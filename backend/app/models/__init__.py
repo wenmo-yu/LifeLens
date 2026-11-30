@@ -14,6 +14,7 @@ from app.models.agent import (
     AgentRuntimeSlot,
     AgentSession,
     AgentToolLedger,
+    AgentToolResult,
 )
 from app.models.assessment import AssessmentResult, UserConstraint
 from app.models.audit import AuditEvent
@@ -46,6 +47,7 @@ __all__ = [
     "AgentArtifact",
     "AgentMessage",
     "AgentToolLedger",
+    "AgentToolResult",
     "AgentRun",
     "AgentRuntimeSlot",
     "AgentSession",

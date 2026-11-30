@@ -211,18 +211,74 @@ async def _recover(
 def _replace(policy: _Policy, relative: str, data: bytes, expected: str | None) -> None:
     path = _target(policy, relative)
     path.parent.mkdir(parents=True, exist_ok=True)
+    path = _target(policy, relative)
+    parent_identity = path.parent.lstat()
     descriptor, temp_name = tempfile.mkstemp(prefix=".agent-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if _version(_snapshot(_target(policy, relative), policy.max_bytes)) != expected:
+        current = _target(policy, relative)
+        if not os.path.samestat(parent_identity, current.parent.lstat()):
+            raise BrokerRejected("path_denied", "The workspace directory changed")
+        if _version(_snapshot(current, policy.max_bytes)) != expected:
             raise BrokerRejected("file_version_conflict", "File changed after approval")
-        os.replace(temp_name, path)
+        if not os.path.samestat(parent_identity, _target(policy, relative).parent.lstat()):
+            raise BrokerRejected("path_denied", "The workspace directory changed")
+        if _version(_snapshot(current, policy.max_bytes)) != expected:
+            raise BrokerRejected("file_version_conflict", "File changed after approval")
+        if expected is None:
+            try:
+                # Atomic create-if-absent on both supported desktop filesystems.
+                if os.name == "nt":
+                    os.rename(temp_name, current)
+                else:
+                    os.link(temp_name, current)
+            except FileExistsError as exc:
+                raise BrokerRejected("file_version_conflict", "File already exists") from exc
+        else:
+            os.replace(temp_name, current)
     finally:
-        if os.path.exists(temp_name):
+        if path.parent.exists() and os.path.samestat(
+            parent_identity, path.parent.lstat(),
+        ) and os.path.exists(temp_name):
             os.unlink(temp_name)
+
+
+async def review_effect(
+    session: AsyncSession, *, user_id: str, effect_id: str, token_id: str | None,
+    confirm: bool | None = None,
+) -> dict:
+    row = await session.scalar(select(AgentToolLedger).where(
+        AgentToolLedger.id == effect_id, AgentToolLedger.user_id == user_id,
+        AgentToolLedger.tool == "write_workspace_file", AgentToolLedger.status == "unknown",
+    ).with_for_update())
+    if row is None:
+        raise BrokerRejected("file_not_found", "Pending file effect not found")
+    policy = await _policy(session, user_id, row.session_id or "", token_id)
+    effect = row.result or {}
+    if effect.get("grant") != policy.fingerprint:
+        raise BrokerRejected("workspace_not_authorized", "Workspace file grant changed")
+    relative = effect["path"]
+    data = _snapshot(_target(policy, relative), policy.max_bytes)
+    actual = _version(data)
+    reviewed = {
+        "id": row.id, "run_id": row.run_id, "status": row.status, "path": relative,
+        "before_version": effect.get("before"), "expected_version": effect.get("after"),
+        "actual_version": actual,
+        "content": data.decode("utf-8", errors="replace") if data is not None else None,
+    }
+    if confirm is not None:
+        if confirm and (actual is None or actual != effect.get("after")):
+            raise BrokerRejected(
+                "file_version_conflict", "Current contents do not match the intent",
+            )
+        row.status = "succeeded" if confirm else "denied"
+        row.result = _completed(effect) if confirm else {"path": relative, "abandoned": True}
+        row.error = None
+        reviewed["status"] = row.status
+    return reviewed
 
 
 async def write_file(

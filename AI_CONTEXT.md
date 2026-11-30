@@ -167,7 +167,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/models/assessment.py` | 画像推荐 `AssessmentResult` / `UserConstraint`：自陈测评与约束，独立于事实画像 |
 | `backend/app/models/profile_extension.py` | 画像推荐 `DimensionDefinition` / `ProfileExtension`：用户可选画像维度 |
 | `backend/app/schemas/*.py` | Pydantic 请求/响应契约：auth、chat、evidence、job、profile、report、run、wiki、evaluation、privacy；画像推荐新增 catalog、profile_overview、assessment（快测/量表/约束/维度/画像模式/故事） |
-| `backend/migrations/versions/*.py` | Alembic 迁移：初始表、会话、SourceDocument/ParsedBlock、content_hash、report version 唯一、suppression、Wiki、Run、血缘保留；agent plane 链路 `a9b8c7d6e5f4`（M3）→ `b5c6d7e8f9a0`（M5 ledger/artifacts）→ `c7d8e9f0a1b2`（M6/M8 tasks/schedules）→ `d3e4f5a6b7c8`（心跳）→ `e7f8a9b0c1d2`（M8 roles）→ `f8a9b0c1d2e3`（M8 通知已读）→ `a9b0c1d2e3f4`（M8 MCP 准入）→ `b0c1d2e3f4a5`（M8 角色-计划联动）→ `c1d2e3f4a5b6`（M8 唤醒对账）→ `d2e3f4a5b6c7`（M8 MCP 启动配置纳入指纹）→ `e3f4a5b6c7d8`（计划重试与准入进度，当前 head） |
+| `backend/migrations/versions/*.py` | Alembic 迁移：初始表、会话、SourceDocument/ParsedBlock、content_hash、report version 唯一、suppression、Wiki、Run、血缘保留；agent plane 链路 `a9b8c7d6e5f4`（M3）→ `b5c6d7e8f9a0`（M5 ledger/artifacts）→ `c7d8e9f0a1b2`（M6/M8 tasks/schedules）→ `d3e4f5a6b7c8`（心跳）→ `e7f8a9b0c1d2`（M8 roles）→ `f8a9b0c1d2e3`（M8 通知已读）→ `a9b0c1d2e3f4`（M8 MCP 准入）→ `b0c1d2e3f4a5`（M8 角色-计划联动）→ `c1d2e3f4a5b6`（M8 唤醒对账）→ `d2e3f4a5b6c7`（M8 MCP 启动配置纳入指纹）→ `e3f4a5b6c7d8`（计划重试与准入进度）→ `a4b5c6d7e8f9`（会话记忆、工具结果与多层委派，当前 head） |
 
 ### 4.4 业务服务（`backend/app/services/`）
 
@@ -233,7 +233,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/runtime/agent/model.py` | 自研模型网关：demo/scripted 兼容、OpenAI-compatible SSE、工具分片装配、重试与成本指标 |
 | `backend/app/runtime/agent/tools.py` | 工具注册表与通用审批、指纹、账本校验 |
 | `backend/app/runtime/agent/career_tools.py` | 默认职业工作区的证据、Wiki、岗位、学习和报告草稿工具，复用业务服务 |
-| `backend/app/runtime/agent/continuation.py` / `context.py` | 统一审批、专家等待与工具轮断点，兼容旧 Run，并保存有界摘录、引用与工具调用 ID |
+| `backend/app/runtime/agent/continuation.py` / `context.py` | 审批与专家恢复、结构化结果压缩、会话约束和决策记忆 |
 | `backend/app/runtime/agent/execution.py` | 角色模型与预算策略、结构化输出校验 |
 | `backend/app/runtime/agent/pipe_gateway.py` | 安装版 AppContainer 的管道网关，仅转发模型、工具和检查点 |
 | `backend/app/runtime/agent/cli.py` | 生产 Python Agent Core、JSONL v1、实时模型流、顺序工具调用和整轮审批续跑 |
@@ -249,6 +249,8 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/runtime/sandbox.py` | AppContainer 启动、SID/ACL/loopback 豁免、一次性执行与 `popen()` 管道子进程 | 隔离由 OS 保证；日志泵每进程 2 线程 |
 | `backend/tools/sandbox_probe.py` | T14/T16 攻击矩阵（系统 shell 子进程，无需解释器授权） | 需管理员做 loopback 豁免 |
 | `backend/tests/test_agent_audit_regressions.py` | 第二轮审计回归，覆盖调度隔离、组合恢复、终态权限、职业工具与网关转发 |
+| `backend/tests/test_agent_third_audit.py` | 第三轮回归，覆盖并发管道、多层专家、52 轮历史约束、配额与调度健康 |
+| `backend/migrations/versions/a4b5c6d7e8f9_agent_memory_results.py` | 会话记忆、可分页工具结果和子团队所属专家 |
 | `backend/tools/sandbox_stage.py` | 暂存解释器本体 + site-packages + app 到 %LOCALAPPDATA% 并授权（非 venv） | 需提权做 loopback 豁免 |
 | `backend/tools/sandbox_e2e.py` | 宿主 API + scheduler + 容器内 CLI 跑一轮 Run 的验收脚本 | 用 SQLite 与 demo 模型 |
 | `docs/evidence/sandbox-run-e2e.json` | 容器内 Run 成功的证据（事件/消息/槽位） | 每次换机需重跑 |

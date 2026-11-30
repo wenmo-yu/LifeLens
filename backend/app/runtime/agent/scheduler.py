@@ -19,6 +19,7 @@ import sys
 import time
 import uuid
 from collections import deque
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,12 +34,12 @@ from app.models.multi import TERMINAL_TASK_STATES, AgentTask
 from app.models.run import AgentRun
 from app.runtime import heartbeat as process_heartbeat
 from app.runtime import logs, sandbox
-from app.runtime.agent import capability, continuation, multi, pipe_gateway, store, tools
+from app.runtime.agent import capability, continuation, execution, multi, pipe_gateway, store, tools
 from app.runtime.agent import context as agent_context
 from app.runtime.agent import schedule as schedule_service
 from app.runtime.agent import wake as wake_service
 from app.runtime.agent.pool import Pool
-from app.runtime.store import RunAccessRevoked, StaleInput, now_seconds, scope
+from app.runtime.store import DELETION, RunAccessRevoked, StaleInput, now_seconds, read_scope, scope
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -280,16 +281,18 @@ class AgentScheduler:
             await self._retire(slot, "evicted")
         await self._refill_warm()
         await self._reap_tasks()
-        if len(self.tasks) >= self.config.max_running:
-            return
         claim = None
-        async with self.factory.begin() as session:
-            claim = await store.claim_agent_run(
-                session, owner=self.owner, max_running=self.config.max_running
-            )
-            if now - self.last_dispatch >= 5.0:
-                await process_heartbeat.beat(session, "scheduler", self.owner, dispatch_ok=True)
-        if now - self.last_dispatch >= 5.0:
+        due = now - self.last_dispatch >= 5.0
+        saturated = len(self.tasks) >= self.config.max_running
+        if not saturated or due:
+            async with self.factory.begin() as session:
+                if not saturated:
+                    claim = await store.claim_agent_run(
+                        session, owner=self.owner, max_running=self.config.max_running,
+                    )
+                if due:
+                    await process_heartbeat.beat(session, "scheduler", self.owner, dispatch_ok=True)
+        if due:
             self.last_dispatch = now
         if claim is None:
             return
@@ -472,7 +475,9 @@ class AgentScheduler:
                 "attempt": claim.attempt,
                 "runtime_generation": generation,
                 "input": claim.text,
-                "max_turns": (payload.get("agent_limits") or {}).get("max_turns", 12),
+                "max_turns": execution.effective_limits(
+                    payload.get("agent_limits") or {}, get_settings(),
+                )["max_turns"],
             }
             if recovering:
                 start_params["pending_tool"] = pending_tool
@@ -567,25 +572,73 @@ class AgentScheduler:
             return False
         return True
 
+    async def _frames(self, cli: CliProcess, bridge_token: str | None):
+        deadline = time.monotonic() + self.config.turn_timeout
+        reader: asyncio.Task | None = None
+        relay: asyncio.Task | None = None
+        requests: set[str] = set()
+        ending: asyncio.Event | None = None
+        try:
+            while (remaining := deadline - time.monotonic()) > 0:
+                if reader is None:
+                    reader = asyncio.create_task(cli.next_event(remaining))
+                active = {reader} if relay is None else {reader, relay}
+                done, _ = await asyncio.wait(
+                    active, timeout=remaining, return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    break
+                if relay is not None and relay in done:
+                    relay.result()
+                    relay = None
+                    ending = None
+                if reader not in done:
+                    continue
+                frame = reader.result()
+                reader = None
+                if bridge_token and frame.get("type") == "request":
+                    request_id = frame.get("id")
+                    if (
+                        frame.get("method") != "gateway.request"
+                        or not isinstance(request_id, str) or request_id in requests
+                        or len(requests) >= 512
+                    ):
+                        raise RuntimeError("Invalid or duplicate sandbox gateway request")
+                    if relay is not None and ending and ending.is_set():
+                        await asyncio.wait_for(relay, timeout=remaining)
+                        relay = None
+                    if relay is not None:
+                        raise RuntimeError("Unexpected or overlapping sandbox gateway request")
+                    requests.add(request_id)
+                    ending = asyncio.Event()
+
+                    async def send(frame, marker=ending):
+                        if frame.get("end"):
+                            marker.set()
+                        await cli.send(frame)
+
+                    relay = asyncio.create_task(pipe_gateway.relay(
+                        frame, send=send, api_base=self.api_base,
+                        token=bridge_token, timeout=remaining,
+                    ))
+                else:
+                    yield frame
+            raise TimeoutError("turn timed out")
+        finally:
+            pending = [task for task in (reader, relay) if task is not None]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
     async def _consume(
         self, cli: CliProcess, claim: store.AgentClaim, generation: int,
         *, bridge_token: str | None = None,
     ):
-        deadline = time.monotonic() + self.config.turn_timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("turn timed out")
-            frame = await cli.next_event(remaining)
-            if bridge_token and frame.get("type") == "request":
-                if frame.get("method") != "gateway.request":
-                    raise RuntimeError("Unexpected sandbox CLI request")
-                async with asyncio.timeout(remaining):
-                    await pipe_gateway.relay(
-                        frame, send=cli.send, api_base=self.api_base,
-                        token=bridge_token, timeout=remaining,
-                    )
-                continue
+        async with aclosing(self._frames(cli, bridge_token)) as frames:
+            return await self._consume_events(frames, claim, generation)
+
+    async def _consume_events(self, frames, claim: store.AgentClaim, generation: int):
+        async for frame in frames:
             if frame.get("type") != "event":
                 continue
             if frame.get("run_id") not in (None, claim.run_id):
@@ -745,6 +798,11 @@ class AgentScheduler:
             # Their durable input is the unambiguous prompt for recovery.
             return [{"role": "user", "content": claim.text}]
         async with self.factory() as session:
+            epoch = await read_scope(session, claim.user_id, DELETION)
+            identity = await store.get_session(session, claim.user_id, claim.session_id)
+            memory = agent_context.memory_message(
+                identity.context_memory if identity else None, epoch=epoch,
+            )
             rows = await store.read_messages(
                 session,
                 user_id=claim.user_id,
@@ -753,6 +811,13 @@ class AgentScheduler:
                 latest=True,
                 through_seq=through_seq,
             )
+            if epoch:
+                sources = {row.run_id for row in rows if row.run_id}
+                active_inputs = set(await session.scalars(select(AgentRun.id).where(
+                    AgentRun.id.in_(sources), AgentRun.user_id == claim.user_id,
+                    AgentRun.input_epoch == epoch,
+                )))
+                rows = [row for row in rows if row.run_id in active_inputs]
             messages = [
                 {"role": row.role, "content": row.content}
                 for row in rows
@@ -762,7 +827,7 @@ class AgentScheduler:
             excerpt = agent_context.extract_prior_user_context(
                 messages[:-self.config.history_limit]
             )
-            return [excerpt, *recent] if excerpt else recent
+            return [item for item in (memory, excerpt) if item] + recent
 
     async def _fail(self, claim: store.AgentClaim, reason: str, *, retry: bool) -> None:
         try:

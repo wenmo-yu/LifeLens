@@ -5,11 +5,17 @@
   "protocol": "agent-multi",
   "version": 1,
   "roles": {
-    "researcher": ["search_evidence", "get_profile"],
+    "researcher": ["search_evidence", "get_profile", "delegate_experts"],
     "reviewer": ["search_evidence", "get_profile"],
     "synthesizer": ["search_evidence", "get_profile"]
   },
   "task_states": ["queued", "running", "waiting", "succeeded", "failed", "cancelled"],
+  "delegation": {
+    "max_expert_depth": 2,
+    "max_children_per_batch": 3,
+    "linked_coordinator_field": "owner_task_id",
+    "capacity_error_details": ["available_children"]
+  },
   "rules": [
     "Children receive separate agent sessions; child histories are never merged into the parent or siblings.",
     "A parent task has no model turn; it waits durably and projects bounded child results only.",

@@ -9,16 +9,19 @@ import {
   cancelRun,
   createAgentSession,
   decideAgentApproval,
+  decideFileEffect,
   getEvidence,
   getRun,
   getRuntimeCapabilities,
   getRuntimeStatus,
   getWorkspaceSession,
+  inspectFileEffect,
   listAgentApprovals,
   listAgentMessages,
   listAgentNotifications,
   listAgentSchedules,
   listAgentSessions,
+  listFileEffects,
   listRuns,
   listTeamTasks,
   markAgentNotificationsRead,
@@ -39,6 +42,7 @@ import {
   type ApprovalPreview,
   type BackgroundRun,
   type EvidenceItem,
+  type FileEffect,
   type RunEvent,
 } from "@/lib/api";
 import { desktopServer, notify } from "@/lib/desktop";
@@ -49,6 +53,11 @@ const statusLabel: Record<string, string> = {
   queued: "排队中", running: "执行中", waiting: "等待专家",
   waiting_confirmation: "待审批", interrupted: "等待恢复",
   succeeded: "已完成", failed: "失败", cancelled: "已取消",
+};
+const approvalLabel: Record<string, string> = {
+  save_career_note: "保存职业笔记",
+  write_workspace_file: "写入工作区文件",
+  save_career_report: "保存正式职业报告",
 };
 const eventLabel: Record<string, string> = {
   "run.queued": "加入队列", "run.started": "开始执行", "run.acknowledged": "已连接执行进程",
@@ -159,6 +168,7 @@ function Workbench({ userId }: { userId: string }) {
   const [runtime, setRuntime] = useState({ ready: false, model: "" });
   const [approvals, setApprovals] = useState<AgentApproval[]>([]);
   const [preview, setPreview] = useState<{ id: string; data: ApprovalPreview } | null>(null);
+  const [fileEffect, setFileEffect] = useState<FileEffect | null>(null);
   const [notifications, setNotifications] = useState<AgentNotification[]>([]);
   const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
   const [evidence, setEvidence] = useState<EvidenceItem | null>(null);
@@ -453,6 +463,21 @@ function Workbench({ userId }: { userId: string }) {
     } catch (caught) { setError(describeError(caught, "操作专家任务失败。")); }
   }
 
+  async function inspectRunFileEffect() {
+    try {
+      const pending = (await listFileEffects(userId)).find((item) => item.run_id === runId);
+      if (!pending) throw new Error("本轮没有待核对的文件记录。");
+      setFileEffect(await inspectFileEffect(userId, pending.id));
+    } catch (caught) { setError(describeError(caught, "文件核对失败。")); }
+  }
+
+  async function resolveFileEffect(effect: FileEffect, confirm: boolean) {
+    try {
+      await decideFileEffect(userId, effect.id, confirm);
+      setFileEffect(null);
+    } catch (caught) { setError(describeError(caught, "保存核对决定失败。")); }
+  }
+
   async function markAllRead() {
     const ids = notifications.filter((item) => !item.read).map((item) => item.fact_key);
     if (!ids.length) return;
@@ -464,6 +489,10 @@ function Workbench({ userId }: { userId: string }) {
 
   const status = current?.run?.status;
   const waitingForExperts = current?.run?.error_code === "awaiting_experts";
+  const rootTaskIds = new Set(tasks.filter((task) => task.team_id === teamId).map(({ id }) => id));
+  const nestedTeams = new Set(tasks.filter(
+    (task) => task.owner_task_id && rootTaskIds.has(task.owner_task_id),
+  ).map(({ team_id }) => team_id));
   return <>
     {error && <p className="agent-feedback" role="alert">{error}</p>}
     {notice && <p className="agent-feedback" role="status">{notice}</p>}
@@ -570,6 +599,18 @@ function Workbench({ userId }: { userId: string }) {
           }}>取消本轮</button>}
           {current?.offline && <small role="status">实时连接已断开，正在续读。</small>}
           {current?.run?.error_code && !waitingForExperts && <p role="status">{errors[current.run.error_code] ?? "任务未完成，可查看执行步骤。"}</p>}
+          {current?.run?.error_code === "needs_review" &&
+            <button type="button" className="secondary" onClick={() => void inspectRunFileEffect()}>核对文件状态</button>}
+          {fileEffect && fileEffect.run_id === runId && <div className="agent-preview">
+            <p>{fileEffect.path}</p>
+            <small>写入前版本 {fileEffect.before_version ?? "无"}</small>
+            <small>预期版本 {fileEffect.expected_version ?? "无"}</small>
+            <small>当前版本 {fileEffect.actual_version ?? "无"}</small>
+            {fileEffect.content !== null && <pre tabIndex={0}>{fileEffect.content}</pre>}
+            <button type="button" disabled={!fileEffect.actual_version || fileEffect.actual_version !== fileEffect.expected_version}
+              onClick={() => void resolveFileEffect(fileEffect, true)}>确认写入结果</button>
+            <button type="button" className="secondary" onClick={() => void resolveFileEffect(fileEffect, false)}>放弃此次写入</button>
+          </div>}
           {current?.steps.length ? <ol className="agent-steps">
             {current.steps.map((step) => <li key={step.seq}>
               {eventLabel[step.event_type]}{step.data.tool && <small>{step.data.tool}</small>}
@@ -587,7 +628,7 @@ function Workbench({ userId }: { userId: string }) {
         {!!approvals.length && <section className="input-panel">
           <h3>待审批</h3>
           <ul className="agent-list">{approvals.map((item) => <li key={item.id}>
-            <strong>{item.tool === "write_workspace_file" ? "写入工作区文件" : "保存职业笔记"}</strong>
+            <strong>{approvalLabel[item.tool] ?? item.tool}</strong>
             <small>{sessions.find((session) => session.id === item.session_id)?.title ?? "后台会话"}</small>
             {preview?.id === item.id ? <div className="agent-preview">
               <p>目标 {preview.data.target}</p>
@@ -601,8 +642,9 @@ function Workbench({ userId }: { userId: string }) {
         </section>}
         {teamId && <section className="input-panel">
           <h3>专家任务</h3>
-          <ul className="agent-list">{tasks.filter((task) => task.team_id === teamId).map((task) => <li key={task.id} className={task.parent_id ? "agent-child" : undefined}>
+          <ul className="agent-list">{tasks.filter((task) => task.team_id === teamId || nestedTeams.has(task.team_id)).map((task) => <li key={task.id} className={task.parent_id ? "agent-child" : undefined}>
             <strong>{task.title || task.role}</strong>
+            {task.owner_task_id && <small>由 {tasks.find((item) => item.id === task.owner_task_id)?.title ?? "上一级专家"} 委派</small>}
             <small>{statusLabel[task.status] || task.status}</small>
             {typeof task.result.text === "string" && task.result.text && <details><summary>查看结果</summary><p>{task.result.text}</p></details>}
             {task.parent_id && ["queued", "running", "waiting"].includes(task.status) &&

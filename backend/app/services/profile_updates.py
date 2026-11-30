@@ -93,8 +93,8 @@ def _deterministic_changes(message: str) -> list[dict]:
     return changes
 
 
-async def draft_changes(message: str) -> list[dict]:
-    provider = get_llm_provider("analysis")
+async def draft_changes(message: str, *, provider=None) -> list[dict]:
+    provider = provider or get_llm_provider("analysis")
     changes = _deterministic_changes(message)
     if provider.diagnostics["provider"] != "demo":
         try:

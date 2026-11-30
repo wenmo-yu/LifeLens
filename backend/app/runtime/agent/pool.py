@@ -50,6 +50,10 @@ class Slot:
         return bool(self.session_id)
 
     @property
+    def idle(self) -> bool:
+        return self.bound and not self.busy and self.state == READY
+
+    @property
     def terminal(self) -> bool:
         return self.state in (FAULTED, TERMINATED)
 
@@ -118,7 +122,7 @@ class Pool:
 
     def idle_bound(self) -> list[Slot]:
         return [
-            slot for slot in self.active() if slot.bound and not slot.busy and slot.state == READY
+            slot for slot in self.active() if slot.idle
         ]
 
     def reserve(self, *, session_id: str, generation: int, run_id: str) -> Slot | None:
@@ -205,8 +209,7 @@ class Pool:
                 self.drain(slot, "warm_ttl")
                 evicted.append(slot)
             elif (
-                slot.state in (READY, WAITING)
-                and slot.bound
+                slot.idle
                 and now - slot.state_changed_at >= self.idle_bound_ttl
             ):
                 self.drain(slot, "idle_bound_ttl")

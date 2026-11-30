@@ -50,14 +50,15 @@
   "runtime_health": {
     "endpoint": "GET /api/v1/runtime/status",
     "roles": ["worker", "scheduler"],
-    "states": ["ok", "stale", "not_started"],
+    "states": ["ok", "stale", "not_started", "degraded"],
+    "scheduler_fields": ["process_alive", "dispatch_healthy", "last_scheduler_tick"],
     "heartbeat_interval_seconds": 5,
     "last_scheduler_tick": "Unix seconds of the last successful admission poll.",
     "stale_after_seconds": "AGENT_LEASE_SECONDS * 3",
     "rule": "Heartbeats express liveness only; run, event, approval and task facts remain owned by the business database. /health/ready keeps its database/retrieval semantics."
   },
   "recovery": {
-    "checkpoint": "Acknowledge a whole tool round and retain recent paired messages, compact excerpts, citation IDs, invocation IDs and usage.",
+    "checkpoint": "Acknowledge a whole tool round and retain recent paired messages, compact excerpts, citation IDs, invocation IDs and usage. Session memory holds bounded prior constraints and decisions in the input deletion epoch.",
     "model_inflight": "A provider call with no safe result is interrupted and requires a fresh run.",
     "team_wait": "The gateway commits the parent continuation before the CLI sends run.parked.",
     "budget": "Persist model turns, serialized prompt bytes, output reservations and tool calls with the run."

@@ -71,10 +71,17 @@ class ApprovalDecision(BaseModel):
 
 
 class ApprovalPreview(BaseModel):
-    tool: Literal["save_career_note", "write_workspace_file"]
+    tool: Literal["save_career_note", "write_workspace_file", "save_career_report"]
     target: str
     content: str
     expected_version: str | None = None
+
+
+class FileEffectDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(min_length=1, max_length=128)
+    confirm: bool
 
 
 class ArtifactRead(BaseModel):

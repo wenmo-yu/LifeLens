@@ -1,6 +1,7 @@
 """M5 workspace file broker policy and idempotent writes."""
 
 import hashlib
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -258,6 +259,57 @@ async def test_pending_file_effect_recovers_observed_result(
         recovered = await _invoke(session, args=args, approval=approval, fence=2)
         await session.commit()
     assert recovered["version"] == hashlib.sha256(b"Reviewed update").hexdigest()
+
+
+@pytest.mark.parametrize("matches", [False, True])
+async def test_review_file_effect_compares_hash_without_write(
+    session_factory, tmp_path, monkeypatch, matches,
+):
+    configure(monkeypatch, tmp_path)
+    content = b"approved" if matches else b"edited"
+    (tmp_path / "approved.txt").write_bytes(content)
+    async with session_factory.begin() as session:
+        policy = await file_broker._policy(session, "u1", "s1", "test-actor")
+        ledger = AgentToolLedger(
+            user_id="u1", session_id="s1", run_id="run", invocation_id="call",
+            tool="write_workspace_file", args_digest="d" * 64, status="unknown",
+            result={
+                "path": "approved.txt", "bytes": 8, "before": None,
+                "after": hashlib.sha256(b"approved").hexdigest(), "grant": policy.fingerprint,
+            },
+        )
+        session.add(ledger)
+        await session.flush()
+        args = {"user_id": "u1", "effect_id": ledger.id, "token_id": "test-actor"}
+        preview = await file_broker.review_effect(session, **args)
+        assert preview["content"] == content.decode()
+        if not matches:
+            with pytest.raises(file_broker.BrokerRejected, match="do not match"):
+                await file_broker.review_effect(session, **args, confirm=True)
+        decision = await file_broker.review_effect(session, **args, confirm=matches)
+        assert decision["status"] == ("succeeded" if matches else "denied")
+    assert (tmp_path / "approved.txt").read_bytes() == content
+
+
+async def test_create_if_absent_does_not_replace_concurrent_content(
+    session_factory, tmp_path, monkeypatch,
+):
+    configure(monkeypatch, tmp_path)
+    operation = "rename" if os.name == "nt" else "link"
+    publish = getattr(os, operation)
+    path = tmp_path / "race.txt"
+
+    def concurrent_create(source, destination):
+        path.write_text("editor", encoding="utf-8")
+        return publish(source, destination)
+
+    monkeypatch.setattr(file_broker.os, operation, concurrent_create)
+    async with session_factory() as session:
+        args = {"path": path.name, "content": "agent", "expected_version": None}
+        approval = await _approval(session, args=args)
+        with pytest.raises(tools.ToolRejected, match="File already exists"):
+            await _invoke(session, args=args, approval=approval)
+    assert path.read_text(encoding="utf-8") == "editor"
 
 
 async def test_rejects_an_update_after_the_file_version_changes(

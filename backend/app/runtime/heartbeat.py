@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from sqlalchemy import case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.heartbeat import HEARTBEAT_ROLES, RuntimeHeartbeat
@@ -23,6 +24,16 @@ async def beat(
         raise ValueError(f"Unknown heartbeat role: {role}")
     now = now_seconds()
     progress = {"last_scheduler_tick": now} if dispatch_ok and role == "scheduler" else {}
+    if role == "scheduler" and not dispatch_ok:
+        changed = RuntimeHeartbeat.instance_id != instance_id
+        updates = {
+            "last_scheduler_tick": case(
+                (changed, None), else_=RuntimeHeartbeat.last_scheduler_tick,
+            ),
+            "started_at": case((changed, now), else_=RuntimeHeartbeat.started_at),
+        }
+    else:
+        updates = progress
     await session.execute(
         dialect_insert(session, RuntimeHeartbeat)
         .values(
@@ -35,7 +46,7 @@ async def beat(
         )
         .on_conflict_do_update(
             index_elements=["role"],
-            set_={"instance_id": instance_id, "pid": os.getpid(), "heartbeat_at": now, **progress},
+            set_={"instance_id": instance_id, "pid": os.getpid(), "heartbeat_at": now, **updates},
         )
     )
     await session.flush()
@@ -47,7 +58,7 @@ async def read_status(
     moment = now if now is not None else now_seconds()
     result: dict[str, dict[str, Any]] = {}
     for role in HEARTBEAT_ROLES:
-        record = await session.get(RuntimeHeartbeat, role)
+        record = await session.get(RuntimeHeartbeat, role, populate_existing=True)
         if record is None:
             result[role] = {"healthy": False, "state": "not_started", "age_seconds": None}
             continue
@@ -61,5 +72,14 @@ async def read_status(
             "started_at": record.started_at,
         }
         if role == "scheduler":
-            result[role]["last_scheduler_tick"] = record.last_scheduler_tick
+            alive = age <= stale_after_seconds
+            recent = record.last_scheduler_tick is not None and (
+                moment - record.last_scheduler_tick <= stale_after_seconds
+            )
+            result[role].update({
+                "process_alive": alive, "dispatch_healthy": alive and recent,
+                "last_scheduler_tick": record.last_scheduler_tick,
+                "healthy": alive and recent,
+                "state": "degraded" if alive and not recent else result[role]["state"],
+            })
     return result

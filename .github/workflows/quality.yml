@@ -15,6 +15,22 @@ concurrency:
 jobs:
   backend-quality:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: careerlens_ci
+          POSTGRES_PASSWORD: careerlens_ci
+          POSTGRES_DB: careerlens_ci
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U careerlens_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      CAREERLENS_AGENT_TEST_POSTGRES_URL: postgresql+asyncpg://careerlens_ci:careerlens_ci@127.0.0.1:55432/careerlens_ci
     defaults:
       run:
         working-directory: backend

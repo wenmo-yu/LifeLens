@@ -26,14 +26,16 @@ ROLE_TEMPLATES: dict[str, dict] = {
         "prompt": "你是岗位分析员。阅读 JD 与画像，区分必需/加分要求，指出缺口与不确定性。",
         "tool_allowlist": [
             "search_evidence", "get_evidence", "get_profile", "get_job_requirements",
-            "get_job_analysis", "compare_jobs", "analyze_skill_gap",
+            "get_job_analysis", "compare_jobs", "analyze_skill_gap", "list_saved_jobs",
+            "get_saved_job", "list_job_analyses", "read_tool_result",
         ],
     },
     "learning_planner": {
         "prompt": "你是学习规划员。依据证据与缺口制定可执行的学习阶段，不编造经历。",
         "tool_allowlist": [
             "search_evidence", "get_profile", "get_learning_plan",
-            "propose_learning_plan", "get_learning_progress",
+            "propose_learning_plan", "get_learning_progress", "list_learning_plans",
+            "read_tool_result",
         ],
     },
     "evidence_reviewer": {
@@ -44,7 +46,8 @@ ROLE_TEMPLATES: dict[str, dict] = {
         "prompt": "你是职业教练。综合已核验事实给出建议，明确区分事实、自陈与推断。",
         "tool_allowlist": [
             "search_evidence", "get_evidence", "get_profile", "search_wiki",
-            "generate_career_report", "propose_profile_update",
+            "generate_career_report", "propose_profile_update", "list_artifacts",
+            "list_job_analyses", "read_tool_result",
         ],
     },
 }

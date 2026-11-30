@@ -15,12 +15,15 @@ from anyio import CancelScope
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.config import get_settings
+from app.core.config import MAX_AGENT_TURNS, get_settings
 from app.core.database import get_session
 from app.llm.provider import ModelUnavailable
 from app.models.access_token import AccessToken
+from app.models.agent import AgentToolResult
+from app.models.evidence import Evidence
 from app.models.run import AgentRun
 from app.runtime import store as runtime_store
 from app.runtime.agent import capability as caps
@@ -35,6 +38,7 @@ from app.runtime.agent import (
     store,
     tools,
 )
+from app.runtime.agent import context as agent_context
 
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -71,7 +75,7 @@ class ToolInvoke(BaseModel):
 class ProgressCheckpoint(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    next_turn: int = Field(ge=1, le=12)
+    next_turn: int = Field(ge=1, le=MAX_AGENT_TURNS)
     history: list[ModelMessage] = Field(max_length=40)
     usage: dict[str, int] = Field(max_length=2)
     citations: list[dict] = Field(max_length=50)
@@ -188,7 +192,10 @@ async def complete(
         tool for tool in tools.definitions()
         if tool["name"] in requested
         and (role_allowed is None or tool["name"] in role_allowed)
-        and (workspace_id == "default" or tool["name"] not in career_tools.NAMES)
+        and (
+            workspace_id == "default"
+            or tool["name"] not in career_tools.NAMES | {"save_career_report"}
+        )
         and (
             "manage" in caller_scopes
             or ("write" if tool["side_effect"] != "read" else "read")
@@ -239,17 +246,14 @@ async def complete(
         })
     if next_payload.get("model_inflight"):
         raise HTTPException(409, "The previous model turn has no committed checkpoint")
-    limits = next_payload.get("agent_limits") or {}
+    limits = execution.effective_limits(next_payload.get("agent_limits") or {}, settings)
     model_calls = int(next_payload.get("model_calls", 0))
-    turn_limit = min(settings.agent_max_turns, int(limits.get("max_turns", 12)))
-    input_limit = min(
-        settings.agent_run_input_bytes, int(limits.get("max_input_bytes", 3_000_000))
-    )
+    turn_limit = limits["max_turns"]
+    input_limit = limits["max_input_bytes"]
     input_bytes = len(json.dumps([messages, offered], ensure_ascii=False).encode("utf-8"))
     total_input = int(next_payload.get("reserved_input_bytes", 0)) + input_bytes
     reserved = int(next_payload.get("reserved_output_tokens", 0))
-    total_output = settings.agent_model_max_tokens * settings.agent_max_turns
-    output_limit = min(total_output, int(limits.get("max_output_tokens", total_output)))
+    output_limit = limits["max_output_tokens"]
     grant = min(settings.agent_model_max_tokens, output_limit - reserved)
     if total_input > input_limit or model_calls >= turn_limit:
         grant = 0
@@ -257,6 +261,8 @@ async def complete(
         next_payload.update({
             "model_calls": model_calls + 1,
             "reserved_input_bytes": total_input,
+            "estimated_input_tokens": int(next_payload.get("estimated_input_tokens", 0))
+            + agent_context.estimate_tokens(messages),
             "reserved_output_tokens": reserved + grant,
             "model_inflight": True,
         })
@@ -339,7 +345,9 @@ async def invoke_tool(
     spec = tools.TOOLS.get(payload.name)
     writing = spec is not None and spec.side_effect != "read"
     claim, run, role_allowed, workspace_id = await _capability(session, capability, writing=True)
-    if workspace_id != "default" and payload.name in career_tools.NAMES:
+    if workspace_id != "default" and (
+        payload.name in career_tools.NAMES or payload.name == "save_career_report"
+    ):
         return {"ok": False, "code": "tool_not_allowed", "message": "Career workspace required"}
     if payload.session_id and payload.session_id != claim.session_id:
         raise HTTPException(409, "Tool session does not match the active run")
@@ -429,6 +437,53 @@ async def invoke_tool(
             await session.commit()
         else:
             await session.rollback()
-        return {"ok": False, "code": exc.code, "message": exc.message}
+        return {"ok": False, "code": exc.code, "message": exc.message, **(
+            {"details": exc.details} if exc.details else {}
+        )}
+    if not writing:
+        await _capability(session, capability, writing=True)
+    result_ref = None
+    data_bytes = len(json.dumps(result, ensure_ascii=False).encode("utf-8"))
+    if payload.name == "generate_career_report" or (
+        payload.name != "read_tool_result" and data_bytes > agent_context.MAX_TOOL_RESULT_BYTES
+    ):
+        if data_bytes <= 1_000_000:
+            stored = AgentToolResult(
+                user_id=claim.user_id, run_id=claim.run_id, session_id=claim.session_id,
+                input_epoch=run.input_epoch, tool=payload.name, data=result,
+            )
+            session.add(stored)
+            await session.flush()
+            result_ref = stored.id
+    references = await _evidence_references(session, claim.user_id, result)
     await session.commit()
-    return {"ok": True, "result": result}
+    return {
+        "ok": True, "result": agent_context.compact_result(result, tool=payload.name),
+        "evidence_refs": references, **({"result_ref": result_ref} if result_ref else {}),
+    }
+
+
+async def _evidence_references(session: AsyncSession, user_id: str, result: dict) -> list[dict]:
+    ids = set()
+    pending = [result]
+    while pending and len(ids) < agent_context.MAX_EVIDENCE_REFS:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(reversed(item))
+        elif isinstance(item, dict):
+            if isinstance(item.get("evidence_id"), str):
+                ids.add(item["evidence_id"])
+            for key, value in item.items():
+                if key in {"evidence_ids", "source_refs", "citations", "referenced_evidence_ids"}:
+                    if isinstance(value, list):
+                        ids.update(ref for ref in value[:50] if isinstance(ref, str))
+                if isinstance(value, (list, dict)):
+                    pending.append(value)
+    if not ids:
+        return []
+    return [
+        {"evidence_id": row.id, "source_name": row.source_name, "source_type": row.source_type}
+        for row in await session.scalars(select(Evidence).where(
+            Evidence.user_id == user_id, Evidence.id.in_(sorted(ids)[:50]),
+        ).order_by(Evidence.id))
+    ]

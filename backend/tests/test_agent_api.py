@@ -9,11 +9,14 @@ from app.api.routes import agent as agent_routes
 from app.core.config import get_settings
 from app.core.database import Base, get_session
 from app.main import app
+from app.models.career_report import CareerReport
 from app.models.evidence import Evidence
 from app.models.heartbeat import RuntimeHeartbeat
+from app.models.profile import ProfileItem
 from app.models.run import AgentRun
 from app.runtime import heartbeat
 from app.runtime.agent import capability, cli, model, multi, store, tools
+from app.services.jobs import analyze_job
 
 
 @pytest_asyncio.fixture
@@ -23,7 +26,7 @@ async def agent_api(monkeypatch):
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with factory.begin() as session:
-        await heartbeat.beat(session, "scheduler", "test-scheduler")
+        await heartbeat.beat(session, "scheduler", "test-scheduler", dispatch_ok=True)
     settings = get_settings().model_copy(update={"agent_runtime_enabled": True})
     monkeypatch.setattr(agent_routes, "get_settings", lambda: settings)
 
@@ -369,6 +372,146 @@ async def test_production_turn_delivers_paired_result_and_verified_citation(agen
         assert citation["support"] == "exact_quote"
 
 
+async def _saved_analysis(factory, user_id):
+    quote = "我用 Docker 部署测试服务。"
+    async with factory.begin() as session:
+        session.add(Evidence(
+            id="career-fixture", user_id=user_id, source_type="self_statement",
+            source_name="Synthetic work", content=quote,
+        ))
+        session.add(ProfileItem(
+            user_id=user_id, name="Docker", category="skill", level=3, confidence=0.95,
+            evidence_ids=["career-fixture"],
+        ))
+    async with factory() as session:
+        analysis = await analyze_job(
+            session, user_id=user_id, title="Platform role", jd_text="Required: Docker and SQL.",
+            weekly_hours=5,
+        )
+        return analysis.id, quote
+
+
+async def test_cli_recovers_bad_job_lookup_and_commits_verified_evidence(agent_api, monkeypatch):
+    client, factory = agent_api
+    _, run_id, claim, generation = await create_turn(client, factory)
+    analysis_id, quote = await _saved_analysis(factory, claim.user_id)
+    token = capability.issue(
+        user_id=claim.user_id, session_id=claim.session_id, run_id=run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )
+    gateway = cli.Gateway("http://test", token, claim.session_id)
+    monkeypatch.setattr(gateway, "_client", lambda **_kwargs: httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+        headers={"X-Agent-Capability": token},
+    ))
+    frames = []
+    monkeypatch.setattr(cli, "emit", lambda kind, payload, **_: frames.append((kind, payload)))
+
+    async def upstream(messages, offered, **_):
+        assert "get_job_analysis" in {tool["name"] for tool in offered}
+        last = messages[-1]
+        if last["role"] == "user":
+            yield {
+                "type": "tool_call", "id": "bad-lookup", "name": "get_job_analysis",
+                "args": {"analysis_id": 10},
+            }
+        elif last["tool_call_id"] == "bad-lookup":
+            assert "invalid_args" in last["content"]
+            yield {
+                "type": "tool_call", "id": "good-lookup", "name": "get_job_analysis",
+                "args": {"analysis_id": analysis_id},
+            }
+        else:
+            assert "career-fixture" in last["content"]
+            yield {"type": "delta", "text": f"「{quote}」[Evidence: career-fixture]"}
+            yield {"type": "done", "stop_reason": "completed"}
+            return
+        yield {"type": "done", "stop_reason": "tool_calls"}
+
+    monkeypatch.setattr(model, "stream_provider", upstream)
+    await cli.run_turn({"run_id": run_id}, [{"role": "user", "content": "复盘岗位"}], gateway)
+    settled = frames[-1][1]
+    assert settled["stop_reason"] == "completed"
+    async with factory.begin() as session:
+        run = await store.settle(
+            session, claim=claim, generation=generation, stop_reason="completed",
+            text=settled["message"]["text"], citations=settled["message"]["citations"],
+        )
+        assert run.result["citations"][0]["evidence_id"] == "career-fixture"
+        assert run.result["estimated_input_tokens"] > 0
+
+
+async def test_report_draft_is_previewed_approved_saved_once_and_exported(agent_api, monkeypatch):
+    client, factory = agent_api
+    session_id, run_id, claim, generation = await create_turn(client, factory)
+    analysis_id, _ = await _saved_analysis(factory, claim.user_id)
+    from app.services import reports
+
+    def unexpected_provider(_role):
+        raise AssertionError("A domain tool must not open an additional model call")
+
+    monkeypatch.setattr(reports, "get_llm_provider", unexpected_provider)
+
+    def capability_for(attempt, gen):
+        return {"X-Agent-Capability": capability.issue(
+            user_id=attempt.user_id, session_id=session_id, run_id=run_id,
+            attempt=attempt.attempt, runtime_generation=gen, fencing_token=attempt.fencing_token,
+        )}
+
+    invoke = "/internal/agent/tools/invoke"
+    headers = capability_for(claim, generation)
+    saved_jobs = await client.post(
+        invoke, headers=headers, json={"name": "list_job_analyses", "args": {}},
+    )
+    assert saved_jobs.json()["result"]["jobs"][0]["analysis_id"] == analysis_id
+    draft = await client.post(invoke, headers=headers, json={
+        "name": "generate_career_report", "args": {"analysis_id": analysis_id},
+    })
+    assert draft.json()["ok"], draft.text
+    draft_id = draft.json()["result_ref"]
+    page = await client.post(invoke, headers=headers, json={
+        "name": "read_tool_result", "args": {"result_id": draft_id, "section": "report.skill_gaps"},
+    })
+    assert page.json()["result"]["items"]
+    args = {"result_id": draft_id}
+    write = {"name": "save_career_report", "invocation_id": "save-c1", "args": args}
+    denied = await client.post(invoke, headers=headers, json=write)
+    assert denied.json()["code"] == "approval_required"
+    async with factory.begin() as session:
+        assert not list(await session.scalars(select(CareerReport)))
+        approval = await store.wait_for_approval(
+            session, claim=claim, generation=generation, invocation_id=write["invocation_id"],
+            tool=write["name"], args_digest=tools.digest_args(args),
+            pending_tool={"tool": write["name"], "invocation_id": write["invocation_id"],
+                          "args": args},
+        )
+    preview = await client.get(
+        f"/api/v1/agent/approvals/{approval.id}/preview", params={"user_id": claim.user_id},
+    )
+    assert preview.status_code == 200 and "Platform role" in preview.json()["content"]
+    accepted = await client.post(f"/api/v1/agent/approvals/{run_id}/decision", json={
+        "user_id": claim.user_id, "approve": True, "approval_id": approval.id,
+    })
+    assert accepted.status_code == 200
+    async with factory.begin() as session:
+        resumed = await store.claim_agent_run(session, owner="scheduler", max_running=2)
+        new_generation = await store.bind_generation(session, claim=resumed)
+        await store.acknowledge(
+            session, claim=resumed, generation=new_generation, slot_id="slot-1",
+        )
+    accepted_write = {**write, "approval_id": approval.id, "approved": True}
+    ids = []
+    for _ in range(2):
+        response = await client.post(
+            invoke, headers=capability_for(resumed, new_generation), json=accepted_write,
+        )
+        assert response.json()["ok"], response.text
+        ids.append(response.json()["result"]["report_id"])
+    assert ids[0] == ids[1]
+    report = await client.get(f"/api/v1/reports/{ids[0]}/markdown")
+    assert report.status_code == 200 and "CareerLens Report v1" in report.text
+
+
 async def test_internal_tool_gateway_rejects_identity_and_returns_results(agent_api):
     client, factory = agent_api
     _, run_id, claim, generation = await create_turn(client, factory)
@@ -508,7 +651,9 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
         "/api/v1/runtime/capabilities", params={"user_id": "m5-user"}
     )
     payload = response.json()
-    assert payload["write_tools"] == ["save_career_note", "write_workspace_file"]
+    assert payload["write_tools"] == [
+        "save_career_note", "save_career_report", "write_workspace_file",
+    ]
     assert payload["tool_ledger"] is True
     assert {
         "get_profile", "read_team_mail", "read_workspace_file", "search_evidence",

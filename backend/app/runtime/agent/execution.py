@@ -4,6 +4,8 @@ import json
 
 from jsonschema import Draft202012Validator, SchemaError
 
+from app.core.config import MAX_AGENT_TURNS
+
 
 class InvalidExecutionSpec(ValueError):
     pass
@@ -35,7 +37,7 @@ def resolve_model(role: dict, settings) -> tuple[str, str]:
 
 
 def limits(budget: dict) -> dict:
-    defaults = {"max_turns": (1, 24, 6)}
+    defaults = {"max_turns": (1, MAX_AGENT_TURNS, 6)}
     constraints = {
         **defaults, "max_input_bytes": (2000, 3_000_000, None),
         "max_output_tokens": (1, 100_000, None),
@@ -53,6 +55,15 @@ def limits(budget: dict) -> dict:
             )
         result[key] = value
     return result
+
+
+def effective_limits(requested: dict, settings) -> dict:
+    ceilings = {
+        "max_turns": settings.agent_max_turns,
+        "max_input_bytes": settings.agent_run_input_bytes,
+        "max_output_tokens": settings.agent_model_max_tokens * settings.agent_max_turns,
+    }
+    return {key: min(value, requested.get(key, value)) for key, value in ceilings.items()}
 
 
 def schema_validator(schema: dict) -> Draft202012Validator:

@@ -17,18 +17,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import get_session
-from app.models.agent import AgentApproval, AgentArtifact, AgentRuntimeSlot
+from app.models.agent import AgentApproval, AgentArtifact, AgentRuntimeSlot, AgentToolLedger
 from app.models.run import AgentRun
 from app.runtime import heartbeat
-from app.runtime.agent import continuation, store, tools
+from app.runtime.agent import career_tools, continuation, file_broker, store, tools
 from app.runtime.agent import roles as role_service
 from app.runtime.daemon import model_settings
-from app.runtime.store import RunAccessRevoked, StaleInput
+from app.runtime.store import RunAccessRevoked, StaleInput, require_run_actor, scope
 from app.schemas.agent import (
     ApprovalDecision,
     ApprovalPreview,
     ApprovalRead,
     ArtifactRead,
+    FileEffectDecision,
     MessageRead,
     SessionCreate,
     SessionRead,
@@ -37,6 +38,7 @@ from app.schemas.agent import (
 from app.schemas.run import RunRead
 from app.security import authorize_user
 from app.security.auth import authorize_ops
+from app.services.reports import preview_markdown
 
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -225,6 +227,19 @@ async def preview_approval(
             content=str(args.get("content") or ""),
             expected_version=args.get("expected_version"),
         )
+    if approval.tool == "save_career_report":
+        try:
+            draft = await career_tools.get_tool_result(
+                session, user_id, approval.session_id, args.get("result_id"),
+            )
+            if draft.tool != "generate_career_report":
+                raise ValueError("The stored result type does not match")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return ApprovalPreview(
+            tool=approval.tool, target=draft.data["title"],
+            content=preview_markdown(draft.data["title"], draft.data["report"]),
+        )
     raise HTTPException(409, "This operation does not support a verified preview")
 
 
@@ -251,6 +266,54 @@ async def decide_approval(
         raise HTTPException(404, "Run not found")
     await session.commit()
     return run
+
+
+@router.get("/agent/file-effects")
+async def list_file_effects(session: Session, user_id: User, authorization: Authorization = None):
+    await _authorize(session, user_id, authorization, "read")
+    records = (await session.execute(select(AgentToolLedger.id, AgentToolLedger.run_id).where(
+        AgentToolLedger.user_id == user_id, AgentToolLedger.tool == "write_workspace_file",
+        AgentToolLedger.status == "unknown",
+    ).order_by(AgentToolLedger.created_at.desc()).limit(50))).all()
+    return [{"id": row.id, "run_id": row.run_id} for row in records]
+
+
+@router.get("/agent/file-effects/{effect_id}")
+async def inspect_file_effect(
+    effect_id: str, session: Session, user_id: User, authorization: Authorization = None,
+):
+    principal = await _authorize(session, user_id, authorization, "read")
+    return await _review_effect(session, user_id, effect_id, principal.token_id, None)
+
+
+@router.post("/agent/file-effects/{effect_id}/decision")
+async def decide_file_effect(
+    effect_id: str, payload: FileEffectDecision, session: Session,
+    authorization: Authorization = None,
+):
+    principal = await _authorize(session, payload.user_id, authorization, "write")
+    await scope(session, payload.user_id)
+    try:
+        await require_run_actor(session, payload.user_id, principal.token_id)
+    except RunAccessRevoked as exc:
+        raise HTTPException(403, "File authority was revoked") from exc
+    result = await _review_effect(
+        session, payload.user_id, effect_id, principal.token_id, payload.confirm,
+    )
+    await session.commit()
+    return result
+
+
+async def _review_effect(session, user_id, effect_id, token_id, confirm):
+    try:
+        return await file_broker.review_effect(
+            session, user_id=user_id, effect_id=effect_id, token_id=token_id, confirm=confirm,
+        )
+    except file_broker.BrokerRejected as exc:
+        status = {"file_not_found": 404, "workspace_not_authorized": 403}.get(exc.code, 409)
+        raise HTTPException(status, exc.message) from exc
+    except OSError as exc:
+        raise HTTPException(409, "Workspace file could not be verified") from exc
 
 
 @router.get("/agent/artifacts", response_model=list[ArtifactRead])
@@ -364,6 +427,10 @@ async def runtime_status(
     heartbeats = await heartbeat.read_status(
         session, stale_after_seconds=settings.agent_lease_seconds * 3
     )
+    if instance:
+        heartbeats["scheduler"]["saturated"] = (
+            dict(runs).get("running", 0) >= settings.agent_max_running
+        )
     return {
         "protocol": 1,
         "slots": {state: count for state, count in slots},

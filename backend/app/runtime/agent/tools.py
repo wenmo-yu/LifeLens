@@ -59,13 +59,16 @@ class ToolSpec:
 
 
 class ToolRejected(Exception):
-    def __init__(self, code: str, message: str, *, persist: bool = False):
+    def __init__(
+        self, code: str, message: str, *, persist: bool = False, details: dict | None = None,
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
         # True when a durable failure record was written and must survive the
         # gateway's error path (which otherwise rolls the transaction back).
         self.persist = persist
+        self.details = details or {}
 
 
 def digest_args(args: dict) -> str:
@@ -233,6 +236,10 @@ async def _delegate_experts(
         )
     except multi.MultiAgentConflict as exc:
         raise ToolRejected("delegation_unavailable", str(exc)) from exc
+    except multi.ExpertCapacity as exc:
+        raise ToolRejected(
+            "queue_full", str(exc), details={"available_children": exc.available},
+        ) from exc
     except AgentQueueFull as exc:
         raise ToolRejected("queue_full", str(exc)) from exc
 
@@ -417,6 +424,15 @@ TOOLS.update({
     )
     for handler, description, properties, required in career_tools.SPECS
 })
+TOOLS["save_career_report"] = ToolSpec(
+    name="save_career_report",
+    description="Save a generated career report draft after the user reviews and approves it.",
+    schema={
+        "type": "object", "required": ["result_id"], "additionalProperties": False,
+        "properties": {"result_id": {"type": "string", "minLength": 1, "maxLength": 36}},
+    },
+    side_effect="write", scope="agent.report.write", handler=career_tools.save_report_draft,
+)
 
 
 def definitions() -> list[dict]:
@@ -514,6 +530,10 @@ async def invoke(
             raise ToolRejected(
                 "approval_mismatch", "Approval does not match this write invocation"
             )
+        if name == "save_career_report" and prior is not None:
+            if prior.status != "succeeded":
+                raise ToolRejected("tool_ledger_incomplete", "This approved save is incomplete")
+            return dict(prior.result or {})
     elif spec.side_effect not in {"read", "delegate", "coordination"}:
         raise ToolRejected("approval_required", f"Unsupported side effect: {spec.side_effect}")
 
@@ -525,6 +545,12 @@ async def invoke(
         raise ToolRejected(exc.code, exc.message, persist=exc.persist) from exc
     except (TypeError, ValueError) as exc:
         raise ToolRejected("invalid_args", str(exc)) from exc
+    if name == "save_career_report":
+        session.add(AgentToolLedger(
+            user_id=user_id, session_id=session_id, run_id=run_id,
+            invocation_id=invocation_id, tool=name, args_digest=digest,
+            approval_id=approval_id, status="succeeded", result=result,
+        ))
     session.add(
         AuditEvent(
             user_id=user_id,

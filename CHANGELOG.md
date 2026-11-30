@@ -4,6 +4,13 @@ All notable changes to CareerLens are documented here.
 
 ## Unreleased
 
+### Agent 协作与职业工作台
+
+- AppContainer 的模型转发与 CLI 事件读取并行，增量在模型生成期间保存。运行结束或取消时回收读取与转发任务。
+- 研究专家可在父预算与工具权限下再委派一层。团队任务树展示委派来源，取消向下传播。队列名额不足时，工具返回允许的专家人数。
+- 会话记忆保存用户历史约束与决策摘录。职业工具返回核验过的证据 ID，较大结果按章节分页读取。正式报告需核对草稿并审批后保存。
+- 调度器独立报告进程心跳与准入进度。待核对文件写入可在工作台对照版本和实际内容后确认或放弃。
+
 ### Windows desktop preview
 
 - 安装版 Agent 使用 AppContainer 和宿主管道。桌面身份迁移为当前用户 DPAPI 文件，旧 SQLite 升级出错时从校验过的快照恢复。

@@ -31,6 +31,11 @@ from app.runtime.agent import tools as tool_registry
 
 MAX_FRAME = 1_048_576
 PROTOCOL = 1
+RECOVERABLE_TOOL_ERRORS = {
+    "invalid_args", "unknown_tool", "delegation_unavailable", "queue_full",
+    "file_version_conflict", "file_not_found", "model_data_unavailable",
+}
+TRANSIENT_TOOL_ERRORS = {"gateway_unreachable", "tool_timeout"}
 
 
 def log(message: str, **fields: Any) -> None:
@@ -112,8 +117,12 @@ class Gateway:
                 if isinstance(result, dict):
                     return result
         except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            code = {401: "claim_lost", 403: "permission_revoked", 409: "claim_lost"}.get(
+                status, "gateway_error",
+            )
             return {
-                "ok": False, "code": "gateway_error", "message": f"HTTP {exc.response.status_code}",
+                "ok": False, "code": code, "message": f"HTTP {status}",
             }
         except httpx.RequestError:
             return {"ok": False, "code": "gateway_unreachable"}
@@ -262,9 +271,7 @@ class _Run:
                     "checkpoint": {**self.checkpoint(turn + 1), "index": index},
                 })
                 return False
-            result = await gateway.tool(
-                name,
-                args,
+            call_kwargs = dict(
                 invocation_id=call_id,
                 approval_id=approval["approval_id"] if approved else None,
                 args_digest=digest if approved else None,
@@ -274,6 +281,12 @@ class _Run:
                     "checkpoint": {**self.checkpoint(turn + 1), "index": index},
                 } if name == "delegate_experts" else None,
             )
+            result = await gateway.tool(name, args, **call_kwargs)
+            if (
+                spec is not None and spec.side_effect == "read"
+                and result.get("code") in TRANSIENT_TOOL_ERRORS
+            ):
+                result = await gateway.tool(name, args, **call_kwargs)
             ok = bool(result.get("ok"))
             payload = result.get("result") or {}
             if ok and name == "delegate_experts" and payload.get("waiting"):
@@ -288,15 +301,25 @@ class _Run:
             })
             if not ok:
                 error = str(result.get("code") or "tool_error")
+                if error in RECOVERABLE_TOOL_ERRORS:
+                    self.history.append(model_gateway.tool_result_message(call_id, name, {
+                        "error": error, "message": str(result.get("message") or "")[:500],
+                        **(result.get("details") or {}),
+                    }))
+                    continue
                 reason = "budget_exhausted" if error == "budget_exhausted" else "failed"
                 self.settle(reason, error=error, turns=turn + 1)
                 return False
-            bounded_result = agent_context.compact_result(payload)
+            bounded_result = agent_context.compact_result(payload, tool=name)
+            if result_ref := result.get("result_ref"):
+                bounded_result = {**bounded_result, "result_ref": result_ref}
             self.history.append(model_gateway.tool_result_message(call_id, name, bounded_result))
-            references = (
+            references = result.get("evidence_refs")
+            if references is None:  # Compatibility with older gateways and fixtures.
+                references = (
                 payload.get("items", []) if name in {"search_evidence", "get_evidence"} else []
-            )
-            if name == "delegate_experts":
+                )
+            if result.get("evidence_refs") is None and name == "delegate_experts":
                 references = [
                     {"evidence_id": evidence_id}
                     for task in payload.get("children", [])

@@ -1,11 +1,18 @@
 """Bound the production prompt while retaining complete tool exchanges."""
 
 import json
+import re
 
 MAX_MESSAGES = 39  # Reserve one message for the gateway's citation instructions.
 MAX_PROMPT_BYTES = 60_000
 MAX_TOOL_RESULT_BYTES = 6_000
 MAX_EVIDENCE_REFS = 50
+MEMORY_BYTES = 2800
+_IMPORTANT = re.compile(
+    r"必须|不要|只能|只用|每周|预算|截止|目标|约定|决定|优先|偏好|限制|"
+    r"\b(?:must|only|never|budget|deadline|prefer|decision|we decided|per week)\b",
+    re.IGNORECASE,
+)
 
 
 def _bytes(value: object) -> int:
@@ -16,9 +23,58 @@ def _excerpt(value: object, limit: int) -> str:
     return str(value).encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
-def compact_result(payload: dict) -> dict:
+def _rows(rows: list, keys: set[str], *, limit: int = 10) -> list:
+    return [
+        {
+            key: _excerpt(value, 180) if isinstance(value, str) else value[:4]
+            if isinstance(value, list) else value
+            for key, value in row.items() if key in keys
+        }
+        for row in rows[:limit] if isinstance(row, dict)
+    ]
+
+
+def compact_result(payload: dict, *, tool: str = "") -> dict:
     if _bytes(payload) <= MAX_TOOL_RESULT_BYTES:
         return payload
+    subject = payload.get("report") if tool == "generate_career_report" else payload
+    if isinstance(subject, dict):
+        keys = {"name", "skill", "priority", "status", "stage", "weeks", "goal", "evidence_ids"}
+        result = {
+            key: subject[key] for key in ("analysis_id", "score", "title", "plan_id")
+            if key in subject
+        }
+        for key in ("gaps", "skill_gaps", "matches", "job_matching", "learning_path"):
+            if isinstance(subject.get(key), list):
+                rows = subject[key]
+                if key in {"gaps", "skill_gaps"}:
+                    rows = sorted(rows, key=lambda row: row.get("priority") != "required")
+                result[key] = _rows(rows, keys, limit=8)
+                result[f"{key}_total"] = len(rows)
+        if result.keys() & {"gaps", "skill_gaps", "learning_path", "matches"}:
+            result["summary"] = _excerpt(
+                subject.get("summary") or subject.get("executive_summary") or "", 350,
+            )
+            result["truncated"] = True
+            for key in ("matches", "job_matching", "learning_path", "gaps", "skill_gaps"):
+                while _bytes(result) > MAX_TOOL_RESULT_BYTES and result.get(key):
+                    result[key].pop()
+            return result
+        if tool == "compare_jobs" and isinstance(subject.get("jobs"), list):
+            return {"truncated": True, "jobs": [
+                {
+                    "analysis_id": job["analysis_id"], "title": _excerpt(job["title"], 180),
+                    "score": job["score"], "gaps": _rows(job["gaps"], keys, limit=3),
+                }
+                for job in subject["jobs"][:3]
+            ]}
+        if tool in {"get_profile", "get_learning_progress"}:
+            return {
+                "truncated": True, "total": len(payload.get("items", [])),
+                "items": _rows(payload.get("items", []), keys | {
+                    "category", "level", "confidence", "actual_hours",
+                }, limit=12),
+            }
     if isinstance(payload.get("children"), list):
         return {
             "children": [
@@ -58,6 +114,44 @@ def compact_result(payload: dict) -> dict:
     if evidence:
         return {"items": evidence, "truncated": True}
     return {"excerpt": _excerpt(json.dumps(payload, ensure_ascii=False), 3500), "truncated": True}
+
+
+def update_memory(prior: dict | None, user_text: str, answer: str, *, epoch: int) -> dict:
+    state = prior if prior and prior.get("epoch") == epoch else {}
+    important = [
+        _excerpt(line.strip(), 300)
+        for line in re.split(r"[\n。！？]+", user_text)
+        if _IMPORTANT.search(line)
+    ][:6]
+    decisions = [
+        _excerpt(line.strip(), 220)
+        for line in answer.splitlines()
+        if re.match(r"^(?:[-* ]*)(?:决定|决定采用|Decision)[:：]", line.strip(), re.IGNORECASE)
+    ][:3]
+    return {
+        "epoch": epoch,
+        "constraints": list(dict.fromkeys([*state.get("constraints", []), *important]))[-16:],
+        "decisions": list(dict.fromkeys([*state.get("decisions", []), *decisions]))[-8:],
+        "recent": [_excerpt(user_text.strip(), 160), _excerpt(answer.strip(), 220)],
+    }
+
+
+def memory_message(memory: dict | None, *, epoch: int) -> dict | None:
+    if not memory or memory.get("epoch") != epoch:
+        return None
+    content = "会话历史摘要，可能已过时。以当前用户请求为准。\n"
+    lines = [
+        *("用户历史约束：" + item for item in reversed(memory["constraints"])),
+        *("历史决策：" + item for item in reversed(memory["decisions"])),
+        *("上一轮摘录：" + item for item in memory["recent"] if item),
+    ]
+    return {"role": "user", "content": _excerpt(content + "\n".join(lines), MEMORY_BYTES),
+            "context_memory": True}
+
+
+def estimate_tokens(messages: list[dict]) -> int:
+    """Conservative planning estimate based on serialized UTF-8 bytes."""
+    return (_bytes(messages) + 1) // 2
 
 
 def extract_prior_user_context(messages: list[dict]) -> dict | None:
@@ -106,7 +200,8 @@ def pack(
     summary: list[str] | None = None, citations: list[dict] | None = None,
 ) -> list[dict]:
     """Keep the current input and its complete tool results within the limit."""
-    groups = _exchanges(messages)
+    memory = next((item for item in messages if item.get("context_memory")), None)
+    groups = _exchanges([item for item in messages if not item.get("context_memory")])
     last_user_index = max(
         (index for index, group in enumerate(groups) if group[0]["role"] == "user"),
         default=len(groups),
@@ -115,6 +210,14 @@ def pack(
     limit = min(max_bytes, MAX_PROMPT_BYTES)
     if len(selected) > MAX_MESSAGES or _bytes(selected) > limit:
         raise ValueError("Current input and tool exchanges exceed the prompt budget")
+    if memory and len(selected) < MAX_MESSAGES:
+        remaining = max(0, limit - _bytes(selected) - 150)
+        if remaining >= 140:
+            candidate = {"role": "user", "content": _excerpt(memory["content"], remaining)}
+            while _bytes([candidate, *selected]) > limit:
+                candidate["content"] = _excerpt(candidate["content"], remaining // 2)
+                remaining //= 2
+            selected = [candidate, *selected]
     if summary:
         evidence_ids = ", ".join(ref["evidence_id"] for ref in citations or [])
         excerpts = {

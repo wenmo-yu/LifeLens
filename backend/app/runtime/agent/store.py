@@ -24,7 +24,7 @@ from app.models.agent import AgentApproval, AgentMessage, AgentSession
 from app.models.evidence import Evidence
 from app.models.multi import AgentTask
 from app.models.run import TERMINAL, AgentRun, RunEvent
-from app.runtime.agent import continuation, execution
+from app.runtime.agent import context, continuation, execution
 from app.runtime.agent.capability import Capability
 from app.runtime.store import (
     ACTIVE_QUEUE,
@@ -226,16 +226,7 @@ async def submit_turn(
         return existing, False
     if not accept_new:
         raise AgentRuntimeUnavailable("Agent scheduler is unavailable")
-    pending = await session.scalar(
-        select(func.count())
-        .select_from(AgentRun)
-        .where(
-            AgentRun.user_id == user_id,
-            AgentRun.executor_kind == "agent",
-            AgentRun.status.not_in(TERMINAL),
-        )
-    )
-    if pending >= get_settings().agent_pending_per_user:
+    if not await available_agent_slots(session, user_id):
         raise AgentQueueFull("Too many active agent runs for this user")
 
     from app.models.role import AgentRole
@@ -252,7 +243,15 @@ async def submit_turn(
         if role.state != "active":
             raise AgentConflict("Role is not active")
         try:
-            payload["agent_limits"] = execution.limits(role.budget)
+            # Old role records accepted budgets above the runtime maximum.
+            requested = dict(role.budget)
+            if type(requested.get("max_turns")) is int:
+                requested["max_turns"] = min(
+                    requested["max_turns"], execution.MAX_AGENT_TURNS,
+                )
+            payload["agent_limits"] = execution.effective_limits(
+                execution.limits(requested), get_settings(),
+            )
         except execution.InvalidExecutionSpec as exc:
             raise AgentConflict(str(exc)) from exc
         payload["role"] = role_snapshot(role)
@@ -274,6 +273,20 @@ async def submit_turn(
     await session.flush()
     await _append(session, run, None, "run.queued", {"session_id": session_id, "attempt": 0})
     return run, True
+
+
+async def available_agent_slots(session: AsyncSession, user_id: str) -> int:
+    """Caller holds the user admission lock when reserving a batch."""
+    pending = await session.scalar(
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.user_id == user_id,
+            AgentRun.executor_kind == "agent",
+            AgentRun.status.not_in(TERMINAL),
+        )
+    )
+    return max(0, get_settings().agent_pending_per_user - (pending or 0))
 
 
 async def _append(
@@ -629,6 +642,9 @@ async def settle(
             run_id=run.id,
             citations=citations or [],
         )
+        record.context_memory = context.update_memory(
+            record.context_memory, claim.text, text, epoch=run.input_epoch,
+        )
     await _append(
         session,
         run,
@@ -644,6 +660,7 @@ async def settle(
         "message": text,
         "citations": citations or [],
         "usage": usage or {},
+        "estimated_input_tokens": (run.payload or {}).get("estimated_input_tokens", 0),
         "stop_reason": stop_reason,
     }
     run.lease_owner = None

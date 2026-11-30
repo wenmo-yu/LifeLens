@@ -38,6 +38,7 @@ class AgentTask(Base):
     parent_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("agent_tasks.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    owner_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     input: Mapped[str] = mapped_column(Text, nullable=False, default="")

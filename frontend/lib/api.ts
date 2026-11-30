@@ -1135,7 +1135,7 @@ export type AgentApproval = {
 };
 
 export type ApprovalPreview = {
-  tool: "save_career_note" | "write_workspace_file";
+  tool: "save_career_note" | "write_workspace_file" | "save_career_report";
   target: string;
   content: string;
   expected_version: string | null;
@@ -1160,7 +1160,7 @@ export type RuntimeStatus = {
   expired_leases: number;
   heartbeats?: Record<string, {
     healthy: boolean;
-    state: "ok" | "stale" | "not_started";
+    state: "ok" | "stale" | "not_started" | "degraded";
     age_seconds: number | null;
   }>;
   generated_at: string;
@@ -1289,6 +1289,7 @@ export type AgentTask = {
   id: string;
   team_id: string;
   parent_id: string | null;
+  owner_task_id?: string | null;
   role: string;
   title: string;
   status: string;
@@ -1297,6 +1298,32 @@ export type AgentTask = {
   run_id: string | null;
   error: string | null;
 };
+
+export type FileEffect = {
+  id: string;
+  run_id: string;
+  path: string;
+  content: string | null;
+  before_version: string | null;
+  expected_version: string | null;
+  actual_version: string | null;
+};
+
+export function listFileEffects(userId: string) {
+  const params = new URLSearchParams({ user_id: userId });
+  return request<{ id: string; run_id: string }[]>(`/agent/file-effects?${params}`);
+}
+
+export function inspectFileEffect(userId: string, id: string) {
+  const params = new URLSearchParams({ user_id: userId });
+  return request<FileEffect>(`/agent/file-effects/${encodeURIComponent(id)}?${params}`);
+}
+
+export function decideFileEffect(userId: string, id: string, confirm: boolean) {
+  return request<FileEffect>(`/agent/file-effects/${encodeURIComponent(id)}/decision`, {
+    method: "POST", body: JSON.stringify({ user_id: userId, confirm }),
+  });
+}
 
 export function listTeamTasks(userId: string, teamId: string) {
   const params = new URLSearchParams({ user_id: userId });

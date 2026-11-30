@@ -197,7 +197,9 @@ async def _check_stale_authority(session_factory, revoked):
 
     async with session_factory.begin() as db:
         await workflow.scope(db, "audit")
-        if revoked:
+        if revoked == "cancel":
+            await workflow.cancel(db, user_id="audit", run_id=run_id)
+        elif revoked:
             (await db.get(type(token), token.id)).active = False
         else:
             await workflow.scope(db, "audit", workflow.DELETION, bump=True)
@@ -205,7 +207,10 @@ async def _check_stale_authority(session_factory, revoked):
         await entered.wait()
         await asyncio.sleep(0.02)
         assert not settlement.done()
-    with pytest.raises(workflow.RunAccessRevoked if revoked else workflow.StaleInput):
+    expected = store.StaleClaim if revoked == "cancel" else (
+        workflow.RunAccessRevoked if revoked else workflow.StaleInput
+    )
+    with pytest.raises(expected):
         await asyncio.wait_for(settlement, timeout=5)
     async with session_factory() as db:
         assert await db.scalar(select(AgentMessage).where(
