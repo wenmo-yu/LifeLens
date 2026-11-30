@@ -509,6 +509,7 @@ CREATE_NO_WINDOW = 0x08000000
 # rejects the environment with ERROR_INVALID_PARAMETER (87).
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
 INFINITE = 0xFFFFFFFF
 WAIT_TIMEOUT = 258
 GENERIC_WRITE = 0x40000000
@@ -909,10 +910,10 @@ async def popen(
     parent_ends = [stdin_parent, stdout_parent, stderr_parent]
 
     size = ctypes.c_size_t(0)
-    kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+    kernel32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
     buffer = ctypes.create_string_buffer(size.value)
     attribute_list = ctypes.cast(buffer, ctypes.c_void_p)
-    if not kernel32.InitializeProcThreadAttributeList(attribute_list, 1, 0, ctypes.byref(size)):
+    if not kernel32.InitializeProcThreadAttributeList(attribute_list, 2, 0, ctypes.byref(size)):
         raise SandboxUnavailable("InitializeProcThreadAttributeList failed")
 
     capabilities = _SECURITY_CAPABILITIES(sid_ptr, None, 0, 0)
@@ -926,6 +927,16 @@ async def popen(
         None,
     ):
         raise SandboxUnavailable("UpdateProcThreadAttribute(security) failed")
+    handles = (wintypes.HANDLE * len(child_ends))(*child_ends)
+    if not kernel32.UpdateProcThreadAttribute(
+        attribute_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        ctypes.byref(handles), ctypes.sizeof(handles), None, None,
+    ):
+        for handle in (*child_ends, *parent_ends):
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+        kernel32.DeleteProcThreadAttributeList(attribute_list)
+        _advapi32().FreeSid(sid_ptr)
+        raise SandboxUnavailable("UpdateProcThreadAttribute(handles) failed")
 
     startup = _STARTUPINFOEXW()
     startup.StartupInfo.cb = ctypes.sizeof(_STARTUPINFOEXW)

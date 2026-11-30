@@ -16,10 +16,13 @@ from app.models.heartbeat import HEARTBEAT_ROLES, RuntimeHeartbeat
 from app.runtime.store import dialect_insert, now_seconds
 
 
-async def beat(session: AsyncSession, role: str, instance_id: str) -> None:
+async def beat(
+    session: AsyncSession, role: str, instance_id: str, *, dispatch_ok: bool = False,
+) -> None:
     if role not in HEARTBEAT_ROLES:
         raise ValueError(f"Unknown heartbeat role: {role}")
     now = now_seconds()
+    progress = {"last_scheduler_tick": now} if dispatch_ok and role == "scheduler" else {}
     await session.execute(
         dialect_insert(session, RuntimeHeartbeat)
         .values(
@@ -28,10 +31,11 @@ async def beat(session: AsyncSession, role: str, instance_id: str) -> None:
             pid=os.getpid(),
             heartbeat_at=now,
             started_at=now,
+            **progress,
         )
         .on_conflict_do_update(
             index_elements=["role"],
-            set_={"instance_id": instance_id, "pid": os.getpid(), "heartbeat_at": now},
+            set_={"instance_id": instance_id, "pid": os.getpid(), "heartbeat_at": now, **progress},
         )
     )
     await session.flush()
@@ -56,4 +60,6 @@ async def read_status(
             "pid": record.pid,
             "started_at": record.started_at,
         }
+        if role == "scheduler":
+            result[role]["last_scheduler_tick"] = record.last_scheduler_tick
     return result

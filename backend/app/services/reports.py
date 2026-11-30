@@ -168,18 +168,27 @@ async def generate_report(
     session: AsyncSession, *, user_id: str, job_analysis_id: str
 ) -> CareerReport:
     generation = await read_scope(session, user_id)
-    context, content, title = await report_inputs(
-        session, user_id=user_id, job_analysis_id=job_analysis_id
+    content, title, diagnostics = await draft_report(
+        session, user_id=user_id, job_analysis_id=job_analysis_id,
     )
-    narrative, diagnostics = await _generate_narrative(context, set(context["evidence_ids"]))
     await check_write_scope(session, user_id, expected=generation)
     record = await persist_report(
         session, user_id=user_id, job_analysis_id=job_analysis_id, title=title,
-        content=report_content(content, narrative), diagnostics=diagnostics,
+        content=content, diagnostics=diagnostics,
     )
     await session.commit()
     await session.refresh(record)
     return record
+
+
+async def draft_report(
+    session: AsyncSession, *, user_id: str, job_analysis_id: str,
+) -> tuple[dict, str, dict]:
+    context, content, title = await report_inputs(
+        session, user_id=user_id, job_analysis_id=job_analysis_id,
+    )
+    narrative, diagnostics = await _generate_narrative(context, set(context["evidence_ids"]))
+    return report_content(content, narrative), title, diagnostics
 
 
 async def report_inputs(

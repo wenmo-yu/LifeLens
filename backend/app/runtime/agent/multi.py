@@ -17,7 +17,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -31,7 +31,9 @@ from app.models.multi import (
 from app.models.run import TERMINAL as TERMINAL_RUN_STATES
 from app.models.run import AgentRun
 from app.runtime import store as runtime_store
+from app.runtime.agent import continuation as run_continuation
 from app.runtime.agent import store
+from app.security.auth import load_run_token
 
 MAIL_TOOLS = frozenset({"read_team_mail", "send_team_update"})
 ROLE_SCOPES: dict[str, tuple[str, ...]] = {
@@ -73,6 +75,7 @@ async def create_team(
     token_id: str | None,
     budget: dict[str, Any] | None = None,
     parent_tools: set[str] | None = None,
+    child_specs: dict[str, dict] | None = None,
 ) -> tuple[AgentTask, list[AgentTask]]:
     """Create one parent and up to three role-scoped child runs.
 
@@ -99,6 +102,10 @@ async def create_team(
     roles = [str(item.get("role", "")).strip() for item in inputs]
     if len(set(roles)) != len(roles) or any(role not in ROLE_SCOPES for role in roles):
         raise MultiAgentConflict("child roles must be unique and registered")
+    await runtime_store.scope(session, user_id)
+    await runtime_store.require_run_actor(session, user_id, token_id)
+    token = await load_run_token(session, token_id, user_id) if token_id else None
+    caller_scopes = set(token.scopes) if token else {"read", "write", "manage"}
     team_id = str(uuid.uuid4())
     parent = AgentTask(
         user_id=user_id,
@@ -116,9 +123,35 @@ async def create_team(
     children: list[AgentTask] = []
     for item in inputs:
         role = str(item["role"])
+        snapshot = (child_specs or {}).get(role)
         allowed = set(ROLE_SCOPES[role])
+        if "manage" not in caller_scopes:
+            if "read" not in caller_scopes:
+                allowed.intersection_update({"send_team_update"})
+            if "write" not in caller_scopes:
+                allowed.discard("send_team_update")
         if parent_tools is not None:
             allowed.intersection_update(parent_tools)
+        limits = {
+            "max_turns": turn_limit,
+            "max_output_tokens": output_limit // len(inputs),
+            "max_input_bytes": input_limit // len(inputs),
+        }
+        if snapshot is not None:
+            allowed.intersection_update(snapshot.get("tool_scopes", []))
+            current = get_settings()
+            ceilings = {
+                "max_turns": current.agent_max_turns,
+                "max_output_tokens": current.agent_model_max_tokens * current.agent_max_turns,
+                "max_input_bytes": current.agent_run_input_bytes,
+            }
+            # Unknown legacy limits fail closed. A retry may use the original
+            # allocation up to today's service limit and never refills its team.
+            for key in limits:
+                value = snapshot.get(key)
+                if type(value) is not int or value < 1:
+                    raise MultiAgentConflict(f"Original expert has no valid {key} budget")
+                limits[key] = min(value, ceilings[key])
         text = str(item.get("input", "")).strip()
         if not text or len(text) > 20_000:
             raise MultiAgentConflict(f"{role} input must contain 1-20000 characters")
@@ -137,11 +170,7 @@ async def create_team(
         run.payload = {
             **(run.payload or {}),
             "role": {"tool_allowlist": sorted(allowed), "expert": role},
-            "agent_limits": {
-                "max_turns": turn_limit,
-                "max_output_tokens": output_limit // len(inputs),
-                "max_input_bytes": input_limit // len(inputs),
-            },
+            "agent_limits": limits,
         }
         child = AgentTask(
             user_id=user_id,
@@ -152,12 +181,7 @@ async def create_team(
             title=f"{title[:100]} / {role}",
             input=text,
             status="queued",
-            budget={
-                "tool_scopes": sorted(allowed),
-                "max_turns": turn_limit,
-                "max_output_tokens": output_limit // len(inputs),
-                "max_input_bytes": input_limit // len(inputs),
-            },
+            budget={"tool_scopes": sorted(allowed), **limits},
             session_id=child_session.id,
             run_id=run.id,
         )
@@ -169,10 +193,10 @@ async def create_team(
     return parent, children
 
 
-async def linked_team(session: AsyncSession, run_id: str) -> AgentTask | None:
-    return await session.scalar(select(AgentTask).where(
+async def linked_teams(session: AsyncSession, run_id: str) -> list[AgentTask]:
+    return list(await session.scalars(select(AgentTask).where(
         AgentTask.run_id == run_id, AgentTask.parent_id.is_(None),
-    ))
+    ).order_by(AgentTask.created_at.desc(), AgentTask.id)))
 
 
 async def member_for_run(
@@ -181,20 +205,18 @@ async def member_for_run(
     return await session.scalar(select(AgentTask).where(
         AgentTask.user_id == user_id, AgentTask.run_id == run_id,
         AgentTask.session_id == session_id,
-    ))
+    ).order_by(AgentTask.created_at.desc(), AgentTask.id).limit(1))
 
 
 async def delegate(
     session: AsyncSession, *, run: AgentRun, args: dict, invocation_id: str,
     args_digest: str, continuation: dict | None,
 ) -> dict:
-    parent = await linked_team(session, run.id)
+    prior = await linked_teams(session, run.id)
+    parent = next((team for team in prior if team.budget.get("invocation") == invocation_id), None)
     if parent is not None:
-        if (
-            parent.budget.get("invocation") != invocation_id
-            or parent.budget.get("args_digest") != args_digest
-        ):
-            raise MultiAgentConflict("This run already delegated a team")
+        if parent.budget.get("args_digest") != args_digest:
+            raise MultiAgentConflict("Delegation ID already used for different inputs")
         if parent.status == "waiting":
             return {"team_id": parent.team_id, "waiting": True}
         mail = await read_mail(
@@ -205,6 +227,8 @@ async def delegate(
             **(parent.result or {}), "team_id": parent.team_id, "status": parent.status,
             "mail": [item.payload for item in mail],
         }
+    if len(prior) >= 3 or any(team.status == "waiting" for team in prior):
+        raise MultiAgentConflict("The run's delegation limit was reached")
     if not continuation or not isinstance(args.get("experts"), list):
         raise MultiAgentConflict("Delegation requires a tool continuation and expert inputs")
     owner = await store.get_session(session, run.user_id, run.session_id)
@@ -216,8 +240,12 @@ async def delegate(
     reserved_output = int(payload.get("reserved_output_tokens", 0))
     # Allocate at most half the remaining shared budget so the parent can
     # consume the results and write a conclusion after the team settles.
-    input_budget = (settings.agent_run_input_bytes - reserved_input) // 2
-    remaining_output = settings.agent_model_max_tokens * settings.agent_max_turns - reserved_output
+    limits = payload.get("agent_limits") or {}
+    input_ceiling = min(settings.agent_run_input_bytes, limits.get("max_input_bytes", 3_000_000))
+    output_ceiling = settings.agent_model_max_tokens * settings.agent_max_turns
+    output_ceiling = min(output_ceiling, limits.get("max_output_tokens", output_ceiling))
+    input_budget = (input_ceiling - reserved_input) // 2
+    remaining_output = output_ceiling - reserved_output
     output_budget = min(100_000, remaining_output // 2)
     if input_budget < 6000 or output_budget < 1024:
         raise MultiAgentConflict("The parent run has insufficient budget for experts")
@@ -235,12 +263,10 @@ async def delegate(
     parent.run_id, parent.session_id = run.id, run.session_id
     payload["reserved_input_bytes"] = reserved_input + input_budget
     payload["reserved_output_tokens"] = reserved_output + output_budget
-    for key in ("model_inflight", "pending_tool", "pending_turn"):
-        payload.pop(key, None)
-    payload["pending_delegation"] = {
+    run.payload = run_continuation.replace(payload, {
+        "kind": "waiting_experts",
         "invocation_id": invocation_id, "args_digest": args_digest, "turn": continuation,
-    }
-    run.payload = payload
+    })
     run.status, run.error_code = "interrupted", "awaiting_experts"
     run.lease_owner = run.lease_until = None
     await store._append(session, run, None, "team.waiting", {"team_id": parent.team_id})
@@ -288,6 +314,7 @@ async def retry_task(
             if child.role in ROLE_SCOPES and child.input.strip()
         ]
     else:
+        children = [task]
         inputs = [{"role": task.role, "input": task.input}]
 
     inputs = [item for item in inputs if item["role"] in ROLE_SCOPES]
@@ -311,6 +338,7 @@ async def retry_task(
         title=f"重跑：{task.title or task.id[:8]}"[:200],
         inputs=unique,
         token_id=token_id,
+        child_specs={child.role: child.budget for child in children},
     )
 
 
@@ -458,45 +486,56 @@ async def record_budget(
     return record
 
 
-async def _cancel_run(session: AsyncSession, run_id: str | None, *, reason: str) -> None:
+async def _cancel_run(
+    session: AsyncSession, task: AgentTask, *, reason: str,
+) -> bool:
+    run_id = task.run_id
     if not run_id:
-        return
-    run = await session.get(AgentRun, run_id)
-    if run is None or run.status in TERMINAL_RUN_STATES:
-        return
-    await store._append(session, run, None, "run.cancelled", {"reason": reason})
-    await session.execute(
-        update(AgentRun)
-        .where(AgentRun.id == run_id, AgentRun.status.not_in(TERMINAL_RUN_STATES))
-        .values(
-            status="cancelled", error_code=reason, lease_owner=None, lease_until=None, payload={},
-            fencing_token=AgentRun.fencing_token + 1,
-        )
-    )
+        return True
+    run = await runtime_store.get_run(session, task.user_id, run_id, lock=True)
+    if run is None:
+        return True
+    if run.status in TERMINAL_RUN_STATES:
+        if task.parent_id is not None:
+            record_run_result(task, run)
+        return run.status == "cancelled"
+    run.fencing_token += 1
+    await runtime_store.close_running_steps(session, run, "cancelled")
+    await runtime_store.end(session, run, "cancelled", reason=reason)
+    return True
 
 
 async def cancel_task_tree(
     session: AsyncSession, *, user_id: str, task_id: str
 ) -> AgentTask | None:
-    root = await get_task(session, user_id=user_id, task_id=task_id)
-    if root is None:
+    await runtime_store.scope(session, user_id)
+    root = await session.get(AgentTask, task_id, populate_existing=True, with_for_update=True)
+    if root is None or root.user_id != user_id:
         return None
+    if root.status in TERMINAL_TASK_STATES:
+        return root
     children = list(
         await session.scalars(
             select(AgentTask).where(
                 AgentTask.parent_id == task_id, AgentTask.user_id == user_id
-            )
+            ).order_by(AgentTask.id)
         )
     )
+    cancelled_children = 0
     for child in children:
-        await _cancel_run(session, child.run_id, reason="parent_cancelled")
-        child.status = "cancelled"
-        child.error = "parent_cancelled"
-    await _cancel_run(session, root.run_id, reason="cancelled_by_user")
-    root.status = "cancelled"
-    root.error = "cancelled_by_user"
-    root.result = {"reason": "cancelled_by_user", "cancelled_children": len(children)}
+        if child.status not in TERMINAL_TASK_STATES and await _cancel_run(
+            session, child, reason="parent_cancelled",
+        ):
+            child.status = "cancelled"
+            child.error = "parent_cancelled"
+            cancelled_children += 1
+    if await _cancel_run(session, root, reason="cancelled_by_user"):
+        root.status = "cancelled"
+        root.error = "cancelled_by_user"
+        root.result = {"reason": "cancelled_by_user", "cancelled_children": cancelled_children}
     await session.flush()
+    if root.parent_id:
+        await refresh_parent(session, user_id=user_id, parent_id=root.parent_id)
     await session.refresh(root)
     return root
 
@@ -537,15 +576,32 @@ async def refresh_parent(
 
 async def reconcile_finished_children(session: AsyncSession) -> None:
     """Repair task projections when a scheduler exits after committing a Run."""
+    orphaned = (await session.execute(
+        select(AgentTask.user_id, AgentTask.id)
+        .join(AgentRun, AgentTask.run_id == AgentRun.id)
+        .where(
+            AgentTask.parent_id.is_(None), AgentTask.status == "waiting",
+            AgentRun.status.in_(("failed", "cancelled")),
+        ).order_by(AgentTask.user_id, AgentTask.id).limit(30)
+    )).all()
+    for user_id, task_id in orphaned:
+        await cancel_task_tree(session, user_id=user_id, task_id=task_id)
+        await refresh_parent(session, user_id=user_id, parent_id=task_id)
+
     rows = (await session.execute(
         select(AgentTask, AgentRun).join(AgentRun, AgentTask.run_id == AgentRun.id).where(
             AgentTask.parent_id.is_not(None),
             AgentTask.status.not_in(TERMINAL_TASK_STATES),
             AgentRun.status.in_(TERMINAL_RUN_STATES),
-        ).limit(30)
+        ).order_by(AgentTask.user_id, AgentTask.id).limit(30)
     )).all()
     parents: set[tuple[str, str]] = set()
     for task, run in rows:
+        await runtime_store.scope(session, task.user_id)
+        await session.refresh(task)
+        if task.status in TERMINAL_TASK_STATES:
+            continue
+        await session.refresh(run, ["status", "result", "error_code"])
         record_run_result(task, run)
         result = run.result or {}
         await record_budget(
@@ -553,7 +609,17 @@ async def reconcile_finished_children(session: AsyncSession) -> None:
             usage=result.get("usage") or {},
         )
         parents.add((task.user_id, task.parent_id))
+    child = AgentTask.__table__.alias("unfinished_child")
+    parents.update((await session.execute(
+        select(AgentTask.user_id, AgentTask.id).where(
+            AgentTask.status == "waiting", AgentTask.parent_id.is_(None),
+            ~select(child.c.id).where(
+                child.c.parent_id == AgentTask.id, child.c.status.not_in(TERMINAL_TASK_STATES),
+            ).exists(),
+        ).order_by(AgentTask.updated_at).limit(30)
+    )).all())
     for user_id, parent_id in sorted(parents):
+        await runtime_store.scope(session, user_id)
         await refresh_parent(session, user_id=user_id, parent_id=parent_id)
 
 

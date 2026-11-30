@@ -47,7 +47,14 @@ function Wait-CareerLens($process) {
         try {
             $status = Invoke-RestMethod "$base/health/ready" -TimeoutSec 3
             if ($status.status -eq 'ok') {
-                $session = Get-Content -LiteralPath (Join-Path $data 'desktop-session.json') -Raw | ConvertFrom-Json
+                $sealed = [IO.File]::ReadAllBytes((Join-Path $data 'desktop-session.dpapi'))
+                $decoded = [Security.Cryptography.ProtectedData]::Unprotect(
+                    $sealed, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser
+                )
+                $session = [Text.Encoding]::UTF8.GetString($decoded) | ConvertFrom-Json
+                if (Test-Path -LiteralPath (Join-Path $data 'desktop-session.json')) {
+                    throw 'The legacy plaintext desktop identity is still present'
+                }
                 $headers = @{ Authorization = 'Bearer ' + $session.token }
                 $runtime = Invoke-RestMethod "$base/api/v1/runtime/status?user_id=demo-user" -Headers $headers -TimeoutSec 3
                 if ($runtime.heartbeats.scheduler.healthy -and $runtime.heartbeats.worker.healthy) {
@@ -121,7 +128,23 @@ try {
     $session = Invoke-RestMethod "$base/api/v1/agent/sessions" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"user_id":"demo-user","title":"Installer smoke"}'
     $auth['Idempotency-Key'] = [guid]::NewGuid().ToString()
     $run = Invoke-RestMethod "$base/api/v1/agent/sessions/$($session.id)/runs" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"user_id":"demo-user","text":"Find an item in this empty demo workspace."}'
-    $null = Wait-Run $run.id $auth
+    $agentResult = Wait-Run $run.id $auth
+    $python = Join-Path $install 'runtime\python\python.exe'
+    $database = Join-Path $data 'careerlens.sqlite3'
+    $checkSlot = @'
+import json
+import sqlite3
+import sys
+with sqlite3.connect(sys.argv[1]) as db:
+    row = db.execute(
+        "select diagnostics from agent_runtime_slots where slot_id=?", (sys.argv[2],),
+    ).fetchone()
+    print(json.loads(row[0]).get("sandbox") if row else "")
+'@
+    $sandboxMode = & $python -E -c $checkSlot $database $agentResult.acknowledged.slot_id
+    if ($LASTEXITCODE -ne 0 -or $sandboxMode -ne 'appcontainer') {
+        throw 'Installed Agent did not run in AppContainer'
+    }
     $evidenceBody = '{"user_id":"demo-user","content":"I used Python and SQL to analyze sales reports and check data quality."}'
     $evidence = Invoke-RestMethod "$base/api/v1/evidence/text" -Method Post -Headers $auth -ContentType 'application/json' -Body $evidenceBody
     if ($evidence.count -lt 1) { throw 'Installed evidence import failed' }

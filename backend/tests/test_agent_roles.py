@@ -105,7 +105,9 @@ async def test_role_update_bumps_version_and_snapshot_is_frozen(session_factory)
         assert updated.version == 2
         assert updated.tool_allowlist == ["search_evidence"]
         assert before["role_version"] == 1
-        assert before["tool_allowlist"] == ["search_evidence", "get_profile"]
+        assert {"search_evidence", "get_profile", "generate_career_report"} <= set(
+            before["tool_allowlist"]
+        )
 
 
 @pytest.mark.asyncio

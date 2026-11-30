@@ -74,6 +74,7 @@ async def model_tools(
             AgentMcpConnector.user_id == user_id,
             AgentMcpConnector.workspace_id == select(AgentSession.workspace_id).where(
                 AgentSession.id == session_id, AgentSession.user_id == user_id,
+                AgentSession.status == "active",
             ).scalar_subquery(),
             AgentMcpConnector.state == "enabled",
             AgentMcpConnector.revoked.is_(False),
@@ -143,6 +144,7 @@ async def execute(
     *,
     user_id: str,
     qualified_name: str,
+    workspace_id: str = "default",
     arguments: dict | None = None,
     config_digest_supplied: str | None = None,
     # Caller scopes come from the trusted invocation context, never the model.
@@ -152,6 +154,7 @@ async def execute(
     record = await session.scalar(
         select(AgentMcpConnector).where(
             AgentMcpConnector.user_id == user_id,
+            AgentMcpConnector.workspace_id == workspace_id,
             AgentMcpConnector.namespace == namespace,
         ).execution_options(populate_existing=True)
     )

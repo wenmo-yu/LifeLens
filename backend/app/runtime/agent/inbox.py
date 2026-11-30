@@ -40,7 +40,12 @@ async def list_notifications(session: AsyncSession, *, user_id: str) -> list[dic
 
     pending = await session.scalars(
         select(AgentApproval)
-        .where(AgentApproval.user_id == user_id, AgentApproval.status == "pending")
+        .join(AgentRun, AgentRun.id == AgentApproval.run_id)
+        .where(
+            AgentApproval.user_id == user_id, AgentApproval.status == "pending",
+            AgentRun.user_id == user_id, AgentRun.executor_kind == "agent",
+            AgentRun.status == "waiting_confirmation",
+        )
         .order_by(AgentApproval.created_at.desc())
         .limit(MAX_NOTIFICATIONS)
     )

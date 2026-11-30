@@ -234,6 +234,8 @@ async def end(
     result: dict | None = None,
     reason: str | None = None,
 ) -> None:
+    if run.executor_kind == "agent":
+        await close_agent_barriers(session, run.id)
     run.status = status
     run.result = result
     run.error_code = reason
@@ -244,11 +246,31 @@ async def end(
     await event(session, run, f"run.{status}", **({"reason": reason} if reason else {}))
 
 
+async def close_agent_barriers(session: AsyncSession, run_id: str) -> None:
+    from app.models.agent import AgentApproval, AgentToolLedger
+
+    await session.execute(
+        update(AgentApproval)
+        .where(AgentApproval.run_id == run_id, AgentApproval.status == "pending")
+        .values(status="expired", decided_at=datetime.now(UTC))
+    )
+    await session.execute(
+        update(AgentToolLedger)
+        .where(
+            AgentToolLedger.run_id == run_id, AgentToolLedger.tool == "write_workspace_file",
+            AgentToolLedger.status == "pending",
+        )
+        .values(status="unknown", error="needs_review")
+    )
+
+
 async def decide(session: AsyncSession, user_id: str, run_id: str, approve: bool):
     await scope(session, user_id)
     run = await get_run(session, user_id, run_id, lock=True)
     if run is None:
         return None
+    if run.executor_kind == "agent":
+        raise RunConflict("Use the Agent approval endpoint with an approval ID")
     decision = "approved" if approve else "rejected"
     if run.confirmation == decision:
         return run
@@ -266,6 +288,7 @@ async def decide(session: AsyncSession, user_id: str, run_id: str, approve: bool
 
 
 async def cancel(session: AsyncSession, user_id: str, run_id: str):
+    await scope(session, user_id)
     run = await get_run(session, user_id, run_id, lock=True)
     if run is None:
         return None, None
@@ -277,8 +300,7 @@ async def cancel(session: AsyncSession, user_id: str, run_id: str):
     if run.executor_kind == "agent":
         from app.runtime.agent import multi
 
-        team = await multi.linked_team(session, run.id)
-        if team is not None:
+        for team in await multi.linked_teams(session, run.id):
             await multi.cancel_task_tree(session, user_id=user_id, task_id=team.id)
     return run, "cancelled"
 
@@ -298,6 +320,7 @@ async def claim_next(session: AsyncSession, owner: str) -> Claim | None:
     abandoned = list(await session.scalars(
         select(AgentRun)
         .where(
+            AgentRun.executor_kind == "workflow",
             AgentRun.status.in_((*ACTIVE_QUEUE, "waiting_confirmation")),
             AgentRun.created_at <= cutoff,
         )
@@ -309,7 +332,7 @@ async def claim_next(session: AsyncSession, owner: str) -> Claim | None:
         await end(session, run, "failed", reason="run_expired")
     expired = list(await session.scalars(
         select(AgentRun)
-        .where(AgentRun.status == "running", or_(
+        .where(AgentRun.executor_kind == "workflow", AgentRun.status == "running", or_(
             AgentRun.lease_owner.is_(None), AgentRun.lease_until.is_(None),
             AgentRun.lease_until <= now,
         ))

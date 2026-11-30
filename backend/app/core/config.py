@@ -97,6 +97,7 @@ class Settings(BaseSettings):
     agent_lease_seconds: int = Field(default=30, ge=5, le=300)
     agent_warm_ttl_seconds: int = Field(default=600, ge=30, le=3600)
     agent_idle_bound_seconds: int = Field(default=300, ge=30, le=3600)
+    agent_reuse_session_runtime: bool = False
     agent_turn_timeout_seconds: int = Field(default=180, ge=5, le=900)
     agent_max_turns: int = Field(default=6, ge=1, le=12)
     agent_run_input_bytes: int = Field(default=500_000, ge=2000, le=3_000_000)

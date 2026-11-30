@@ -26,6 +26,7 @@ import httpx
 from app.core.config import get_settings
 from app.runtime.agent import context as agent_context
 from app.runtime.agent import model as model_gateway
+from app.runtime.agent import pipe_gateway
 from app.runtime.agent import tools as tool_registry
 
 MAX_FRAME = 1_048_576
@@ -34,6 +35,10 @@ PROTOCOL = 1
 
 def log(message: str, **fields: Any) -> None:
     print(json.dumps({"log": message, **fields}, ensure_ascii=False), file=sys.stderr, flush=True)
+
+
+def send_frame(frame: dict) -> None:
+    print(json.dumps(frame, ensure_ascii=False), flush=True)
 
 
 def emit(kind: str, payload: dict, *, run: dict | None = None, seq: int = 0) -> None:
@@ -47,7 +52,7 @@ def emit(kind: str, payload: dict, *, run: dict | None = None, seq: int = 0) -> 
         "attempt": (run or {}).get("attempt", 0),
         "runtime_generation": (run or {}).get("runtime_generation", 0),
     }
-    print(json.dumps(frame, ensure_ascii=False), flush=True)
+    send_frame(frame)
 
 
 def respond(request_id: str, *, ok: bool, result: dict | None = None, error: dict | None = None):
@@ -56,14 +61,15 @@ def respond(request_id: str, *, ok: bool, result: dict | None = None, error: dic
         frame["result"] = result or {}
     else:
         frame["error"] = error or {"code": "handler_error", "message": "unknown error"}
-    print(json.dumps(frame, ensure_ascii=False), flush=True)
+    send_frame(frame)
 
 
 class Gateway:
-    def __init__(self, base_url: str, capability: str, session_id: str = ""):
+    def __init__(self, base_url: str, capability: str, session_id: str = "", transport=None):
         self.base_url = base_url.rstrip("/")
         self.capability = capability
         self.session_id = session_id
+        self.transport = transport
 
     def _client(self, *, timeout: float) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -71,6 +77,7 @@ class Gateway:
             headers={"X-Agent-Capability": self.capability},
             timeout=timeout,
             trust_env=False,
+            transport=self.transport,
         )
 
     async def tool(
@@ -146,6 +153,8 @@ class _Run:
         default_factory=lambda: {"input_tokens": 0, "output_tokens": 0}
     )
     citations: list[dict] = field(default_factory=list)
+    summary: list[str] = field(default_factory=list)
+    seen_calls: set[str] = field(default_factory=set)
 
     def checkpoint(self, next_turn: int) -> dict:
         return {
@@ -153,12 +162,25 @@ class _Run:
             "history": self.history[self.initial_messages:],
             "usage": self.usage,
             "citations": self.citations,
+            "summary": self.summary,
+            "seen_calls": sorted(self.seen_calls),
         }
 
     def restore(self, checkpoint: dict) -> None:
         self.history.extend(checkpoint["history"])
         self.usage.update(checkpoint["usage"])
         self.citations.extend(checkpoint["citations"])
+        self.summary = list(checkpoint.get("summary") or [])
+        self.seen_calls.update(checkpoint.get("seen_calls") or [])
+        for message in checkpoint["history"]:
+            if message.get("tool_calls"):
+                self.seen_calls.update(_tool_ids(message["tool_calls"]))
+
+    def compact(self) -> None:
+        recent, self.summary = agent_context.compact_turn(
+            self.history[self.initial_messages:], self.summary, get_settings().ai_max_prompt_chars,
+        )
+        self.history[self.initial_messages:] = recent
 
     def event(self, kind: str, payload: dict) -> None:
         self.seq += 1
@@ -185,7 +207,10 @@ class _Run:
         text: list[str] = []
         calls: list[dict] = []
         done = None
-        prompt = agent_context.pack(self.history, get_settings().ai_max_prompt_chars)
+        prompt = agent_context.pack(
+            self.history, get_settings().ai_max_prompt_chars,
+            summary=self.summary, citations=self.citations,
+        )
         async for event in gateway.stream_model(prompt, definitions):
             if done is not None:
                 raise ValueError("Unexpected event after model completion")
@@ -234,12 +259,7 @@ class _Run:
                     "tool_calls": calls,
                     "text": text,
                     "turn": turn,
-                    "checkpoint": {
-                        "history": self.history[self.initial_messages:],
-                        "index": index,
-                        "usage": self.usage,
-                        "citations": self.citations,
-                    },
+                    "checkpoint": {**self.checkpoint(turn + 1), "index": index},
                 })
                 return False
             result = await gateway.tool(
@@ -273,7 +293,9 @@ class _Run:
                 return False
             bounded_result = agent_context.compact_result(payload)
             self.history.append(model_gateway.tool_result_message(call_id, name, bounded_result))
-            references = payload.get("items", []) if name == "search_evidence" else []
+            references = (
+                payload.get("items", []) if name in {"search_evidence", "get_evidence"} else []
+            )
             if name == "delegate_experts":
                 references = [
                     {"evidence_id": evidence_id}
@@ -326,7 +348,6 @@ async def run_turn(
     definitions = tool_registry.definitions()
     max_turns = min(get_settings().agent_max_turns, int(run.get("max_turns") or 12))
     start_turn = 0
-    seen_calls: set[str] = set()
 
     if checkpoint and not (pending_tool or pending_turn or pending_delegation):
         try:
@@ -334,9 +355,6 @@ async def run_turn(
             if not 0 < start_turn < max_turns:
                 raise ValueError("Checkpoint turn exceeds the run budget")
             state.restore(checkpoint)
-            for message in checkpoint["history"]:
-                if message.get("role") == "assistant":
-                    seen_calls.update(_tool_ids(message.get("tool_calls") or []))
         except (TypeError, ValueError, KeyError):
             state.settle("failed", error="invalid_run_checkpoint")
             return
@@ -344,10 +362,10 @@ async def run_turn(
     if pending_tool or pending_turn or pending_delegation:
         try:
             pending = pending_tool or pending_delegation
-            if pending_delegation:
+            if pending_delegation and not pending_tool:
                 pending_turn = pending_delegation["turn"]
             calls = list(pending_turn["tool_calls"])
-            seen_calls = _tool_ids(calls)
+            state.seen_calls.update(_tool_ids(calls))
             turn = int(pending_turn["turn"])
             checkpoint = pending_turn.get("checkpoint")
             text = str(pending_turn.get("text") or "")
@@ -356,7 +374,7 @@ async def run_turn(
             if (
                 tool_registry.digest_args(call["args"]) != pending["args_digest"]
                 or not 0 <= turn < max_turns
-                or (pending_delegation is not None and call["name"] != "delegate_experts")
+                or (pending_delegation and not pending_tool and call["name"] != "delegate_experts")
                 or (pending_tool is not None and (
                     not pending_tool.get("approval_id")
                     or call["name"] != pending_tool["tool"]
@@ -373,9 +391,6 @@ async def run_turn(
                 if index < 0 or calls[index]["id"] != call_id:
                     raise ValueError("Approval does not match the checkpoint position")
                 state.restore(checkpoint)
-                for message in checkpoint["history"]:
-                    if message.get("role") == "assistant":
-                        seen_calls.update(_tool_ids(message.get("tool_calls") or []))
         except (TypeError, ValueError, KeyError, IndexError, StopIteration):
             state.settle("failed", error="invalid_approval_checkpoint")
             return
@@ -384,6 +399,7 @@ async def run_turn(
         ):
             return
         start_turn = turn + 1
+        state.compact()
         try:
             await gateway.checkpoint(state.checkpoint(start_turn))
         except httpx.HTTPError:
@@ -394,9 +410,9 @@ async def run_turn(
         try:
             text, calls, done = await state.read_model(gateway, definitions, turn)
             ids = _tool_ids(calls)
-            if seen_calls & ids:
+            if state.seen_calls & ids:
                 raise ValueError("Model reused a tool invocation ID in this run")
-            seen_calls.update(ids)
+            state.seen_calls.update(ids)
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             log("model.failed", error=type(exc).__name__)
             state.settle("failed", error="model_gateway_failed", turns=turn + 1)
@@ -421,6 +437,7 @@ async def run_turn(
         state.history.append({"role": "assistant", "content": text, "tool_calls": calls})
         if not await state.execute_tools(gateway, calls, turn, text):
             return
+        state.compact()
         try:
             await gateway.checkpoint(state.checkpoint(turn + 1))
         except httpx.HTTPError:
@@ -434,7 +451,9 @@ async def serve(*, warm: bool) -> int:
     log("cli.start", warm=warm, pid=__import__("os").getpid())
     emit("runtime.ready", {"protocol": PROTOCOL, "warm": warm})
     bound: dict | None = None
+    session_affinity: str | None = None
     gateway: Gateway | None = None
+    transport = pipe_gateway.Transport(send_frame)
     task: asyncio.Task | None = None
 
     def start_task(coro) -> asyncio.Task:
@@ -472,6 +491,9 @@ async def serve(*, warm: bool) -> int:
         except (UnicodeDecodeError, json.JSONDecodeError):
             respond("s-0", ok=False, error={"code": "invalid_frame", "message": "invalid JSON"})
             continue
+        if frame.get("type") == "gateway":
+            await transport.receive(frame)
+            continue
         if frame.get("type") != "request":
             continue
         request_id = str(frame.get("id", ""))
@@ -479,9 +501,11 @@ async def serve(*, warm: bool) -> int:
         params = frame.get("params") or {}
 
         if method == "runtime.bind":
-            if bound is not None:
+            if bound is not None or (
+                session_affinity is not None and params.get("session_id") != session_affinity
+            ):
                 respond(request_id, ok=False, error={
-                    "code": "duplicate_request", "message": "Runtime has already been bound",
+                    "code": "duplicate_request", "message": "Runtime belongs to its first session",
                 })
                 continue
             bound = {
@@ -494,7 +518,8 @@ async def serve(*, warm: bool) -> int:
                 "messages": params.get("messages") or [],
             }
             gateway = Gateway(
-                bound["api_base"], bound["capability"], bound["session_id"] or ""
+                bound["api_base"], bound["capability"], bound["session_id"] or "",
+                transport=transport if params.get("gateway_pipe") else None,
             )
             respond(request_id, ok=True, result={"session_id": bound["session_id"]})
         elif method == "run.start":
@@ -524,20 +549,32 @@ async def serve(*, warm: bool) -> int:
                 "runtime_generation": bound["runtime_generation"],
                 "max_turns": params.get("max_turns", 12),
             }
-            pending_tool = params.get("pending_tool") or None
-            pending_turn = params.get("pending_turn") or None
             respond(request_id, ok=True, result={"accepted": True})
             task = start_task(
                 run_turn(
                     run,
                     bound["messages"],
                     gateway,
-                    pending_tool=pending_tool,
-                    pending_turn=pending_turn,
+                    pending_tool=params.get("pending_tool") or None,
+                    pending_turn=params.get("pending_turn") or None,
                     checkpoint=params.get("checkpoint") or None,
                     pending_delegation=params.get("pending_delegation") or None,
                 )
             )
+        elif method == "runtime.reset":
+            if bound is None or task is None or any(
+                bound.get(key) != params.get(key)
+                for key in ("run_id", "session_id", "runtime_generation")
+            ):
+                respond(request_id, ok=False, error={
+                    "code": "stale_generation",
+                    "message": "Reset requires the current run identity",
+                })
+                continue
+            await task
+            session_affinity = bound["session_id"]
+            bound = gateway = task = None
+            respond(request_id, ok=True, result={"reset": True})
         elif method == "runtime.ping":
             respond(request_id, ok=True, result={"pong": True, "bound": bound is not None})
         elif method == "run.cancel":

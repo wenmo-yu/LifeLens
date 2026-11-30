@@ -20,7 +20,8 @@ from app.models.audit import AuditEvent
 from app.models.evidence import Evidence
 from app.models.run import AgentRun
 from app.retrieval.service import search_evidence
-from app.runtime.agent import file_broker, multi
+from app.runtime.agent import career_tools, file_broker, multi
+from app.runtime.agent.store import AgentQueueFull
 from app.services.profile import read_profile
 
 MAX_NOTE_TITLE = 200
@@ -232,6 +233,8 @@ async def _delegate_experts(
         )
     except multi.MultiAgentConflict as exc:
         raise ToolRejected("delegation_unavailable", str(exc)) from exc
+    except AgentQueueFull as exc:
+        raise ToolRejected("queue_full", str(exc)) from exc
 
 
 async def _read_team_mail(
@@ -401,6 +404,19 @@ TOOLS: dict[str, ToolSpec] = {
         ),
     )
 }
+
+
+TOOLS.update({
+    handler.__name__: ToolSpec(
+        name=handler.__name__, description=description,
+        schema={
+            "type": "object", "properties": properties,
+            "required": required, "additionalProperties": False,
+        },
+        side_effect="read", scope="read", handler=handler,
+    )
+    for handler, description, properties, required in career_tools.SPECS
+})
 
 
 def definitions() -> list[dict]:

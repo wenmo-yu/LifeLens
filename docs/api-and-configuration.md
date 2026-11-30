@@ -89,7 +89,7 @@ $env:AGENT_API_BASE = "http://127.0.0.1:8000"
 python -m app.runtime.agent.scheduler
 ```
 
-打开 [Agent 工作台](http://localhost:3000/agent)，等调度器显示 `ok` 后创建会话并发送消息。若 scheduler 未启动或心跳过期，页面暂停提交，API 对新消息返回 HTTP 503。已经接收的消息可凭原来的 `Idempotency-Key` 找回 Run。桌面源码启动器会自动配置 Agent。
+打开 [Agent 工作台](http://localhost:3000/agent)，等调度器显示 `ok` 后创建会话并发送消息。若 scheduler 未启动或心跳过期，API 对新消息返回 HTTP 503。账号的待处理 Run 达到上限时返回 429。已经接收的消息可凭原来的 `Idempotency-Key` 找回 Run。桌面源码启动器会自动配置 Agent。
 
 在 SQLite 模式下可运行 `python -m app.runtime.backup --database-url <数据库地址> --out backups`，再用 `--verify <快照文件>` 校验。PostgreSQL 使用 `pg_dump`。 [桌面与持久 Agent](desktop-and-agent.md)
 
@@ -133,12 +133,12 @@ python -m app.runtime.agent.scheduler
 **后台任务（Run / Worker）**
 - `POST /api/v1/runs`、`POST /api/v1/runs/uploads`：提交 JSON 或文件上传任务。
 - `GET /api/v1/runs`、`GET /api/v1/runs/{run_id}`、`/steps`、`/events`、`/stream`：列表、详情、步骤、事件与 SSE 续看。
-- `POST /api/v1/runs/{run_id}/decision`、`POST /api/v1/runs/{run_id}/cancel`：确认与取消。
+- `POST /api/v1/runs/{run_id}/decision` 用于 Worker 执行的工作流。两类 Run 都可通过 `POST /api/v1/runs/{run_id}/cancel` 取消。
 
 **持久 Agent**
 - `POST /api/v1/agent/sessions`、`GET /agent/sessions`、`GET /agent/sessions/{id}/messages`：会话与历史。
 - `POST /api/v1/agent/sessions/{id}/runs` 提交一轮。新 Run 返回 202，重放相同 `Idempotency-Key` 返回原 Run。scheduler 不可用时新任务返回 503。
-- `GET /api/v1/agent/approvals` 列出待审批，`GET /api/v1/agent/approvals/{approval_id}/preview` 核对目标、内容和文件版本。调用 `POST /api/v1/agent/approvals/{run_id}/decision` 时传预览时读取的 `approval_id`，当前操作变动时返回 409。
+- `GET /api/v1/agent/approvals` 列出待审批，`GET /api/v1/agent/approvals/{approval_id}/preview` 核对目标、内容和文件版本。调用 `POST /api/v1/agent/approvals/{run_id}/decision` 时须传 `user_id`、`approve` 和预览对应的 `approval_id`。缺少审批 ID 返回 422，当前操作变动时返回 409。
 - `GET /api/v1/agent/artifacts`、`GET /agent/artifacts/{id}`：读取 `save_career_note` 产物。
 - `POST /api/v1/agent/teams`、`GET /agent/teams/{team_id}/tasks`、`POST /agent/tasks/{id}/cancel`：M6 子任务、结果投影与父取消级联。
 - `POST/GET /api/v1/agent/schedules`、`POST /agent/schedules/{id}/state`、`POST /agent/schedules/{id}/trigger`：M8 持久计划；`(schedule_id,due_at)` 幂等；`role_id` 可选绑定持久角色。
@@ -146,8 +146,8 @@ python -m app.runtime.agent.scheduler
 - `GET /api/v1/agent/notifications`、`POST /agent/notifications/read`、`GET /api/v1/agent/search`：派生通知（不外发）与只读任务搜索。
 - `POST/GET /api/v1/agent/mcp/connectors` 注册及列出连接器。`POST /api/v1/agent/mcp/connectors/{id}/state` 启用或停用，`/revoke` 撤销，`/admit` 核对准入。 [Agent 调用外部 MCP](#agent-调用外部-mcp)
 - `POST /api/v1/agent/wake/reconcile`、`GET /agent/wake/reports`：M8 唤醒对账。调度器启动时会自动以上一次心跳为窗口对账，这两个端点用于运维复算与解释；报告只是诊断证据。
-- `GET /api/v1/runtime/status?user_id=...` 返回账号范围内的 Run、审批、过期租约及 Worker、scheduler 心跳。启用鉴权时，查询实例诊断需要 `instance=true` 和独立 `OPS_ACCESS_TOKEN`。`/health/ready` 检查数据库和检索依赖。
-- 运行 `/agent` 前完成[持久 Agent 启动配置](#启动持久-agent)，并在 `runtime/status` 检查 scheduler 心跳。
+- `GET /api/v1/runtime/status?user_id=...` 返回账号范围内的 Run、审批、过期租约及 Worker、scheduler 心跳。调度器的 `last_scheduler_tick` 为最近完成准入轮询的 Unix 时间戳。启用鉴权时，查询实例诊断需要 `instance=true` 和独立 `OPS_ACCESS_TOKEN`。`/health/ready` 检查数据库和检索依赖。
+- 角色的 `model_policy` 支持 `provider` 与 `model`。使用部署配置的服务地址和凭据，`provider: demo` 可选择本地预览。预算字段为 `max_turns`、`max_input_bytes`、`max_output_tokens`，同时受部署上限约束。`output_schema` 使用无引用的 JSON Schema Draft 2020-12。回答未通过校验时，Run 以 `invalid_role_output` 结束。
 - 真实模型需 `AGENT_MODEL_PROVIDER=openai_compatible|deepseek|local` 与 `AI_API_KEY`；Demo/scripted 离线可用。真实供应商计费与 usage 未对账。
 - 本地运维：`LOG_DIR` 控制 worker/scheduler 的滚动日志（空值表示只输出 stdout）；`python -m app.runtime.backup --database-url sqlite+aiosqlite:///... --out backups` 生成一致性快照，`--verify <file>` 校验完整性与迁移版本。PostgreSQL 请用 `pg_dump`，CLI 会明确拒绝。
 - 桌面客户端：开机自启默认关闭，在 `/settings` 打开后写入当前用户启动项；唤醒任务只提供 `WakeToRun` 定义，需要显式注册，应用不会自动创建。
@@ -238,8 +238,8 @@ python -m app.mcp.server --transport streamable-http --host 0.0.0.0 --port 8001
 外部连接器在 Windows AppContainer 里运行受信的 stdio 服务。要体验这条链路，先在 `backend/` 中暂存运行时，再在启动 scheduler 前设置下方环境变量。桌面模式下请从同一配置环境启动宿主。
 
 ```powershell
-# 一次性：暂存自包含运行时并授予容器读取权限（--grant-loopback 需管理员）
-python tools/sandbox_stage.py --confirm --grant-loopback
+# 一次性：暂存自包含运行时并授予容器读取权限
+python tools/sandbox_stage.py --confirm
 
 # scheduler 启动环境
 $env:AGENT_SANDBOX = "appcontainer"

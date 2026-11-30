@@ -6,6 +6,10 @@ All notable changes to CareerLens are documented here.
 
 ### Windows desktop preview
 
+- 安装版 Agent 使用 AppContainer 和宿主管道。桌面身份迁移为当前用户 DPAPI 文件，旧 SQLite 升级出错时从校验过的快照恢复。
+- 调度器延后超过限额的计划，暂停授权失效的计划。审批请求须携带对应 ID。结算前重新校验原令牌、租约、会话代际和资料删除代际。
+- 同一 Run 支持多批专家委派及与审批交替恢复。角色会话使用冻结的模型、预算和结构化输出配置，长任务将较早工具结果压缩为持久检查点。职业工具覆盖证据、Wiki、岗位、学习路线和报告草稿。
+
 - 安装构建随附 Python、API、Worker、scheduler、SQLite 迁移及静态工作台。安装包以独立的 desktop 预览标签发布，带 SHA256 和 Python 依赖清单。安装档改用 pypdf 解析文本 PDF。
 - 安装后默认建立本机身份和实例密钥。在设置页可连接使用 HTTPS 和账号令牌的 CareerLens 服务，也可在本机配置 Demo、兼容 API 或 Ollama。Windows 使用 DPAPI 保存本机模型密钥。
 - Agent 工作台按会话、对话与任务进度组织。可重开原任务、查看操作全文和证据原文，以及从进度自动打开专家任务。发送结果不确定时用同一请求键重试。

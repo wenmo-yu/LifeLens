@@ -14,7 +14,6 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.schedule import AgentSchedule
 from app.models.wake import AgentWakeReport
 from app.runtime.agent import schedule as schedule_service
 
@@ -40,30 +39,13 @@ async def reconcile(
 
     start, end = build_window(last_seen, now)
     gap = end - start
-    rows = list(
-        await session.scalars(
-            select(AgentSchedule.id)
-            .where(
-                AgentSchedule.state == "active",
-                AgentSchedule.next_due >= start,
-                AgentSchedule.next_due <= end,
-            )
-            .order_by(AgentSchedule.next_due)
-            .limit(limit)
-        )
-    )
+    rows = await schedule_service.due_schedules(session, moment=end, limit=limit, since=start)
     triggered = 0
     skipped = 0
-    for schedule_id in rows:
-        record = await session.get(AgentSchedule, schedule_id)
-        if record is None:
-            continue
-        try:
-            occurrence = await schedule_service.trigger(
-                session, user_id=record.user_id, schedule_id=schedule_id, now=end
-            )
-        except schedule_service.ScheduleConflict:
-            continue
+    for schedule_id, user_id, due_at in rows:
+        occurrence = await schedule_service.trigger_automatic(
+            session, user_id=user_id, schedule_id=schedule_id, due_at=due_at, moment=end,
+        )
         if occurrence is None:
             continue
         if occurrence.status == "skipped":

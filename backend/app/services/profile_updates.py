@@ -93,9 +93,7 @@ def _deterministic_changes(message: str) -> list[dict]:
     return changes
 
 
-async def create_proposal(
-    session: AsyncSession, *, user_id: str, message: str
-) -> ProfileUpdateProposal:
+async def draft_changes(message: str) -> list[dict]:
     provider = get_llm_provider("analysis")
     changes = _deterministic_changes(message)
     if provider.diagnostics["provider"] != "demo":
@@ -114,6 +112,13 @@ async def create_proposal(
                 changes = [item.model_dump() for item in parsed.changes]
         except Exception:
             pass
+    return changes
+
+
+async def create_proposal(
+    session: AsyncSession, *, user_id: str, message: str
+) -> ProfileUpdateProposal:
+    changes = await draft_changes(message)
     await check_write_scope(session, user_id)
     proposal = ProfileUpdateProposal(user_id=user_id, message=message, changes=changes)
     session.add(proposal)

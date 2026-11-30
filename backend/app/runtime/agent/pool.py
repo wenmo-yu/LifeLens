@@ -3,7 +3,7 @@
 Rules taken from the V4 contract:
 
 * a warm shell holds no user history and cannot be reused across sessions;
-* ``reserve`` is atomic and a bound shell is never returned to the pool;
+* ``reserve`` is atomic and an idle bound shell can only serve its session;
 * a lost shell becomes ``faulted`` and is replaced with jittered backoff;
 * warm TTL and idle-bound TTL evict without touching an active run.
 
@@ -116,10 +116,15 @@ class Pool:
         slot.state_changed_at = self._clock()
         slot.busy = False
 
-    def reserve(self, *, session_id: str, generation: int, run_id: str) -> Slot | None:
-        """Atomically take one warm shell for a session. Never reuses a bound shell."""
+    def idle_bound(self) -> list[Slot]:
+        return [
+            slot for slot in self.active() if slot.bound and not slot.busy and slot.state == READY
+        ]
 
-        candidates = sorted(self.warm(), key=lambda slot: slot.state_changed_at)
+    def reserve(self, *, session_id: str, generation: int, run_id: str) -> Slot | None:
+        """Prefer a safely reset runtime for this session, then a fresh shell."""
+        compatible = [slot for slot in self.idle_bound() if slot.session_id == session_id]
+        candidates = sorted(compatible or self.warm(), key=lambda slot: slot.state_changed_at)
         if not candidates:
             return None
         slot = candidates[0]
@@ -147,6 +152,14 @@ class Pool:
         slot.state = WAITING
         slot.state_changed_at = self._clock()
         slot.busy = True
+
+    def mark_idle(self, slot: Slot) -> None:
+        self._expect(slot, (RUNNING,))
+        slot.state = READY
+        slot.run_id = None
+        slot.fencing_token = 0
+        slot.busy = False
+        slot.state_changed_at = self._clock()
 
     def drain(self, slot: Slot, reason: str) -> None:
         if slot.terminal:

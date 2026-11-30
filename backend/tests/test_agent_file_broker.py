@@ -216,7 +216,10 @@ async def test_write_file_denies_symlinked_parent(session_factory, tmp_path, mon
     outside.rmdir()
 
 
-async def test_pending_file_effect_recovers_observed_result(session_factory, tmp_path, monkeypatch):
+@pytest.mark.parametrize("file_changed", [False, True])
+async def test_pending_file_effect_recovers_observed_result(
+    session_factory, tmp_path, monkeypatch, file_changed,
+):
     configure(monkeypatch, tmp_path)
     args = {"path": "journal.txt", "content": "Reviewed update", "expected_version": None}
     async with session_factory() as session:
@@ -243,6 +246,15 @@ async def test_pending_file_effect_recovers_observed_result(session_factory, tmp
             pytest.fail("A recovered effect must not write the file again")
 
         monkeypatch.setattr(file_broker, "_replace", unexpected_replace)
+        if file_changed:
+            (tmp_path / "journal.txt").write_text("User edit", encoding="utf-8")
+            with pytest.raises(tools.ToolRejected, match="review") as unknown:
+                await _invoke(session, args=args, approval=approval, fence=2)
+            assert unknown.value.persist
+            assert ledger.status == "unknown"
+            await session.commit()
+            assert (tmp_path / "journal.txt").read_text(encoding="utf-8") == "User edit"
+            return
         recovered = await _invoke(session, args=args, approval=approval, fence=2)
         await session.commit()
     assert recovered["version"] == hashlib.sha256(b"Reviewed update").hexdigest()

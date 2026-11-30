@@ -47,17 +47,24 @@ def run_migrations(database_url: str | None = None, *, backup_before_upgrade: bo
     config_path = Path(__file__).parents[1] / "alembic.ini"
     alembic_config = Config(str(config_path))
     alembic_config.attributes["database_url"] = selected_url
+    snapshot = None
     if backup_before_upgrade:
-        from app.runtime.backup import backup, sqlite_path, verify
+        from app.runtime.backup import backup, restore_snapshot, sqlite_path, verify
 
         database = sqlite_path(selected_url)
         target_revision = ScriptDirectory.from_config(alembic_config).get_current_head()
         if database.is_file() and verify(database).get("revision") != target_revision:
-            backup(selected_url, database.parent / "backups")
-    adopted_legacy = asyncio.run(_prepare_legacy_database(selected_url))
-    if adopted_legacy:
-        command.stamp(alembic_config, "d0e1f2a3b4c5")
-    command.upgrade(alembic_config, "head")
+            snapshot = backup(selected_url, database.parent / "backups")
+    try:
+        adopted_legacy = asyncio.run(_prepare_legacy_database(selected_url))
+        if adopted_legacy:
+            command.stamp(alembic_config, "d0e1f2a3b4c5")
+        command.upgrade(alembic_config, "head")
+    except Exception as exc:
+        if snapshot is not None:
+            restore_snapshot(database, snapshot)
+            raise RuntimeError(f"Migration failed; restored {snapshot.name}") from exc
+        raise
 
 
 if __name__ == "__main__":

@@ -20,10 +20,10 @@ from app.core.database import get_session
 from app.models.agent import AgentApproval, AgentArtifact, AgentRuntimeSlot
 from app.models.run import AgentRun
 from app.runtime import heartbeat
+from app.runtime.agent import continuation, store, tools
 from app.runtime.agent import roles as role_service
-from app.runtime.agent import store, tools
 from app.runtime.daemon import model_settings
-from app.runtime.store import RunAccessRevoked
+from app.runtime.store import RunAccessRevoked, StaleInput
 from app.schemas.agent import (
     ApprovalDecision,
     ApprovalPreview,
@@ -143,8 +143,11 @@ async def submit_turn(
 ):
     principal = await _authorize(session, payload.user_id, authorization, "write")
     settings = get_settings()
+    unavailable_sandbox = (
+        settings.agent_sandbox == "appcontainer" and not settings.agent_sandbox_runtime
+    )
     accept_new = False
-    if settings.agent_runtime_enabled:
+    if settings.agent_runtime_enabled and not unavailable_sandbox:
         heartbeats = await heartbeat.read_status(
             session, stale_after_seconds=settings.agent_lease_seconds * 3,
         )
@@ -160,9 +163,13 @@ async def submit_turn(
             accept_new=accept_new,
         )
     except store.AgentRuntimeUnavailable as exc:
+        if unavailable_sandbox:
+            raise HTTPException(503, "The required Agent sandbox is unavailable.") from exc
         raise HTTPException(
             503, "Agent scheduler is unavailable. Start it and wait for its heartbeat.",
         ) from exc
+    except store.AgentQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
     except store.AgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except RunAccessRevoked as exc:
@@ -197,7 +204,8 @@ async def preview_approval(
     if entry is None:
         raise HTTPException(404, "This approval is no longer pending")
     approval, state = entry
-    pending = (state or {}).get("pending_tool") or {}
+    current = continuation.read(state or {})
+    pending = current.get("tool") or {}
     args = pending.get("args") or {}
     if (
         pending.get("approval_id") != approval.id
@@ -233,6 +241,10 @@ async def decide_approval(
             session, user_id=payload.user_id, run_id=run_id, approve=payload.approve,
             approval_id=payload.approval_id,
         )
+    except RunAccessRevoked as exc:
+        raise HTTPException(403, "Run permission was revoked") from exc
+    except StaleInput as exc:
+        raise HTTPException(409, "Run inputs were deleted") from exc
     except store.AgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     if run is None:
@@ -288,6 +300,8 @@ async def runtime_capabilities(
         "agent_runtime_enabled": settings.agent_runtime_enabled,
         "executor_kinds": ["workflow", "agent"],
         "model_provider": settings.agent_model_provider,
+        "sandbox_mode": settings.agent_sandbox,
+        "session_runtime_reuse": settings.agent_reuse_session_runtime,
         "limits": {
             "max_running": settings.agent_max_running,
             "warm_target": settings.agent_warm_target,
@@ -333,7 +347,9 @@ async def runtime_status(
         select(AgentRun.status, func.count()).where(*run_scope).group_by(AgentRun.status)
     ))
     approvals = await session.scalar(
-        select(func.count()).select_from(AgentApproval).where(*approval_scope)
+        select(func.count()).select_from(AgentApproval)
+        .join(AgentRun, AgentRun.id == AgentApproval.run_id)
+        .where(*approval_scope, *run_scope, AgentRun.status == "waiting_confirmation")
     )
     expired = await session.scalar(
         select(func.count())

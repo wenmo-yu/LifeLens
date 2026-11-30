@@ -92,6 +92,9 @@ def main() -> int:
         elif method == "runtime.shutdown":
             respond(request_id, {"stopping": True})
             return 0
+        elif method == "runtime.reset":
+            run = None
+            respond(request_id, {"reset": True})
         else:
             respond(request_id, {"pong": True})
     return 0

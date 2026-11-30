@@ -16,6 +16,47 @@
     "stdout": "只允许协议帧",
     "stderr": "只允许诊断日志，不参与协议"
   },
+  "production_methods": [
+    {
+      "name": "runtime.reset",
+      "direction": "scheduler_to_runtime",
+      "id_space": "s",
+      "required_params": ["run_id", "session_id", "runtime_generation"],
+      "optional_params": [],
+      "params_schema": {
+        "type": "object",
+        "required": ["run_id", "session_id", "runtime_generation"],
+        "properties": {
+          "run_id": {"type": "string"},
+          "session_id": {"type": "string"},
+          "runtime_generation": {"type": "integer", "minimum": 1}
+        },
+        "additionalProperties": false
+      },
+      "result_schema": {"type": "object", "required": ["reset"], "properties": {"reset": {"const": true}}},
+      "idempotent": false,
+      "errors": ["stale_generation"]
+    },
+    {
+      "name": "gateway.request",
+      "direction": "runtime_to_scheduler",
+      "id_space": "c",
+      "required_params": ["path", "body"],
+      "optional_params": [],
+      "params_schema": {
+        "type": "object",
+        "required": ["path", "body"],
+        "properties": {
+          "path": {"enum": ["/internal/agent/model/complete", "/internal/agent/tools/invoke", "/internal/agent/checkpoint"]},
+          "body": {"type": "object"}
+        },
+        "additionalProperties": false
+      },
+      "result_schema": {"$ref": "runtime-jsonl-v1.schema.json#/$defs/gateway"},
+      "idempotent": false,
+      "errors": ["invalid_params"]
+    }
+  ],
   "methods": [
     {
       "name": "runtime.bind",

@@ -85,6 +85,33 @@ def test_alembic_upgrade_creates_current_schema(tmp_path):
     engine.dispose()
 
 
+def test_desktop_migration_failure_restores_verified_snapshot(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    database = tmp_path / "profile.db"
+    url = f"sqlite+aiosqlite:///{database.as_posix()}"
+    config = Config("alembic.ini")
+    config.attributes["database_url"] = url
+    previous = "d2e3f4a5b6c7"
+    command.upgrade(config, previous)
+
+    def fail_after_partial_change(_config, _target):
+        with closing(sqlite3.connect(database)) as connection:
+            connection.execute("CREATE TABLE incomplete_upgrade (id INTEGER)")
+            connection.commit()
+        raise RuntimeError("simulated migration failure")
+
+    monkeypatch.setattr(command, "upgrade", fail_after_partial_change)
+    with pytest.raises(RuntimeError, match="restored"):
+        run_migrations(url, backup_before_upgrade=True)
+    assert verify(database)["revision"] == previous
+    with closing(sqlite3.connect(database)) as connection:
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'incomplete_upgrade'"
+        ).fetchone()
+
+
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
 def test_previous_revision_upgrades_live_records(tmp_path, dialect):
     if dialect == "postgresql":

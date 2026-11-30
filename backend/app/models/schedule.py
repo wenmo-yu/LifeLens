@@ -43,6 +43,7 @@ class AgentSchedule(Base):
     # frozen tool allowlist (M8 role-schedule linkage).
     role_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     next_due: Mapped[int] = mapped_column(Integer, nullable=False)
+    retry_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_occurrence: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

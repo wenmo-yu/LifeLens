@@ -58,6 +58,24 @@ async def test_unavailable_scheduler_rejects_new_turn_without_losing_idempotent_
     assert len(history.json()) == 1
 
 
+async def test_required_sandbox_missing_blocks_new_turn_and_allows_replay(agent_api, monkeypatch):
+    client, factory = agent_api
+    session_id, run_id, _, _ = await create_turn(client, factory)
+    settings = get_settings().model_copy(update={
+        "agent_runtime_enabled": True, "agent_sandbox": "appcontainer",
+        "agent_sandbox_runtime": "",
+    })
+    monkeypatch.setattr(agent_routes, "get_settings", lambda: settings)
+    url = f"/api/v1/agent/sessions/{session_id}/runs"
+    payload = {"user_id": "agent-user", "text": "Docker 证据"}
+    new = await client.post(url, json=payload, headers={"Idempotency-Key": "sandbox-required"})
+    assert new.status_code == 503
+    assert "sandbox is unavailable" in new.json()["detail"]
+    replay = await client.post(url, json=payload, headers={"Idempotency-Key": "turn-1"})
+    assert replay.status_code == 200
+    assert replay.json()["id"] == run_id
+
+
 async def create_turn(
     client, factory, *, user="agent-user", text="Docker 证据", workspace="default",
 ):
@@ -235,7 +253,7 @@ async def test_model_checkpoint_preserves_usage_and_allows_the_next_call(agent_a
         state = await session.scalar(select(AgentRun.payload).where(AgentRun.id == run_id))
         assert state["reserved_output_tokens"] == 6
         assert state["model_calls"] == 2
-        assert state["runner_checkpoint"]["usage"]["output_tokens"] == 3
+        assert state["continuation"]["checkpoint"]["usage"]["output_tokens"] == 3
 
 
 async def test_cancelling_run_closes_a_silent_upstream_model(agent_api, monkeypatch):
@@ -397,10 +415,11 @@ async def test_approvals_and_runtime_status(agent_api):
         )
     response = await client.get("/api/v1/agent/approvals", params={"user_id": "approver"})
     assert [item["invocation_id"] for item in response.json()] == ["call-9"]
+    approval_id = response.json()[0]["id"]
 
     response = await client.post(
         f"/api/v1/agent/approvals/{run_id}/decision",
-        json={"user_id": "approver", "approve": False},
+        json={"user_id": "approver", "approve": False, "approval_id": approval_id},
     )
     assert response.status_code == 200
     assert response.json()["status"] == "cancelled"
@@ -423,9 +442,10 @@ async def test_runtime_capabilities_reports_limits(agent_api):
     assert response.status_code == 200
     payload = response.json()
     assert payload["executor_kinds"] == ["workflow", "agent"]
-    assert payload["read_only_tools"] == [
+    assert {
         "get_profile", "read_team_mail", "read_workspace_file", "search_evidence",
-    ]
+        "get_evidence", "search_wiki", "analyze_skill_gap", "generate_career_report",
+    }.issubset(payload["read_only_tools"])
     assert payload["limits"]["max_running"] >= 1
 
 
@@ -490,15 +510,20 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
     payload = response.json()
     assert payload["write_tools"] == ["save_career_note", "write_workspace_file"]
     assert payload["tool_ledger"] is True
-    assert payload["read_only_tools"] == [
+    assert {
         "get_profile", "read_team_mail", "read_workspace_file", "search_evidence",
-    ]
+    }.issubset(payload["read_only_tools"])
     preview_url = f"/api/v1/agent/approvals/{item['id']}/preview"
     preview = await client.get(preview_url, params={"user_id": "m5-user"})
     assert preview.status_code == 200
     assert preview.json()["content"] == args["content"]
     foreign = await client.get(preview_url, params={"user_id": "other-user"})
     assert foreign.status_code == 404
+    missing = await client.post(
+        f"/api/v1/agent/approvals/{run_id}/decision",
+        json={"user_id": "m5-user", "approve": True},
+    )
+    assert missing.status_code == 422
     stale = await client.post(
         f"/api/v1/agent/approvals/{run_id}/decision",
         json={"user_id": "m5-user", "approve": True, "approval_id": "other-approval"},
@@ -514,6 +539,6 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
         assert decision.json()["status"] == "queued"
     conflict = await client.post(
         f"/api/v1/agent/approvals/{run_id}/decision",
-        json={"user_id": "m5-user", "approve": False},
+        json={"user_id": "m5-user", "approve": False, "approval_id": item["id"]},
     )
     assert conflict.status_code == 409

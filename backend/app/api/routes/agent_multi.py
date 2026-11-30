@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_session
 from app.runtime.agent import multi
 from app.runtime.agent import schedule as schedule_service
+from app.runtime.agent.store import AgentConflict, AgentQueueFull
+from app.runtime.store import RunAccessRevoked
 from app.schemas.agent_multi import (
     ScheduleCreate,
     ScheduleOccurrenceRead,
@@ -49,10 +51,10 @@ async def create_team(
         )
     except multi.MultiAgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
-    except Exception as exc:
-        if type(exc).__name__ == "RunAccessRevoked":
-            raise HTTPException(403, "Run permission was revoked") from exc
-        raise
+    except AgentQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except RunAccessRevoked as exc:
+        raise HTTPException(403, "Run permission was revoked") from exc
     await session.commit()
     return {"team_id": parent.team_id, "parent_task_id": parent.id}
 
@@ -82,6 +84,10 @@ async def retry_task(
         )
     except multi.MultiAgentConflict as exc:
         raise HTTPException(409, str(exc)) from exc
+    except AgentQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except RunAccessRevoked as exc:
+        raise HTTPException(403, "Run permission was revoked") from exc
     await session.commit()
     return {"team_id": parent.team_id, "parent_task_id": parent.id}
 
@@ -239,7 +245,9 @@ async def trigger_schedule(
         occurrence = await schedule_service.trigger(
             session, user_id=user_id, schedule_id=schedule_id, now=moment, manual=True
         )
-    except schedule_service.ScheduleConflict as exc:
+    except AgentQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except (schedule_service.ScheduleConflict, AgentConflict, RunAccessRevoked) as exc:
         raise HTTPException(409, str(exc)) from exc
     if occurrence is None:
         raise HTTPException(404, "Schedule not found")
