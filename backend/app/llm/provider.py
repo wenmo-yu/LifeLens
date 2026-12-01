@@ -67,6 +67,16 @@ class DemoProvider:
         raise RuntimeError("No remote or local language model is configured")
 
 
+def json_messages(system_prompt: str, user_prompt: str, schema: dict) -> list[dict]:
+    schema_text = json.dumps(schema, ensure_ascii=False)
+    return [
+        {"role": "system", "content": (
+            f"{system_prompt}\n只输出一个 JSON 对象，不要 Markdown。JSON Schema: {schema_text}"
+        )},
+        {"role": "user", "content": user_prompt},
+    ]
+
+
 class OpenAICompatibleProvider:
     def __init__(
         self,
@@ -97,29 +107,27 @@ class OpenAICompatibleProvider:
         schema: dict[str, Any],
         operation: str = "generation",
     ) -> dict[str, Any]:
+        value, _ = await self.generate_json_with_usage(
+            messages=json_messages(system_prompt, user_prompt, schema), operation=operation,
+        )
+        return value
+
+    async def generate_json_with_usage(
+        self, *, messages: list[dict], operation: str, max_output_tokens: int | None = None,
+    ) -> tuple[dict[str, Any], dict[str, int]]:
         started = time.perf_counter()
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        schema_text = json.dumps(schema, ensure_ascii=False)
         settings = get_settings()
-        if len(system_prompt) + len(user_prompt) + len(schema_text) > settings.ai_max_prompt_chars:
+        if sum(len(item["content"]) for item in messages) > settings.ai_max_prompt_chars:
             raise ModelUnavailable("input_budget")
         payload = {
             "model": self.model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        f"{system_prompt}\n只输出一个 JSON 对象，不要 Markdown。"
-                        f"JSON Schema: {schema_text}"
-                    ),
-                },
-                {"role": "user", "content": user_prompt},
-            ],
+            "messages": messages,
             "response_format": {"type": "json_object"},
             "temperature": 0.1,
-            "max_tokens": settings.ai_max_output_tokens,
+            "max_tokens": max_output_tokens or settings.ai_max_output_tokens,
         }
         with trace_operation(
             "llm.generate_json",
@@ -165,12 +173,19 @@ class OpenAICompatibleProvider:
                 span.set_attribute("careerlens.status", "error")
                 span.set_attribute("error.type", reason)
                 raise ModelUnavailable(reason) from None
-            metric = self._record(operation, started, "success", body.get("usage", {}), None)
+            usage = body.get("usage")
+            usage = usage if isinstance(usage, dict) else {}
+            metric = self._record(operation, started, "success", usage, None)
             span.set_attribute("careerlens.status", "success")
             span.set_attribute("gen_ai.usage.input_tokens", metric.prompt_tokens)
             span.set_attribute("gen_ai.usage.output_tokens", metric.completion_tokens)
             span.set_attribute("careerlens.estimated_cost_usd", metric.estimated_cost_usd)
-            return value
+            return value, {
+                public: usage[key]
+                for public, key in (("input_tokens", "prompt_tokens"),
+                                    ("output_tokens", "completion_tokens"))
+                if type(usage.get(key)) is int and usage[key] >= 0
+            }
 
     def _record(
         self,

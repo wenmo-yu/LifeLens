@@ -132,7 +132,9 @@ def clarify(_: CareerState) -> dict:
 
 def compose_gap_answer(state: CareerState) -> dict:
     analysis = state["job_analysis"] or {}
-    gaps = analysis.get("gaps", [])
+    gaps = [item for item in analysis.get("gaps", [])
+            if item.get("assessment_source") == "user_confirmed"]
+    verification = analysis.get("verification", [])
     partial = [item["name"] for item in analysis.get("matches", []) if item["status"] == "partial"]
     if gaps:
         gap_text = "、".join(item["name"] for item in gaps)
@@ -147,9 +149,12 @@ def compose_gap_answer(state: CareerState) -> dict:
         next_step = (
             f"第一步：{first_step['goal']}" if first_step else "先为缺口补充可核验项目证据。"
         )
-        answer = f"针对 {analysis['title']}，当前缺少直接证据的要求是：{gap_text}。{next_step}"
+        answer = f"针对 {analysis['title']}，你已确认需要补齐：{gap_text}。{next_step}"
     else:
-        answer = f"针对 {analysis['title']}，当前规则未识别出完全缺失的要求。"
+        answer = f"针对 {analysis['title']}，当前没有用户确认的缺口。"
+    if verification:
+        names = "、".join(item["name"] for item in verification)
+        answer += f"这些要求待核实：{names}。可以先补充对应的项目或经历。"
     if partial:
         answer += f" 另有部分支持、仍需加强的能力：{'、'.join(partial)}。"
     answer += "此结论来自已保存的岗位分析，属于规则判断，不是录用概率。"
@@ -356,6 +361,9 @@ async def run_career_graph(
                     "score": job_analysis.score,
                     "matches": job_analysis.matches,
                     "gaps": job_analysis.gaps,
+                    "verification": job_analysis.report.get(
+                        "verification_items", job_analysis.gaps,
+                    ),
                     "learning_path": job_analysis.learning_path,
                 }
                 if job_analysis

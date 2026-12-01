@@ -24,14 +24,23 @@ from app.models.agent import AgentApproval, AgentMessage, AgentSession
 from app.models.evidence import Evidence
 from app.models.multi import AgentTask
 from app.models.run import TERMINAL, AgentRun, RunEvent
+from app.runtime.agent import context, continuation, execution
+from app.runtime.agent.capability import Capability
 from app.runtime.store import (
     ACTIVE_QUEUE,
     DELETION,
+    RunAccessRevoked,
+    StaleInput,
+    close_agent_barriers,
+    end,
     now_seconds,
     read_scope,
     require_run_actor,
-    scope,
 )
+from app.runtime.store import (
+    scope as lock_user_scope,
+)
+from app.security.auth import account_was_deleted
 from app.services.citations import supported_references
 
 # Must stay in sync with contracts/agent-runtime-v1.json (asserted in tests).
@@ -51,6 +60,7 @@ RUN_EVENT_KINDS = (
     "run.interrupted",
     "run.failed",
     "run.cancelled",
+    "privacy.redacted",
 )
 
 
@@ -60,6 +70,10 @@ class AgentConflict(ValueError):
 
 class AgentRuntimeUnavailable(RuntimeError):
     """The API cannot accept a new turn while the scheduler is unavailable."""
+
+
+class AgentQueueFull(AgentConflict):
+    """The user's outstanding Agent runs have reached the admission limit."""
 
 
 class StaleClaim(Exception):
@@ -90,6 +104,9 @@ class AgentEvent:
 async def create_session(
     session: AsyncSession, *, user_id: str, title: str = "", workspace_id: str = "default"
 ) -> AgentSession:
+    await lock_user_scope(session, user_id)
+    if await account_was_deleted(session, user_id):
+        raise RunAccessRevoked
     record = AgentSession(user_id=user_id, title=title[:200], workspace_id=workspace_id[:36])
     session.add(record)
     await session.flush()
@@ -165,6 +182,7 @@ async def read_messages(
     limit: int = 100,
     latest: bool = False,
     through_seq: int | None = None,
+    before_seq: int | None = None,
 ) -> list[AgentMessage]:
     query = select(AgentMessage).where(
         AgentMessage.session_id == session_id,
@@ -173,6 +191,8 @@ async def read_messages(
     )
     if through_seq is not None:
         query = query.where(AgentMessage.message_seq <= through_seq)
+    if before_seq is not None:
+        query = query.where(AgentMessage.message_seq < before_seq)
     sort_key = AgentMessage.message_seq.desc() if latest else AgentMessage.message_seq
     rows = list(await session.scalars(query.order_by(sort_key).limit(limit)))
     if latest:
@@ -192,6 +212,7 @@ async def submit_turn(
 ) -> tuple[AgentRun, bool]:
     """Queue input durably. Claiming the run appends it to the session history."""
 
+    await lock_user_scope(session, user_id)
     record = await get_session(session, user_id, session_id, lock=True)
     if record is None:
         raise AgentConflict("Session not found")
@@ -214,24 +235,41 @@ async def submit_turn(
         return existing, False
     if not accept_new:
         raise AgentRuntimeUnavailable("Agent scheduler is unavailable")
-    pending = await session.scalar(
-        select(func.count())
-        .select_from(AgentRun)
-        .where(
-            AgentRun.user_id == user_id,
-            AgentRun.executor_kind == "agent",
-            AgentRun.status.not_in(TERMINAL),
-        )
-    )
-    if pending >= get_settings().agent_pending_per_user:
-        raise AgentConflict("Too many active agent runs for this user")
+    if not await available_agent_slots(session, user_id):
+        raise AgentQueueFull("Too many active agent runs for this user")
 
+    from app.models.role import AgentRole
+    from app.runtime.agent.roles import role_snapshot
+
+    payload = {
+        "session_id": session_id, "text": text, "user_input_pending": True, "retry_failures": 0,
+    }
+    role = await session.scalar(select(AgentRole).where(
+        AgentRole.user_id == user_id, AgentRole.session_id == session_id,
+        AgentRole.workspace_id == record.workspace_id,
+    ))
+    if role is not None:
+        if role.state != "active":
+            raise AgentConflict("Role is not active")
+        try:
+            # Old role records accepted budgets above the runtime maximum.
+            requested = dict(role.budget)
+            if type(requested.get("max_turns")) is int:
+                requested["max_turns"] = min(
+                    requested["max_turns"], execution.MAX_AGENT_TURNS,
+                )
+            payload["agent_limits"] = execution.effective_limits(
+                execution.limits(requested), get_settings(),
+            )
+        except execution.InvalidExecutionSpec as exc:
+            raise AgentConflict(str(exc)) from exc
+        payload["role"] = role_snapshot(role)
     run = AgentRun(
         user_id=user_id,
         actor_token_id=token_id,
         request_key=request_key,
         request_hash=digest,
-        payload={"session_id": session_id, "text": text, "user_input_pending": True},
+        payload=payload,
         operation="agent_turn",
         executor_kind="agent",
         session_id=session_id,
@@ -244,6 +282,20 @@ async def submit_turn(
     await session.flush()
     await _append(session, run, None, "run.queued", {"session_id": session_id, "attempt": 0})
     return run, True
+
+
+async def available_agent_slots(session: AsyncSession, user_id: str) -> int:
+    """Caller holds the user admission lock when reserving a batch."""
+    pending = await session.scalar(
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.user_id == user_id,
+            AgentRun.executor_kind == "agent",
+            AgentRun.status.not_in(TERMINAL),
+        )
+    )
+    return max(0, get_settings().agent_pending_per_user - (pending or 0))
 
 
 async def _append(
@@ -290,8 +342,19 @@ async def claim_agent_run(
 
     # Reserve the instance admission row before counting runs. An empty user
     # id is reserved for this internal lock and cannot be issued an API token.
-    await scope(session, "", "agent_admission")
+    await lock_user_scope(session, "", "agent_admission")
     now = now_seconds()
+    abandoned = list(await session.scalars(
+        select(AgentRun).where(
+            AgentRun.executor_kind == "agent",
+            AgentRun.status.in_((*ACTIVE_QUEUE, "waiting_confirmation")),
+            AgentRun.created_at <= datetime.now(UTC) - timedelta(
+                hours=get_settings().run_pending_hours,
+            ),
+        ).order_by(AgentRun.created_at).limit(16).with_for_update(skip_locked=True)
+    ))
+    for run in abandoned:
+        await end(session, run, "failed", reason="run_expired")
     expired = list(
         await session.scalars(
             select(AgentRun)
@@ -309,11 +372,9 @@ async def claim_agent_run(
     for run in expired:
         run.fencing_token += 1
         uncertain = (run.payload or {}).get("model_inflight")
-        if uncertain or run.attempts >= run.max_attempts:
+        if uncertain or not _record_retry(run):
             reason = "model_interrupted" if uncertain else "lease_expired"
-            await _append(session, run, None, "run.failed", {"reason": reason})
-            run.status, run.error_code, run.payload = "failed", reason, {}
-            run.lease_owner = run.lease_until = None
+            await end(session, run, "failed", reason=reason)
             continue
         run.status = "interrupted"
         run.lease_owner = None
@@ -428,6 +489,14 @@ async def bind_generation(
 ) -> int:
     """Atomically bump and return the session runtime generation for this bind."""
 
+    await lock_user_scope(session, claim.user_id)
+    run = await _lock_claim(session, claim)
+    if (
+        run.status != "running" or run.lease_owner != claim.owner
+        or (run.lease_until or 0) <= now_seconds()
+    ):
+        raise StaleClaim("Claim is no longer current")
+    await require_run_authority(session, run)
     record = await get_session(session, claim.user_id, claim.session_id, lock=True)
     if record is None or record.status != "active":
         raise AgentConflict("Session is not bindable")
@@ -442,6 +511,10 @@ async def _lock_claim(session: AsyncSession, claim: AgentClaim) -> AgentRun:
         .options(undefer(AgentRun.payload))
         .where(
             AgentRun.id == claim.run_id,
+            AgentRun.user_id == claim.user_id,
+            AgentRun.session_id == claim.session_id,
+            AgentRun.executor_kind == "agent",
+            AgentRun.attempts == claim.attempt,
             AgentRun.fencing_token == claim.fencing_token,
             AgentRun.status.in_(("running", "waiting_confirmation")),
         )
@@ -452,12 +525,53 @@ async def _lock_claim(session: AsyncSession, claim: AgentClaim) -> AgentRun:
     return run
 
 
+async def require_run_authority(session: AsyncSession, run: AgentRun) -> None:
+    await require_run_actor(session, run.user_id, run.actor_token_id)
+    if run.input_epoch != await read_scope(session, run.user_id, DELETION):
+        raise StaleInput("Agent inputs were deleted")
+
+
+async def require_active_execution(
+    session: AsyncSession, claim: AgentClaim | Capability, *, generation: int,
+    lock: bool,
+) -> tuple[AgentRun, AgentSession]:
+    """Validate one execution identity under the same lock order as revocation."""
+    if lock:
+        await lock_user_scope(session, claim.user_id)
+    predicates = [
+        AgentRun.id == claim.run_id, AgentRun.user_id == claim.user_id,
+        AgentRun.session_id == claim.session_id, AgentRun.executor_kind == "agent",
+        AgentRun.status == "running", AgentRun.attempts == claim.attempt,
+        AgentRun.fencing_token == claim.fencing_token, AgentRun.lease_owner.is_not(None),
+        AgentRun.lease_until > now_seconds(),
+    ]
+    if isinstance(claim, AgentClaim):
+        predicates.append(AgentRun.lease_owner == claim.owner)
+    if lock:
+        held = await session.execute(update(AgentRun).where(*predicates).values(
+            fencing_token=AgentRun.fencing_token,
+        ))
+        if held.rowcount != 1:
+            raise StaleClaim("Claim is no longer current")
+    run = await session.scalar(
+        select(AgentRun).options(undefer(AgentRun.payload)).where(*predicates)
+        .execution_options(populate_existing=True)
+    )
+    record = await get_session(session, claim.user_id, claim.session_id)
+    if run is None or record is None or record.status != "active" or (
+        generation != record.runtime_generation
+    ):
+        raise StaleClaim("Claim is no longer current")
+    await require_run_authority(session, run)
+    return run, record
+
+
 async def acknowledge(
     session: AsyncSession, *, claim: AgentClaim, generation: int, slot_id: str
 ) -> int:
     """Record ACK: the CLI accepted the run. This is not success."""
 
-    run = await _lock_claim(session, claim)
+    run, _ = await require_active_execution(session, claim, generation=generation, lock=True)
     run.result = {
         "acknowledged": {
             "attempt": claim.attempt,
@@ -483,7 +597,7 @@ async def append_event(
     kind: str,
     data: dict[str, Any],
 ) -> int:
-    run = await _lock_claim(session, claim)
+    run, _ = await require_active_execution(session, claim, generation=generation, lock=True)
     if generation != (run.result or {}).get("acknowledged", {}).get("runtime_generation"):
         raise StaleClaim("runtime_generation does not match the acknowledged bind")
     return await _append(session, run, claim, kind, data, generation=generation)
@@ -502,10 +616,16 @@ async def settle(
 ) -> AgentRun:
     """Persist settled + committed and only then move the run to terminal."""
 
-    run = await _lock_claim(session, claim)
+    run, record = await require_active_execution(session, claim, generation=generation, lock=True)
     acknowledged = (run.result or {}).get("acknowledged", {})
     if generation != acknowledged.get("runtime_generation"):
         raise StaleClaim("Cannot settle a run from a stale runtime generation")
+    model_state = run.payload or {}
+    usage = model_state.get("model_usage") or usage
+    role = (run.payload or {}).get("role") or {}
+    schema = role.get("output_schema") or {}
+    if stop_reason == "completed" and not execution.valid_output(schema, text):
+        stop_reason, error, text, citations = "failed", "invalid_role_output", "", []
     if stop_reason == "completed":
         cited_ids = {
             str(item["evidence_id"]) for item in citations or [] if item.get("evidence_id")
@@ -525,8 +645,7 @@ async def settle(
         {"stop_reason": stop_reason, "usage": usage or {}, **({"error": error} if error else {})},
         generation=generation,
     )
-    record = await get_session(session, claim.user_id, claim.session_id, lock=True)
-    if record is not None and text:
+    if text and stop_reason == "completed":
         await append_message(
             session,
             record=record,
@@ -534,6 +653,10 @@ async def settle(
             content=text,
             run_id=run.id,
             citations=citations or [],
+        )
+        record.context_memory = context.update_memory(
+            record.context_memory, claim.text, text, epoch=run.input_epoch,
+            message_seq=(run.payload or {}).get("input_message_seq"),
         )
     await _append(
         session,
@@ -550,11 +673,15 @@ async def settle(
         "message": text,
         "citations": citations or [],
         "usage": usage or {},
+        "estimated_input_tokens": (run.payload or {}).get("estimated_input_tokens", 0),
         "stop_reason": stop_reason,
     }
+    if saved_outputs := model_state.get("saved_outputs"):
+        run.result = {**run.result, "saved_outputs": saved_outputs}
     run.lease_owner = None
     run.lease_until = None
     run.payload = {}
+    await close_agent_barriers(session, run.id)
     await session.flush()
     return run
 
@@ -571,6 +698,7 @@ async def wait_for_approval(
     pending_turn: dict | None = None,
     pending_tool: dict | None = None,
 ) -> AgentApproval:
+    await lock_user_scope(session, claim.user_id)
     run = await _lock_claim(session, claim)
     if generation != (run.result or {}).get("acknowledged", {}).get("runtime_generation"):
         raise StaleClaim("Cannot request approval from a stale runtime generation")
@@ -587,98 +715,92 @@ async def wait_for_approval(
         raise AgentConflict(
             "Approval already exists for this invocation with different parameters"
         )
-    if approval is None:
-        approval = AgentApproval(
-            run_id=run.id,
-            user_id=run.user_id,
-            session_id=run.session_id,
-            invocation_id=invocation_id,
-            tool=tool,
-            args_digest=args_digest,
-            scope=scope[:100],
-        )
-        session.add(approval)
-        await session.flush()
+    previous = dict(run.payload or {})
+    current = continuation.read(previous)
+    if run.status == "waiting_confirmation":
+        if approval is not None and current.get("kind") == "waiting_approval" and (
+            (current.get("tool") or {}).get("approval_id") == approval.id
+        ):
+            return approval
+        raise StaleClaim("Run is already waiting for approval")
+    await require_active_execution(session, claim, generation=generation, lock=True)
+    if approval is not None:
+        raise AgentConflict("An approval has already been recorded for this invocation")
+    approval = AgentApproval(
+        run_id=run.id,
+        user_id=run.user_id,
+        session_id=run.session_id,
+        invocation_id=invocation_id,
+        tool=tool,
+        args_digest=args_digest,
+        scope=scope[:100],
+    )
+    session.add(approval)
+    await session.flush()
 
     # Persist the barrier itself, not just a flag: a restarted CLI or daemon
     # must be able to replay exactly one invocation after approval.
-    previous = dict(run.payload or {})
-    was_waiting = (
-        run.status == "waiting_confirmation"
-        and str(previous.get("pending_turn", {}).get("invocation_id", "")) == invocation_id
-        and previous.get("approval_requested") == approval.id
-    )
-    stored = dict(previous)
-    stored.pop("model_inflight", None)
-    if pending_turn is not None:
-        stored["pending_turn"] = dict(pending_turn)
-    if pending_tool is not None:
-        tool_state = dict(pending_tool)
-        tool_state["approval_id"] = approval.id
-        stored["pending_tool"] = tool_state
-    stored["approval_requested"] = approval.id
-    run.payload = stored
+    run.payload = continuation.replace(previous, {
+        "kind": "waiting_approval",
+        "tool": {**(pending_tool or {}), "approval_id": approval.id},
+        "round": pending_turn,
+    })
     run.confirmation = "pending"
     run.status = "waiting_confirmation"
     run.lease_owner = None
     run.lease_until = None
-    if not was_waiting:
-        await _append(
-            session,
-            run,
-            claim,
-            "approval.requested",
-            {
-                "approval_id": approval.id,
-                "invocation_id": invocation_id,
-                "args_digest": args_digest,
-                "tool": tool,
-                "scope": scope,
-            },
-            generation=generation,
-        )
+    await _append(
+        session,
+        run,
+        claim,
+        "approval.requested",
+        {
+            "approval_id": approval.id,
+            "invocation_id": invocation_id,
+            "args_digest": args_digest,
+            "tool": tool,
+            "scope": scope,
+        },
+        generation=generation,
+    )
     await session.flush()
     return approval
 
 
 async def decide_approval(
     session: AsyncSession, *, user_id: str, run_id: str, approve: bool,
-    approval_id: str | None = None,
+    approval_id: str,
 ) -> AgentRun | None:
+    await lock_user_scope(session, user_id)
     run = await session.scalar(
-        select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user_id).with_for_update()
+        select(AgentRun).options(undefer(AgentRun.payload))
+        .where(AgentRun.id == run_id, AgentRun.user_id == user_id).with_for_update()
     )
     if run is None:
         return None
+    if run.executor_kind != "agent":
+        raise AgentConflict("This run does not use Agent approvals")
     approval = await session.scalar(
-        select(AgentApproval)
-        .where(
-            AgentApproval.run_id == run_id,
+        select(AgentApproval).where(
+            AgentApproval.id == approval_id, AgentApproval.run_id == run_id,
             AgentApproval.user_id == user_id,
-            AgentApproval.status == "pending",
         )
-        .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
     )
-    if approval is not None and approval_id is not None and approval.id != approval_id:
+    state = continuation.read(run.payload or {})
+    current_id = (state.get("tool") or {}).get("approval_id")
+    if current_id and current_id != approval_id:
         raise AgentConflict("The pending approval has changed. Review the new operation.")
     if approval is None:
-        # 重复决策结果一致时幂等返回；结果冲突则是持久冲突（409），
-        # 不重复写事件，也不产生第二次副作用。
-        decided = await session.scalar(
-            select(AgentApproval)
-            .where(AgentApproval.run_id == run_id, AgentApproval.user_id == user_id)
-            .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
-        )
-        expected = "approved" if approve else "denied"
-        if decided is not None and decided.status == expected and (
-            approval_id is None or decided.id == approval_id
-        ):
+        raise AgentConflict("No matching approval for this run")
+    expected = "approved" if approve else "denied"
+    if approval.status != "pending":
+        if approval.status == expected:
             return run
-        if decided is not None and decided.status in ("approved", "denied", "expired"):
-            raise AgentConflict("Approval was already decided with a different outcome")
-        raise AgentConflict("No pending approval for this run")
-    if run.status != "waiting_confirmation":
+        raise AgentConflict("Approval was already decided with a different outcome")
+    if run.status != "waiting_confirmation" or current_id != approval_id:
         raise AgentConflict("Run is not waiting for approval")
+    if approve:
+        await require_run_authority(session, run)
     approval.status = "approved" if approve else "denied"
     approval.decision_by = user_id
     approval.decided_at = datetime.now(UTC)
@@ -693,11 +815,7 @@ async def decide_approval(
         await _append(
             session, run, None, "approval.resolved", {"approval_id": approval.id, "approved": False}
         )
-        await _append(session, run, None, "run.cancelled", {"reason": "rejected"})
-        run.status = "cancelled"
-        run.error_code = "rejected"
-        run.lease_owner = None
-        run.lease_until = None
+        await end(session, run, "cancelled", reason="rejected")
     await session.flush()
     return run
 
@@ -712,19 +830,23 @@ async def fail_claim(
     run.fencing_token += 1
     if retry and (run.payload or {}).get("model_inflight"):
         retry, reason = False, "model_interrupted"
-    if retry and run.attempts < run.max_attempts:
+    if retry and _record_retry(run):
         run.status = "interrupted"
         run.error_code = reason
         run.lease_owner = None
         run.lease_until = None
         await _append(session, run, None, "run.interrupted", {"reason": reason})
     else:
-        await _append(session, run, None, "run.failed", {"reason": reason})
-        run.status = "failed"
-        run.error_code = reason
-        run.lease_owner = None
-        run.lease_until = None
-        run.payload = {}
+        await end(session, run, "failed", reason=reason)
+
+
+def _record_retry(run: AgentRun) -> bool:
+    payload = dict(run.payload or {})
+    failures = int(payload.get("retry_failures", max(0, run.attempts - 1))) + 1
+    if failures >= run.max_attempts:
+        return False
+    run.payload = {**payload, "retry_failures": failures}
+    return True
 
 
 async def heartbeat(session: AsyncSession, *, claim: AgentClaim) -> bool:
@@ -734,6 +856,8 @@ async def heartbeat(session: AsyncSession, *, claim: AgentClaim) -> bool:
             AgentRun.id == claim.run_id,
             AgentRun.fencing_token == claim.fencing_token,
             AgentRun.status == "running",
+            AgentRun.lease_owner == claim.owner,
+            AgentRun.lease_until > now_seconds(),
         )
         .values(lease_until=now_seconds() + get_settings().agent_lease_seconds)
     )
@@ -746,7 +870,11 @@ async def pending_approvals(
     return list(
         await session.scalars(
             select(AgentApproval)
-            .where(AgentApproval.user_id == user_id, AgentApproval.status == "pending")
+            .join(AgentRun, AgentRun.id == AgentApproval.run_id)
+            .where(
+                AgentApproval.user_id == user_id, AgentApproval.status == "pending",
+                AgentRun.user_id == user_id, AgentRun.status == "waiting_confirmation",
+            )
             .order_by(AgentApproval.created_at)
             .limit(limit)
         )

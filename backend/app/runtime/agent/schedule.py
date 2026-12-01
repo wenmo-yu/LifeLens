@@ -7,16 +7,22 @@ disabled schedule or a duplicate due occurrence stops the trigger.
 
 from __future__ import annotations
 
+import logging
 import math
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.role import AgentRole
 from app.models.schedule import AgentSchedule, AgentScheduleOccurrence
 from app.runtime.agent import roles as role_service
 from app.runtime.agent import store
+from app.runtime.store import RunAccessRevoked, check_write_scope, require_run_actor, scope
+
+LOG = logging.getLogger(__name__)
+RETRY_DELAY = 30
 
 
 class ScheduleConflict(ValueError):
@@ -48,6 +54,7 @@ async def create_schedule(
         raise ScheduleConflict("interval_seconds must be between 60 and 2592000")
     if misfire_policy not in ("skip", "run_once"):
         raise ScheduleConflict("misfire_policy must be skip or run_once")
+    await check_write_scope(session, user_id)
     role: AgentRole | None = None
     if role_id:
         role = await role_service.get_role(session, user_id=user_id, role_id=role_id)
@@ -95,6 +102,7 @@ async def set_state(
     if record is None:
         return None
     record.state = state
+    record.retry_after = None
     await session.flush()
     await session.refresh(record)
     return record
@@ -117,12 +125,11 @@ async def trigger(
 ) -> AgentScheduleOccurrence | None:
     """Trigger one due occurrence at most once.
 
-    The unique ``(schedule_id, due_at)`` row is the idempotency key. A revoked
-    actor token is recorded as a failed occurrence and pauses the schedule so
-    it cannot keep retrying without user consent.
+    The unique ``(schedule_id, due_at)`` row is the idempotency key.
     """
 
     moment = now if now is not None else now_seconds()
+    await scope(session, user_id)
     record = await session.scalar(
         select(AgentSchedule)
         .where(AgentSchedule.id == schedule_id, AgentSchedule.user_id == user_id)
@@ -134,6 +141,9 @@ async def trigger(
         raise ScheduleConflict("Schedule is not active")
     if not manual and record.next_due > moment:
         return None
+    if not manual and record.retry_after is not None and record.retry_after > moment:
+        return None
+    await require_run_actor(session, user_id, record.actor_token_id)
     due_at = record.next_due if not manual else moment
     existing = await session.scalar(
         select(AgentScheduleOccurrence).where(
@@ -142,10 +152,14 @@ async def trigger(
         )
     )
     if existing is not None:
+        if not manual:
+            record.next_due = _advance(due_at, record.interval_seconds, moment)
+            record.retry_after = None
         return existing
 
     late = moment - due_at
-    if late > 2 * record.interval_seconds and record.misfire_policy == "skip":
+    if (record.retry_after is None and late > 2 * record.interval_seconds
+            and record.misfire_policy == "skip"):
         occurrence = AgentScheduleOccurrence(
             schedule_id=record.id, user_id=user_id, due_at=due_at,
             status="skipped", reason="misfire_skipped",
@@ -154,6 +168,7 @@ async def trigger(
         if not manual:
             record.next_due = _advance(due_at, record.interval_seconds, moment)
             record.last_occurrence = due_at
+            record.retry_after = None
         await session.flush()
         return occurrence
 
@@ -178,7 +193,7 @@ async def trigger(
         child_session_id = child_session.id
         turn_text = record.prompt
     request_key = f"schedule:{record.id}:{due_at}"
-    run, _created = await store.submit_turn(
+    run, _ = await store.submit_turn(
         session,
         user_id=user_id,
         session_id=child_session_id,
@@ -186,11 +201,6 @@ async def trigger(
         token_id=record.actor_token_id,
         request_key=request_key,
     )
-    if role is not None and _created:
-        payload = dict(run.payload or {})
-        payload["role"] = role_service.role_snapshot(role)
-        run.payload = payload
-        await session.flush()
     occurrence = AgentScheduleOccurrence(
         schedule_id=record.id,
         user_id=user_id,
@@ -202,44 +212,75 @@ async def trigger(
     session.add(occurrence)
     record.next_due = _advance(due_at, record.interval_seconds, moment)
     record.last_occurrence = due_at
+    record.retry_after = None
     await session.flush()
     return occurrence
 
 
 async def trigger_due(
-    session: AsyncSession, *, now: int | None = None, limit: int = 20
+    session: AsyncSession, *, now: int | None = None, limit: int = 20,
+    since: int | None = None,
 ) -> list[AgentScheduleOccurrence]:
     """Trigger all due active schedules; errors are recorded, not raised."""
 
     moment = now if now is not None else now_seconds()
-    rows = list(
-        await session.scalars(
-            select(AgentSchedule.id)
-            .where(AgentSchedule.state == "active", AgentSchedule.next_due <= moment)
-            .order_by(AgentSchedule.next_due)
-            .limit(limit)
-        )
-    )
+    rows = await due_schedules(session, moment=moment, limit=limit, since=since)
     occurrences: list[AgentScheduleOccurrence] = []
-    for schedule_id in rows:
-        try:
-            occurrence = await trigger(
-                session,
-                user_id=(await session.get(AgentSchedule, schedule_id)).user_id,
-                schedule_id=schedule_id,
-                now=moment,
-            )
-        except store.RunAccessRevoked:
-            record = await session.get(AgentSchedule, schedule_id)
-            if record is not None:
-                record.state = "paused"
-            await session.flush()
-            continue
-        except ScheduleConflict:
-            continue
+    for schedule_id, user_id, due_at in rows:
+        occurrence = await trigger_automatic(
+            session, user_id=user_id, schedule_id=schedule_id, due_at=due_at, moment=moment,
+        )
         if occurrence is not None:
             occurrences.append(occurrence)
     return occurrences
+
+
+async def due_schedules(session: AsyncSession, *, moment: int, limit: int, since: int | None):
+    query = select(AgentSchedule.id, AgentSchedule.user_id, AgentSchedule.next_due).where(
+        AgentSchedule.state == "active", AgentSchedule.next_due <= moment,
+        or_(AgentSchedule.retry_after.is_(None), AgentSchedule.retry_after <= moment),
+    )
+    if since is not None:
+        query = query.where(AgentSchedule.next_due >= since)
+    return (await session.execute(
+        query.order_by(AgentSchedule.next_due, AgentSchedule.id).limit(limit)
+    )).all()
+
+
+async def trigger_automatic(
+    session: AsyncSession, *, user_id: str, schedule_id: str, due_at: int, moment: int,
+) -> AgentScheduleOccurrence | None:
+    try:
+        async with session.begin_nested():
+            return await trigger(session, user_id=user_id, schedule_id=schedule_id, now=moment)
+    except RunAccessRevoked:
+        reason = "actor_revoked"
+    except store.AgentQueueFull:
+        reason = "queue_full"
+    except (ScheduleConflict, store.AgentConflict):
+        reason = "schedule_invalid"
+    except SQLAlchemyError:
+        LOG.exception("Unable to trigger agent schedule %s", schedule_id)
+        reason = "database_error"
+    try:
+        async with session.begin_nested():
+            await scope(session, user_id)
+            record = await session.get(
+                AgentSchedule, schedule_id, with_for_update=True, populate_existing=True,
+            )
+            if record is None or record.next_due != due_at or record.state != "active":
+                return None
+            if reason in {"queue_full", "database_error"}:
+                record.retry_after = moment + RETRY_DELAY
+            else:
+                record.state = "paused"
+                session.add(AgentScheduleOccurrence(
+                    schedule_id=schedule_id, user_id=user_id, due_at=due_at,
+                    status="failed", reason=reason,
+                ))
+    except SQLAlchemyError:
+        LOG.exception("Unable to record agent schedule failure %s", schedule_id)
+    return None
 
 
 async def list_occurrences(

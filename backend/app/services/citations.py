@@ -25,7 +25,7 @@ def validated_citations(
 
 
 def supported_references(text: str, originals: dict[str, str]) -> list[dict]:
-    """Validate each referenced quotation against the current Evidence text."""
+    """Check quotation text independently of whether it supports the claim."""
     validated_citations([text], [], set(originals))
     references = []
     for line in text.splitlines():

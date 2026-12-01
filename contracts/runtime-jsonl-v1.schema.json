@@ -46,6 +46,24 @@
       ],
       "additionalProperties": false
     },
+    "gateway": {
+      "type": "object",
+      "required": ["v", "type", "id"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "type": { "const": "gateway" },
+        "id": { "$ref": "#/$defs/id" },
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "line": { "type": "string", "maxLength": 200001 },
+        "end": { "const": true }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {"required": ["status"]},
+        {"required": ["line"]},
+        {"required": ["end"]}
+      ]
+    },
     "event": {
       "type": "object",
       "required": ["v", "type", "run_id", "attempt", "runtime_generation", "local_seq", "kind", "payload"],
@@ -65,6 +83,7 @@
   "oneOf": [
     { "$ref": "#/$defs/request" },
     { "$ref": "#/$defs/response" },
-    { "$ref": "#/$defs/event" }
+    { "$ref": "#/$defs/event" },
+    { "$ref": "#/$defs/gateway" }
   ]
 }

@@ -20,6 +20,7 @@ class SessionRead(BaseModel):
     workspace_id: str
     title: str
     head_revision: int
+    history_epoch: int = 0
     runtime_generation: int
     status: str
     created_at: datetime
@@ -67,14 +68,24 @@ class ApprovalDecision(BaseModel):
 
     user_id: str = Field(min_length=1, max_length=128)
     approve: bool
-    approval_id: str | None = Field(default=None, min_length=1, max_length=36)
+    approval_id: str = Field(min_length=1, max_length=36)
 
 
 class ApprovalPreview(BaseModel):
-    tool: Literal["save_career_note", "write_workspace_file"]
+    tool: Literal[
+        "save_career_note", "write_workspace_file", "save_career_report",
+        "save_job_analysis", "save_profile_proposal", "update_learning_progress",
+    ]
     target: str
     content: str
     expected_version: str | None = None
+
+
+class FileEffectDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(min_length=1, max_length=128)
+    confirm: bool
 
 
 class ArtifactRead(BaseModel):

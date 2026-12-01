@@ -7,14 +7,32 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.database import Base
 from app.models.agent import AgentMessage, AgentRuntimeSlot
 from app.models.run import TERMINAL, AgentRun, RunEvent
 from app.runtime.agent import scheduler as scheduler_module
 from app.runtime.agent import store, tools
 from app.runtime.agent.scheduler import AgentScheduler, SchedulerConfig
+from app.security import Principal
+from app.services.privacy import delete_user_account
 
 FAKE_CLI = Path(__file__).with_name("fake_agent_cli.py")
+
+
+@pytest.fixture
+async def session_factory(tmp_path):
+    """Use independent connections for the scheduler and concurrent requests."""
+    path = (tmp_path / "scheduler.db").as_posix()
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+    async with engine.begin() as connection:
+        await connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        await connection.run_sync(Base.metadata.create_all)
+    try:
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -117,6 +135,89 @@ async def test_two_concurrent_sessions_commit_and_release_shells(session_factory
     finally:
         await scheduler.shutdown()
 
+
+async def test_reuse_is_session_affine_and_releases_capacity(session_factory):
+    session_id, first = await submit(session_factory, user="u1", text="first")
+    scheduler = make_scheduler(
+        session_factory, max_running=1, total_cap=1, warm_target=0, reuse_session_runtime=True,
+    )
+    try:
+        first_row, = await drive_until_terminal(scheduler, session_factory, [first])
+        slot = scheduler.pool.idle_bound()[0]
+        first_generation = slot.generation
+        async with session_factory.begin() as session:
+            second, _ = await store.submit_turn(
+                session, user_id="u1", session_id=session_id,
+                text="second", token_id=None, request_key="second",
+            )
+        second_row, = await drive_until_terminal(scheduler, session_factory, [second.id])
+        assert first_row.result["acknowledged"]["slot_id"] == slot.slot_id
+        assert second_row.result["acknowledged"]["slot_id"] == slot.slot_id
+        assert slot.generation > first_generation
+        _, foreign = await submit(session_factory, user="u2", text="unrelated")
+        foreign_row, = await drive_until_terminal(scheduler, session_factory, [foreign])
+        assert foreign_row.result["acknowledged"]["slot_id"] != slot.slot_id
+        assert slot.state == "terminated"
+    finally:
+        await scheduler.shutdown()
+
+
+@pytest.mark.parametrize("active", [False, True])
+async def test_account_deletion_reaps_active_and_idle_processes(
+    session_factory, monkeypatch, active,
+):
+    if active:
+        monkeypatch.setenv("FAKE_CLI_MODE", "slow")
+    _, run_id = await submit(session_factory, user="retiring", text="part of a private session")
+    scheduler = make_scheduler(
+        session_factory, max_running=1, warm_target=0, reuse_session_runtime=True,
+    )
+    try:
+        if active:
+            await scheduler.tick()
+            async with asyncio.timeout(7):
+                while True:
+                    async with session_factory() as db:
+                        row = await db.get(AgentRun, run_id)
+                        if (row.result or {}).get("acknowledged"):
+                            break
+                    await asyncio.sleep(0.02)
+        else:
+            await drive_until_terminal(scheduler, session_factory, [run_id])
+        slot = scheduler.pool.bound_slots()[0]
+        process = scheduler.processes[slot.slot_id].process
+        assert process.returncode is None
+        async with session_factory() as db:
+            await delete_user_account(db, principal=Principal("retiring", None, ("*",)))
+        if active:
+            await scheduler.wait_idle(9)
+        else:
+            await scheduler.tick()
+        assert process.returncode is not None and not scheduler.pool.bound_slots()
+        async with session_factory() as db:
+            assert await db.get(AgentRun, run_id) is None
+            assert await db.get(AgentRuntimeSlot, slot.slot_id) is None
+    finally:
+        await scheduler.shutdown()
+
+
+async def test_retirement_stops_process_even_if_slot_storage_fails(session_factory, monkeypatch):
+    scheduler = make_scheduler(session_factory, max_running=1, total_cap=1, warm_target=1)
+    await scheduler.tick()
+    slot = scheduler.pool.slots[0]
+    process = scheduler.processes[slot.slot_id].process
+
+    async def unavailable(_slot):
+        raise OSError("slot storage unavailable")
+
+    monkeypatch.setattr(scheduler, "_persist_slot", unavailable)
+    try:
+        with pytest.raises(OSError, match="slot storage unavailable"):
+            await scheduler._retire(slot, "test")
+        assert process.returncode is not None and slot.terminal
+        assert slot.slot_id not in scheduler.processes
+    finally:
+        await scheduler.shutdown()
 
 async def test_crash_is_retried_and_backoff_refills_pool(session_factory, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CLI_MODE", "crash_first")
@@ -375,7 +476,7 @@ async def wait_for_approval_state(factory, run_id):
         run = await session.get(AgentRun, run_id)
         await session.refresh(run, ["payload"])
         assert run.status == "waiting_confirmation"
-        return run.attempts, run.payload["pending_tool"]["approval_id"]
+        return run.attempts, run.payload["continuation"]["tool"]["approval_id"]
 
 
 async def test_scheduler_recovers_approved_invocation_on_new_attempt(
@@ -393,7 +494,7 @@ async def test_scheduler_recovers_approved_invocation_on_new_attempt(
         first_attempt, approval_id = await wait_for_approval_state(session_factory, run_id)
         async with session_factory.begin() as session:
             await store.decide_approval(
-                session, user_id="u1", run_id=run_id, approve=True
+                session, user_id="u1", run_id=run_id, approve=True, approval_id=approval_id,
             )
         async with session_factory.begin() as session:
             claim2 = await store.claim_agent_run(
@@ -401,7 +502,7 @@ async def test_scheduler_recovers_approved_invocation_on_new_attempt(
             )
         assert claim2 is not None and claim2.run_id == run_id
         assert claim2.attempt == first_attempt + 1
-        assert claim2.payload["pending_tool"]["approval_id"] == approval_id
+        assert claim2.payload["continuation"]["tool"]["approval_id"] == approval_id
         result = await scheduler._drive(claim2)
         assert result.outcome == "committed"
         async with session_factory() as session:
@@ -432,17 +533,19 @@ async def test_scheduler_rejects_recovery_when_digest_changed(
     try:
         await scheduler.tick()
         await scheduler.wait_idle()
-        await wait_for_approval_state(session_factory, run_id)
+        _, approval_id = await wait_for_approval_state(session_factory, run_id)
         async with session_factory.begin() as session:
             await store.decide_approval(
-                session, user_id="u1", run_id=run_id, approve=True
+                session, user_id="u1", run_id=run_id, approve=True, approval_id=approval_id,
             )
         async with session_factory.begin() as session:
             run = await session.get(AgentRun, run_id)
             await session.refresh(run, ["payload"])
             payload = dict(run.payload)
-            payload["pending_tool"] = dict(payload["pending_tool"])
-            payload["pending_tool"]["args_digest"] = "0" * 64
+            payload["continuation"] = {
+                **payload["continuation"],
+                "tool": {**payload["continuation"]["tool"], "args_digest": "0" * 64},
+            }
             run.payload = payload
         async with session_factory.begin() as session:
             claim2 = await store.claim_agent_run(

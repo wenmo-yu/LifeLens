@@ -33,6 +33,21 @@
 .agent-workbench summary { cursor: pointer; font-weight: 600; }
 .agent-demouser { margin-bottom: 12px; }
 .agent-form { margin-top: 8px; }
+.agent-conversation > .agent-form {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.agent-shortcuts { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.agent-markdown { display: grid; min-width: 0; gap: 8px; }
+.agent-markdown :is(p, h4, ul, ol, pre) { margin: 0; overflow-wrap: anywhere; }
+.agent-markdown ul, .agent-markdown ol { padding-inline-start: 1.4em; }
+.agent-markdown pre { overflow: auto; white-space: pre; padding: 10px; background: var(--surface-2); }
+.agent-table-scroll { overflow-x: auto; }
+.agent-markdown table { width: 100%; border-collapse: collapse; text-align: left; }
+.agent-markdown :is(th, td) { padding: 7px; border-bottom: 1px solid var(--line); }
 .agent-form label { display: grid; gap: 4px; }
 .agent-form button { justify-self: start; }
 .agent-form input, .agent-form select { width: 100%; min-width: 0; }
@@ -43,7 +58,14 @@
 .agent-list [aria-pressed="true"] { border-color: var(--pine); background: var(--pine-soft); }
 .agent-list > .agent-child { border-left: 2px solid var(--line); margin-left: 8px; padding-left: 10px; }
 .agent-toggle { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
-.agent-history { display: grid; gap: 14px; margin-block: 14px; }
+.agent-history {
+  display: grid;
+  gap: 14px;
+  margin-block: 14px;
+  max-height: min(62dvh, 780px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 .agent-message {
   display: grid;

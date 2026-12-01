@@ -158,6 +158,48 @@
         "title": "ApprovalDecision",
         "type": "object"
       },
+      "ApprovalPreview": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "tool": {
+            "enum": [
+              "save_career_note",
+              "write_workspace_file",
+              "save_career_report",
+              "save_job_analysis",
+              "save_profile_proposal",
+              "update_learning_progress"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "target",
+          "content"
+        ],
+        "title": "ApprovalPreview",
+        "type": "object"
+      },
       "ApprovalRead": {
         "properties": {
           "args_digest": {
@@ -1967,6 +2009,16 @@
             "title": "Jd Text",
             "type": "string"
           },
+          "self_assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSelfAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "maxLength": 255,
             "minLength": 1,
@@ -2004,6 +2056,16 @@
             "title": "Jd Text",
             "type": "string"
           },
+          "self_assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSelfAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "maxLength": 255,
             "minLength": 1,
@@ -2023,6 +2085,40 @@
           "jd_text"
         ],
         "title": "JobInput",
+        "type": "object"
+      },
+      "JobSelfAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_gaps": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Confirmed Gaps",
+            "type": "array"
+          },
+          "education": {
+            "anyOf": [
+              {
+                "enum": [
+                  "associate",
+                  "bachelor",
+                  "master",
+                  "doctorate"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Education"
+          }
+        },
+        "title": "JobSelfAssessment",
         "type": "object"
       },
       "LearningPlanRequest": {
@@ -4977,6 +5073,11 @@
             "title": "Head Revision",
             "type": "integer"
           },
+          "history_epoch": {
+            "default": 0,
+            "title": "History Epoch",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -5129,6 +5230,75 @@
           }
         },
         "summary": "List Approvals",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/approvals/{approval_id}/preview": {
+      "get": {
+        "operationId": "preview_approval_api_v1_agent_approvals__approval_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Approval",
         "tags": [
           "agent"
         ]
@@ -6860,6 +7030,45 @@
               "default": 0,
               "minimum": 0,
               "title": "After Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_seq",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Seq"
+            }
+          },
+          {
+            "in": "query",
+            "name": "latest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Latest",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
               "type": "integer"
             }
           },

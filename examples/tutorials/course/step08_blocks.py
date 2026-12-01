@@ -13,24 +13,29 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-_TUTORIALS = Path(__file__).resolve().parents[2]
+_TUTORIALS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TUTORIALS))
-from _client import base_url, check, tutorial_user  # noqa: E402
 import course.state as state  # noqa: E402
+from _client import base_url, check, tutorial_user  # noqa: E402
 
 USER = tutorial_user("course-08")
-DOCX = _TUTORIALS / "examples" / "tutorials" / "fixtures" / "demo-a.docx"
+DOCX = _TUTORIALS / "fixtures" / "demo-a.docx"
 
 
 def upload_docx(user: str, path: Path) -> tuple[int, dict]:
     boundary = f"----course{uuid.uuid4().hex}"
     body = bytearray()
     for name, value in (("user_id", user), ("source_type", "resume")):
-        body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
+        body += (
+            f"--{boundary}\r\n"
+            f"Content-Disposition: form-data; name=\"{name}\"\r\n\r\n"
+            f"{value}\r\n"
+        ).encode()
     body += (
         f"--{boundary}\r\n"
         f"Content-Disposition: form-data; name=\"upload\"; filename=\"{path.name}\"\r\n"
-        "Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n"
+        "Content-Type: application/vnd.openxmlformats-officedocument."
+        "wordprocessingml.document\r\n\r\n"
     ).encode()
     body += path.read_bytes()
     body += f"\r\n--{boundary}--\r\n".encode()
@@ -38,7 +43,10 @@ def upload_docx(user: str, path: Path) -> tuple[int, dict]:
     req = urllib.request.Request(
         base_url() + "/api/v1/evidence/file",
         data=bytes(body),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "Accept": "application/json"},
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Accept": "application/json",
+        },
         method="POST",
     )
     try:
@@ -46,7 +54,8 @@ def upload_docx(user: str, path: Path) -> tuple[int, dict]:
             raw = resp.read()
             return resp.status, json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"上传返回 HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')}") from exc
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"上传返回 HTTP {exc.code}: {detail}") from exc
 
 
 def main() -> None:

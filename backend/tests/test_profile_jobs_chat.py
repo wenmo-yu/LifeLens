@@ -24,7 +24,7 @@ async def test_rebuild_profile_has_evidence_links(client):
     assert all(item["evidence_ids"] for item in profile["items"])
 
 
-async def test_job_analysis_marks_supported_and_gap_requirements(client):
+async def test_job_analysis_distinguishes_supported_and_unverified_requirements(client):
     await _seed_profile(client)
     response = await client.post(
         "/api/v1/jobs/analyze",
@@ -39,9 +39,9 @@ async def test_job_analysis_marks_supported_and_gap_requirements(client):
     result = response.json()
     matches = {item["name"]: item for item in result["matches"]}
     assert matches["Python"]["status"] in {"strong", "partial"}
-    assert matches["Kubernetes"]["status"] == "gap"
+    assert matches["Kubernetes"]["status"] == "unknown"
     assert "SQL" not in matches
-    assert result["learning_path"][0]["skill"] == "Kubernetes"
+    assert all(item["skill"] != "Kubernetes" for item in result["learning_path"])
 
 
 async def test_career_report_is_versioned_traceable_and_downloadable(client):
@@ -64,7 +64,7 @@ async def test_career_report_is_versioned_traceable_and_downloadable(client):
     report = response.json()
     assert report["version"] == 1
     assert report["is_stale"] is False
-    assert report["content"]["skill_gaps"][0]["name"] == "Kubernetes"
+    assert report["content"]["verification_items"][0]["name"] == "Kubernetes"
     assert report["content"]["evidence_catalog"]
     assert "## 08 求职行动建议" in report["markdown"]
     assert report["model_diagnostics"]["provider"] == "demo"

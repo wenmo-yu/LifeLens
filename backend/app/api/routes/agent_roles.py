@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.runtime.agent import roles as role_service
+from app.runtime.agent.store import AgentConflict, AgentQueueFull
 from app.runtime.store import RunAccessRevoked
 from app.schemas.agent_role import (
     RoleCreate,
@@ -45,6 +46,8 @@ async def create_role(payload: RoleCreate, session: Session, authorization: Auth
             output_schema=payload.output_schema,
             actor_token_id=principal.token_id,
         )
+    except RunAccessRevoked as exc:
+        raise HTTPException(403, "Role authority was revoked") from exc
     except role_service.RoleConflict as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -131,7 +134,9 @@ async def trigger_role(
             request_key=request_key,
             actor_token_id=principal.token_id,
         )
-    except role_service.RoleConflict as exc:
+    except AgentQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except (role_service.RoleConflict, AgentConflict) as exc:
         code = str(exc)
         status = 404 if "role_not_found" in code else 409
         raise HTTPException(status, code) from exc
@@ -144,6 +149,7 @@ async def trigger_role(
             await role_service.set_state(
                 session, user_id=payload.user_id, role_id=role_id, state="paused"
             )
+            await session.commit()
         raise HTTPException(403, "actor_revoked") from exc
     return {
         "role_id": record.id,

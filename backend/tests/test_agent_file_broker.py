@@ -1,6 +1,7 @@
 """M5 workspace file broker policy and idempotent writes."""
 
 import hashlib
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,10 @@ from sqlalchemy import select
 
 from app.core.config import WorkspaceGrant
 from app.models.agent import AgentApproval, AgentSession, AgentToolLedger
+from app.models.run import AgentRun
+from app.runtime import store as workflow
 from app.runtime.agent import file_broker, tools
+from app.runtime.agent.privacy import redact_old_evidence
 
 
 def configure(monkeypatch, root, *, extensions=".txt,.md", max_bytes=1024):
@@ -216,7 +220,10 @@ async def test_write_file_denies_symlinked_parent(session_factory, tmp_path, mon
     outside.rmdir()
 
 
-async def test_pending_file_effect_recovers_observed_result(session_factory, tmp_path, monkeypatch):
+@pytest.mark.parametrize("file_changed", [False, True])
+async def test_pending_file_effect_recovers_observed_result(
+    session_factory, tmp_path, monkeypatch, file_changed,
+):
     configure(monkeypatch, tmp_path)
     args = {"path": "journal.txt", "content": "Reviewed update", "expected_version": None}
     async with session_factory() as session:
@@ -243,9 +250,102 @@ async def test_pending_file_effect_recovers_observed_result(session_factory, tmp
             pytest.fail("A recovered effect must not write the file again")
 
         monkeypatch.setattr(file_broker, "_replace", unexpected_replace)
+        if file_changed:
+            (tmp_path / "journal.txt").write_text("User edit", encoding="utf-8")
+            with pytest.raises(tools.ToolRejected, match="review") as unknown:
+                await _invoke(session, args=args, approval=approval, fence=2)
+            assert unknown.value.persist
+            assert ledger.status == "unknown"
+            await session.commit()
+            assert (tmp_path / "journal.txt").read_text(encoding="utf-8") == "User edit"
+            return
         recovered = await _invoke(session, args=args, approval=approval, fence=2)
         await session.commit()
     assert recovered["version"] == hashlib.sha256(b"Reviewed update").hexdigest()
+
+
+@pytest.mark.parametrize("matches", [False, True])
+async def test_review_file_effect_compares_hash_without_write(
+    session_factory, tmp_path, monkeypatch, matches,
+):
+    configure(monkeypatch, tmp_path)
+    content = b"approved" if matches else b"edited"
+    (tmp_path / "approved.txt").write_bytes(content)
+    async with session_factory.begin() as session:
+        policy = await file_broker._policy(session, "u1", "s1", "test-actor")
+        ledger = AgentToolLedger(
+            user_id="u1", session_id="s1", run_id="run", invocation_id="call",
+            tool="write_workspace_file", args_digest="d" * 64, status="unknown",
+            result={
+                "path": "approved.txt", "bytes": 8, "before": None,
+                "after": hashlib.sha256(b"approved").hexdigest(), "grant": policy.fingerprint,
+            },
+        )
+        session.add(ledger)
+        await session.flush()
+        args = {"user_id": "u1", "effect_id": ledger.id, "token_id": "test-actor"}
+        preview = await file_broker.review_effect(session, **args)
+        assert preview["content"] == content.decode()
+        if not matches:
+            with pytest.raises(file_broker.BrokerRejected, match="do not match"):
+                await file_broker.review_effect(session, **args, confirm=True)
+        decision = await file_broker.review_effect(session, **args, confirm=matches)
+        assert decision["status"] == ("succeeded" if matches else "denied")
+    assert (tmp_path / "approved.txt").read_bytes() == content
+
+
+async def test_evidence_deletion_preserves_file_review_without_exposing_content(
+    session_factory, tmp_path, monkeypatch,
+):
+    configure(monkeypatch, tmp_path)
+    text = b"review only by file version"
+    path = tmp_path / "pending.txt"
+    path.write_bytes(text)
+    async with session_factory.begin() as db:
+        policy = await file_broker._policy(db, "u1", "s1", "test-actor")
+        run = AgentRun(id="r1", user_id="u1", session_id="s1", operation="agent_turn",
+                       executor_kind="agent", request_key="pending-file", request_hash="h")
+        ledger = AgentToolLedger(
+            user_id="u1", session_id="s1", run_id="r1", invocation_id="pending-file",
+            tool="write_workspace_file", args_digest="h", status="pending",
+            result={
+                "path": "pending.txt", "before": None, "after": hashlib.sha256(text).hexdigest(),
+                "bytes": len(text), "grant": policy.fingerprint,
+            },
+        )
+        db.add_all([run, ledger])
+        await db.flush()
+        effect_id = ledger.id
+        epoch = await workflow.scope(db, "u1", workflow.DELETION, bump=True)
+        await redact_old_evidence(db, "u1", epoch, "")
+    async with session_factory.begin() as db:
+        args = {"user_id": "u1", "effect_id": effect_id, "token_id": "test-actor"}
+        view = await file_broker.review_effect(db, **args)
+        assert view["content"] is None and view["actual_version"] == view["expected_version"]
+        confirmed = await file_broker.review_effect(db, **args, confirm=True)
+        assert confirmed["status"] == "succeeded"
+    assert path.read_bytes() == text
+
+
+async def test_create_if_absent_does_not_replace_concurrent_content(
+    session_factory, tmp_path, monkeypatch,
+):
+    configure(monkeypatch, tmp_path)
+    operation = "rename" if os.name == "nt" else "link"
+    publish = getattr(os, operation)
+    path = tmp_path / "race.txt"
+
+    def concurrent_create(source, destination):
+        path.write_text("editor", encoding="utf-8")
+        return publish(source, destination)
+
+    monkeypatch.setattr(file_broker.os, operation, concurrent_create)
+    async with session_factory() as session:
+        args = {"path": path.name, "content": "agent", "expected_version": None}
+        approval = await _approval(session, args=args)
+        with pytest.raises(tools.ToolRejected, match="File already exists"):
+            await _invoke(session, args=args, approval=approval)
+    assert path.read_text(encoding="utf-8") == "editor"
 
 
 async def test_rejects_an_update_after_the_file_version_changes(

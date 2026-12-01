@@ -25,10 +25,54 @@ _NEGATED_CLAUSE = re.compile(
     r"^(?:不要求|无需|无须|不需要|不必|not required\b|no need\b)", re.I
 )
 _ALTERNATIVE = re.compile(r"(?:或者|二选一|任选|\b(?:or|either)\b|或)", re.I)
+_AND_BOUNDARY = re.compile(r"并且?|以及|\band\b", re.I)
 _QUALIFICATION = re.compile(
     r"\b(?:degree|certificat\w*|licen[cs]e|years?)\b|本科|学位|学历|专科|研究生|证书|资质|[0-9一二三四五六七八九十]+年",
     re.I,
 )
+_DEGREE = re.compile(
+    r"博士|博士后|硕士|本科|大专|专科|\b(?:doctorate|phd|master|bachelor|associate)\b",
+    re.I,
+)
+_QUALIFICATION_CUE = re.compile(
+    r"以上|及以上|最低|至少|学历|学位|专业|年(?:以上|.{0,12}经验)|证书|"
+    r"\b(?:degree|license|certificate|years? of experience)\b", re.I,
+)
+
+
+def _clauses(text: str):
+    start = 0
+    for separator in [*_CLAUSE_BREAK.finditer(text), None]:
+        end = separator.start() if separator else len(text)
+        whole = text[start:end]
+        joins = (
+            list(_AND_BOUNDARY.finditer(whole)) if _ALTERNATIVE.search(whole)
+            and not _NEGATED_CLAUSE.match(whole.strip()) else []
+        )
+        offset = 0
+        for join in [*joins, None]:
+            part = whole[offset:join.start() if join else len(whole)]
+            clause = part.lstrip(" -*•\t")
+            if clause.strip():
+                yield start + offset + len(part) - len(clause), clause.rstrip()
+            if join:
+                offset = join.end()
+        if separator:
+            start = separator.end()
+
+
+def _requirement(name, category, priority, quote, start, group=None) -> dict:
+    result = RequirementV2(
+        id=f"{start}:{start + len(quote)}:{name.casefold()}",
+        name=name, category=category, priority=priority, raw_quote=quote,
+        span_start=start, span_end=start + len(quote), alternative_group=group,
+    ).model_dump(exclude_none=True)
+    if category == "skill":
+        if re.search(r"从零|独立搭建|架构设计|\bfrom scratch\b", quote, re.I):
+            result["minimum_level"] = 4
+        elif re.search(r"^了解|基础知识|\bbasic knowledge\b", quote, re.I):
+            result["minimum_level"] = 2
+    return result
 
 
 class ExtractedRequirement(BaseModel):
@@ -56,29 +100,42 @@ def normalize_skill(name: str) -> str:
 
 
 def extract_requirements(jd_text: str) -> list[dict]:
-    requirements: dict[str, str] = {}
+    requirements: dict[str, dict] = {}
     section_priority = "required"
-    for raw_clause in _CLAUSE_BREAK.split(jd_text):
-        clause = raw_clause.strip().lstrip("-*• ").strip()
+    for start, clause in _clauses(jd_text):
         if not clause or _NEGATED_CLAUSE.match(clause):
             continue
         heading = _PRIORITY_HEADER.fullmatch(clause)
         if heading:
             section_priority = "preferred" if _PREFERRED.search(heading["label"]) else "required"
+            start += heading.start("body")
             clause = heading["body"]
             if not clause:
                 continue
         preferred = bool(_PREFERRED.search(clause))
         required = bool(_REQUIRED.search(clause))
         priority = "required" if required else "preferred" if preferred else section_priority
-        for skill, aliases in SKILL_ALIASES.items():
-            if _mentions(clause, aliases) and requirements.get(skill) != "required":
-                requirements[skill] = priority
-    return [
-        {"name": skill, "priority": requirements[skill]}
-        for skill in SKILL_ALIASES
-        if skill in requirements
-    ]
+        known = [name for name, aliases in SKILL_ALIASES.items() if _mentions(clause, aliases)]
+        group = f"alternative:{start}" if len(known) > 1 and _ALTERNATIVE.search(clause) else None
+        for skill in known:
+            prior = requirements.get(skill)
+            if prior is None or prior["priority"] != "required" or (
+                prior.get("alternative_group") and priority == "required" and group is None
+            ):
+                requirements[skill] = _requirement(skill, "skill", priority, clause, start, group)
+        degree = _DEGREE.search(clause)
+        qualification = _QUALIFICATION_CUE.search(clause) and (
+            degree or _QUALIFICATION.search(clause)
+        )
+        if qualification or (degree and preferred):
+            requirements[f"qualification:{clause.casefold()}"] = _requirement(
+                clause, "qualification", priority, clause, start,
+            )
+        elif not known and preferred and "项目经验" in clause:
+            requirements[f"preference:{clause.casefold()}"] = _requirement(
+                clause, "preference", "preferred", clause, start,
+            )
+    return list(requirements.values())
 
 
 def _validated_model_requirement(item: ExtractedRequirement, jd_text: str) -> dict | None:
@@ -108,14 +165,11 @@ def _validated_model_requirement(item: ExtractedRequirement, jd_text: str) -> di
     priority = item.priority
     if priority == "preferred" and (not _PREFERRED.search(quote) or _REQUIRED.search(quote)):
         priority = "required"
-    return RequirementV2(
-        id=f"{start}:{start + len(raw_quote)}:{name.casefold()}",
-        name=name, category=item.category, priority=priority,
-        raw_quote=raw_quote, span_start=start, span_end=start + len(raw_quote),
-        alternative_group=f"alternative:{start}" if (
-            item.category == "skill" and _ALTERNATIVE.search(raw_quote)
-        ) else None,
-    ).model_dump(exclude_none=True)
+    group = next((
+        f"alternative:{origin}" for origin, clause in _clauses(jd_text)
+        if origin <= start < origin + len(clause) and _ALTERNATIVE.search(clause)
+    ), None) if item.category == "skill" else None
+    return _requirement(name, item.category, priority, raw_quote, start, group)
 
 
 async def extract_requirements_with_fallback(
@@ -153,7 +207,10 @@ async def extract_requirements_with_fallback(
             "coverage": "known_skill_catalog", **model_fallback(model, exc, "jd_extraction"),
         }
 
-    merged = {item["name"].casefold(): item for item in rules}
+    merged = {
+        item["name"].casefold() if item["category"] == "skill"
+        else f"{item['category']}:{item['name'].casefold()}": item for item in rules
+    }
     catalog_matches = set(merged)
     accepted = 0
     for item in parsed.requirements:

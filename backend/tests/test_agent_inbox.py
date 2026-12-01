@@ -13,6 +13,10 @@ from app.runtime.agent import inbox as inbox_service
 @pytest.mark.asyncio
 async def test_inbox_derives_pending_approval_and_read_is_idempotent(session_factory):
     async with session_factory() as session:
+        session.add(AgentRun(
+            id="r1", user_id="u1", operation="agent_turn", request_key="approval-key",
+            request_hash="approval-hash", executor_kind="agent", status="waiting_confirmation",
+        ))
         approval = AgentApproval(
             run_id="r1",
             user_id="u1",

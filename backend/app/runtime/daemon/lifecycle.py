@@ -45,6 +45,7 @@ class DaemonConfig:
     ready_timeout: float = 60.0
     tick_seconds: float = 0.4
     local_session_file: Path | None = None
+    sandbox_runtime: Path | None = None
 
 
 class SingleInstance:
@@ -259,6 +260,28 @@ def run_daemon(config: DaemonConfig, *, log: Callable[[str], None] = print) -> i
                     "METRICS_ENABLED": "false",
                     "OTEL_ENABLED": "false",
                 })
+                if config.sandbox_runtime is not None:
+                    from app.runtime import sandbox
+
+                    config.base_env.update({
+                        "AGENT_SANDBOX": "appcontainer",
+                        "AGENT_SANDBOX_RUNTIME": str(config.sandbox_runtime),
+                    })
+                    try:
+                        sid = sandbox.ensure_profile()
+                        for directory in ("python", "backend"):
+                            target = config.sandbox_runtime / directory
+                            if target.resolve() != target or not target.is_dir():
+                                raise sandbox.SandboxUnavailable(
+                                    "Invalid packaged runtime directory",
+                                )
+                            if not sandbox.has_grant(target, sid):
+                                sandbox.grant(target, sid)
+                    except (OSError, RuntimeError) as exc:
+                        log(f"agent.sandbox_unavailable {type(exc).__name__}")
+                        # Keep the API and worker available; never launch an
+                        # ordinary CLI when this trusted setup failed.
+                        config.base_env["AGENT_SANDBOX_RUNTIME"] = ""
                 asyncio.run(prepare(config.local_session_file, config.base_env))
         return _supervise(config, log)
     finally:

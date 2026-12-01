@@ -48,6 +48,8 @@ test.describe("workbench happy path", () => {
 
     // A fresh user id per run keeps tasks and profiles isolated between runs.
     await page.getByLabel("用户标识").fill(`e2e-${Date.now()}`);
+    await expect(page.getByLabel("个人经历与自述")).toHaveValue("");
+    await expect(page.getByLabel("岗位描述")).toHaveValue("");
     await page.getByLabel("个人经历与自述").fill(STATEMENT);
     await page.getByRole("button", { name: /导入并生成画像/ }).click();
 
@@ -70,6 +72,12 @@ test.describe("workbench happy path", () => {
     await expect(page.locator(".score-card strong")).toContainText("%");
     await expect(page.locator(".score-disclaimer")).toContainText("不是录用概率");
     await expect(page.locator(".match-table .table-row").nth(1)).toBeVisible();
+    await page.getByLabel("每周学习小时").fill("5");
+    await expect(page.locator(".score-card")).toContainText("岗位输入已变化");
+    await expect(page.getByRole("button", { name: "生成职业报告" })).toBeDisabled();
+    await page.locator("#runs").getByRole("button", { name: "打开结果" }).click();
+    await expect(page.getByLabel("岗位描述")).toHaveValue(JD);
+    await expect(page.getByLabel("每周学习小时")).toHaveValue("8");
 
     // Report, same async flow.
     await page.getByRole("button", { name: /生成职业报告|生成新版本/ }).click();

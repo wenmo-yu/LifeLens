@@ -22,7 +22,7 @@ export default function DemoPage() {
 
       <section className="detail-section demo-output-section"><div className="site-section-heading"><div><span className="site-kicker">DECISION / 04</span><h2>最后交付的，<br />不止一个分数。</h2></div><p>把缺口变成可执行行动，再固化为可下载的报告。</p></div><div className="demo-output-grid"><article><span>LEARNING PATH</span><h3>能力缺口 → 学习动作</h3><div><b>01</b><p><strong>MCP 项目实践</strong><small>做一个可演示工具，并保存项目证据。</small></p></div><div><b>02</b><p><strong>Kubernetes 基础</strong><small>完成部署练习与复盘记录。</small></p></div></article><article><span>VERSIONED REPORT</span><h3>职业报告 v1</h3><p>汇总画像、证据目录、岗位分析、能力缺口与行动建议。每次生成保留新版本，引用的 Evidence 变化后可标记历史版本为陈旧。</p><Link href="/workspace#report">在工作台生成报告 ↗</Link></article><article><span>CAREER COPILOT</span><h3>继续追问依据</h3><p>“为什么是这个方向？”“这项能力的证据在哪里？”对话会检索当前用户的 Evidence，展示引用和检索诊断。</p><Link href="/workspace#copilot">打开 Career Copilot ↗</Link></article></div></section>
 
-      <section className="detail-end"><div><span className="site-kicker">TRY THE REAL FLOW</span><h2>示例看完，<br />现在轮到你操作。</h2><p>工作台预填虚构资料。你可以直接点击导入、分析和生成报告，也可以替换为自己有权使用的内容。</p></div><Link className="site-button site-button-lime" href="/workspace">进入可操作工作台 <span>↗</span></Link></section>
+      <section className="detail-end"><div><span className="site-kicker">TRY THE REAL FLOW</span><h2>示例看完，<br />现在轮到你操作。</h2><p>示例资料留在这页。进入工作台后，可以导入自己的经历、填写目标岗位并生成职业报告。</p></div><Link className="site-button site-button-lime" href="/workspace">进入可操作工作台 <span>↗</span></Link></section>
       <SiteFooter />
     </main>
   );

@@ -6,6 +6,7 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "RAG": ("rag", "检索增强"),
     "MCP": ("mcp", "model context protocol"),
     "PostgreSQL": ("postgresql", "postgres", "pgsql"),
+    "Redis": ("redis",),
     "SQL": ("sql", "数据库查询"),
     "Qdrant": ("qdrant",),
     "Docker": ("docker", "容器化"),

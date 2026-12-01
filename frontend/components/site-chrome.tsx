@@ -20,8 +20,15 @@ const crumbs: Record<Page, string> = {
   agent: "职业 Agent",
   settings: "设置",
 };
+const productLinks = [
+  { href: "/agent", label: "职业 Agent", page: "agent" },
+  { href: "/workspace", label: "资料与结果", page: "workspace" },
+  { href: "/settings", label: "设置", page: "settings" },
+] as const;
 
 export function SiteHeader({ active }: { active: Page }) {
+  const inProduct = active === "workspace" || active === "agent" || active === "settings";
+  const navigation = inProduct ? productLinks : links;
   return (
     <header className="site-header">
       <span className="site-crumb">CareerLens <b>/ {crumbs[active]}</b></span>
@@ -30,7 +37,7 @@ export function SiteHeader({ active }: { active: Page }) {
         <span className="site-brand-word">CareerLens<small>EVIDENCE → DECISION</small></span>
       </Link>
       <nav className="site-nav" aria-label="主导航">
-        {links.map((link) => (
+        {navigation.map((link) => (
           <Link key={link.href} href={link.href} aria-current={active === link.page ? "page" : undefined}>
             {link.label}
           </Link>
@@ -38,11 +45,12 @@ export function SiteHeader({ active }: { active: Page }) {
       </nav>
       <details className="site-mobile-menu">
         <summary>菜单</summary>
-        <div>{links.map((link) => <Link href={link.href} key={link.href}>{link.label}</Link>)}</div>
+        <div>{navigation.map((link) => <Link href={link.href} key={link.href}
+          aria-current={active === link.page ? "page" : undefined}>{link.label}</Link>)}</div>
       </details>
-      <Link className="site-nav-action" href="/workspace" aria-current={active === "workspace" ? "page" : undefined}>
+      {!inProduct && <Link className="site-nav-action" href="/workspace">
         进入工作台 <span>↗</span>
-      </Link>
+      </Link>}
     </header>
   );
 }

@@ -193,13 +193,15 @@ async def test_claim_loads_recent_context_and_waiting_turn_keeps_session(session
 
     generation = await bind_and_ack(session_factory, current)
     async with session_factory.begin() as session:
-        await store.wait_for_approval(
+        approval = await store.wait_for_approval(
             session, claim=current, generation=generation, invocation_id="note",
             tool="save_career_note", args_digest="d" * 64,
         )
     assert await claim(session_factory) is None
     async with session_factory.begin() as session:
-        await store.decide_approval(session, user_id="u1", run_id=first.id, approve=True)
+        await store.decide_approval(
+            session, user_id="u1", run_id=first.id, approve=True, approval_id=approval.id,
+        )
     resumed = await claim(session_factory)
     assert resumed.run_id == first.id and resumed.payload["input_message_seq"] == boundary
     generation = await bind_and_ack(session_factory, resumed)
@@ -238,7 +240,7 @@ async def test_denied_approval_cancels_and_approved_requeues(session_factory):
         pending = await store.pending_approvals(session, user_id="u1")
         assert [item.id for item in pending] == [approval.id]
         run = await store.decide_approval(
-            session, user_id="u1", run_id=run_id, approve=False
+            session, user_id="u1", run_id=run_id, approve=False, approval_id=approval.id,
         )
         assert run.status == "cancelled" and run.error_code == "rejected"
 
@@ -252,7 +254,7 @@ async def test_denied_approval_cancels_and_approved_requeues(session_factory):
     row2 = await claim(session_factory)
     generation2 = await bind_and_ack(session_factory, row2)
     async with session_factory.begin() as session:
-        await store.wait_for_approval(
+        approval = await store.wait_for_approval(
             session,
             claim=row2,
             generation=generation2,
@@ -262,7 +264,7 @@ async def test_denied_approval_cancels_and_approved_requeues(session_factory):
         )
     async with session_factory.begin() as session:
         run = await store.decide_approval(
-            session, user_id="u2", run_id=run_id2, approve=True
+            session, user_id="u2", run_id=run_id2, approve=True, approval_id=approval.id,
         )
         assert run.status == "queued" and run.confirmation == "approved"
     retry = await claim(session_factory)
@@ -359,8 +361,8 @@ async def test_wait_for_approval_persists_pending_and_reuses_invocation(session_
         run = await session.get(AgentRun, run_id)
         await session.refresh(run, ["payload"])
         assert run.status == "waiting_confirmation"
-        assert run.payload["pending_turn"]["text"] == "draft"
-        assert run.payload["pending_tool"]["approval_id"] == first.id
+        assert run.payload["continuation"]["round"]["text"] == "draft"
+        assert run.payload["continuation"]["tool"]["approval_id"] == first.id
     async with session_factory.begin() as session:
         again = await store.wait_for_approval(
             session,
@@ -392,7 +394,7 @@ async def test_repeated_approve_is_idempotent_and_conflict_is_409(session_factor
     row = await claim(session_factory)
     generation = await bind_and_ack(session_factory, row)
     async with session_factory.begin() as session:
-        await store.wait_for_approval(
+        approval = await store.wait_for_approval(
             session,
             claim=row,
             generation=generation,
@@ -411,7 +413,7 @@ async def test_repeated_approve_is_idempotent_and_conflict_is_409(session_factor
     for _ in range(2):
         async with session_factory.begin() as session:
             run = await store.decide_approval(
-                session, user_id="u1", run_id=run_id, approve=True
+                session, user_id="u1", run_id=run_id, approve=True, approval_id=approval.id,
             )
             assert run.status == "queued"
     async with session_factory() as session:
@@ -426,7 +428,7 @@ async def test_repeated_approve_is_idempotent_and_conflict_is_409(session_factor
     with pytest.raises(store.AgentConflict):
         async with session_factory.begin() as session:
             await store.decide_approval(
-                session, user_id="u1", run_id=run_id, approve=False
+                session, user_id="u1", run_id=run_id, approve=False, approval_id=approval.id,
             )
 
 
@@ -435,7 +437,7 @@ async def test_repeated_deny_is_idempotent_and_never_executes(session_factory):
     row = await claim(session_factory)
     generation = await bind_and_ack(session_factory, row)
     async with session_factory.begin() as session:
-        await store.wait_for_approval(
+        approval = await store.wait_for_approval(
             session,
             claim=row,
             generation=generation,
@@ -446,7 +448,7 @@ async def test_repeated_deny_is_idempotent_and_never_executes(session_factory):
     for _ in range(2):
         async with session_factory.begin() as session:
             run = await store.decide_approval(
-                session, user_id="u1", run_id=run_id, approve=False
+                session, user_id="u1", run_id=run_id, approve=False, approval_id=approval.id,
             )
             assert run.status == "cancelled" and run.confirmation == "denied"
     async with session_factory() as session:

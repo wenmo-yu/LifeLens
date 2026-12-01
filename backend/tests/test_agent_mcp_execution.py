@@ -195,7 +195,7 @@ async def test_tool_reported_error_is_not_success(session_factory, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_gateway_routes_namespaced_tool_through_admission(api):
-    """The CLI gateway must not hand a namespaced MCP tool to built-in tools."""
+    """The CLI gateway requires a reviewed, executable MCP tool."""
 
     from app.runtime.agent import capability, store
 
@@ -236,7 +236,7 @@ async def test_gateway_routes_namespaced_tool_through_admission(api):
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is False
-    assert body["code"] == "execution_unavailable"
+    assert body["code"] == "tool_not_allowed"
 
 
 @pytest.mark.asyncio
@@ -288,11 +288,12 @@ async def test_gateway_scopes_come_from_the_run_token(api):
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is False
-    assert body["code"] == "scope_insufficient"
+    assert body["code"] == "tool_not_allowed"
 
 
+@pytest.mark.parametrize("workspace,allowed", [("project", True), ("other-project", False)])
 @pytest.mark.asyncio
-async def test_gateway_passes_execution_result_to_the_cli(api, monkeypatch):
+async def test_gateway_passes_execution_result_to_the_cli(api, monkeypatch, workspace, allowed):
     """The trusted gateway must return the tool result, not just a verdict."""
 
     from app.runtime.agent import capability, store
@@ -310,7 +311,7 @@ async def test_gateway_passes_execution_result_to_the_cli(api, monkeypatch):
     client, factory = api
     async with factory.begin() as session:
         record = await connectors.register(
-            session, user_id="u1", workspace_id="default", namespace="docs",
+            session, user_id="u1", workspace_id="project", namespace="docs",
             allowed_tools=["search"], required_scope="read",
             launch_command=["python", "server.py"],
         )
@@ -318,7 +319,7 @@ async def test_gateway_passes_execution_result_to_the_cli(api, monkeypatch):
             session, user_id="u1", connector_id=record.id, state="enabled"
         )
         session.add(
-            AgentSession(id="sess-3", user_id="u1", title="t", workspace_id="default")
+            AgentSession(id="sess-3", user_id="u1", title="t", workspace_id=workspace)
         )
         await session.flush()
         run = await store.submit_turn(
@@ -343,6 +344,9 @@ async def test_gateway_passes_execution_result_to_the_cli(api, monkeypatch):
     )
     assert response.status_code == 200
     body = response.json()
+    if not allowed:
+        assert (body["ok"], body["code"]) == (False, "tool_not_allowed")
+        return
     assert (body["ok"], body["code"]) == (True, "ok")
     assert body["result"]["content"] == [{"type": "text", "text": "hello"}]
 

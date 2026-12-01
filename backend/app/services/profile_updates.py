@@ -7,6 +7,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm import get_llm_provider
+from app.llm.provider import ModelUnavailable
 from app.models.career_report import CareerReport
 from app.models.profile import ProfileItem
 from app.models.profile_suppression import ProfileSuppression
@@ -93,12 +94,16 @@ def _deterministic_changes(message: str) -> list[dict]:
     return changes
 
 
-async def create_proposal(
-    session: AsyncSession, *, user_id: str, message: str
-) -> ProfileUpdateProposal:
-    provider = get_llm_provider("analysis")
+async def draft_changes(message: str, *, provider=None) -> list[dict]:
+    changes, _ = await draft_changes_with_diagnostics(message, provider=provider)
+    return changes
+
+
+async def draft_changes_with_diagnostics(message: str, *, provider=None) -> tuple[list[dict], dict]:
+    provider = provider or get_llm_provider("analysis")
+    diagnostics = provider.diagnostics
     changes = _deterministic_changes(message)
-    if provider.diagnostics["provider"] != "demo":
+    if diagnostics["provider"] != "demo":
         try:
             raw = await provider.generate_json(
                 system_prompt=(
@@ -112,8 +117,18 @@ async def create_proposal(
             parsed = ProposedChanges.model_validate(raw)
             if parsed.changes:
                 changes = [item.model_dump() for item in parsed.changes]
-        except Exception:
-            pass
+        except Exception as exc:
+            reason = exc.reason if isinstance(exc, ModelUnavailable) else type(exc).__name__
+            diagnostics = {
+                **diagnostics, "fallback": True, "status": "degraded", "fallback_reason": reason,
+            }
+    return changes, diagnostics
+
+
+async def create_proposal(
+    session: AsyncSession, *, user_id: str, message: str
+) -> ProfileUpdateProposal:
+    changes = await draft_changes(message)
     await check_write_scope(session, user_id)
     proposal = ProfileUpdateProposal(user_id=user_id, message=message, changes=changes)
     session.add(proposal)

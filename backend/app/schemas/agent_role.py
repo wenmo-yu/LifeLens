@@ -1,7 +1,10 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.core.config import get_settings
+from app.runtime.agent.execution import effective_limits
 
 
 class RoleCreate(BaseModel):
@@ -67,3 +70,8 @@ class RoleRead(BaseModel):
     session_id: str | None
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def effective_budget(self) -> dict[str, int]:
+        return effective_limits(self.budget, get_settings())

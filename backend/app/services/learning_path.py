@@ -11,6 +11,11 @@ PRACTICE_TASKS: dict[str, tuple[str, str]] = {
     "Docker": ("把项目打包成可复现的容器服务", "Dockerfile 与启动记录"),
     "PostgreSQL": ("为项目设计表结构、迁移与查询", "迁移文件与查询计划"),
 }
+PREREQUISITES = {
+    "FastAPI": ("Python",), "RAG": ("Python",), "LangGraph": ("Python",),
+    "Kubernetes": ("Docker",),
+}
+SHARED_PROJECT = {"Python", "FastAPI", "RAG", "Docker", "PostgreSQL"}
 
 
 def build_learning_path(matches: list[dict], *, title: str, weekly_hours: int) -> list[dict]:
@@ -26,9 +31,24 @@ def build_learning_path(matches: list[dict], *, title: str, weekly_hours: int) -
             item["name"],
         )
     )
+    by_name = {item["name"]: item for item in candidates}
+    ordered = {}
+
+    def place(item: dict) -> None:
+        name = item["name"]
+        for prerequisite in PREREQUISITES.get(name, ()):
+            prior = by_name.get(prerequisite)
+            if prior and prior.get("level", 0) < 2:
+                place(prior)
+        ordered[name] = item
+
+    for candidate in candidates:
+        place(candidate)
+    planned = list(ordered.values())[:4]
+    use_shared_project = sum(item["name"] in SHARED_PROJECT for item in planned) >= 2
     path: list[dict] = []
     next_week = 1
-    for index, item in enumerate(candidates[:4], start=1):
+    for index, item in enumerate(planned, start=1):
         level = item.get("level", 0)
         hours = (
             (18 if item["priority"] == "required" else 10)
@@ -41,6 +61,8 @@ def build_learning_path(matches: list[dict], *, title: str, weekly_hours: int) -
             (f"围绕 {item['name']} 完成一个与目标岗位相关的最小实践", "项目说明与结果复盘"),
         )
         action = "从基础补齐" if level == 0 else f"从现有 Level {level} 继续加强"
+        if use_shared_project and item["name"] in SHARED_PROJECT:
+            practice = f"在同一个岗位练习项目中{practice}"
         path.append(
             {
                 "stage": index,

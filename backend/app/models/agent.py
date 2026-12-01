@@ -46,6 +46,7 @@ class AgentSession(Base):
     workspace_id: Mapped[str] = mapped_column(String(36), nullable=False, default="default")
     title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     head_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    context_memory: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Bumped when a session runtime is rebuilt. Old runtimes may not commit.
     runtime_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
@@ -195,3 +196,16 @@ class AgentArtifact(Base):
         Index("ix_agent_artifact_user", "user_id", "created_at"),
         Index("ix_agent_artifact_run", "run_id", "created_at"),
     )
+
+
+class AgentToolResult(Base):
+    __tablename__ = "agent_tool_results"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    session_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    run_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    input_epoch: Mapped[int] = mapped_column(Integer, nullable=False)
+    tool: Mapped[str] = mapped_column(String(64), nullable=False)
+    data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

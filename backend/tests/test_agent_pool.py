@@ -78,6 +78,10 @@ def test_warm_and_idle_bound_ttl_evict_but_running_does_not():
     pool.reserve(session_id="s1", generation=1, run_id="r1")
     pool.mark_ready(bound)
     clock.now += 6
+    assert pool.evict_idle() == []
+    pool.mark_running(bound)
+    pool.mark_idle(bound)
+    clock.now += 6
     assert [slot.slot_id for slot in pool.evict_idle()] == ["bound"]
 
     running = pool.spawn("running")

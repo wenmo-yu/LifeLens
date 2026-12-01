@@ -14,7 +14,7 @@
   ],
   "role_fields": [
     "id", "user_id", "workspace_id", "name", "template", "version", "prompt",
-    "tool_allowlist", "model_policy", "budget", "output_schema", "state",
+    "tool_allowlist", "model_policy", "budget", "effective_budget", "output_schema", "state",
     "session_id", "actor_token_id"
   ],
   "rules": [

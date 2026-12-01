@@ -42,6 +42,7 @@ def test_installed_model_configuration_uses_current_windows_identity(tmp_path):
     assert model_settings.load(blob).environment()["AGENT_MODEL_PROVIDER"] == "demo"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI requires the Windows identity")
 async def test_private_desktop_reuses_instance_identity_and_token(tmp_path, monkeypatch):
     for key in (
         "AUTH_MODE", "AUTH_TOKEN_PEPPER", "AUTH_TOKEN_LIFETIME_HOURS",
@@ -50,21 +51,27 @@ async def test_private_desktop_reuses_instance_identity_and_token(tmp_path, monk
         monkeypatch.setenv(key, "")
     url = f"sqlite+aiosqlite:///{(tmp_path / 'desktop.db').as_posix()}"
     engine = build_engine(url)
-    session_file = tmp_path / "desktop-session.json"
+    session_file = tmp_path / "desktop-session.dpapi"
     env = {"DATABASE_URL": url}
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         await prepare(session_file, env)
-        identity = json.loads(session_file.read_text(encoding="utf-8"))
+        identity = json.loads(model_settings._dpapi(session_file.read_bytes(), encrypt=False))
+        assert identity["token"].encode() not in session_file.read_bytes()
         assert env["AUTH_MODE"] == "required"
         assert env["AUTH_REGISTRATION_ENABLED"] == "false"
         assert len(identity["pepper"]) >= 48
         async with async_sessionmaker(engine)() as session:
             token = await verify_access_token(session, identity["token"])
             assert token.user_id == env["DESKTOP_USER_ID"]
+        legacy = session_file.with_suffix(".json")
+        legacy.write_text(json.dumps(identity), encoding="utf-8")
+        session_file.unlink()
         await prepare(session_file, env)
-        assert json.loads(session_file.read_text(encoding="utf-8")) == identity
+        migrated = json.loads(model_settings._dpapi(session_file.read_bytes(), encrypt=False))
+        assert migrated == identity
+        assert not legacy.exists()
     finally:
         await engine.dispose()
         get_settings.cache_clear()

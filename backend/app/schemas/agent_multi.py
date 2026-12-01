@@ -29,6 +29,7 @@ class TaskRead(BaseModel):
     workspace_id: str
     team_id: str
     parent_id: str | None
+    owner_task_id: str | None = None
     role: str
     title: str
     input: str

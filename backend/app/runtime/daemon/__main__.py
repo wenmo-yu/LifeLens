@@ -18,6 +18,9 @@ def main() -> int:
     )
     parser.add_argument("--frontend-dir", type=Path, help="Next.js static export for --source")
     parser.add_argument("--private", action="store_true", help="require the local desktop token")
+    parser.add_argument(
+        "--sandbox-runtime", type=Path, help="installed Agent runtime resource path",
+    )
     parser.add_argument("--pipe", default=None, help="override the control pipe name")
     parser.add_argument("--health-url", default=None, help="override the health endpoint")
     args = parser.parse_args()
@@ -28,6 +31,8 @@ def main() -> int:
         parser.error("Source previews require --frontend-dir")
     if not args.source and (args.data_dir or args.frontend_dir or args.private):
         parser.error("--data-dir and --frontend-dir require --source")
+    if args.sandbox_runtime is not None and not (args.source and args.private):
+        parser.error("--sandbox-runtime requires installed private mode")
     config = DaemonConfig(api_exe=args.api_exe)
     if args.pipe:
         config.pipe_name = args.pipe
@@ -42,7 +47,9 @@ def main() -> int:
         data_dir = args.data_dir.resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
         if args.private:
-            config.local_session_file = data_dir / "desktop-session.json"
+            config.local_session_file = data_dir / "desktop-session.dpapi"
+            if args.sandbox_runtime is not None:
+                config.sandbox_runtime = args.sandbox_runtime.resolve()
         config.base_env = {
             "DESKTOP_FRONTEND_DIR": str(frontend) if frontend else "",
             "DATABASE_URL": f"sqlite+aiosqlite:///{(data_dir / 'careerlens.sqlite3').as_posix()}",

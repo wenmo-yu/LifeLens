@@ -72,7 +72,7 @@ def verify(path: Path) -> dict:
     if not path.exists():
         return {"ok": False, "detail": "file missing", "path": str(path)}
     try:
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
             integrity = connection.execute("PRAGMA integrity_check").fetchone()
             if not integrity or integrity[0] != "ok":
                 return {
@@ -101,6 +101,20 @@ def verify(path: Path) -> dict:
         "revision": revision,
         "bytes": path.stat().st_size,
     }
+
+
+def restore_snapshot(database: Path, snapshot: Path) -> None:
+    """Restore a verified SQLite snapshot before supervised services start."""
+    expected = verify(snapshot)
+    if not expected["ok"]:
+        raise BackupError("Cannot restore an invalid SQLite snapshot")
+    # Let SQLite replace the pages using its own locking and WAL protocol.
+    with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+        with closing(sqlite3.connect(database)) as destination:
+            source.backup(destination)
+    actual = verify(database)
+    if not actual["ok"] or actual["revision"] != expected["revision"]:
+        raise BackupError("Restored SQLite database did not pass verification")
 
 
 def main(argv: list[str] | None = None) -> int:

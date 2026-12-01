@@ -19,25 +19,35 @@ import sys
 import time
 import uuid
 from collections import deque
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import get_settings
-from app.models.agent import AgentApproval, AgentRuntimeSlot
+from app.models.agent import AgentApproval, AgentRuntimeSlot, AgentSession
 from app.models.heartbeat import RuntimeHeartbeat
-from app.models.multi import AgentTask
+from app.models.multi import TERMINAL_TASK_STATES, AgentTask
 from app.models.run import AgentRun
 from app.runtime import heartbeat as process_heartbeat
 from app.runtime import logs, sandbox
-from app.runtime.agent import capability, multi, store, tools
+from app.runtime.agent import capability, continuation, execution, multi, pipe_gateway, store, tools
 from app.runtime.agent import context as agent_context
 from app.runtime.agent import schedule as schedule_service
 from app.runtime.agent import wake as wake_service
 from app.runtime.agent.pool import Pool
-from app.runtime.store import now_seconds
+from app.runtime.store import (
+    DELETION,
+    RunAccessRevoked,
+    StaleInput,
+    dialect_insert,
+    now_seconds,
+    read_scope,
+    scope,
+)
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -63,6 +73,7 @@ class SchedulerConfig:
     bind_timeout: float = 30.0
     poll_seconds: float = 0.25
     history_limit: int = 20
+    reuse_session_runtime: bool = False
 
     @classmethod
     def from_settings(cls) -> SchedulerConfig:
@@ -77,15 +88,17 @@ class SchedulerConfig:
             turn_timeout=settings.agent_turn_timeout_seconds,
             bind_timeout=30.0,
             poll_seconds=settings.agent_scheduler_poll_seconds,
+            reuse_session_runtime=settings.agent_reuse_session_runtime,
         )
 
 
 class CliProcess:
     """One warm/bound CLI process with JSONL request/response handling."""
 
-    def __init__(self, slot_id: str, process: asyncio.subprocess.Process):
+    def __init__(self, slot_id: str, process: asyncio.subprocess.Process, *, brokered=False):
         self.slot_id = slot_id
         self.process = process
+        self.brokered = brokered
         self.pending: deque[dict] = deque()
         self.stderr_tail: deque[str] = deque(maxlen=20)
         self._stderr_task = asyncio.create_task(self._drain_stderr())
@@ -192,6 +205,7 @@ class AgentScheduler:
         self.stopping = asyncio.Event()
         self.started_at = time.time()
         self.last_heartbeat = 0.0
+        self.last_dispatch = 0.0
 
     # ---- lifecycle ---------------------------------------------------
     async def startup(self) -> None:
@@ -261,25 +275,38 @@ class AgentScheduler:
             self.last_heartbeat = now
         # Durable schedules are internal planners: they only enqueue ordinary
         # agent runs, so they stay on the same authority path as user turns.
-        async with self.factory.begin() as session:
-            await schedule_service.trigger_due(session)
-            await multi.reconcile_finished_children(session)
+        try:
+            async with self.factory.begin() as session:
+                await schedule_service.trigger_due(session)
+        except SQLAlchemyError:
+            LOG.exception("Schedule polling failed")
+        try:
+            async with self.factory.begin() as session:
+                await multi.reconcile_finished_children(session)
+        except SQLAlchemyError:
+            LOG.exception("Team reconciliation failed")
+        await self._retire_deleted_sessions()
         for slot in self.pool.evict_idle():
             await self._retire(slot, "evicted")
         await self._refill_warm()
-        await self._reap_tasks()
-        if len(self.tasks) >= self.config.max_running:
-            return
         claim = None
-        async with self.factory.begin() as session:
-            claim = await store.claim_agent_run(
-                session, owner=self.owner, max_running=self.config.max_running
-            )
+        due = now - self.last_dispatch >= 5.0
+        saturated = len(self.tasks) >= self.config.max_running
+        if not saturated or due:
+            async with self.factory.begin() as session:
+                if not saturated:
+                    claim = await store.claim_agent_run(
+                        session, owner=self.owner, max_running=self.config.max_running,
+                    )
+                if due:
+                    await process_heartbeat.beat(session, "scheduler", self.owner, dispatch_ok=True)
+        if due:
+            self.last_dispatch = now
         if claim is None:
             return
         task = asyncio.create_task(self._drive(claim))
         self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
+        task.add_done_callback(self._on_drive_done)
 
     async def run_forever(self) -> None:
         await self.startup()
@@ -295,13 +322,22 @@ class AgentScheduler:
             except TimeoutError:
                 pass
 
-    async def _reap_tasks(self) -> None:
-        for task in list(self.tasks):
-            if task.done():
-                self.tasks.discard(task)
-                exc = task.exception()
-                if exc is not None:
-                    LOG.warning("agent drive failed: %s", type(exc).__name__)
+    def _on_drive_done(self, task: asyncio.Task) -> None:
+        self.tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            LOG.error("agent drive failed", exc_info=error)
+
+    async def _retire_deleted_sessions(self) -> None:
+        idle = self.pool.idle_bound()
+        if not idle:
+            return
+        async with self.factory() as db:
+            existing = set(await db.scalars(select(AgentSession.id).where(
+                AgentSession.id.in_([slot.session_id for slot in idle]),
+            )))
+        for slot in idle:
+            if slot.idle and slot.session_id not in existing:
+                await self._retire(slot, "session_deleted")
 
     async def _refill_warm(self) -> None:
         if self.pool.warm_deficit() <= 0:
@@ -320,7 +356,8 @@ class AgentScheduler:
         try:
             await self._persist_slot(slot)
             settings = get_settings()
-            if settings.agent_sandbox == "appcontainer":
+            brokered = settings.agent_sandbox == "appcontainer"
+            if brokered:
                 process = await self._spawn_in_container(settings)
             else:
                 process = await asyncio.create_subprocess_exec(
@@ -328,9 +365,11 @@ class AgentScheduler:
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    limit=1 << 20,
                     env=_cli_env(),
                 )
-            cli = CliProcess(slot.slot_id, process)
+            cli = CliProcess(slot.slot_id, process, brokered=brokered)
+            slot.diagnostics["sandbox"] = "appcontainer" if brokered else "off"
             self.processes[slot.slot_id] = cli
             frame = await cli.next_event(self.config.bind_timeout)
             if frame.get("kind") != "runtime.ready":
@@ -361,7 +400,7 @@ class AgentScheduler:
         root = Path(runtime)
         backend_dir = root / "backend"
         python = root / "python" / "python.exe"
-        site = root / "site-packages"
+        site = _sandbox_site(root)
         if not python.exists() or not backend_dir.exists() or not site.exists():
             raise RuntimeError(f"staged runtime is incomplete: {root}")
         command = [str(python), "-m", settings.agent_cli_module, "--warm"]
@@ -372,6 +411,9 @@ class AgentScheduler:
             session_id=claim.session_id, generation=generation, run_id=claim.run_id
         )
         if slot is None:
+            if not self.pool.can_spawn() and self.pool.idle_bound():
+                oldest = min(self.pool.idle_bound(), key=lambda item: item.state_changed_at)
+                await self._retire(oldest, "capacity")
             if not self.pool.can_spawn():
                 return None
             slot = self.pool.spawn(str(uuid.uuid4()))
@@ -379,20 +421,26 @@ class AgentScheduler:
             slot = self.pool.reserve(
                 session_id=claim.session_id, generation=generation, run_id=claim.run_id
             )
-        await self._persist_slot(slot)
         return slot
 
     # ---- one run -----------------------------------------------------
     async def _drive(self, claim: store.AgentClaim) -> DriveResult:
+        started = time.monotonic()
         slot = None
         heartbeat: asyncio.Task | None = None
         consumer: asyncio.Task | None = None
+        reuse = False
         try:
             payload = claim.payload or {}
-            pending_tool = dict(payload.get("pending_tool") or {})
-            pending_turn = dict(payload.get("pending_turn") or {})
+            state = continuation.read(payload)
+            pending_tool = {}
+            if state.get("kind") == "waiting_approval":
+                pending_tool = dict(state.get("tool") or {})
+            pending_turn = dict(state.get("round") or {}) if pending_tool else {}
             recovering = bool(pending_tool and pending_turn)
-            if recovering and not await self._approval_is_valid(claim, pending_tool):
+            if state.get("kind") == "waiting_approval" and (
+                not recovering or not await self._approval_is_valid(claim, pending_tool)
+            ):
                 # 批准丢失或 digest 变化：失败且不执行任何写工具。
                 await self._fail(claim, "approval_mismatch", retry=False)
                 return DriveResult("rejected", error="approval_mismatch")
@@ -402,6 +450,7 @@ class AgentScheduler:
             if slot is None:
                 await self._fail(claim, "no_capacity", retry=True)
                 return DriveResult("rejected", error="no_capacity")
+            await self._persist_slot(slot)
             cli = self.processes.get(slot.slot_id)
             if cli is None:
                 self.pool.fault(slot, "process_missing")
@@ -429,8 +478,9 @@ class AgentScheduler:
                     "runtime_generation": generation,
                     "run_id": claim.run_id,
                     "attempt": claim.attempt,
-                    "api_base": self.api_base,
-                    "capability": token,
+                    "api_base": "http://agent-pipe.invalid" if cli.brokered else self.api_base,
+                    "capability": "" if cli.brokered else token,
+                    "gateway_pipe": cli.brokered,
                     "protocol": PROTOCOL,
                     "messages": messages,
                 },
@@ -443,15 +493,17 @@ class AgentScheduler:
                 "attempt": claim.attempt,
                 "runtime_generation": generation,
                 "input": claim.text,
-                "max_turns": (payload.get("agent_limits") or {}).get("max_turns", 12),
+                "max_turns": execution.effective_limits(
+                    payload.get("agent_limits") or {}, get_settings(),
+                )["max_turns"],
             }
             if recovering:
                 start_params["pending_tool"] = pending_tool
                 start_params["pending_turn"] = pending_turn
-            elif payload.get("runner_checkpoint"):
-                start_params["checkpoint"] = payload["runner_checkpoint"]
-            if payload.get("pending_delegation"):
-                start_params["pending_delegation"] = payload["pending_delegation"]
+            elif state.get("kind") == "model_checkpoint":
+                start_params["checkpoint"] = state["checkpoint"]
+            elif state.get("kind") == "waiting_experts":
+                start_params["pending_delegation"] = state
             await cli.request("run.start", start_params, self.config.bind_timeout)
             async with self.factory.begin() as session:
                 await store.acknowledge(
@@ -461,7 +513,9 @@ class AgentScheduler:
             await self._persist_slot(slot)
 
             heartbeat = asyncio.create_task(self._keep_lease(claim))
-            consumer = asyncio.create_task(self._consume(cli, claim, generation))
+            consumer = asyncio.create_task(self._consume(
+                cli, claim, generation, bridge_token=token if cli.brokered else None,
+            ))
             finished, _ = await asyncio.wait(
                 (heartbeat, consumer), return_when=asyncio.FIRST_COMPLETED,
             )
@@ -477,7 +531,15 @@ class AgentScheduler:
                     pass  # The owned process is retired below even without its ACK.
                 result = DriveResult("stopped", error="lease_lost")
             await self._sync_task(claim)
+            reuse = (
+                self.config.reuse_session_runtime and result.outcome == "committed"
+                and result.stop_reason == "completed"
+            )
             return result
+        except (RunAccessRevoked, StaleInput) as exc:
+            reason = "permission_revoked" if isinstance(exc, RunAccessRevoked) else "inputs_deleted"
+            await self._fail(claim, reason, retry=False)
+            return DriveResult("rejected", error=reason)
         except store.StaleClaim:
             if slot is not None:
                 self.pool.fault(slot, "stale_generation")
@@ -505,16 +567,103 @@ class AgentScheduler:
             for task in running:
                 task.cancel()
             await asyncio.gather(*running, return_exceptions=True)
-            if slot is not None:
+            try:
+                async with self.factory.begin() as session:
+                    await multi.record_execution_time(
+                        session, claim=claim, elapsed_ms=round((time.monotonic() - started) * 1000),
+                    )
+            except SQLAlchemyError:
+                LOG.exception("Failed to record Agent execution time")
+            if slot is not None and not (reuse and await self._reset_slot(slot)):
                 await self._retire(slot, "run_finished")
 
-    async def _consume(self, cli: CliProcess, claim: store.AgentClaim, generation: int):
+    async def _reset_slot(self, slot) -> bool:
+        cli = self.processes.get(slot.slot_id)
+        if cli is None or self.stopping.is_set():
+            return False
+        try:
+            response = await cli.request("runtime.reset", {
+                "run_id": slot.run_id, "session_id": slot.session_id,
+                "runtime_generation": slot.generation,
+            }, self.config.bind_timeout)
+            if not response.get("reset"):
+                return False
+            cli.pending.clear()
+            self.pool.mark_idle(slot)
+            slot.busy = True
+            await self._persist_slot(slot)
+            slot.busy = False
+        except (EOFError, TimeoutError, OSError, RuntimeError, SQLAlchemyError):
+            return False
+        return True
+
+    async def _frames(self, cli: CliProcess, bridge_token: str | None):
         deadline = time.monotonic() + self.config.turn_timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("turn timed out")
-            frame = await cli.next_event(remaining)
+        reader: asyncio.Task | None = None
+        relay: asyncio.Task | None = None
+        requests: set[str] = set()
+        ending: asyncio.Event | None = None
+        try:
+            while (remaining := deadline - time.monotonic()) > 0:
+                if reader is None:
+                    reader = asyncio.create_task(cli.next_event(remaining))
+                active = {reader} if relay is None else {reader, relay}
+                done, _ = await asyncio.wait(
+                    active, timeout=remaining, return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    break
+                if relay is not None and relay in done:
+                    relay.result()
+                    relay = None
+                    ending = None
+                if reader not in done:
+                    continue
+                frame = reader.result()
+                reader = None
+                if bridge_token and frame.get("type") == "request":
+                    request_id = frame.get("id")
+                    if (
+                        frame.get("method") != "gateway.request"
+                        or not isinstance(request_id, str) or request_id in requests
+                        or len(requests) >= 512
+                    ):
+                        raise RuntimeError("Invalid or duplicate sandbox gateway request")
+                    if relay is not None and ending and ending.is_set():
+                        await asyncio.wait_for(relay, timeout=remaining)
+                        relay = None
+                    if relay is not None:
+                        raise RuntimeError("Unexpected or overlapping sandbox gateway request")
+                    requests.add(request_id)
+                    ending = asyncio.Event()
+
+                    async def send(frame, marker=ending):
+                        if frame.get("end"):
+                            marker.set()
+                        await cli.send(frame)
+
+                    relay = asyncio.create_task(pipe_gateway.relay(
+                        frame, send=send, api_base=self.api_base,
+                        token=bridge_token, timeout=remaining,
+                    ))
+                else:
+                    yield frame
+            raise TimeoutError("turn timed out")
+        finally:
+            pending = [task for task in (reader, relay) if task is not None]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    async def _consume(
+        self, cli: CliProcess, claim: store.AgentClaim, generation: int,
+        *, bridge_token: str | None = None,
+    ):
+        async with aclosing(self._frames(cli, bridge_token)) as frames:
+            return await self._consume_events(frames, claim, generation)
+
+    async def _consume_events(self, frames, claim: store.AgentClaim, generation: int):
+        async for frame in frames:
             if frame.get("type") != "event":
                 continue
             if frame.get("run_id") not in (None, claim.run_id):
@@ -532,7 +681,7 @@ class AgentScheduler:
             if kind == "run.settled":
                 message = payload.get("message") or {}
                 async with self.factory.begin() as session:
-                    await store.settle(
+                    settled = await store.settle(
                         session,
                         claim=claim,
                         generation=generation,
@@ -542,7 +691,7 @@ class AgentScheduler:
                         usage=dict(payload.get("usage") or {}),
                         error=str(payload.get("error") or ""),
                     )
-                return DriveResult("committed", stop_reason=str(payload.get("stop_reason")))
+                return DriveResult("committed", stop_reason=str(settled.result["stop_reason"]))
             if kind == "approval.requested":
                 invocation_id = str(payload.get("invocation_id", ""))
                 args = dict(payload.get("args") or {})
@@ -640,9 +789,11 @@ class AgentScheduler:
         """Map a child run's terminal facts onto its M6 task and parent."""
 
         async with self.factory.begin() as session:
+            await scope(session, claim.user_id)
             task = await session.scalar(
                 select(AgentTask).where(
-                    AgentTask.run_id == claim.run_id, AgentTask.parent_id.is_not(None)
+                    AgentTask.run_id == claim.run_id, AgentTask.parent_id.is_not(None),
+                    AgentTask.status.not_in(TERMINAL_TASK_STATES),
                 )
             )
             if task is None:
@@ -672,6 +823,10 @@ class AgentScheduler:
             # Their durable input is the unambiguous prompt for recovery.
             return [{"role": "user", "content": claim.text}]
         async with self.factory() as session:
+            epoch = await read_scope(session, claim.user_id, DELETION)
+            identity = await store.get_session(session, claim.user_id, claim.session_id)
+            state = identity.context_memory if identity else None
+            memory = agent_context.memory_message(state, epoch=epoch)
             rows = await store.read_messages(
                 session,
                 user_id=claim.user_id,
@@ -680,16 +835,27 @@ class AgentScheduler:
                 latest=True,
                 through_seq=through_seq,
             )
-            messages = [
-                {"role": row.role, "content": row.content}
-                for row in rows
-                if row.role in ("user", "assistant")
-            ]
+            if epoch:
+                sources = {row.run_id for row in rows if row.run_id}
+                active_inputs = set(await session.scalars(select(AgentRun.id).where(
+                    AgentRun.id.in_(sources), AgentRun.user_id == claim.user_id,
+                    AgentRun.input_epoch == epoch,
+                )))
+                rows = [row for row in rows if row.run_id in active_inputs]
+            messages = []
+            for row in rows:
+                if row.role not in ("user", "assistant"):
+                    continue
+                text = row.content
+                if memory and row.role == "user" and row.message_seq != through_seq:
+                    text = agent_context.current_constraints_only(text, state)
+                if text.strip():
+                    messages.append({"role": row.role, "content": text})
             recent = messages[-self.config.history_limit:]
             excerpt = agent_context.extract_prior_user_context(
                 messages[:-self.config.history_limit]
             )
-            return [excerpt, *recent] if excerpt else recent
+            return [item for item in (memory, excerpt) if item] + recent
 
     async def _fail(self, claim: store.AgentClaim, reason: str, *, retry: bool) -> None:
         try:
@@ -701,29 +867,35 @@ class AgentScheduler:
     async def _retire(self, slot, reason: str) -> None:
         if not slot.terminal:
             self.pool.drain(slot, reason)
-            await self._persist_slot(slot)
         process = self.processes.pop(slot.slot_id, None)
-        if process is not None:
-            await process.stop()
-        if not slot.terminal:
-            self.pool.terminate(slot)
-            await self._persist_slot(slot)
+        try:
+            if process is not None:
+                await process.stop()
+        finally:
+            if not slot.terminal:
+                self.pool.terminate(slot)
+                await self._persist_slot(slot)
 
     async def _persist_slot(self, slot) -> None:
         async with self.factory.begin() as session:
-            record = await session.get(AgentRuntimeSlot, slot.slot_id)
-            if record is None:
-                record = AgentRuntimeSlot(slot_id=slot.slot_id)
-                session.add(record)
-            record.state = slot.state
-            record.generation = slot.generation
-            record.session_id = slot.session_id
-            record.run_id = slot.run_id
-            record.pid = slot.pid
-            record.fencing_token = slot.fencing_token
-            record.restarts = slot.restarts
-            record.diagnostics = dict(slot.diagnostics)
-            record.state_changed_at = _now()
+            if slot.session_id is not None:
+                owner = await session.get(AgentSession, slot.session_id)
+                if owner is None:
+                    return
+                await scope(session, owner.user_id)
+                # Deletion holds the same lock while removing bound slots.
+                if await session.get(AgentSession, slot.session_id, populate_existing=True) is None:
+                    return
+            state = {
+                "state": slot.state, "generation": slot.generation, "session_id": slot.session_id,
+                "run_id": slot.run_id, "pid": slot.pid, "fencing_token": slot.fencing_token,
+                "restarts": slot.restarts, "diagnostics": dict(slot.diagnostics),
+                "state_changed_at": _now(),
+            }
+            await session.execute(
+                dialect_insert(session, AgentRuntimeSlot).values(slot_id=slot.slot_id, **state)
+                .on_conflict_do_update(index_elements=[AgentRuntimeSlot.slot_id], set_=state)
+            )
 
     async def wait_idle(self, timeout: float = 30.0) -> None:
         deadline = time.monotonic() + timeout
@@ -750,8 +922,8 @@ def _cli_env() -> dict:
 def _sandbox_cli_env(settings) -> dict:
     """Environment for the sandboxed CLI: nothing secret, only what it needs.
 
-    The capability token arrives over the JSONL pipe, so no API key is passed
-    here; the trusted gateway holds the credentials.
+    The scheduler relays gateway traffic over the inherited JSONL pipes. The
+    runtime receives neither an HTTP capability nor provider credentials.
     """
 
     runtime = Path(str(getattr(settings, "agent_sandbox_runtime", "") or ""))
@@ -760,11 +932,17 @@ def _sandbox_cli_env(settings) -> dict:
     # The staged runtime is not a venv; dependencies come from the copied
     # site-packages, so both entries must be on PYTHONPATH.
     return {
-        "PYTHONPATH": os.pathsep.join([str(runtime / "backend"), str(runtime / "site-packages")]),
+        "PYTHONPATH": os.pathsep.join([str(runtime / "backend"), str(_sandbox_site(runtime))]),
         "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1",
         "AGENT_MAX_TURNS": str(settings.agent_max_turns),
         "AI_MAX_PROMPT_CHARS": str(settings.ai_max_prompt_chars),
     }
+
+
+def _sandbox_site(runtime: Path) -> Path:
+    installed = runtime / "python" / "Lib" / "site-packages"
+    return installed if installed.is_dir() else runtime / "site-packages"
 
 
 def _now():

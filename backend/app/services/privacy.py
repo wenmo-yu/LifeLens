@@ -23,6 +23,7 @@ from app.models.run import AgentRun, EvidenceIndexWork, RunEvent, RunScope, RunS
 from app.models.source_document import SourceDocument
 from app.models.wiki import WikiPage, WikiRevision
 from app.retrieval.generations import cleanup_collections
+from app.runtime.agent import privacy as agent_privacy
 from app.runtime.index_outbox import enqueue_index, try_index_now
 from app.runtime.store import DELETION, INPUT, scope
 from app.security import Principal
@@ -474,13 +475,15 @@ async def delete_evidence_record(
     record: Evidence,
     principal: Principal,
 ) -> dict:
-    await scope(session, record.user_id, bump=True)
-    await scope(session, record.user_id, DELETION, bump=True)
+    await scope(session, record.user_id)
     locked = await session.scalar(
         select(Evidence.id).where(Evidence.id == record.id).with_for_update()
     )
     if locked is None:
         return {"deleted": True, "evidence_id": record.id}
+    await scope(session, record.user_id, bump=True)
+    epoch = await scope(session, record.user_id, DELETION, bump=True)
+    await agent_privacy.redact_old_evidence(session, record.user_id, epoch, record.content)
     profile_items = list(
         await session.scalars(select(ProfileItem).where(ProfileItem.user_id == record.user_id))
     )
@@ -718,6 +721,7 @@ async def delete_user_account(
         "run_steps": await _count_user_records(session, RunStep, user_id),
         "run_events": await _count_user_records(session, RunEvent, user_id),
     }
+    deleted_counts.update(await agent_privacy.delete_account_records(session, user_id))
 
     pending_ids = set(await session.scalars(
         select(EvidenceIndexWork.evidence_id).where(EvidenceIndexWork.user_id == user_id)

@@ -20,6 +20,64 @@ const DEFAULT_PIPE: &str = r"\\.\pipe\careerlens-daemon";
 const SOURCE_CONFIG: &str = "careerlens-source.json";
 pub const SOURCE_URL: &str = "http://127.0.0.1:8123/";
 
+#[cfg(windows)]
+fn open_session(mut sealed: Vec<u8>) -> Option<Value> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Blob {
+        size: u32,
+        data: *mut u8,
+    }
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptUnprotectData(
+            input: *const Blob,
+            description: *mut *mut u16,
+            entropy: *const Blob,
+            reserved: *mut c_void,
+            prompt: *const c_void,
+            flags: u32,
+            output: *mut Blob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    if sealed.is_empty() || sealed.len() > 16_384 {
+        return None;
+    }
+    let input = Blob {
+        size: sealed.len() as u32,
+        data: sealed.as_mut_ptr(),
+    };
+    let mut output = Blob {
+        size: 0,
+        data: std::ptr::null_mut(),
+    };
+    // The user-scoped DPAPI blob matches the Python daemon format.
+    unsafe {
+        let ok = CryptUnprotectData(
+            &input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(),
+            std::ptr::null(), 1, &mut output,
+        );
+        if ok == 0 || output.data.is_null() {
+            return None;
+        }
+        let data = serde_json::from_slice(
+            std::slice::from_raw_parts(output.data, output.size as usize),
+        ).ok();
+        LocalFree(output.data.cast());
+        data
+    }
+}
+
+#[cfg(not(windows))]
+fn open_session(_sealed: Vec<u8>) -> Option<Value> {
+    None
+}
+
 #[derive(Deserialize)]
 struct SourceRuntime {
     python: PathBuf,
@@ -151,11 +209,13 @@ impl DaemonState {
                 .ok_or_else(|| "desktop data directory is unavailable".to_string())?;
             let mut command = Command::new(python);
             if let Ok(mut slot) = self.private_session.lock() {
-                *slot = Some(data.join("desktop-session.json"));
+                *slot = Some(data.join("desktop-session.dpapi"));
             }
             command
                 .args(["-E", "-m", "app.runtime.daemon", "--source", "--private", "--data-dir"])
                 .arg(data)
+                .arg("--sandbox-runtime")
+                .arg(&root)
                 .current_dir(backend);
             return Ok(Some((command, false)));
         }
@@ -173,8 +233,8 @@ impl DaemonState {
             return None;
         }
         let path = self.private_session.lock().ok()?.clone()?;
-        let content = fs::read_to_string(path).ok()?;
-        let data: Value = serde_json::from_str(&content).ok()?;
+        let sealed = fs::read(path).ok()?;
+        let data = open_session(sealed)?;
         Some(json!({
             "token": data["token"].as_str()?,
             "user_id": data["user_id"].as_str()?,

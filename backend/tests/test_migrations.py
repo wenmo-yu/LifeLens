@@ -7,14 +7,16 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import JSON, bindparam, create_engine, inspect, text
+from sqlalchemy import JSON, bindparam, create_engine, insert, inspect, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.database import Base
 from app.migration_runner import run_migrations
 from app.models.account_deletion import AccountDeletionReceipt
+from app.models.agent import AgentMessage, AgentSession
 from app.models.conversation import ConversationMessage, ConversationThread
 from app.models.parsed_block import ParsedBlock
+from app.models.run import AgentRun, RunEvent, RunScope
 from app.models.source_document import SourceDocument
 from app.runtime.backup import verify
 
@@ -83,6 +85,80 @@ def test_alembic_upgrade_creates_current_schema(tmp_path):
         revision = connection.scalar(text("select version_num from alembic_version"))
     assert revision == _head_revision()
     engine.dispose()
+
+
+def test_migration_prunes_existing_agent_privacy_records(tmp_path):
+    path = tmp_path / "legacy-privacy.db"
+    url = f"sqlite+aiosqlite:///{path.as_posix()}"
+    config = Config("alembic.ini")
+    config.attributes["database_url"] = url
+    command.upgrade(config, "a4b5c6d7e8f9")
+    engine = create_engine(f"sqlite:///{path.as_posix()}")
+    with engine.begin() as db:
+        db.execute(insert(RunScope), [
+            {"user_id": "removed", "key": "account_deleted", "generation": 1},
+            {"user_id": "active", "key": "deletion", "generation": 1},
+        ])
+        db.execute(insert(AgentSession), [
+            {"id": "removed", "user_id": "removed", "title": "private", "context_memory": None},
+            {
+                "id": "active", "user_id": "active", "title": "session",
+                "context_memory": {"epoch": 1},
+            },
+        ])
+        for key, epoch in (("old", 0), ("current", 1)):
+            db.execute(insert(AgentRun).values(
+                id=key, user_id="active", session_id="active", executor_kind="agent",
+                operation="agent_chat", request_key=key, request_hash=key, input_epoch=epoch,
+                status="succeeded", payload={"text": key}, result={"message": key},
+            ))
+            db.execute(insert(AgentMessage).values(
+                id=key, run_id=key, session_id="active", user_id="active",
+                role="assistant", content=key, message_seq=epoch + 1,
+            ))
+            db.execute(insert(RunEvent).values(
+                run_id=key, seq=1, user_id="active", generation=1,
+                event_type="message.delta", data={"text": key},
+            ))
+    run_migrations(url)
+    with engine.connect() as db:
+        assert db.scalars(select(AgentSession.id)).all() == ["active"]
+        assert db.scalar(select(AgentSession.context_memory)) == {"epoch": 1}
+        content = select(AgentMessage.content)
+        assert db.scalar(content.where(AgentMessage.id == "current")) == "current"
+        assert db.scalar(select(AgentMessage.content).where(AgentMessage.id == "old")) != "old"
+        assert db.scalar(select(RunEvent.data).where(RunEvent.run_id == "old")) == {}
+        assert db.scalar(select(RunEvent.data).where(RunEvent.run_id == "current")) == {
+            "text": "current",
+        }
+    engine.dispose()
+
+
+def test_desktop_migration_failure_restores_verified_snapshot(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    database = tmp_path / "profile.db"
+    url = f"sqlite+aiosqlite:///{database.as_posix()}"
+    config = Config("alembic.ini")
+    config.attributes["database_url"] = url
+    previous = "d2e3f4a5b6c7"
+    command.upgrade(config, previous)
+
+    def fail_after_partial_change(_config, _target):
+        with closing(sqlite3.connect(database)) as connection:
+            connection.execute("CREATE TABLE incomplete_upgrade (id INTEGER)")
+            connection.commit()
+        raise RuntimeError("simulated migration failure")
+
+    monkeypatch.setattr(command, "upgrade", fail_after_partial_change)
+    with pytest.raises(RuntimeError, match="restored"):
+        run_migrations(url, backup_before_upgrade=True)
+    assert verify(database)["revision"] == previous
+    with closing(sqlite3.connect(database)) as connection:
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'incomplete_upgrade'"
+        ).fetchone()
 
 
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])

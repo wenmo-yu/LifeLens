@@ -6,21 +6,23 @@ import { ImportHub } from "@/components/import-hub";
 import { CapabilityCards, ProfileModes } from "@/components/profile-enhancements";
 import { CourseCatalog, LearningBoard, RoleSuggestions } from "@/components/learning-board";
 import { CoverageCard, EvidenceTimeline, ProfileRadar, SkillMatrix } from "@/components/profile-insights";
-import { ReportOverview, ScoreBreakdown } from "@/components/score-breakdown";
+import { matchStatus, ReportOverview, ScoreBreakdown } from "@/components/score-breakdown";
 import { RunCenter } from "@/components/run-center";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   SESSION_CHANGE, clearAccessToken, getEvaluationRuns, getObservabilitySummary,
   getWorkspaceSession, registerOwner, resetWorkspaceRequests, runBenchmarkRegression, setAccessToken,
   workspaceRequestSignal,
   type EvaluationRun, type KnowledgeMode, type LearningPlanStep, type ObservabilitySummary,
-  type WorkspaceSession,
+  type JobSelfAssessment, type WorkspaceSession,
 } from "@/lib/api";
 import { useWorkspace } from "@/lib/use-workspace";
+import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
 
 export default function Home() {
-  const [demoUser, setDemoUser] = useState("demo-user");
+  const demoUser = useLocalWorkspaceUser();
   const [session, setSession] = useState<WorkspaceSession | null>(null);
   const [revision, setRevision] = useState(0);
   const [connectionError, setConnectionError] = useState("");
@@ -91,7 +93,7 @@ export default function Home() {
     <section className="workspace workspace-identity" aria-label="工作台身份">
       {demo && <label>用户标识<input value={demoUser} required onChange={(event) => {
         resetWorkspaceRequests();
-        setDemoUser(event.target.value);
+        setLocalWorkspaceUser(event.target.value);
       }} /></label>}
       {session && (session.user_id || session.mode !== "disabled" && session.can_operate) &&
         <div><span>{session.user_id ?? "实例运维"}</span><button type="button" className="secondary"
@@ -114,7 +116,7 @@ export default function Home() {
       key={`${revision}:${userId}`} userId={userId} canOperate={session.can_operate}
       onDeleted={(message) => {
         setConnectionNotice(message);
-        if (demo) setDemoUser(`demo-${crypto.randomUUID().slice(0, 8)}`);
+        if (demo) setLocalWorkspaceUser(`demo-${crypto.randomUUID().slice(0, 8)}`);
         clearAccessToken();
       }}
     />}
@@ -129,21 +131,22 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
   onDeleted: (message: string) => void;
 }) {
   const {
-    evidenceText, setEvidenceText, profile, overview, evidenceList, jobTitle, setJobTitle, jdText, setJdText, weeklyHours, setWeeklyHours, analysis, roleSuggestions, courses, savedJobs, savedJobTitle, setSavedJobTitle, report, chatInput, setChatInput, chat, knowledgeMode, setKnowledgeMode, wikiSources, wikiSelection, setWikiSelection, wikiTitle, setWikiTitle, confirmWiki, setConfirmWiki, openedWiki, memoryInput, setMemoryInput, proposal, evaluation, telemetry, deleteEvidenceId, setDeleteEvidenceId, accountDeletionConfirm, setAccountDeletionConfirm, auditEvents, busy, notice, setNotice, resourceStatus, retryResources, browserDraft, setBrowserDraft, selectedCaptureItems, setSelectedCaptureItems, latestRun, importResult, setImportResult, tasksVersion, openRunResult, handleBuildProfile, handleJob, handleSaveJob, handleRecommendRoles, handleProgress, handleChat, loadWikiSources, handleWikiCompile, openWiki, handleReport, handleReportDownload, handleProposal, handleDecision, handleBilibili, handleWeibo, handleBrowserCapture, handleConfirmBrowserCapture, handleMedia, handleDocument, handleEvaluation, handleExport, handleLoadAudit, handleDeleteEvidence, handleDeleteAccount, skills,
+    evidenceText, setEvidenceText, profile, overview, evidenceList, jobTitle, setJobTitle, jdText, setJdText, weeklyHours, setWeeklyHours, education, setEducation, confirmedGaps, setConfirmedGaps, analysis, analysisChanged, roleSuggestions, courses, savedJobs, savedJobTitle, setSavedJobTitle, report, chatInput, setChatInput, chat, knowledgeMode, setKnowledgeMode, wikiSources, wikiSelection, setWikiSelection, wikiTitle, setWikiTitle, confirmWiki, setConfirmWiki, openedWiki, memoryInput, setMemoryInput, proposal, evaluation, telemetry, deleteEvidenceId, setDeleteEvidenceId, accountDeletionConfirm, setAccountDeletionConfirm, auditEvents, busy, notice, setNotice, resourceStatus, retryResources, browserDraft, setBrowserDraft, selectedCaptureItems, setSelectedCaptureItems, latestRun, importResult, setImportResult, tasksVersion, openRunResult, handleBuildProfile, handleJob, handleSaveJob, handleRecommendRoles, handleProgress, handleChat, loadWikiSources, handleWikiCompile, openWiki, handleReport, handleReportDownload, handleProposal, handleDecision, handleBilibili, handleWeibo, handleBrowserCapture, handleConfirmBrowserCapture, handleMedia, handleDocument, handleEvaluation, handleExport, handleLoadAudit, handleDeleteEvidence, handleDeleteAccount, skills,
   } = useWorkspace(userId, canOperate, onDeleted);
+  const currentAnalysis = analysisChanged ? null : analysis;
 
   return (
     <>
       <nav className="workspace-subnav" aria-label="工作台模块">
-        <span>WORKSPACE / 真实业务接口 · 虚构预填内容</span>
+        <span>职业资料与结果</span>
         <div><a href="#profile">职业画像</a><a href="#matching">岗位匹配</a><a href="#report">职业报告</a><a href="#copilot">Career Copilot</a><a href="#runs">后台任务</a><a href="#assessment">自我探索</a>{canOperate && <a href="#quality">质量评测</a>}<a href="#privacy">数据控制</a></div>
       </nav>
 
       <section className="hero" id="top">
         <div>
-          <p className="eyebrow">WORKSPACE / 真实业务接口 · 预填内容为虚构示例</p>
           <h1>职业工作台</h1>
-          <p className="hero-copy">导入经历 → 构建画像 → 逐项匹配 → 生成报告。每个结论都能回到原始证据；操作会调用真实接口，不会替你编造已有能力。</p>
+          <p className="hero-copy">从自己的简历或项目开始。导入资料后粘贴目标岗位，检查哪些要求已有证据、哪些需要核实。</p>
+          <div className="report-actions"><Link href="/demo">体验虚构案例</Link><Link href="/agent">用对话完成职业任务</Link></div>
         </div>
         <div className="hero-metric" aria-label="当前状态">
           <span>当前用户</span>
@@ -255,19 +258,32 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
             <label>岗位名称<input value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} required /></label>
             <label className="hours">每周学习小时<input type="number" min="1" max="80" value={weeklyHours} onChange={(event) => setWeeklyHours(Number(event.target.value))} /></label>
             <label className="wide">岗位描述<textarea rows={6} value={jdText} onChange={(event) => setJdText(event.target.value)} required /></label>
+            <details className="wide">
+              <summary>补充自己确认过的信息（可选）</summary>
+              <label>最高学历<select value={education ?? ""} onChange={(event) =>
+                setEducation(event.target.value as JobSelfAssessment["education"])}>
+                <option value="">暂不填写</option><option value="associate">大专</option>
+                <option value="bachelor">本科</option><option value="master">硕士</option>
+                <option value="doctorate">博士</option>
+              </select></label>
+              <label>我确定还没掌握的岗位技能<input value={confirmedGaps} maxLength={1600}
+                onChange={(event) => setConfirmedGaps(event.target.value)} placeholder="例如 Docker、SQL" /></label>
+            </details>
             <button disabled={busy !== null}>{busy === "job" ? "分析中…" : "分析匹配度"}</button>
           </div>
           <div className="score-card">
-            <span>RULE-BASED MATCH</span>
-            <strong>{analysis ? <>{analysis.score}<small>%</small></> : <span className="score-empty">待分析</span>}</strong>
-            <p>{analysis?.report.recommendation ?? "完成画像后提交 JD"}</p>
-            {analysis && <small className="score-disclaimer">
+            <span>证据支持的匹配</span>
+            <strong>{currentAnalysis?.matches.length
+              ? <>{currentAnalysis.score}<small>%</small></>
+              : <span className="score-empty">{currentAnalysis ? "仅资格" : "待分析"}</span>}</strong>
+            <p>{analysisChanged ? "岗位输入已变化，请重新分析。" : currentAnalysis?.report.recommendation ?? "完成画像后提交岗位描述"}</p>
+            {currentAnalysis && <small className="score-disclaimer">
               规则匹配分，不是录用概率
-              {analysis.report.required_gap_count !== undefined && ` · 必需缺口 ${analysis.report.required_gap_count} 项`}
+              {currentAnalysis.report.required_unknown_count !== undefined && ` · 待核实的必需能力 ${currentAnalysis.report.required_unknown_count} 项`}
             </small>}
           </div>
         </form>
-        {analysis && <ScoreBreakdown analysis={analysis} />}
+        {currentAnalysis && <ScoreBreakdown analysis={currentAnalysis} />}
         <div className="jd-save-row">
           <label>保存当前 JD 用于对比<input value={savedJobTitle} placeholder={jobTitle || "岗位名称"} onChange={(event) => setSavedJobTitle(event.target.value)} /></label>
           <button type="button" onClick={handleSaveJob} disabled={busy !== null}>保存 JD</button>
@@ -278,18 +294,18 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           <small>方向来自本地教学模板；理由必须回到真实技能与证据，不使用人格测评结果排序。</small>
         </div>
         <RoleSuggestions rows={roleSuggestions} />
-        {analysis && <div className="match-grid">
+        {currentAnalysis && <div className="match-grid">
           <div className="match-table">
             <div className="table-row head"><span>岗位要求</span><span>状态</span><span>证据</span></div>
-            {analysis.matches.map((match) => <div className="table-row" key={match.name}>
-              <span>{match.name}<small>{match.priority === "preferred" ? "加分项" : "必需"}</small></span>
-              <span className={`pill ${match.status}`}>{match.status}</span>
+            {currentAnalysis.matches.map((match) => <div className="table-row" key={match.name}>
+              <span>{match.name}<small>{match.priority === "preferred" ? "加分项" : "必需"}{match.alternative_group && " · 同组任选其一"}</small></span>
+              <span className={`pill ${match.status}`}>{matchStatus(match)}</span>
               <span>{match.evidence_ids.length ? `${match.evidence_ids.length} 条` : "暂无"}</span>
             </div>)}
           </div>
-          <div className="path-card"><h3>Gap → Learning Path</h3><p className="path-disclaimer">按缺口、现有等级与每周时间排序的规则式计划；实践成果可作为下一轮 Evidence。</p>{analysis.learning_path.length ? analysis.learning_path.map((step) => <article key={step.skill}><b>0{step.stage}</b><div><strong>{step.skill}</strong><p>{step.goal}</p><small>{step.start_week ? `第 ${step.start_week} 周起 · ` : ""}预计 {step.weeks} 周{step.estimated_hours ? ` / ${step.estimated_hours} 小时` : ""}</small></div></article>) : <Empty text="当前没有识别到明确缺口。" />}</div>
+          <div className="path-card"><h3>学习与练习</h3><p className="path-disclaimer">为已确认的缺口和部分满足的要求安排练习。</p>{currentAnalysis.learning_path.length ? currentAnalysis.learning_path.map((step) => <article key={step.skill}><b>0{step.stage}</b><div><strong>{step.skill}</strong><p>{step.goal}</p><small>{step.start_week ? `第 ${step.start_week} 周起 · ` : ""}预计 {step.weeks} 周{step.estimated_hours ? ` / ${step.estimated_hours} 小时` : ""}</small></div></article>) : <Empty text="先核实证据，或确认需要学习的技能。" />}</div>
         </div>}
-        {analysis && <LearningBoard steps={analysis.learning_path as LearningPlanStep[]} onProgress={handleProgress} />}
+        {currentAnalysis && <LearningBoard steps={currentAnalysis.learning_path as LearningPlanStep[]} onProgress={handleProgress} />}
         <CourseCatalog courses={courses} />
       </section>
 
@@ -304,9 +320,11 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
             <h3>{report?.title ?? "等待岗位分析"}</h3>
             <p>{report?.content.executive_summary ?? "先完成目标 JD 分析，再生成八个固定章节的职业报告。模型只负责在证据边界内润色；不可用时自动生成确定性版本。"}</p>
             <div className="report-actions">
-              <button type="button" onClick={handleReport} disabled={busy !== null || !analysis}>{busy === "report" ? "生成中…" : report ? "生成新版本" : "生成职业报告"}</button>
+              <button type="button" onClick={handleReport} disabled={busy !== null || !currentAnalysis}>{busy === "report" ? "生成中…" : report ? "生成新版本" : "生成职业报告"}</button>
               <button type="button" className="secondary" onClick={handleReportDownload} disabled={busy !== null || !report}>{busy === "report-download" ? "导出中…" : "下载 Markdown"}</button>
             </div>
+            {currentAnalysis && <small>生成依据为 {currentAnalysis.title}（分析 {currentAnalysis.id.slice(0, 8)}）</small>}
+            {analysisChanged && <small>岗位输入已变化，请先重新分析。</small>}
             {report && <div className="report-meta"><span>VERSION {report.version}</span><span>{report.model_diagnostics.provider} / {report.model_diagnostics.model}</span><span>{report.content.referenced_evidence_ids.length} EVIDENCE</span>{report.is_stale && <span className="stale">STALE</span>}</div>}
           </div>
           <div className="report-preview">
@@ -324,7 +342,7 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
             )}
           </div>
         </div>
-        {report && <ReportOverview content={report.content as unknown as Record<string, unknown>} />}
+        {report && <ReportOverview key={report.id} content={report.content} />}
       </section>
 
       <section className="workspace copilot" id="copilot">

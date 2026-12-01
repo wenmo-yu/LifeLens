@@ -16,3 +16,4 @@ class RuntimeHeartbeat(Base):
     pid: Mapped[int] = mapped_column(Integer, nullable=False)
     heartbeat_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
     started_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_scheduler_tick: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

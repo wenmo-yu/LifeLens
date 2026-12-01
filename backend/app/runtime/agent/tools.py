@@ -15,12 +15,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.llm.provider import LLMProvider
 from app.models.agent import AgentApproval, AgentArtifact, AgentToolLedger
 from app.models.audit import AuditEvent
 from app.models.evidence import Evidence
 from app.models.run import AgentRun
 from app.retrieval.service import search_evidence
-from app.runtime.agent import file_broker, multi
+from app.runtime.agent import career_tools, file_broker, multi
+from app.runtime.agent.store import AgentQueueFull
 from app.services.profile import read_profile
 
 MAX_NOTE_TITLE = 200
@@ -42,6 +44,8 @@ class ToolContext:
     fencing_token: int | None = None
     reauthorize: Callable[[], Awaitable[None]] | None = None
     continuation: dict | None = None
+    result_allowed: Callable[[str], Awaitable[bool]] | None = None
+    provider: LLMProvider | None = None
 
 
 ToolHandler = Callable[[AsyncSession, str, dict, ToolContext], Awaitable[dict]]
@@ -58,13 +62,16 @@ class ToolSpec:
 
 
 class ToolRejected(Exception):
-    def __init__(self, code: str, message: str, *, persist: bool = False):
+    def __init__(
+        self, code: str, message: str, *, persist: bool = False, details: dict | None = None,
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
         # True when a durable failure record was written and must survive the
         # gateway's error path (which otherwise rolls the transaction back).
         self.persist = persist
+        self.details = details or {}
 
 
 def digest_args(args: dict) -> str:
@@ -232,6 +239,12 @@ async def _delegate_experts(
         )
     except multi.MultiAgentConflict as exc:
         raise ToolRejected("delegation_unavailable", str(exc)) from exc
+    except multi.ExpertCapacity as exc:
+        raise ToolRejected(
+            "queue_full", str(exc), details={"available_children": exc.available},
+        ) from exc
+    except AgentQueueFull as exc:
+        raise ToolRejected("queue_full", str(exc)) from exc
 
 
 async def _read_team_mail(
@@ -403,6 +416,37 @@ TOOLS: dict[str, ToolSpec] = {
 }
 
 
+TOOLS.update({
+    handler.__name__: ToolSpec(
+        name=handler.__name__, description=description,
+        schema={
+            "type": "object", "properties": properties,
+            "required": required, "additionalProperties": False,
+        },
+        side_effect="read", scope="read", handler=handler,
+    )
+    for handler, description, properties, required in career_tools.SPECS
+})
+TOOLS["save_career_report"] = ToolSpec(
+    name="save_career_report",
+    description="Save a generated career report draft after the user reviews and approves it.",
+    schema={
+        "type": "object", "required": ["result_id"], "additionalProperties": False,
+        "properties": {"result_id": {"type": "string", "minLength": 1, "maxLength": 36}},
+    },
+    side_effect="write", scope="agent.report.write", handler=career_tools.save_report_draft,
+)
+TOOLS.update({
+    handler.__name__: ToolSpec(
+        name=handler.__name__, description=description,
+        schema={"type": "object", "properties": properties, "required": required,
+                "additionalProperties": False},
+        side_effect="write", scope="agent.career.write", handler=handler,
+    )
+    for handler, description, properties, required in career_tools.WRITE_SPECS
+})
+
+
 def definitions() -> list[dict]:
     return [
         {
@@ -439,6 +483,8 @@ async def invoke(
     fencing_token: int | None = None,
     reauthorize: Callable[[], Awaitable[None]] | None = None,
     continuation: dict | None = None,
+    result_allowed: Callable[[str], Awaitable[bool]] | None = None,
+    provider: LLMProvider | None = None,
 ) -> dict:
     spec = TOOLS.get(name)
     if spec is None:
@@ -463,6 +509,8 @@ async def invoke(
         fencing_token=fencing_token,
         reauthorize=reauthorize,
         continuation=continuation,
+        result_allowed=result_allowed,
+        provider=provider,
     )
     if spec.side_effect == "write":
         prior = await session.scalar(
@@ -498,6 +546,10 @@ async def invoke(
             raise ToolRejected(
                 "approval_mismatch", "Approval does not match this write invocation"
             )
+        if name in career_tools.WRITES and prior is not None:
+            if prior.status != "succeeded":
+                raise ToolRejected("tool_ledger_incomplete", "This approved save is incomplete")
+            return dict(prior.result or {})
     elif spec.side_effect not in {"read", "delegate", "coordination"}:
         raise ToolRejected("approval_required", f"Unsupported side effect: {spec.side_effect}")
 
@@ -509,6 +561,12 @@ async def invoke(
         raise ToolRejected(exc.code, exc.message, persist=exc.persist) from exc
     except (TypeError, ValueError) as exc:
         raise ToolRejected("invalid_args", str(exc)) from exc
+    if name in career_tools.WRITES:
+        session.add(AgentToolLedger(
+            user_id=user_id, session_id=session_id, run_id=run_id,
+            invocation_id=invocation_id, tool=name, args_digest=digest,
+            approval_id=approval_id, status="succeeded", result=result,
+        ))
     session.add(
         AuditEvent(
             user_id=user_id,

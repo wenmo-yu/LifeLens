@@ -2,14 +2,13 @@
 
 This is the acceptance script for ADR 0031. It starts real processes against a
 throwaway SQLite database, submits one turn and asserts the run settles
-``succeeded``, so the sandboxed CLI must have reached the trusted gateway over
-loopback and persisted a message.
+``succeeded``, so the sandboxed CLI must have reached the gateway through the
+scheduler's stdio relay and persisted a message.
 
 Requirements, in order:
 
-1. ``python tools/sandbox_stage.py --confirm --grant-loopback`` (once, elevated:
-   the loopback exemption needs admin).
-2. ``python tools/sandbox_e2e.py --confirm`` (elevated for the same reason).
+1. ``python tools/sandbox_stage.py --confirm``
+2. ``python tools/sandbox_e2e.py --confirm``
 
 Artifacts are written under ``backend/`` and removed on success unless
 ``--keep`` is passed.

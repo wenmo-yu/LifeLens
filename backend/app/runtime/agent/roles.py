@@ -13,8 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.role import AgentRole
-from app.runtime.agent import store
+from app.runtime.agent import execution, store
 from app.runtime.agent import tools as tool_registry
+from app.runtime.store import scope
 
 ROLE_TEMPLATES: dict[str, dict] = {
     "evidence_researcher": {
@@ -23,11 +24,19 @@ ROLE_TEMPLATES: dict[str, dict] = {
     },
     "job_analyst": {
         "prompt": "你是岗位分析员。阅读 JD 与画像，区分必需/加分要求，指出缺口与不确定性。",
-        "tool_allowlist": ["search_evidence", "get_profile"],
+        "tool_allowlist": [
+            "search_evidence", "get_evidence", "get_profile", "get_job_requirements",
+            "get_job_analysis", "compare_jobs", "analyze_skill_gap", "list_saved_jobs",
+            "get_saved_job", "list_job_analyses", "read_tool_result",
+        ],
     },
     "learning_planner": {
         "prompt": "你是学习规划员。依据证据与缺口制定可执行的学习阶段，不编造经历。",
-        "tool_allowlist": ["search_evidence", "get_profile"],
+        "tool_allowlist": [
+            "search_evidence", "get_profile", "get_learning_plan",
+            "propose_learning_plan", "get_learning_progress", "list_learning_plans",
+            "read_tool_result",
+        ],
     },
     "evidence_reviewer": {
         "prompt": "你是证据审查员。核对结论与证据的一致性，指出无支持或被删除的引用。",
@@ -35,12 +44,15 @@ ROLE_TEMPLATES: dict[str, dict] = {
     },
     "career_coach": {
         "prompt": "你是职业教练。综合已核验事实给出建议，明确区分事实、自陈与推断。",
-        "tool_allowlist": ["search_evidence", "get_profile"],
+        "tool_allowlist": [
+            "search_evidence", "get_evidence", "get_profile", "search_wiki",
+            "generate_career_report", "propose_profile_update", "list_artifacts",
+            "list_job_analyses", "read_tool_result",
+        ],
     },
 }
 
 MAX_PROMPT = 20_000
-MAX_BUDGET_TURNS = 24
 MAX_NAME = 120
 
 
@@ -58,6 +70,15 @@ def _clean_allowlist(raw: list[str]) -> list[str]:
     if unknown:
         raise RoleConflict(f"unknown_tool: {', '.join(unknown)}")
     return cleaned
+
+
+def _validate_settings(policy: dict, budget: dict, schema: dict) -> dict:
+    try:
+        execution.validate_policy(policy)
+        execution.schema_validator(schema)
+        return execution.limits(budget)
+    except execution.InvalidExecutionSpec as exc:
+        raise RoleConflict(str(exc)) from exc
 
 
 async def create_role(
@@ -86,12 +107,9 @@ async def create_role(
     allowlist = _clean_allowlist(
         tool_allowlist if tool_allowlist is not None else base["tool_allowlist"]
     )
-    clean_budget = dict(budget or {})
-    max_turns = int(clean_budget.get("max_turns", 6))
-    if not 1 <= max_turns <= MAX_BUDGET_TURNS:
-        raise RoleConflict(f"budget.max_turns must be between 1 and {MAX_BUDGET_TURNS}")
-    clean_budget["max_turns"] = max_turns
+    clean_budget = _validate_settings(model_policy or {}, budget or {}, output_schema or {})
 
+    await scope(session, user_id)
     existing = await session.scalar(
         select(AgentRole).where(AgentRole.user_id == user_id, AgentRole.name == clean_name)
     )
@@ -150,6 +168,7 @@ async def update_role(
     budget: dict | None = None,
     output_schema: dict | None = None,
 ) -> AgentRole | None:
+    await scope(session, user_id)
     record = await get_role(session, user_id=user_id, role_id=role_id)
     if record is None:
         return None
@@ -160,23 +179,14 @@ async def update_role(
         record.prompt = clean
     if tool_allowlist is not None:
         record.tool_allowlist = _clean_allowlist(tool_allowlist)
-    if model_policy is not None:
-        if not isinstance(model_policy, dict):
-            raise RoleConflict("model_policy must be an object")
-        record.model_policy = dict(model_policy)
-    if budget is not None:
-        if not isinstance(budget, dict):
-            raise RoleConflict("budget must be an object")
-        max_turns = int(budget.get("max_turns", record.budget.get("max_turns", 6)))
-        if not 1 <= max_turns <= MAX_BUDGET_TURNS:
-            raise RoleConflict(f"budget.max_turns must be between 1 and {MAX_BUDGET_TURNS}")
-        clean_budget = dict(budget)
-        clean_budget["max_turns"] = max_turns
-        record.budget = clean_budget
-    if output_schema is not None:
-        if not isinstance(output_schema, dict):
-            raise RoleConflict("output_schema must be an object")
-        record.output_schema = dict(output_schema)
+    policy = record.model_policy if model_policy is None else model_policy
+    schema = record.output_schema if output_schema is None else output_schema
+    clean_budget = _validate_settings(
+        policy, record.budget if budget is None else budget, schema,
+    )
+    record.model_policy = dict(policy)
+    record.budget = clean_budget
+    record.output_schema = dict(schema)
     record.version += 1
     await session.flush()
     await session.refresh(record)
@@ -188,6 +198,7 @@ async def set_state(
 ) -> AgentRole | None:
     if state not in ("active", "paused", "archived"):
         raise RoleConflict("state must be active, paused or archived")
+    await scope(session, user_id)
     record = await get_role(session, user_id=user_id, role_id=role_id)
     if record is None:
         return None
@@ -204,6 +215,7 @@ def role_snapshot(record: AgentRole) -> dict:
         "role_id": record.id,
         "role_version": record.version,
         "template": record.template,
+        "prompt": record.prompt,
         "tool_allowlist": list(record.tool_allowlist),
         "model_policy": dict(record.model_policy),
         "budget": dict(record.budget),
@@ -245,9 +257,4 @@ async def trigger(
         token_id=actor_token_id or record.actor_token_id,
         request_key=request_key,
     )
-    if created:
-        payload = dict(run.payload or {})
-        payload["role"] = role_snapshot(record)
-        run.payload = payload
-        await session.flush()
     return record, run, created

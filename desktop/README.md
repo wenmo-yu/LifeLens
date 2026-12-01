@@ -43,8 +43,9 @@ Invoke-RestMethod 'http://127.0.0.1:8123/api/v1/runtime/status?user_id=demo-user
 - 默认数据目录是 `%LOCALAPPDATA%\CareerLens\Desktop`，保存 `careerlens.sqlite3` 和 `logs/`。用 `-DataDir` 可以为演示选一个独立目录。
 - 桌面服务只监听 `127.0.0.1:8123`。安装版从 Tauri 内嵌资源打开工作台，由宿主在 daemon 就绪后提供本机凭证。源码版仍从回环地址加载静态页面。模型、鉴权和运行时设置见[配置参考](../docs/api-and-configuration.md)。
 - 关闭窗口会缩进托盘，从托盘退出会停止宿主启动的 daemon。`/settings` 可以打开当前用户的开机自启。登录启动仍使用首次构建写入的路径，移动代码目录后请重新运行脚本并核对自启路径。
-- 源码 Demo 适合合成资料。安装版默认启用本机身份和访问令牌，关闭公开注册。数据库和配置位于当前 Windows 用户的应用数据目录，模型密钥用 Windows DPAPI 保存。选择外部模型后，请留意发给模型服务的对话与检索片段。
-- 桌面检测到旧 SQLite 迁移版本时，先生成 `backups/` 快照并校验，再执行升级。退出应用后可按[备份与恢复说明](../docs/api-and-configuration.md#启动持久-agent)检查快照。卸载保留本机数据目录。
+- 源码 Demo 适合合成资料。当前源码的安装版默认启用本机身份和访问令牌，关闭公开注册。模型密钥和桌面身份均用当前 Windows 用户的 DPAPI 保护。老版本的明文身份在首次启动时迁移，保留原账号与令牌。
+- 当前源码的安装版用 AppContainer 运行 Agent CLI，通过宿主管道获取模型和工具结果。若容器无法配置，Agent 提交返回 503。导入、岗位分析和报告使用独立的 API 与 Worker。
+- 桌面检测到旧 SQLite 迁移版本时，先生成 `backups/` 快照并校验。迁移抛出错误时恢复快照并终止本次启动。卸载保留本机数据目录。 [备份命令](../docs/api-and-configuration.md#启动持久-agent)
 
 ## 构建产物
 

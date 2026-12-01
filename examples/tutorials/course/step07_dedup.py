@@ -9,10 +9,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_TUTORIALS = Path(__file__).resolve().parents[2]
+_TUTORIALS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TUTORIALS))
-from _client import check, request, tutorial_user  # noqa: E402
 import course.state as state  # noqa: E402
+from _client import check, request, tutorial_user  # noqa: E402
 
 USER_A = tutorial_user("course-07-a")
 USER_B = tutorial_user("course-07-b")

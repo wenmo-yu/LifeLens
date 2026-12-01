@@ -12,14 +12,17 @@ from app.core.config import get_settings
 from app.core.database import build_engine
 from app.security.auth import account_was_deleted, create_access_token, verify_access_token
 
+from .model_settings import _dpapi
+
 LOCAL_USER_ID = "demo-user"  # Keep the source preview's database owner on upgrade.
 
 
 def _store(path: Path, payload: dict) -> None:
+    sealed = _dpapi(json.dumps(payload).encode("utf-8"), encrypt=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".desktop-session-", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(sealed)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -28,7 +31,11 @@ def _store(path: Path, payload: dict) -> None:
 
 
 async def prepare(path: Path, base_env: dict[str, str]) -> None:
-    current = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    legacy = path.with_suffix(".json")
+    if path.is_file():
+        current = json.loads(_dpapi(path.read_bytes(), encrypt=False))
+    else:
+        current = json.loads(legacy.read_bytes()) if legacy.is_file() else {}
     pepper = current.get("pepper") or secrets.token_urlsafe(48)
     security = {
         "AUTH_MODE": "required",
@@ -56,7 +63,9 @@ async def prepare(path: Path, base_env: dict[str, str]) -> None:
                     session, user_id=user_id, name="Windows desktop",
                     scopes=["read", "write", "manage", "export", "delete"],
                 )
+            if existing is None or existing.user_id != user_id or not path.is_file():
                 _store(path, {"user_id": user_id, "token": token, "pepper": pepper})
+            legacy.unlink(missing_ok=True)
             base_env["DESKTOP_USER_ID"] = user_id
     finally:
         await engine.dispose()

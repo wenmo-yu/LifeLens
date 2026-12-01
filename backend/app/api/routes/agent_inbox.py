@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.runtime.agent import inbox as inbox_service
+from app.runtime.store import StaleInput, check_write_scope
 from app.schemas.agent_inbox import MarkReadRequest, MarkReadResult, NotificationRead
 from app.security import authorize_user
 
@@ -37,9 +38,12 @@ async def mark_notifications_read(
 ):
     await _authorize(session, payload.user_id, authorization, "write")
     try:
+        await check_write_scope(session, payload.user_id)
         added = await inbox_service.mark_read(
             session, user_id=payload.user_id, fact_keys=payload.fact_keys
         )
+    except StaleInput as exc:
+        raise HTTPException(403, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     await session.commit()
