@@ -388,4 +388,4 @@ class PipeServer:  # pragma: no cover - Windows-only integration surface
 
 
 def default_pipe_name() -> str:
-    return os.environ.get("CAREERLENS_DAEMON_PIPE", r"\\.\pipe\careerlens-daemon")
+    return os.environ.get("LIFELENS_DAEMON_PIPE", r"\\.\pipe\lifelens-daemon")

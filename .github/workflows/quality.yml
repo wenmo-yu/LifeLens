@@ -1,4 +1,4 @@
-name: Quality Gate
+name: LifeLens Quality Gate
 
 on:
   pull_request:
@@ -19,18 +19,18 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_USER: careerlens_ci
-          POSTGRES_PASSWORD: careerlens_ci
-          POSTGRES_DB: careerlens_ci
+          POSTGRES_USER: lifelens_ci
+          POSTGRES_PASSWORD: lifelens_ci
+          POSTGRES_DB: lifelens_ci
         ports:
           - 55432:5432
         options: >-
-          --health-cmd "pg_isready -U careerlens_ci"
+          --health-cmd "pg_isready -U lifelens_ci"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
     env:
-      CAREERLENS_AGENT_TEST_POSTGRES_URL: postgresql+asyncpg://careerlens_ci:careerlens_ci@127.0.0.1:55432/careerlens_ci
+      LIFELENS_AGENT_TEST_POSTGRES_URL: postgresql+asyncpg://lifelens_ci:lifelens_ci@127.0.0.1:55432/lifelens_ci
     defaults:
       run:
         working-directory: backend
@@ -188,18 +188,18 @@ jobs:
       - name: Start API, worker and web, then run the browser suite
         run: |
           set -euo pipefail
-          (cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/api.log 2>&1 &)
+          (cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8100 > /tmp/api.log 2>&1 &)
           (cd backend && python -m app.runtime.worker > /tmp/worker.log 2>&1 &)
           (cd frontend && pnpm start > /tmp/web.log 2>&1 &)
           for _ in $(seq 1 90); do
-            if curl -sf http://127.0.0.1:8000/health/live > /dev/null \
-              && curl -sf http://127.0.0.1:3000/ > /dev/null; then
+            if curl -sf http://127.0.0.1:8100/health/live > /dev/null \
+              && curl -sf http://127.0.0.1:3100/ > /dev/null; then
               break
             fi
             sleep 2
           done
-          curl -sf http://127.0.0.1:8000/health/live > /dev/null
-          curl -sf http://127.0.0.1:3000/ > /dev/null
+          curl -sf http://127.0.0.1:8100/health/live > /dev/null
+          curl -sf http://127.0.0.1:3100/ > /dev/null
           (cd frontend && pnpm exec playwright test)
       - name: Show service logs on failure
         if: failure()
@@ -210,7 +210,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: lifelens-playwright-report
           path: frontend/playwright-report
           retention-days: 7
 
@@ -244,3 +244,22 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down -v
+
+  quality-gate:
+    name: LifeLens required checks
+    if: always()
+    needs:
+      - backend-quality
+      - frontend-quality
+      - agent-runtime-m0
+      - daemon-windows
+      - agent-runtime-windows
+      - e2e
+      - docker-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require a successful result from every required job
+        env:
+          QUALITY_RESULTS: ${{ toJSON(needs) }}
+        run: printf '%s' "$QUALITY_RESULTS" | python3 scripts/check_quality_results.py

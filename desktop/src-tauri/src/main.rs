@@ -101,7 +101,7 @@ fn main() {
                             };
                             let _ = window.navigate(url);
                         } else {
-                            eprintln!("[careerlens] source startup did not reach a healthy API");
+                            eprintln!("[lifelens] source startup did not reach a healthy API");
                         }
                         if !launched_by_autostart {
                             let _ = window.show();
@@ -114,7 +114,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("careerlens desktop host failed to build");
+        .expect("lifelens desktop host failed to build");
 
     app.run(|app, event| match event {
         // Closing the main window hides it; only the tray "退出" or the
@@ -128,7 +128,7 @@ fn main() {
             if let Some(window) = app.get_webview_window(&label) {
                 let _ = window.hide();
             }
-            eprintln!("[careerlens] main window hidden to tray");
+            eprintln!("[lifelens] main window hidden to tray");
         }
         RunEvent::Exit => {
             app.state::<DaemonState>().shutdown();

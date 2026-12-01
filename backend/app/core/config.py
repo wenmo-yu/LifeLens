@@ -15,7 +15,7 @@ class WorkspaceGrant(BaseModel):
 
 
 class Settings(BaseSettings):
-    app_name: str = "CareerLens API"
+    app_name: str = "LifeLens API"
     app_env: str = "development"
     api_prefix: str = "/api/v1"
     desktop_frontend_dir: str = ""
@@ -36,12 +36,12 @@ class Settings(BaseSettings):
     # /metrics exposes request counts and latency. Keep it enabled for local
     # and container scrapes; put it behind the gateway if the API is public.
     metrics_enabled: bool | None = None
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
-    database_url: str = "postgresql+asyncpg://career:career@localhost:5432/career"
+    cors_origins: str = "http://localhost:3100,http://127.0.0.1:3100"
+    database_url: str = "postgresql+asyncpg://lifelens:lifelens@localhost:25432/lifelens"
     auto_create_schema: bool = True
-    qdrant_url: str = "http://localhost:6333"
+    qdrant_url: str = "http://localhost:26333"
     qdrant_api_key: str = Field(default="", repr=False)
-    qdrant_collection: str = "career_evidence"
+    qdrant_collection: str = "lifelens_evidence"
     qdrant_cleanup_collections: str = ""
     upload_max_bytes: int = 10 * 1024 * 1024
     media_upload_max_bytes: int = 200 * 1024 * 1024
@@ -118,7 +118,7 @@ class Settings(BaseSettings):
     agent_model_backoff_ms: int = Field(default=250, ge=0, le=5000)
     agent_model_stream_timeout_seconds: float = Field(default=0, ge=0, le=600)
     agent_capability_ttl_seconds: int = Field(default=120, ge=10, le=900)
-    agent_api_base: str = "http://127.0.0.1:8000"
+    agent_api_base: str = "http://127.0.0.1:8100"
     agent_scheduler_poll_seconds: float = Field(default=0.25, gt=0, le=5)
     # The common root alone does not authorize access to any files.
     agent_workspace_root: str = ""
@@ -135,16 +135,16 @@ class Settings(BaseSettings):
     auth_registration_secret: str = Field(default="", repr=False)
     ops_access_token: str = Field(default="", repr=False)
     otel_enabled: bool = False
-    otel_service_name: str = "careerlens-api"
+    otel_service_name: str = "lifelens-api"
     otel_exporter_otlp_traces_endpoint: str = "http://localhost:4318/v1/traces"
     otel_exporter_otlp_headers: str = ""
     mcp_transport: str = "stdio"
     mcp_host: str = "127.0.0.1"
-    mcp_port: int = 8001
+    mcp_port: int = 8101
     mcp_streamable_http_path: str = "/mcp"
     mcp_auth_mode: str = "disabled"
-    mcp_auth_issuer_url: str = "http://localhost:8000"
-    mcp_resource_server_url: str = "http://localhost:8001/mcp"
+    mcp_auth_issuer_url: str = "http://localhost:8100"
+    mcp_resource_server_url: str = "http://localhost:8101/mcp"
     mcp_stdio_user_id: str = "demo-user"
     mcp_stdio_token: str = Field(default="", repr=False)
 

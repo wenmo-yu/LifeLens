@@ -1,6 +1,6 @@
 param(
     [string]$Python,
-    [string]$DataDir = (Join-Path $env:LOCALAPPDATA 'CareerLens\Desktop'),
+    [string]$DataDir = (Join-Path $env:LOCALAPPDATA 'LifeLens\Desktop'),
     [switch]$SkipBuild
 )
 
@@ -24,7 +24,7 @@ if (-not $SkipBuild) {
 $metadata = & cargo metadata --no-deps --format-version 1 --manifest-path $manifest
 if ($LASTEXITCODE -ne 0) { throw 'Could not determine the Cargo build output.' }
 $release = Join-Path (($metadata | ConvertFrom-Json).target_directory) 'release'
-$exe = Join-Path $release 'careerlens-desktop.exe'
+$exe = Join-Path $release 'lifelens-desktop.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
     throw 'Desktop host is missing. Run the script once without -SkipBuild.'
 }
@@ -36,7 +36,7 @@ $config = @{
     data_dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDir)
 } | ConvertTo-Json
 [IO.File]::WriteAllText(
-    (Join-Path $release 'careerlens-source.json'), $config, [Text.UTF8Encoding]::new($false)
+    (Join-Path $release 'lifelens-source.json'), $config, [Text.UTF8Encoding]::new($false)
 )
-Write-Output 'CareerLens Desktop API health http://127.0.0.1:8123/health/ready'
+Write-Output 'LifeLens Desktop API health http://127.0.0.1:8223/health/ready'
 & $exe

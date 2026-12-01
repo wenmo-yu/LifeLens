@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wenmo-yu/careerlens/blob/main/contracts/daemon-control-v1.json",
-  "title": "CareerLens Daemon Control Protocol v1",
+  "$id": "urn:lifelens:daemon-control:v1",
+  "title": "LifeLens Daemon Control Protocol v1",
   "description": "Host/CLI 与本机用户级 daemon 之间的控制面契约。传输是本机命名管道，不是 HTTP，也不是 Runtime JSONL。业务事实仍以 FastAPI 与业务库为准，本协议只做进程监督与状态查询。",
   "protocol": "daemon-control",
   "version": 1,
   "transport": {
     "kind": "windows_named_pipe",
-    "name_pattern": "\\\\.\\pipe\\careerlens-daemon-<instance>",
+    "name_pattern": "\\\\.\\pipe\\lifelens-daemon-<instance>",
     "framing": "每条命令一行 UTF-8 JSON 请求，每条响应一行 UTF-8 JSON；M1/M2 的位置参数写法仅作兼容读取，新客户端禁止使用",
     "max_message_bytes": 65536,
     "acl": {

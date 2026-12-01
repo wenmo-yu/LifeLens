@@ -14,9 +14,9 @@ pub fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
 
-    let tray = TrayIconBuilder::with_id("careerlens-main")
+    let tray = TrayIconBuilder::with_id("lifelens-main")
         .icon(icon_image())
-        .tooltip("CareerLens")
+        .tooltip("LifeLens")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

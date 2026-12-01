@@ -164,9 +164,9 @@ def test_desktop_migration_failure_restores_verified_snapshot(tmp_path, monkeypa
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
 def test_previous_revision_upgrades_live_records(tmp_path, dialect):
     if dialect == "postgresql":
-        url = os.getenv("CAREERLENS_TEST_POSTGRES_URL")
+        url = os.getenv("LIFELENS_TEST_POSTGRES_URL")
         if not url:
-            pytest.skip("Set CAREERLENS_TEST_POSTGRES_URL to an empty test database")
+            pytest.skip("Set LIFELENS_TEST_POSTGRES_URL to an empty test database")
     else:
         url = f"sqlite+aiosqlite:///{(tmp_path / 'previous.db').as_posix()}"
     config = Config("alembic.ini")

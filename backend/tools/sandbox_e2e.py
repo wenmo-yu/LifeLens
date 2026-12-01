@@ -28,7 +28,7 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("LOCALAPPDATA", "")) / "CareerLens" / "agent-runtime"
-PORT = 8123
+PORT = 8223
 BASE = f"http://127.0.0.1:{PORT}/api/v1"
 
 

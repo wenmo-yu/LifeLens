@@ -6,7 +6,7 @@
 // the desktop config there. `frontend/next.config.ts` is never modified.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,8 +26,6 @@ try {
     const source = join(frontendDir, name);
     if (existsSync(source)) copyFileSync(source, join(workDir, name));
   }
-  symlinkSync(join(frontendDir, "node_modules"), join(workDir, "node_modules"), "junction");
-
   const desktopConfig = readFileSync(join(frontendDir, "next.desktop.config.ts"), "utf8").replace(
     /from\s+["']\.\/next\.config["']/g,
     'from "../next.config"',
@@ -36,7 +34,7 @@ try {
 
   execFileSync(process.execPath, [join(frontendDir, "node_modules", "next", "dist", "bin", "next"), "build"], {
     cwd: workDir,
-    env: { ...process.env, NEXT_PUBLIC_API_URL: "http://127.0.0.1:8123/api/v1" },
+    env: { ...process.env, NEXT_PUBLIC_API_URL: "http://127.0.0.1:8223/api/v1" },
     stdio: "inherit",
   });
 

@@ -82,7 +82,7 @@ def normalise_result(result: dict) -> dict:
 class StdioMcpClient:
     """One request/response channel over an already-started process."""
 
-    def __init__(self, reader: asyncio.StreamReader, writer, *, name: str = "careerlens-agent"):
+    def __init__(self, reader: asyncio.StreamReader, writer, *, name: str = "lifelens-agent"):
         self._reader = reader
         self._writer = writer
         self._name = name

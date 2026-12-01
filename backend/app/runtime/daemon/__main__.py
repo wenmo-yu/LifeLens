@@ -5,11 +5,11 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .lifecycle import DESKTOP_API_BASE, DaemonConfig, run_daemon
+from .lifecycle import DESKTOP_API_BASE, DESKTOP_PORT, DaemonConfig, run_daemon
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CareerLens user-level daemon")
+    parser = argparse.ArgumentParser(description="LifeLens user-level daemon")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--api-exe", help="packaged backend executable")
     mode.add_argument("--source", action="store_true", help="supervise the Python source runtime")
@@ -26,7 +26,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.source and (args.data_dir is None or args.health_url):
-        parser.error("--source requires --data-dir and uses fixed port 8123")
+        parser.error(f"--source requires --data-dir and uses fixed port {DESKTOP_PORT}")
     if args.source and not args.private and args.frontend_dir is None:
         parser.error("Source previews require --frontend-dir")
     if not args.source and (args.data_dir or args.frontend_dir or args.private):
@@ -47,12 +47,12 @@ def main() -> int:
         data_dir = args.data_dir.resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
         if args.private:
-            config.local_session_file = data_dir / "desktop-session.dpapi"
+            config.local_session_file = data_dir / "lifelens-desktop-session.dpapi"
             if args.sandbox_runtime is not None:
                 config.sandbox_runtime = args.sandbox_runtime.resolve()
         config.base_env = {
             "DESKTOP_FRONTEND_DIR": str(frontend) if frontend else "",
-            "DATABASE_URL": f"sqlite+aiosqlite:///{(data_dir / 'careerlens.sqlite3').as_posix()}",
+            "DATABASE_URL": f"sqlite+aiosqlite:///{(data_dir / 'lifelens.sqlite3').as_posix()}",
             "AUTO_CREATE_SCHEMA": "false",
             "RETRIEVAL_BACKEND": "local",
             "CHECKPOINT_BACKEND": "memory",

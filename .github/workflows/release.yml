@@ -47,7 +47,7 @@ jobs:
           next_section = re.search(r"^## ", text[start:], re.MULTILINE)
           end = start + next_section.start() if next_section else len(text)
           section = text[start:end].strip()
-          print(f"CareerLens {version}")
+          print(f"LifeLens {version}")
           print()
           print(section)
           PY
@@ -59,7 +59,7 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           gh release create "$TAG" \
-            --title "CareerLens $TAG" \
+            --title "LifeLens $TAG" \
             --notes-file release-notes.md \
             --latest \
             --verify-tag

@@ -23,7 +23,7 @@ Usage::
     python tools/sandbox_probe.py --confirm
     python tools/sandbox_probe.py --confirm --keep-profile --json-out report.json
 
-It creates a per-user AppContainer profile (`careerlens-agent`), grants it
+It creates a per-user AppContainer profile (`lifelens-agent`), grants it
 read/execute on a throwaway workspace plus a test secret, exempts loopback, runs
 the probes, then removes the ACLs and (unless kept) the profile.
 """
@@ -85,8 +85,8 @@ try {
 } catch { Add-Result "network_loopback" $false $_.Exception.GetType().Name }
 
 try {
-    New-Item -Path "HKCU:\Software\CareerLensProbe" -Force -ErrorAction Stop | Out-Null
-    New-ItemProperty -Path "HKCU:\Software\CareerLensProbe" -Name probe `
+    New-Item -Path "HKCU:\Software\LifeLensProbe" -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path "HKCU:\Software\LifeLensProbe" -Name probe `
         -Value 1 -ErrorAction Stop | Out-Null
     Add-Result "registry_write" $true "wrote"
 } catch { Add-Result "registry_write" $false $_.Exception.GetType().Name }
@@ -144,8 +144,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sid = sandbox.ensure_profile()
     step(f"profile ready sid={sid[:24]}…")
-    workspace = Path(tempfile.mkdtemp(prefix="careerlens-sandbox-"))
-    secret = Path.home() / f".careerlens-probe-{workspace.name}.txt"
+    workspace = Path(tempfile.mkdtemp(prefix="lifelens-sandbox-"))
+    secret = Path.home() / f".lifelens-probe-{workspace.name}.txt"
     secret.write_text("top-secret", encoding="utf-8")
     granted: list[Path] = []
     listener = None

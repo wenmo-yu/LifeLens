@@ -30,7 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-TASK_NAME = "CareerLens Wake"
+TASK_NAME = "LifeLens Wake"
 DEFAULT_INTERVAL_MINUTES = 30
 
 
@@ -72,7 +72,7 @@ def build_wake_task(
     xml = f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Author>CareerLens</Author>
+    <Author>LifeLens</Author>
     <Description>Wakes the machine so due career plans can run.</Description>
   </RegistrationInfo>
   <Triggers>
@@ -173,4 +173,4 @@ def unregister(*, name: str = TASK_NAME, confirm: bool = False) -> None:
 def tempfile_path() -> str:
     from tempfile import gettempdir
 
-    return str(Path(gettempdir()) / "careerlens-wake-task.xml")
+    return str(Path(gettempdir()) / "lifelens-wake-task.xml")

@@ -23,7 +23,7 @@ use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const VALUE_NAME: &str = "CareerLens";
+const VALUE_NAME: &str = "LifeLens";
 
 /// Appended to the executable path so the host can start hidden in the tray.
 pub const AUTOSTART_FLAG: &str = "--autostart";
@@ -106,17 +106,17 @@ mod tests {
 
     #[test]
     fn command_quotes_paths_with_spaces() {
-        let command = command_line(&PathBuf::from(r"C:\Program Files\CareerLens\careerlens.exe"));
+        let command = command_line(&PathBuf::from(r"C:\Program Files\LifeLens\lifelens.exe"));
         assert_eq!(
             command,
-            r#""C:\Program Files\CareerLens\careerlens.exe" --autostart"#
+            r#""C:\Program Files\LifeLens\lifelens.exe" --autostart"#
         );
     }
 
     #[test]
     fn only_the_explicit_flag_counts() {
-        assert!(launched_by_autostart(["careerlens.exe", "--autostart"]));
-        assert!(!launched_by_autostart(["careerlens.exe"]));
-        assert!(!launched_by_autostart(["careerlens.exe", "--autostart=true"]));
+        assert!(launched_by_autostart(["lifelens.exe", "--autostart"]));
+        assert!(!launched_by_autostart(["lifelens.exe"]));
+        assert!(!launched_by_autostart(["lifelens.exe", "--autostart=true"]));
     }
 }

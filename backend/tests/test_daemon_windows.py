@@ -57,7 +57,7 @@ def build_plane(pipe_name: str, *, ready: bool = True) -> ControlPlane:
         pid=1234,
         roles=("api", "worker"),
     )
-    return ControlPlane(load_contract(), supervisor, info, backend_url="http://127.0.0.1:8123/health/live",
+    return ControlPlane(load_contract(), supervisor, info, backend_url="http://127.0.0.1:8223/health/live",
                         ready=lambda: ready)
 
 

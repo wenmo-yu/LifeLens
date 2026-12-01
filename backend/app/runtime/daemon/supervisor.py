@@ -35,8 +35,8 @@ class Role:
 
 
 DEFAULT_ROLES = (
-    Role("api", "CAREERLENS_SERVE"),
-    Role("worker", "CAREERLENS_WORKER"),
+    Role("api", "LIFELENS_SERVE"),
+    Role("worker", "LIFELENS_WORKER"),
 )
 
 

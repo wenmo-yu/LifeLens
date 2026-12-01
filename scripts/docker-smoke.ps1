@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$BaseUrl = "http://localhost:8000",
-    [string]$McpUrl = "http://localhost:8001/mcp",
+    [string]$BaseUrl = "http://localhost:8100",
+    [string]$McpUrl = "http://localhost:8101/mcp",
     [string]$UserId = "docker-smoke-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())",
     [switch]$KeepData
 )

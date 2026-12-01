@@ -39,8 +39,8 @@ export async function openDesktopExternalLink(url: string) {
   await invoke("open_external_link", { url });
 }
 
-export const LOCAL_DESKTOP_API = "http://127.0.0.1:8123/api/v1";
-const DESKTOP_SERVER = "careerlens_desktop_server";
+export const LOCAL_DESKTOP_API = "http://127.0.0.1:8223/api/v1";
+const DESKTOP_SERVER = "lifelens_desktop_server";
 
 export function desktopServer(): string | null {
   const stored = desktopAvailable() ? window.sessionStorage.getItem(DESKTOP_SERVER) : null;

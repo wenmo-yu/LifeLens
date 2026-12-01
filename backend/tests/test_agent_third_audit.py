@@ -248,9 +248,9 @@ async def test_fresh_process_heartbeat_does_not_mask_stale_dispatch(
 
 @pytest.mark.parametrize("change", [True, False, "cancel"], ids=["revoke", "delete", "cancel"])
 async def test_postgres_serializes_authority_changes_and_final_commit(change):
-    url = os.environ.get("CAREERLENS_AGENT_TEST_POSTGRES_URL")
+    url = os.environ.get("LIFELENS_AGENT_TEST_POSTGRES_URL")
     if not url:
-        pytest.skip("Set CAREERLENS_AGENT_TEST_POSTGRES_URL for PostgreSQL race tests")
+        pytest.skip("Set LIFELENS_AGENT_TEST_POSTGRES_URL for PostgreSQL race tests")
     schema = f"agent_audit_{uuid4().hex}"
     admin = create_async_engine(url)
     engine = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})

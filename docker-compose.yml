@@ -1,8 +1,10 @@
+name: lifelens
+
 x-processing-environment: &processing-environment
-  DATABASE_URL: postgresql+asyncpg://career:career@postgres:5432/career
+  DATABASE_URL: postgresql+asyncpg://lifelens:lifelens@postgres:5432/lifelens
   QDRANT_URL: http://qdrant:6333
   QDRANT_API_KEY: ${QDRANT_API_KEY:-}
-  QDRANT_COLLECTION: ${QDRANT_COLLECTION:-career_evidence}
+  QDRANT_COLLECTION: ${QDRANT_COLLECTION:-lifelens_evidence}
   QDRANT_CLEANUP_COLLECTIONS: ${QDRANT_CLEANUP_COLLECTIONS:-}
   RETRIEVAL_BACKEND: ${RETRIEVAL_BACKEND:-auto}
   RETRIEVAL_PROVIDER: ${RETRIEVAL_PROVIDER:-hash}
@@ -28,7 +30,7 @@ x-processing-environment: &processing-environment
   AI_OUTPUT_PRICE_PER_MILLION: ${AI_OUTPUT_PRICE_PER_MILLION:-0}
   AUTH_MODE: ${AUTH_MODE:-disabled}
   APP_ENV: ${APP_ENV:-development}
-  AUTH_TOKEN_PEPPER: ${AUTH_TOKEN_PEPPER:-careerlens-compose-development-only}
+  AUTH_TOKEN_PEPPER: ${AUTH_TOKEN_PEPPER:-lifelens-compose-development-only}
   AUTH_TOKEN_KEY_VERSION: ${AUTH_TOKEN_KEY_VERSION:-1}
   AUTH_TOKEN_PREVIOUS_PEPPER: ${AUTH_TOKEN_PREVIOUS_PEPPER:-}
   AUTH_TOKEN_PREVIOUS_UNTIL: ${AUTH_TOKEN_PREVIOUS_UNTIL:-}
@@ -48,7 +50,7 @@ services:
       context: ./backend
     command: ["python", "-m", "app.migration_runner"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://career:career@postgres:5432/career
+      DATABASE_URL: postgresql+asyncpg://lifelens:lifelens@postgres:5432/lifelens
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,22 +60,22 @@ services:
       context: ./backend
     environment:
       <<: *processing-environment
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100,http://127.0.0.1:3100}
       LANGGRAPH_STRICT_MSGPACK: "true"
       AUTH_REGISTRATION_SECRET: ${AUTH_REGISTRATION_SECRET:-}
       AUTH_REGISTRATION_ENABLED: ${AUTH_REGISTRATION_ENABLED:-true}
       OPS_ACCESS_TOKEN: ${OPS_ACCESS_TOKEN:-}
-      MCP_RESOURCE_SERVER_URL: ${MCP_RESOURCE_SERVER_URL:-http://localhost:8001/mcp}
+      MCP_RESOURCE_SERVER_URL: ${MCP_RESOURCE_SERVER_URL:-http://localhost:8101/mcp}
       METRICS_ENABLED: ${METRICS_ENABLED:-true}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
-      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-careerlens-api}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-lifelens-api}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-http://host.docker.internal:4318/v1/traces}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
       LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
-      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-careerlens-local}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-lifelens-local}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8100:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -121,10 +123,10 @@ services:
     environment:
       <<: *processing-environment
       MCP_AUTH_MODE: required
-      MCP_AUTH_ISSUER_URL: ${MCP_AUTH_ISSUER_URL:-http://localhost:8000}
-      MCP_RESOURCE_SERVER_URL: ${MCP_RESOURCE_SERVER_URL:-http://localhost:8001/mcp}
+      MCP_AUTH_ISSUER_URL: ${MCP_AUTH_ISSUER_URL:-http://localhost:8100}
+      MCP_RESOURCE_SERVER_URL: ${MCP_RESOURCE_SERVER_URL:-http://localhost:8101/mcp}
     ports:
-      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:8101:8001"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -140,9 +142,9 @@ services:
     build:
       context: ./frontend
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8100/api/v1}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3100:3000"
     depends_on:
       api:
         condition: service_healthy
@@ -157,15 +159,15 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: career
-      POSTGRES_USER: career
-      POSTGRES_PASSWORD: career
+      POSTGRES_DB: lifelens
+      POSTGRES_USER: lifelens
+      POSTGRES_PASSWORD: lifelens
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:25432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U career -d career"]
+      test: ["CMD-SHELL", "pg_isready -U lifelens -d lifelens"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -176,8 +178,8 @@ services:
     ports:
       # Keep the standard ports inside the Compose network, but avoid
       # colliding with a developer's already-running local Qdrant instance.
-      - "127.0.0.1:${QDRANT_HTTP_PORT:-16333}:6333"
-      - "127.0.0.1:${QDRANT_GRPC_PORT:-16334}:6334"
+      - "127.0.0.1:${QDRANT_HTTP_PORT:-26333}:6333"
+      - "127.0.0.1:${QDRANT_GRPC_PORT:-26334}:6334"
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:

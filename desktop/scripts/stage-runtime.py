@@ -59,7 +59,7 @@ def main() -> None:
     for name in ("alembic.ini", "pyproject.toml"):
         shutil.copy2(source / name, backend / name)
     shutil.copytree(desktop.parent / "contracts", stage / "contracts")
-    shutil.copy2(desktop.parent / "LICENSE", stage / "CareerLens-LICENSE.txt")
+    shutil.copy2(desktop.parent / "LICENSE", stage / "LifeLens-LICENSE.txt")
     manifest = {
         "backend": project["version"],
         "python": sys.version.split()[0],

@@ -29,7 +29,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-PROFILE = "careerlens-agent"
+PROFILE = "lifelens-agent"
 DEFAULT_TIMEOUT_SECONDS = 30
 
 ERROR_ALREADY_EXISTS = 183
@@ -66,7 +66,7 @@ def supported() -> bool:
 
 def _userenv():
     dll = ctypes.WinDLL("userenv", use_last_error=True)
-    if not getattr(dll, "_careerlens_typed", False):
+    if not getattr(dll, "_lifelens_typed", False):
         dll.CreateAppContainerProfile.restype = ctypes.c_long
         dll.CreateAppContainerProfile.argtypes = [
             ctypes.c_wchar_p,
@@ -83,13 +83,13 @@ def _userenv():
         ]
         dll.DeleteAppContainerProfile.restype = ctypes.c_long
         dll.DeleteAppContainerProfile.argtypes = [ctypes.c_wchar_p]
-        dll._careerlens_typed = True
+        dll._lifelens_typed = True
     return dll
 
 
 def _advapi32():
     dll = ctypes.WinDLL("advapi32", use_last_error=True)
-    if not getattr(dll, "_careerlens_typed", False):
+    if not getattr(dll, "_lifelens_typed", False):
         dll.ConvertSidToStringSidW.restype = ctypes.c_int
         dll.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
         dll.ConvertStringSidToSidW.restype = ctypes.c_int
@@ -124,13 +124,13 @@ def _advapi32():
             ctypes.c_void_p,
             ctypes.c_void_p,
         ]
-        dll._careerlens_typed = True
+        dll._lifelens_typed = True
     return dll
 
 
 def _kernel32():
     dll = ctypes.WinDLL("kernel32", use_last_error=True)
-    if not getattr(dll, "_careerlens_typed", False):
+    if not getattr(dll, "_lifelens_typed", False):
         from ctypes import wintypes
 
         dll.CreateFileW.restype = wintypes.HANDLE
@@ -186,7 +186,7 @@ def _kernel32():
         ]
         dll.DeleteProcThreadAttributeList.restype = None
         dll.DeleteProcThreadAttributeList.argtypes = [ctypes.c_void_p]
-        dll._careerlens_typed = True
+        dll._lifelens_typed = True
     return dll
 
 
@@ -244,8 +244,8 @@ def ensure_profile(name: str = PROFILE) -> str:
     userenv = _userenv()
     result = userenv.CreateAppContainerProfile(
         ctypes.c_wchar_p(name),
-        ctypes.c_wchar_p("CareerLens Agent"),
-        ctypes.c_wchar_p("Sandbox for the CareerLens agent CLI and MCP tools"),
+        ctypes.c_wchar_p("LifeLens Agent"),
+        ctypes.c_wchar_p("Sandbox for the LifeLens agent CLI and MCP tools"),
         None,
         0,
         ctypes.byref(sid),

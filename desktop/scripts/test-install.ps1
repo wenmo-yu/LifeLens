@@ -4,10 +4,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$install = Join-Path $env:RUNNER_TEMP ("careerlens-install-" + [guid]::NewGuid())
-$data = Join-Path $env:RUNNER_TEMP ("careerlens-user-" + [guid]::NewGuid())
-$pipe = "careerlens-ci-" + [guid]::NewGuid()
-$base = 'http://127.0.0.1:8123'
+$install = Join-Path $env:RUNNER_TEMP ("lifelens-install-" + [guid]::NewGuid())
+$data = Join-Path $env:RUNNER_TEMP ("lifelens-user-" + [guid]::NewGuid())
+$pipe = "lifelens-ci-" + [guid]::NewGuid()
+$base = 'http://127.0.0.1:8223'
 if ($VerifyWebView) {
     $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $portProbe.Start()
@@ -15,14 +15,14 @@ if ($VerifyWebView) {
     $portProbe.Stop()
 }
 
-function Install-CareerLens {
+function Install-LifeLens {
     $setup = Start-Process -FilePath $Installer -ArgumentList @('/S', "/D=$install") -PassThru -WindowStyle Hidden
     if (-not $setup.WaitForExit(180000)) { $setup.Kill(); throw 'NSIS installation timed out' }
     if ($setup.ExitCode -ne 0) { throw "NSIS installation failed ($($setup.ExitCode))" }
 }
 
-function Start-CareerLens {
-    $exe = Join-Path $install 'careerlens-desktop.exe'
+function Start-LifeLens {
+    $exe = Join-Path $install 'lifelens-desktop.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed host is missing' }
     $startup = [Diagnostics.ProcessStartInfo]::new($exe, '--autostart')
     $startup.UseShellExecute = $false
@@ -30,8 +30,8 @@ function Start-CareerLens {
     $startup.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
     $startup.Environment.Remove('PYTHONHOME') | Out-Null
     $startup.Environment.Remove('PYTHONPATH') | Out-Null
-    $startup.Environment['CAREERLENS_DESKTOP_DATA_DIR'] = $data
-    $startup.Environment['CAREERLENS_DAEMON_PIPE'] = "\\.\pipe\$pipe"
+    $startup.Environment['LIFELENS_DESKTOP_DATA_DIR'] = $data
+    $startup.Environment['LIFELENS_DAEMON_PIPE'] = "\\.\pipe\$pipe"
     $startup.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $data 'webview-smoke'
     if ($VerifyWebView) {
         $startup.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] =
@@ -40,19 +40,19 @@ function Start-CareerLens {
     return [Diagnostics.Process]::Start($startup)
 }
 
-function Wait-CareerLens($process) {
+function Wait-LifeLens($process) {
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds(90)
     while ([DateTimeOffset]::UtcNow -lt $deadline) {
         if ($process.HasExited) { throw "Installed Host exited with $($process.ExitCode)" }
         try {
             $status = Invoke-RestMethod "$base/health/ready" -TimeoutSec 3
             if ($status.status -eq 'ok') {
-                $sealed = [IO.File]::ReadAllBytes((Join-Path $data 'desktop-session.dpapi'))
+                $sealed = [IO.File]::ReadAllBytes((Join-Path $data 'lifelens-desktop-session.dpapi'))
                 $decoded = [Security.Cryptography.ProtectedData]::Unprotect(
                     $sealed, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser
                 )
                 $session = [Text.Encoding]::UTF8.GetString($decoded) | ConvertFrom-Json
-                if (Test-Path -LiteralPath (Join-Path $data 'desktop-session.json')) {
+                if (Test-Path -LiteralPath (Join-Path $data 'lifelens-desktop-session.json')) {
                     throw 'The legacy plaintext desktop identity is still present'
                 }
                 $headers = @{ Authorization = 'Bearer ' + $session.token }
@@ -89,7 +89,7 @@ function Start-Workflow([hashtable]$Request, [hashtable]$Auth) {
     Wait-Run $run.id $Auth
 }
 
-function Stop-CareerLens($process) {
+function Stop-LifeLens($process) {
     $client = [IO.Pipes.NamedPipeClientStream]::new('.', $pipe, [IO.Pipes.PipeDirection]::InOut)
     try {
         $client.Connect(4000)
@@ -115,10 +115,10 @@ function Stop-CareerLens($process) {
     throw 'Installed daemon is still serving after shutdown'
 }
 
-Install-CareerLens
-$app = Start-CareerLens
+Install-LifeLens
+$app = Start-LifeLens
 try {
-    $auth = Wait-CareerLens $app
+    $auth = Wait-LifeLens $app
     $anonymous = Invoke-WebRequest "$base/api/v1/agent/sessions?user_id=demo-user" -SkipHttpErrorCheck
     if ($anonymous.StatusCode -ne 401) { throw 'An installed private workspace accepted an anonymous request' }
     if ($VerifyWebView) {
@@ -130,7 +130,7 @@ try {
     $run = Invoke-RestMethod "$base/api/v1/agent/sessions/$($session.id)/runs" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"user_id":"demo-user","text":"Find an item in this empty demo workspace."}'
     $agentResult = Wait-Run $run.id $auth
     $python = Join-Path $install 'runtime\python\python.exe'
-    $database = Join-Path $data 'careerlens.sqlite3'
+    $database = Join-Path $data 'lifelens.sqlite3'
     $checkSlot = @'
 import json
 import sqlite3
@@ -195,24 +195,24 @@ assert Document(path).paragraphs[-1].text == "本机编辑后可重新打开。"
     & $python -E -X utf8 -c $checkDocx $docxPath
     if ($LASTEXITCODE -ne 0) { throw 'Installed DOCX edit and reopen failed' }
 } finally {
-    Stop-CareerLens $app
+    Stop-LifeLens $app
 }
 
-Install-CareerLens
-$app = Start-CareerLens
+Install-LifeLens
+$app = Start-LifeLens
 try {
-    $auth = Wait-CareerLens $app
+    $auth = Wait-LifeLens $app
     $retained = Invoke-RestMethod "$base/api/v1/agent/sessions/$($session.id)?user_id=demo-user" -Headers $auth -TimeoutSec 10
     if ($retained.title -ne 'Installer smoke') { throw 'Reinstallation lost the session' }
     $retainedResume = Invoke-RestMethod "${download}?format=md" -Headers $auth -TimeoutSec 10
     if ($retainedResume -notlike '*在工作台补充的中文成果。*') { throw 'Reinstallation lost the résumé' }
 } finally {
-    Stop-CareerLens $app
+    Stop-LifeLens $app
 }
 
 $uninstall = Join-Path $install 'uninstall.exe'
 if (-not (Test-Path -LiteralPath $uninstall -PathType Leaf)) { throw 'NSIS uninstaller is missing' }
 $removal = Start-Process -FilePath $uninstall -ArgumentList '/S' -PassThru -WindowStyle Hidden
 if (-not $removal.WaitForExit(90000) -or $removal.ExitCode -ne 0) { throw 'Uninstall failed' }
-if (-not (Test-Path -LiteralPath (Join-Path $data 'careerlens.sqlite3'))) { throw 'Uninstall removed user data' }
+if (-not (Test-Path -LiteralPath (Join-Path $data 'lifelens.sqlite3'))) { throw 'Uninstall removed user data' }
 Write-Output 'Verified authenticated local services, Agent Run, report and resume exports, reinstall and uninstall.'

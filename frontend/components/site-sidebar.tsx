@@ -42,9 +42,9 @@ export function SiteSidebar() {
 
   return (
     <aside className="site-sidebar" aria-label="站点导航">
-      <Link className="sidebar-brand" href="/" aria-label="CareerLens 首页">
-        <span className="site-brand-mark">C<span>·</span></span>
-        <span className="site-brand-word">CareerLens<small>EVIDENCE → DECISION</small></span>
+      <Link className="sidebar-brand" href="/" aria-label="LifeLens 首页">
+        <span className="site-brand-mark">L<span>·</span></span>
+        <span className="site-brand-word">LifeLens<small>EVIDENCE → DECISION</small></span>
       </Link>
 
       <nav className="sidebar-nav">
@@ -86,7 +86,7 @@ export function SiteSidebar() {
             rel="noreferrer"
           >
             <span className="sidebar-dot" aria-hidden="true" />
-            技术文档 <span className="sidebar-ext">↗</span>
+            CareerLens 技术参考 <span className="sidebar-ext">↗</span>
           </a>
           <a
             className="sidebar-link"
@@ -95,7 +95,7 @@ export function SiteSidebar() {
             rel="noreferrer"
           >
             <span className="sidebar-dot" aria-hidden="true" />
-            在线教程 <span className="sidebar-ext">↗</span>
+            CareerLens 教程 <span className="sidebar-ext">↗</span>
           </a>
         </div>
       </nav>

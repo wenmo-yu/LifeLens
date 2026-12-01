@@ -53,7 +53,7 @@ def build(*, ready: bool = True, healthy: bool = True) -> ControlPlane:
         roles=("api", "worker"),
     )
     return ControlPlane(
-        load_contract(), supervisor, info, backend_url="http://127.0.0.1:8123/health/live",
+        load_contract(), supervisor, info, backend_url="http://127.0.0.1:8223/health/live",
         ready=lambda: ready,
     )
 

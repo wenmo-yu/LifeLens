@@ -63,7 +63,7 @@ def trace_operation(name: str, attributes: dict[str, Any]) -> Iterator[Any]:
     except ImportError:
         yield NoOpSpan()
         return
-    with trace.get_tracer("careerlens").start_as_current_span(name) as span:
+    with trace.get_tracer("lifelens").start_as_current_span(name) as span:
         for key, value in attributes.items():
             span.set_attribute(key, value)
         yield span

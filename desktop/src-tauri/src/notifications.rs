@@ -13,7 +13,7 @@ use std::process::Command;
 
 const MAX_TITLE: usize = 120;
 const MAX_BODY: usize = 300;
-const AUMID: &str = "com.careerlens.desktop";
+const AUMID: &str = "com.lifelens.desktop";
 
 /// PowerShell that reads the payload from the environment and shows one toast.
 const SCRIPT: &str = r#"
@@ -21,9 +21,9 @@ $ErrorActionPreference = 'Stop'
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml($env:CAREERLENS_TOAST_XML)
+$xml.LoadXml($env:LIFELENS_TOAST_XML)
 $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:CAREERLENS_TOAST_AUMID).Show($toast)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:LIFELENS_TOAST_AUMID).Show($toast)
 "#;
 
 fn escape(text: &str) -> String {
@@ -112,8 +112,8 @@ pub fn notify(title: String, body: String) -> Result<(), String> {
         let status = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                    "-EncodedCommand", &encoded])
-            .env("CAREERLENS_TOAST_XML", xml)
-            .env("CAREERLENS_TOAST_AUMID", AUMID)
+            .env("LIFELENS_TOAST_XML", xml)
+            .env("LIFELENS_TOAST_AUMID", AUMID)
             .creation_flags(CREATE_NO_WINDOW)
             .status()
             .map_err(|error| format!("failed to launch toast helper: {error}"))?;

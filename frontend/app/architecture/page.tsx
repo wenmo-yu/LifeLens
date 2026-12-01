@@ -3,8 +3,8 @@ import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 
 export const metadata: Metadata = {
-  title: "系统设计 · CareerLens",
-  description: "了解 CareerLens 的证据生命周期、LangGraph 条件路由、混合检索与权限边界。",
+  title: "系统设计 · LifeLens",
+  description: "了解继承的证据生命周期、LangGraph 条件路由、混合检索与权限边界。",
 };
 
 const layers = [
@@ -18,7 +18,7 @@ export default function ArchitecturePage() {
   return (
     <main className="site-page detail-page architecture-page">
       <SiteHeader active="architecture" />
-      <section className="detail-hero architecture-hero"><div><span className="site-kicker">SYSTEM DESIGN / BUILT TO BE INSPECTED</span><h1>一个清晰的系统，<br /><em>胜过一个黑箱。</em></h1><p>CareerLens 把“个人证据”作为整个应用的基座。页面、服务、检索与模型可以各司其职，结论始终能回到原始资料。</p><div className="detail-hero-actions"><a className="site-button site-button-dark" href="https://github.com/wenmo-yu/careerlens/tree/main/docs" target="_blank" rel="noreferrer">阅读技术文档 <span>↗</span></a><Link className="text-link" href="/demo">从案例理解系统 →</Link></div></div><aside className="architecture-hero-aside"><span>DESIGN PRINCIPLE</span><strong>Evidence<br />before<br />Inference.</strong><small>个人数据 → 证据 → 决策</small></aside></section>
+      <section className="detail-hero architecture-hero"><div><span className="site-kicker">SYSTEM DESIGN / BUILT TO BE INSPECTED</span><h1>一个清晰的系统，<br /><em>胜过一个黑箱。</em></h1><p>当前工作台沿用 CareerLens 的证据模型。页面、服务、检索与模型可以各司其职，结论始终能回到原始资料。</p><div className="detail-hero-actions"><a className="site-button site-button-dark" href="https://github.com/wenmo-yu/careerlens/tree/main/docs" target="_blank" rel="noreferrer">阅读 CareerLens 技术参考 <span>↗</span></a><Link className="text-link" href="/demo">从案例理解系统 →</Link></div></div><aside className="architecture-hero-aside"><span>DESIGN PRINCIPLE</span><strong>Evidence<br />before<br />Inference.</strong><small>个人数据 → 证据 → 决策</small></aside></section>
 
       <section className="detail-section architecture-layer-section"><div className="site-section-heading"><div><span className="site-kicker">THE STACK / 01</span><h2>四层结构，<br />职责分明。</h2></div><p>从浏览器到数据库，每一层都有明确边界。</p></div><div className="architecture-layers">{layers.map((layer) => <article className={`architecture-layer ${layer.tone}`} key={layer.index}><span>{layer.index} / {layer.label}</span><h3>{layer.title}</h3><p>{layer.detail}</p><b>↙</b></article>)}</div></section>
 

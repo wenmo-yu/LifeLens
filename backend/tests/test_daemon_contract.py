@@ -55,13 +55,13 @@ def test_unsupported_contract_version_is_rejected(tmp_path, monkeypatch):
     }
     path = tmp_path / "daemon-control-v1.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
-    monkeypatch.setenv("CAREERLENS_DAEMON_CONTRACT", str(path))
+    monkeypatch.setenv("LIFELENS_DAEMON_CONTRACT", str(path))
     with pytest.raises(ValueError, match="version 99"):
         load_contract()
 
 
 def test_missing_contract_falls_back_to_builtin(tmp_path, monkeypatch):
-    monkeypatch.setenv("CAREERLENS_DAEMON_CONTRACT", str(tmp_path / "absent.json"))
+    monkeypatch.setenv("LIFELENS_DAEMON_CONTRACT", str(tmp_path / "absent.json"))
     monkeypatch.setattr(
         "app.runtime.daemon.contract._candidate_paths",
         lambda: [tmp_path / "absent.json"],

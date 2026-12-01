@@ -1,14 +1,11 @@
-## What and why / 变更与原因
+## 变更目的
 
-Link the related issue and summarize the user-visible change.
+<!-- 用户可见结果、现有问题或工作包 -->
 
-## Validation / 验证
+## 实现与影响
 
-- [ ] I added or updated tests for the behavior change, or explained why none are needed.
-- [ ] I listed commands and results, including checks that still require a live service or model.
-- [ ] I documented any migration, API, configuration, or user workflow changes.
-- [ ] I checked that the diff contains no secrets, personal evidence, or user exports.
+<!-- 主要入口、契约、兼容、数据生命周期及迁移 -->
 
-## Rollout / 发布
+## 验证
 
-List any deployment order, follow-up, or rollback constraints.
+<!-- 实际命令、环境、目标版本、结果及待验证项。使用合成或脱敏样本 -->

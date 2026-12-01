@@ -4,9 +4,9 @@ import {
   selectDesktopServer,
 } from "./desktop";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
-export const SESSION_CHANGE = "careerlens-session-change";
-const SESSION_STORAGE_KEY = "careerlens_access_token";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100/api/v1";
+export const SESSION_CHANGE = "lifelens-session-change";
+const SESSION_STORAGE_KEY = "lifelens_access_token";
 let requestScope = new AbortController();
 
 export class ApiError extends Error {

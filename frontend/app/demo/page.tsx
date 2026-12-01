@@ -4,15 +4,15 @@ import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { demoStory } from "@/lib/demo-story";
 
 export const metadata: Metadata = {
-  title: "虚构案例体验 · CareerLens",
-  description: "用一组明确标注为虚构的经历和岗位要求，了解 CareerLens 的证据、画像与岗位分析流程。",
+  title: "虚构案例体验 · LifeLens",
+  description: "用一组明确标注为虚构的经历和岗位要求，了解 LifeLens 的证据、画像与岗位分析流程。",
 };
 
 export default function DemoPage() {
   return (
     <main className="site-page detail-page demo-page">
       <SiteHeader active="demo" />
-      <section className="detail-hero demo-hero"><div><span className="site-kicker">CASE STUDY / FICTIONAL DATA</span><h1>先看一个<br /><em>完整案例。</em></h1><p>用一组虚构经历，跟着 CareerLens 走一遍“证据 → 画像 → 岗位分析 → 报告”的完整链路。</p><div className="detail-hero-actions"><Link className="site-button site-button-dark" href="/workspace">自己动手体验 <span>↗</span></Link><a className="text-link" href="#case-input">开始阅读案例 ↓</a></div></div><aside><span>CASE FILE 001</span><strong>{demoStory.person}</strong><p>{demoStory.summary}</p><small>{demoStory.badge}</small></aside></section>
+      <section className="detail-hero demo-hero"><div><span className="site-kicker">CASE STUDY / FICTIONAL DATA</span><h1>先看一个<br /><em>完整案例。</em></h1><p>用一组虚构经历，跟着 LifeLens 走一遍“证据 → 画像 → 岗位分析 → 报告”的完整链路。</p><div className="detail-hero-actions"><Link className="site-button site-button-dark" href="/workspace">自己动手体验 <span>↗</span></Link><a className="text-link" href="#case-input">开始阅读案例 ↓</a></div></div><aside><span>CASE FILE 001</span><strong>{demoStory.person}</strong><p>{demoStory.summary}</p><small>{demoStory.badge}</small></aside></section>
 
       <section className="detail-section" id="case-input"><div className="site-section-heading"><div><span className="site-kicker">INPUT / 01</span><h2>两份输入，<br />从这里开始。</h2></div><p>以下均为虚构内容，不涉及真实个人资料。</p></div><div className="demo-input-grid"><article><span>PERSONAL EVIDENCE</span><h3>个人经历与自述</h3><p>{demoStory.statement}</p><small>来源：自述文本 · 可追溯 Evidence</small></article><article><span>TARGET JOB</span><h3>{demoStory.role}</h3><p>{demoStory.jd}</p><small>输入：岗位描述 · JD REQUIREMENTS</small></article></div></section>
 

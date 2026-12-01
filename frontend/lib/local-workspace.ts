@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-const storageKey = "careerlens-local-workspace";
+const storageKey = "lifelens-local-workspace";
 const initialUser = "demo-user";
 const listeners = new Set<() => void>();
 let currentUser = initialUser;

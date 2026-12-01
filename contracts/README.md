@@ -1,9 +1,10 @@
-# CareerLens 版本化契约
+# LifeLens 版本化契约
 
-本目录保存跨进程、跨端和跨版本的机器可读契约。它是 V4 实施的稳定接口基线；实现代码必须服从契约，不能先用私有结构实现再倒推文档。
+本目录保存跨进程、跨端和跨版本的机器可读契约。现有职业 API 与运行时协议沿用 CareerLens 第六轮基线。LifeLens 的个人记录契约从 S1 接入生产服务。
 
 | 契约 | 当前版本 | 用途 |
 | --- | --- | --- |
+| [personal-record-v1.schema.json](personal-record-v1.schema.json) | Personal Record v1 | S1 手工记录的输出契约，见[实施规则](../docs/contracts/personal-record-v1.md) |
 | [`openapi-v0.4.0.json`](openapi-v0.4.0.json) | OpenAPI 3.1.0 / API 0.4.0 | 从当前 FastAPI 应用直接导出的完整 API 快照 |
 | [`api-baseline-v0.4.0.json`](api-baseline-v0.4.0.json) | baseline schema 1 | 路径、方法、operationId、标签和兼容规则清单 |
 | [`runtime-jsonl-v1.schema.json`](runtime-jsonl-v1.schema.json) | Runtime JSONL v1 | Scheduler ↔ CLI 的双向 RPC 帧契约 |

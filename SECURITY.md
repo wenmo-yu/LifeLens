@@ -2,11 +2,11 @@
 
 ## Supported version
 
-Only the latest commit on `main` receives security fixes while CareerLens is in active development.
+The current LifeLens development baseline receives security fixes.
 
 ## Reporting a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/wenmo-yu/careerlens/security/advisories/new) when it is enabled. If unavailable, ask the maintainer for a private contact route without posting any details of the issue.
+Ask the LifeLens maintainer for a private contact route before sharing vulnerability details.
 
 In a private report, include the affected version, component, expected impact, and suggested mitigation if known. Never include personal Evidence, database dumps, or credentials.
 

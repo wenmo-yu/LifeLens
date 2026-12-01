@@ -8,5 +8,5 @@ fn main() {
             ]),
         ),
     )
-    .expect("could not build CareerLens desktop permissions");
+    .expect("could not build LifeLens desktop permissions");
 }

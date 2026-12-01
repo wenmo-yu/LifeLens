@@ -234,9 +234,9 @@ async def test_deletion_receipt_retries_after_commit_failure_and_vector_outage(
 
 
 async def test_real_postgres_legacy_checkpoint_cleanup(session_factory, monkeypatch):
-    url = os.getenv("CAREERLENS_TEST_CHECKPOINT_URL")
+    url = os.getenv("LIFELENS_TEST_CHECKPOINT_URL")
     if not url:
-        pytest.skip("Set CAREERLENS_TEST_CHECKPOINT_URL for the disposable checkpoint database")
+        pytest.skip("Set LIFELENS_TEST_CHECKPOINT_URL for the disposable checkpoint database")
     from langgraph.checkpoint.base import empty_checkpoint
     from langgraph.checkpoint.postgres import PostgresSaver
 

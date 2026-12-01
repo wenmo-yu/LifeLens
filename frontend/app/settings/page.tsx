@@ -49,7 +49,7 @@ function ServerConnection({ server }: { server: string | null }) {
       window.location.reload();
     }}>切回本机工作区</button>}
     <details>
-      <summary>连接 CareerLens 服务器</summary>
+      <summary>连接 LifeLens 服务器</summary>
       <p>输入服务器的 HTTPS 地址和对应账号的访问令牌。连接后使用服务器上的资料和历史，本机资料继续保存在本机。</p>
       <form className="agent-form" onSubmit={connect}>
         <label>服务器地址<input name="address" type="url" defaultValue={server ?? ""} placeholder="https://career.example.com" required /></label>
@@ -198,13 +198,13 @@ export default function SettingsPage() {
               <span>{enabled ? "已开启" : "已关闭"}</span>
             </div>
             <p>
-              开启后，登录 Windows 时会在托盘启动 CareerLens，持久计划才能在到期时真正执行；
+              开启后，登录 Windows 时会在托盘启动 LifeLens，持久计划才能在到期时真正执行；
               关闭时只有你手动打开应用后才会补跑错过的计划。
             </p>
             <p>
               实现方式是当前用户的启动项（注册表
               <code> HKCU\Software\Microsoft\Windows\CurrentVersion\Run </code>
-              下的 <code>CareerLens</code> 值），不需要管理员权限，可在任务管理器“启动”标签里随时禁用。
+              下的 <code>LifeLens</code> 值），不需要管理员权限，可在任务管理器“启动”标签里随时禁用。
             </p>
             {inDesktop ? (
               <button

@@ -3,11 +3,11 @@
   "version": "0.4.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --port 3100",
     "prebuild": "node scripts/clean-next.mjs",
     "build": "next build",
     "build:desktop": "node ../desktop/scripts/build-frontend.mjs",
-    "start": "next start",
+    "start": "next start --port 3100",
     "lint": "eslint app lib components",
     "test": "node --experimental-strip-types --test lib/assessment-format.test.mjs lib/browser-capture.test.mjs lib/profile-views.test.mjs lib/run-events.test.mjs",
     "test:e2e": "playwright test"

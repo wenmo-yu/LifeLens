@@ -102,10 +102,10 @@ async def test_deleted_evidence_is_filtered_from_stale_vector_index(monkeypatch)
 def vector_client(request):
     if request.param == "local":
         return QdrantClient(":memory:")
-    url = os.getenv("CAREERLENS_TEST_QDRANT_URL")
+    url = os.getenv("LIFELENS_TEST_QDRANT_URL")
     if not url:
-        pytest.skip("Set CAREERLENS_TEST_QDRANT_URL for the disposable Qdrant integration")
-    client = QdrantClient(url=url, api_key=os.getenv("CAREERLENS_TEST_QDRANT_KEY"), timeout=5)
+        pytest.skip("Set LIFELENS_TEST_QDRANT_URL for the disposable Qdrant integration")
+    client = QdrantClient(url=url, api_key=os.getenv("LIFELENS_TEST_QDRANT_KEY"), timeout=5)
     assert client.info().version == "1.15.4"
     return client
 

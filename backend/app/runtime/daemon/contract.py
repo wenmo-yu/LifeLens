@@ -40,7 +40,7 @@ BUILTIN_ERROR_CODES = frozenset(
 )
 BUILTIN_ROLES = ("api", "worker")
 
-DEFAULT_PIPE_NAME = r"\\.\pipe\careerlens-daemon"
+DEFAULT_PIPE_NAME = r"\\.\pipe\lifelens-daemon"
 
 
 @dataclass(frozen=True)
@@ -63,7 +63,7 @@ class Contract:
 
 def _candidate_paths() -> list[Path]:
     paths: list[Path] = []
-    override = os.environ.get("CAREERLENS_DAEMON_CONTRACT")
+    override = os.environ.get("LIFELENS_DAEMON_CONTRACT")
     if override:
         paths.append(Path(override))
     # backend/app/runtime/daemon/contract.py -> <repo>/contracts/daemon-control-v1.json

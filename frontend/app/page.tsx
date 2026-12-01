@@ -36,7 +36,7 @@ export default function Home() {
             <div className="hero-proof-note">结论可以流畅，依据必须清楚。</div>
           </div>
         </div>
-        <div className="landing-shot" aria-label="CareerLens 工作台界面预览">
+        <div className="landing-shot" aria-label="LifeLens 工作台界面预览">
           <div className="landing-shot-image" role="img" aria-label="工作台中的职业画像与证据引用面板" />
           <div className="landing-shot-caption"><span>虚构示例 · 真实工作台界面</span><span>01 / EVIDENCE → DECISION</span></div>
         </div>
@@ -45,7 +45,7 @@ export default function Home() {
       <div className="landing-rail" aria-label="架构摘要"><span>LANGGRAPH / INTENT ROUTING</span><span>QDRANT / HYBRID SEARCH</span><span>POSTGRESQL / SOURCE OF TRUTH</span><span>MCP / OPEN INTEGRATION</span></div>
 
       <section className="landing-section landing-problem">
-        <div className="site-section-intro"><span className="site-kicker">WHY CAREERLENS / 01</span><h2>建议可以流畅，<br />依据必须清楚。</h2><p>不是把简历扔给模型后得到一段漂亮的话。CareerLens 先建立证据，再让画像、岗位判断和报告沿着同一条证据链产生。</p></div>
+        <div className="site-section-intro"><span className="site-kicker">WHY LIFELENS / 01</span><h2>建议可以流畅，<br />依据必须清楚。</h2><p>不是把简历扔给模型后得到一段漂亮的话。LifeLens 先建立证据，再让画像、岗位判断和报告沿着同一条证据链产生。</p></div>
         <div className="landing-principles">
           <article><span className="principle-icon">⌁</span><small>01 / TRACEABLE</small><h3>结论回到来源</h3><p>画像条目绑定 Evidence ID；岗位匹配引用画像中的证据，无证据的能力显示为缺口。</p><Link href="/architecture">了解证据链 ↗</Link></article>
           <article><span className="principle-icon">⊕</span><small>02 / CORRECTABLE</small><h3>长期记忆可纠正</h3><p>用户修改职业偏好时，系统先生成变更草案，确认后才写入长期画像。</p><Link href="/workspace#profile">查看画像模块 ↗</Link></article>

@@ -16,9 +16,9 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const DEFAULT_PIPE: &str = r"\\.\pipe\careerlens-daemon";
-const SOURCE_CONFIG: &str = "careerlens-source.json";
-pub const SOURCE_URL: &str = "http://127.0.0.1:8123/";
+const DEFAULT_PIPE: &str = r"\\.\pipe\lifelens-daemon";
+const SOURCE_CONFIG: &str = "lifelens-source.json";
+pub const SOURCE_URL: &str = "http://127.0.0.1:8223/";
 
 #[cfg(windows)]
 fn open_session(mut sealed: Vec<u8>) -> Option<Value> {
@@ -129,7 +129,7 @@ pub struct Startup {
 impl DaemonState {
     pub fn from_env() -> Self {
         Self {
-            pipe_name: env::var("CAREERLENS_DAEMON_PIPE")
+            pipe_name: env::var("LIFELENS_DAEMON_PIPE")
                 .ok()
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| DEFAULT_PIPE.to_string()),
@@ -143,18 +143,18 @@ impl DaemonState {
     /// Start the configured packaged daemon or the repository source runtime.
     /// The child's stdio is discarded so no business content reaches our stdout.
     pub fn spawn_if_configured(&self, resources: Option<&Path>) -> Option<Startup> {
-        if env::var("CAREERLENS_DESKTOP_NO_DAEMON").as_deref() == Ok("1") {
-            eprintln!("[careerlens] daemon autostart disabled by environment");
+        if env::var("LIFELENS_DESKTOP_NO_DAEMON").as_deref() == Ok("1") {
+            eprintln!("[lifelens] daemon autostart disabled by environment");
             return None;
         }
         let (mut command, source) = match self.configured_command(resources) {
             Ok(Some(command)) => command,
             Ok(None) => {
-                eprintln!("[careerlens] daemon not configured; run desktop/scripts/start.ps1");
+                eprintln!("[lifelens] daemon not configured; run desktop/scripts/start.ps1");
                 return None;
             }
             Err(error) => {
-                eprintln!("[careerlens] daemon configuration: {error}");
+                eprintln!("[lifelens] daemon configuration: {error}");
                 return None;
             }
         };
@@ -175,19 +175,19 @@ impl DaemonState {
                 if let Ok(mut slot) = self.child.lock() {
                     *slot = Some(child);
                 }
-                eprintln!("[careerlens] daemon autostart requested");
+                eprintln!("[lifelens] daemon autostart requested");
                 let packaged = self.private_session.lock().ok().is_some_and(|slot| slot.is_some());
                 (source || packaged).then_some(Startup { pid, use_http_frontend: source })
             }
             Err(_) => {
-                eprintln!("[careerlens] daemon autostart failed");
+                eprintln!("[lifelens] daemon autostart failed");
                 None
             }
         }
     }
 
     fn configured_command(&self, resources: Option<&Path>) -> Result<Option<(Command, bool)>, String> {
-        let daemon_exe = env::var("CAREERLENS_DAEMON_EXE").unwrap_or_default();
+        let daemon_exe = env::var("LIFELENS_DAEMON_EXE").unwrap_or_default();
         if daemon_exe.is_empty() {
             if let Some(command) = source_command()? {
                 return Ok(Some((command, true)));
@@ -200,16 +200,16 @@ impl DaemonState {
             if !python.is_file() || !backend.join("app").is_dir() {
                 return Ok(None);
             }
-            let data = env::var_os("CAREERLENS_DESKTOP_DATA_DIR")
+            let data = env::var_os("LIFELENS_DESKTOP_DATA_DIR")
                 .map(PathBuf::from)
                 .or_else(|| env::var_os("LOCALAPPDATA").map(|value| {
-                    PathBuf::from(value).join("CareerLens").join("Desktop")
+                    PathBuf::from(value).join("LifeLens").join("Desktop")
                 }))
                 .filter(|value| value.is_absolute())
                 .ok_or_else(|| "desktop data directory is unavailable".to_string())?;
             let mut command = Command::new(python);
             if let Ok(mut slot) = self.private_session.lock() {
-                *slot = Some(data.join("desktop-session.dpapi"));
+                *slot = Some(data.join("lifelens-desktop-session.dpapi"));
             }
             command
                 .args(["-E", "-m", "app.runtime.daemon", "--source", "--private", "--data-dir"])
@@ -219,7 +219,7 @@ impl DaemonState {
                 .current_dir(backend);
             return Ok(Some((command, false)));
         }
-        let api_exe = env::var("CAREERLENS_API_EXE").unwrap_or_default();
+        let api_exe = env::var("LIFELENS_API_EXE").unwrap_or_default();
         if !Path::new(&daemon_exe).is_file() || !Path::new(&api_exe).is_file() {
             return Err("packaged daemon and API executable paths must exist".into());
         }
@@ -282,7 +282,7 @@ impl DaemonState {
             return;
         };
         if matches!(child.try_wait(), Ok(None)) && self.stop().is_err() {
-            eprintln!("[careerlens] daemon control unavailable at exit");
+            eprintln!("[lifelens] daemon control unavailable at exit");
             let _ = child.kill();
         }
     }
@@ -311,7 +311,7 @@ mod control {
     use super::*;
 
     const PROTOCOL: u32 = 1;
-    const CLIENT: &str = "careerlens-desktop";
+    const CLIENT: &str = "lifelens-desktop";
     const CLIENT_VERSION: &str = "0.4.0";
     const MAX_FRAME_BYTES: usize = 65_536;
     const PIPE_TIMEOUT_MS: u32 = 1500;

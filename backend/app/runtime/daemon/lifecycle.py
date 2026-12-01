@@ -27,12 +27,12 @@ from .contract import DEFAULT_PIPE_NAME, load_contract
 from .control_ipc import ControlPlane, DaemonInfo, PipeServer
 from .supervisor import DEFAULT_ROLES, Child, Process, Role, Supervisor
 
-DEFAULT_MUTEX = "Global\\CareerLens.Daemon"
-DESKTOP_PORT = 8123
+DEFAULT_MUTEX = "Global\\LifeLens.Daemon"
+DESKTOP_PORT = 8223
 DESKTOP_API_BASE = f"http://127.0.0.1:{DESKTOP_PORT}"
 DEFAULT_HEALTH_URL = f"{DESKTOP_API_BASE}/health/live"
 DEFAULT_VERSION = "0.2.0-m2"
-SOURCE_ROLES = (*DEFAULT_ROLES, Role("scheduler", "CAREERLENS_SCHEDULER"))
+SOURCE_ROLES = (*DEFAULT_ROLES, Role("scheduler", "LIFELENS_SCHEDULER"))
 
 
 @dataclass
@@ -251,7 +251,7 @@ def run_daemon(config: DaemonConfig, *, log: Callable[[str], None] = print) -> i
                 from .model_settings import load
                 from .private_session import prepare
 
-                model_file = config.local_session_file.with_name("desktop-model.dpapi")
+                model_file = config.local_session_file.with_name("lifelens-desktop-model.dpapi")
                 config.base_env.update(load(model_file).environment())
                 config.base_env.update({
                     "DESKTOP_MODEL_SETTINGS_FILE": str(model_file),

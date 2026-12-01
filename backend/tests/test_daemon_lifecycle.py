@@ -51,7 +51,7 @@ async def test_private_desktop_reuses_instance_identity_and_token(tmp_path, monk
         monkeypatch.setenv(key, "")
     url = f"sqlite+aiosqlite:///{(tmp_path / 'desktop.db').as_posix()}"
     engine = build_engine(url)
-    session_file = tmp_path / "desktop-session.dpapi"
+    session_file = tmp_path / "lifelens-desktop-session.dpapi"
     env = {"DATABASE_URL": url}
     try:
         async with engine.begin() as conn:
@@ -113,11 +113,11 @@ def test_build_spawner_passes_role_flag_and_base_env(monkeypatch):
 
     monkeypatch.setattr(lifecycle.subprocess, "Popen", FakePopen)
     spawner = build_spawner(DaemonConfig(api_exe="C:/app/probe.exe", base_env={"A": "1"}))
-    spawner(Role("api", "CAREERLENS_SERVE"))
+    spawner(Role("api", "LIFELENS_SERVE"))
 
     assert captured["args"] == ["C:/app/probe.exe"]
     env = captured["env"]
-    assert env["CAREERLENS_SERVE"] == "1"
+    assert env["LIFELENS_SERVE"] == "1"
     assert env["A"] == "1"
 
 
@@ -136,7 +136,7 @@ def test_source_spawner_uses_one_interpreter_for_api_worker_and_scheduler(monkey
         spawn(role)
 
     assert commands == [
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8123"],
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8223"],
         [sys.executable, "-m", "app.runtime.worker"],
         [sys.executable, "-m", "app.runtime.agent.scheduler"],
     ]
@@ -200,6 +200,6 @@ def test_spawn_uses_new_session_outside_windows(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", FakePopen)
     config = DaemonConfig(api_exe="app.exe")
     spawner = build_spawner(config)
-    spawner(Role("worker", "CAREERLENS_WORKER"))
+    spawner(Role("worker", "LIFELENS_WORKER"))
     expected = sys.platform != "win32"
     assert captured["start_new_session"] is expected
