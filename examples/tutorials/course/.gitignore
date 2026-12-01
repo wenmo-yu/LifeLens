@@ -1,0 +1,4 @@
+# 学习者本地产出目录与 Python 缓存，均不入库
+state/
+__pycache__/
+*.pyc
