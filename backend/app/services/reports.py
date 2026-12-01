@@ -30,7 +30,14 @@ def _deterministic_actions(analysis: JobAnalysis) -> list[str]:
         f"围绕 {_safe_inline(analysis.title)} 准备一版只包含可验证经历的项目介绍。",
         "逐项核对简历能力描述与 Evidence ID，删除无法回溯的泛化结论。",
     ]
-    if analysis.gaps:
+    qualifiers = analysis.report.get("match_coverage", {}).get("qualification_checks", [])
+    verification = analysis.report.get("verification_items", analysis.gaps)
+    if any(item.get("priority", "required") == "required" and item["status"] != "met"
+           for item in qualifiers):
+        actions.append("向招聘方确认必需资格与可接受的等效条件。")
+    elif verification:
+        actions.append(f"先核实 {verification[0]['name']}，用对应项目、职责或成果补充证据。")
+    elif analysis.gaps:
         actions.append(f"优先补齐 {analysis.gaps[0]['name']}，完成最小项目并沉淀新 Evidence。")
     else:
         actions.append("选择一个真实岗位投递，并用面试反馈继续校准长期画像。")
@@ -105,7 +112,11 @@ def _render_markdown(title: str, version: int, content: dict[str, Any]) -> str:
     capabilities = content["core_capabilities"]
     evidence = content["evidence_catalog"]
     matches = content["job_matching"]
-    gaps = content["skill_gaps"]
+    gaps = [item for item in content["skill_gaps"]
+            if item.get("assessment_source") == "user_confirmed"]
+    verification = content.get("verification_items", [
+        item for item in matches if item["status"] in {"gap", "unknown"}
+    ])
     path = content["learning_path"]
     actions = content["action_plan"]
 
@@ -147,11 +158,18 @@ def _render_markdown(title: str, version: int, content: dict[str, Any]) -> str:
     )
     for item in matches:
         ids = "、".join(item["evidence_ids"]) or "暂无"
-        lines.append(f"- **{item['name']}**：{item['status']}（Evidence：{ids}）")
-    lines.extend(["", "## 06 当前能力缺口", ""])
-    lines.extend([f"- **{item['name']}**：{item['priority']}，暂无直接证据" for item in gaps])
-    if not gaps:
-        lines.append("- 当前 JD 未识别到明确能力缺口。")
+        label = {"strong": "有证据支持", "partial": "部分支持"}.get(item["status"], "待核实")
+        if item.get("assessment_source") == "user_confirmed":
+            label = "用户确认缺口"
+        lines.append(f"- **{item['name']}**：{label}（Evidence：{ids}）")
+    for item in content.get("qualification_checks", []):
+        label = {"met": "自陈符合", "not_met": "自陈暂不符合", "unknown": "待核对"}
+        lines.append(f"- 招聘资格 {_safe_inline(item['name'])}：{label[item['status']]}")
+    lines.extend(["", "## 06 待核实事项与确认缺口", ""])
+    lines.extend([f"- 待核实 **{item['name']}**，可补充相关经历。" for item in verification])
+    lines.extend([f"- 确认缺口 **{item['name']}**，按学习路线练习。" for item in gaps])
+    if not gaps and not verification:
+        lines.append("- 当前 JD 无待核实技能或已确认缺口。")
     lines.extend(["", "## 07 个性化学习路线", ""])
     for item in path:
         lines.append(
@@ -227,6 +245,7 @@ async def report_inputs(
         "skills": [item.name for item in profile if item.category == "skill"],
         "matches": analysis.matches,
         "gaps": analysis.gaps,
+        "verification": analysis.report.get("verification_items", analysis.gaps),
         "learning_path": analysis.learning_path,
         "actions": actions,
         "evidence_ids": sorted(evidence_by_id),
@@ -260,7 +279,11 @@ async def report_inputs(
             "recommendation": analysis.report["recommendation"],
         },
         "job_matching": analysis.matches,
+        "qualification_checks": analysis.report.get("match_coverage", {}).get(
+            "qualification_checks", [],
+        ),
         "skill_gaps": analysis.gaps,
+        "verification_items": analysis.report.get("verification_items", analysis.gaps),
         "learning_path": analysis.learning_path,
         "claim_policy": analysis.report["claim_policy"],
     }

@@ -313,7 +313,7 @@ async def test_career_tools_use_domain_results_and_account_scope(session_factory
         await db.flush()
         evidence_id = item.id
         db.add(ProfileItem(
-            user_id="audit", category="skill", name="Python", confidence=1, level=3,
+            user_id="audit", category="skill", name="Python", confidence=1, level=2,
             evidence_ids=[evidence_id],
         ))
     jd = {"title": "Developer", "jd_text": "Required: Python and Docker."}
@@ -330,12 +330,12 @@ async def test_career_tools_use_domain_results_and_account_scope(session_factory
         with pytest.raises(tools.ToolRejected, match="Evidence not found"):
             await invoke("get_evidence", {"evidence_id": evidence_id}, user="foreign")
         assert (await invoke("get_job_requirements", {"jd_text": jd["jd_text"]}))["requirements"]
-        assert (await invoke("analyze_skill_gap", jd))["gaps"]
+        assert (await invoke("analyze_skill_gap", jd))["verify"][0]["name"] == "Docker"
         assert (await invoke("propose_learning_plan", jd))["learning_path"]
         lookup = {"analysis_id": analysis_id}
         assert (await invoke("get_job_analysis", lookup))["analysis_id"] == analysis_id
         assert (await invoke("get_learning_plan", lookup))["learning_path"]
-        assert (await invoke("generate_career_report", lookup))["report"]["skill_gaps"]
+        assert (await invoke("generate_career_report", lookup))["report"]["verification_items"]
         assert (await invoke("propose_profile_update", {"message": "想做 Python"}))["changes"]
         assert (await invoke("search_wiki", {"query": "Docker"}))["pages"] == []
         assert (await invoke("get_learning_progress", {"plan_id": analysis_id}))["items"] == []

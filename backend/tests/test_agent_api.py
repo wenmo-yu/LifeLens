@@ -156,7 +156,7 @@ async def test_domain_jd_uses_compatible_api_and_shared_model_budget(agent_api, 
     settings = get_settings().model_copy(update={
         "agent_model_provider": "openai_compatible", "agent_model_name": "fixture-model",
         "ai_base_url": "https://model.example.test/v1", "ai_api_key": "fixture",
-        "agent_max_turns": 2,
+        "agent_max_turns": 3,
     })
     monkeypatch.setattr(agent_internal, "get_settings", lambda: settings)
     jd = "Required: VHDL simulation and timing closure"
@@ -192,10 +192,29 @@ async def test_domain_jd_uses_compatible_api_and_shared_model_budget(agent_api, 
     second = await client.post("/internal/agent/tools/invoke", headers=headers, json=args)
     assert second.json()["result"]["extraction"]["fallback_reason"] == "agent_run_budget"
     assert len(calls) == 1
+    checkpoint = await client.post("/internal/agent/checkpoint", headers=headers, json={
+        "next_turn": 1, "history": [{"role": "user", "content": jd}],
+        "usage": {}, "citations": [],
+    })
+    assert checkpoint.status_code == 200, checkpoint.text
+
+    async def final(messages, offered, **_):
+        assert offered == [] and "最终答复" in messages[0]["content"]
+        yield {"type": "delta", "text": "VHDL needs verification."}
+        yield {"type": "done", "stop_reason": "completed", "usage_known": True,
+               "usage": {"input_tokens": 22, "output_tokens": 7}}
+
+    monkeypatch.setattr(model, "stream_provider", final)
+    reply = await client.post("/internal/agent/model/complete", headers=headers, json={
+        "messages": [{"role": "user", "content": jd}], "tools": [{"name": "get_job_requirements"}],
+    })
+    assert "VHDL needs verification." in reply.text
+    async with factory.begin() as db:
+        await store.settle(db, claim=claim, generation=generation, stop_reason="completed",
+                           text="VHDL needs verification.", usage={"output_tokens": 7})
     async with factory() as db:
         run = await db.get(AgentRun, run_id, options=(undefer(AgentRun.payload),))
-        assert run.payload["model_calls"] == 2 and run.payload["model_inflight"] is True
-        assert run.payload["reserved_output_tokens"] == 17
+        assert run.result["usage"] == {"input_tokens": 53, "output_tokens": 24}
 
 
 async def test_large_chinese_result_can_be_read_to_the_end(agent_api, monkeypatch):
@@ -779,7 +798,7 @@ async def test_report_draft_is_previewed_approved_saved_once_and_exported(
                 "interview_pitch": "项目经历须可追溯。",
                 "action_suggestions": ["回顾证据"],
                 "cited_evidence_ids": [],
-            }, 50
+            }, {"input_tokens": 75, "output_tokens": 50}
 
         monkeypatch.setattr(agent_internal._DomainModel, "generate_json_with_usage", narrative)
 
@@ -801,7 +820,8 @@ async def test_report_draft_is_previewed_approved_saved_once_and_exported(
     assert draft.json()["ok"], draft.text
     draft_id = draft.json()["result_ref"]
     page = await client.post(invoke, headers=headers, json={
-        "name": "read_tool_result", "args": {"result_id": draft_id, "section": "report.skill_gaps"},
+        "name": "read_tool_result",
+        "args": {"result_id": draft_id, "section": "report.verification_items"},
     })
     assert page.json()["result"]["items"]
     args = {"result_id": draft_id}
@@ -845,6 +865,58 @@ async def test_report_draft_is_previewed_approved_saved_once_and_exported(
         assert "生成后应当原样保存的职业报告。" in preview.json()["content"]
         assert "生成后应当原样保存的职业报告。" in report.text
         assert len(model_calls) == 1 and model_calls[0][0] == "career_report"
+
+
+async def test_job_draft_and_plan_survive_approval_and_retry(agent_api):
+    client, factory = agent_api
+    session_id, run_id, claim, generation = await create_turn(client, factory)
+    await _saved_analysis(factory, claim.user_id)
+    invoke = "/internal/agent/tools/invoke"
+    headers = _headers(claim, generation)
+    draft = await client.post(invoke, headers=headers, json={
+        "name": "analyze_skill_gap",
+        "args": {"title": "Backend analyst", "jd_text": "Required: Python and PostgreSQL"},
+    })
+    assert draft.json()["ok"], draft.text
+    args = {"result_id": draft.json()["result_ref"]}
+    write = {"name": "save_job_analysis", "args": args, "invocation_id": "save-job"}
+    unapproved = await client.post(invoke, headers=headers, json=write)
+    assert unapproved.json()["code"] == "approval_required"
+    async with factory.begin() as db:
+        approval = await store.wait_for_approval(
+            db, claim=claim, generation=generation, invocation_id="save-job",
+            tool=write["name"], args_digest=tools.digest_args(args),
+            pending_tool={"tool": write["name"], "invocation_id": "save-job", "args": args},
+        )
+    preview = await client.get(f"/api/v1/agent/approvals/{approval.id}/preview",
+                               params={"user_id": claim.user_id})
+    assert preview.json()["target"] == "Backend analyst"
+    assert "Required: Python and PostgreSQL" in preview.json()["content"]
+    accepted = await client.post(f"/api/v1/agent/approvals/{run_id}/decision", json={
+        "user_id": claim.user_id, "approve": True, "approval_id": approval.id,
+    })
+    assert accepted.status_code == 200, accepted.text
+    async with factory.begin() as db:
+        resumed = await store.claim_agent_run(db, owner="scheduler", max_running=2)
+        next_generation = await store.bind_generation(db, claim=resumed)
+        await store.acknowledge(db, claim=resumed, generation=next_generation, slot_id="job-slot")
+    headers = _headers(resumed, next_generation)
+    write.update({"approval_id": approval.id, "approved": True})
+    first = await client.post(invoke, headers=headers, json=write)
+    second = await client.post(invoke, headers=headers, json=write)
+    result = first.json()["result"]
+    assert second.json()["result"] == result
+    assert result["analysis_id"] == result["plan_id"]
+    saved = await client.get(f"/api/v1/jobs/{result['analysis_id']}")
+    assert saved.json()["jd_text"] == "Required: Python and PostgreSQL"
+    async with factory.begin() as db:
+        await store.settle(db, claim=resumed, generation=next_generation, stop_reason="completed",
+                           text="Saved the analysis.")
+    final = await client.get(f"/api/v1/runs/{run_id}", params={"user_id": claim.user_id})
+    assert final.json()["result"]["saved_outputs"] == [{
+        "id": result["analysis_id"], "kind": "analysis", "title": "Backend analyst",
+    }]
+    assert final.json()["session_id"] == session_id
 
 
 async def test_internal_tool_gateway_rejects_identity_and_returns_results(agent_api):
@@ -987,7 +1059,8 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
     )
     payload = response.json()
     assert payload["write_tools"] == [
-        "save_career_note", "save_career_report", "write_workspace_file",
+        "save_career_note", "save_career_report", "save_job_analysis", "save_profile_proposal",
+        "update_learning_progress", "write_workspace_file",
     ]
     assert payload["tool_ledger"] is True
     assert {

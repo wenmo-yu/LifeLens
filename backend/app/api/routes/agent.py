@@ -23,7 +23,14 @@ from app.runtime import heartbeat
 from app.runtime.agent import career_tools, continuation, file_broker, store, tools
 from app.runtime.agent import roles as role_service
 from app.runtime.daemon import model_settings
-from app.runtime.store import RunAccessRevoked, StaleInput, require_run_actor, scope
+from app.runtime.store import (
+    DELETION,
+    RunAccessRevoked,
+    StaleInput,
+    read_scope,
+    require_run_actor,
+    scope,
+)
 from app.schemas.agent import (
     ApprovalDecision,
     ApprovalPreview,
@@ -108,7 +115,11 @@ async def list_sessions(
     session: Session, user_id: User, authorization: Authorization = None
 ):
     await _authorize(session, user_id, authorization, "read")
-    return await store.list_sessions(session, user_id)
+    epoch = await read_scope(session, user_id, DELETION)
+    return [
+        SessionRead.model_validate(row).model_copy(update={"history_epoch": epoch})
+        for row in await store.list_sessions(session, user_id)
+    ]
 
 
 @router.get("/agent/sessions/{session_id}", response_model=SessionRead)
@@ -128,13 +139,19 @@ async def read_messages(
     session: Session,
     user_id: User,
     after_seq: Annotated[int, Query(ge=0)] = 0,
+    before_seq: Annotated[int | None, Query(ge=1)] = None,
+    latest: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
     authorization: Authorization = None,
 ):
     await _authorize(session, user_id, authorization, "read")
     if await store.get_session(session, user_id, session_id) is None:
         raise HTTPException(404, "Session not found")
+    if after_seq and (before_seq is not None or latest):
+        raise HTTPException(422, "Choose a single history direction")
     return await store.read_messages(
-        session, user_id=user_id, session_id=session_id, after_seq=after_seq
+        session, user_id=user_id, session_id=session_id, after_seq=after_seq,
+        before_seq=before_seq, latest=latest or before_seq is not None, limit=limit,
     )
 
 
@@ -230,30 +247,53 @@ async def preview_approval(
             content=str(args.get("content") or ""),
             expected_version=args.get("expected_version"),
         )
-    if approval.tool == "save_career_report":
+    if approval.tool == "update_learning_progress":
+        return ApprovalPreview(
+            tool=approval.tool, target=str(args.get("skill") or "更新学习进度"),
+            content=f"阶段 {args.get('stage', 1)} · {args.get('status', '')}\n"
+                    f"记录 {args.get('actual_hours', 0)} 小时。\n{args.get('note', '')}",
+        )
+    if sources := career_tools.DRAFT_SOURCES.get(approval.tool):
         try:
             role = (state or {}).get("role") or {}
-            if role and "generate_career_report" not in role.get("tool_allowlist", []):
-                raise ValueError("The role has no access to this report draft")
+            draft = await career_tools.get_tool_result(
+                session, user_id, approval.session_id, args.get("result_id"),
+            )
+            if draft.tool not in sources:
+                raise ValueError("The stored result type does not match")
+            if role and draft.tool not in role.get("tool_allowlist", []):
+                raise ValueError("The role has no access to this draft")
             if role_id := role.get("role_id"):
                 current_role = await role_service.get_role(
                     session, user_id=user_id, role_id=role_id,
                 )
                 if current_role is None or current_role.state != "active" or (
-                    "generate_career_report" not in current_role.tool_allowlist
+                    draft.tool not in current_role.tool_allowlist
                 ):
-                    raise ValueError("The role has no access to this report draft")
-            draft = await career_tools.get_tool_result(
-                session, user_id, approval.session_id, args.get("result_id"),
-            )
-            if draft.tool != "generate_career_report":
-                raise ValueError("The stored result type does not match")
+                    raise ValueError("The role has no access to this draft")
+            if approval.tool == "save_career_report":
+                target = draft.data["title"]
+                content = preview_markdown(target, draft.data["report"])
+            elif approval.tool == "save_job_analysis":
+                values = draft.data.get("_analysis")
+                if values is None:
+                    raise ValueError("Generate a new draft before approving")
+                target = values["title"]
+                lines = [values["report"]["summary"], values["jd_text"],
+                         values["report"]["recommendation"]]
+                lines.extend(step["goal"] for step in values["learning_path"])
+                content = "\n\n".join(lines)
+            else:
+                if "_message" not in draft.data:
+                    raise ValueError("Generate a new proposal before approving")
+                target = "保存待审核的画像建议"
+                content = "\n".join(
+                    f"{'移除' if item['action'] == 'remove' else '更新'} · {item['name']}"
+                    for item in draft.data["changes"]
+                )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        return ApprovalPreview(
-            tool=approval.tool, target=draft.data["title"],
-            content=preview_markdown(draft.data["title"], draft.data["report"]),
-        )
+        return ApprovalPreview(tool=approval.tool, target=target, content=content)
     raise HTTPException(409, "This operation does not support a verified preview")
 
 

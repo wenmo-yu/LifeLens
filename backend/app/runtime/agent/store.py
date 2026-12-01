@@ -182,6 +182,7 @@ async def read_messages(
     limit: int = 100,
     latest: bool = False,
     through_seq: int | None = None,
+    before_seq: int | None = None,
 ) -> list[AgentMessage]:
     query = select(AgentMessage).where(
         AgentMessage.session_id == session_id,
@@ -190,6 +191,8 @@ async def read_messages(
     )
     if through_seq is not None:
         query = query.where(AgentMessage.message_seq <= through_seq)
+    if before_seq is not None:
+        query = query.where(AgentMessage.message_seq < before_seq)
     sort_key = AgentMessage.message_seq.desc() if latest else AgentMessage.message_seq
     rows = list(await session.scalars(query.order_by(sort_key).limit(limit)))
     if latest:
@@ -617,6 +620,8 @@ async def settle(
     acknowledged = (run.result or {}).get("acknowledged", {})
     if generation != acknowledged.get("runtime_generation"):
         raise StaleClaim("Cannot settle a run from a stale runtime generation")
+    model_state = run.payload or {}
+    usage = model_state.get("model_usage") or usage
     role = (run.payload or {}).get("role") or {}
     schema = role.get("output_schema") or {}
     if stop_reason == "completed" and not execution.valid_output(schema, text):
@@ -671,6 +676,8 @@ async def settle(
         "estimated_input_tokens": (run.payload or {}).get("estimated_input_tokens", 0),
         "stop_reason": stop_reason,
     }
+    if saved_outputs := model_state.get("saved_outputs"):
+        run.result = {**run.result, "saved_outputs": saved_outputs}
     run.lease_owner = None
     run.lease_until = None
     run.payload = {}

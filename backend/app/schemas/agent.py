@@ -20,6 +20,7 @@ class SessionRead(BaseModel):
     workspace_id: str
     title: str
     head_revision: int
+    history_epoch: int = 0
     runtime_generation: int
     status: str
     created_at: datetime
@@ -71,7 +72,10 @@ class ApprovalDecision(BaseModel):
 
 
 class ApprovalPreview(BaseModel):
-    tool: Literal["save_career_note", "write_workspace_file", "save_career_report"]
+    tool: Literal[
+        "save_career_note", "write_workspace_file", "save_career_report",
+        "save_job_analysis", "save_profile_proposal", "update_learning_progress",
+    ]
     target: str
     content: str
     expected_version: str | None = None

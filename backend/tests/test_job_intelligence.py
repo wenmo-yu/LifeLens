@@ -180,9 +180,40 @@ def test_weighted_score_ignores_missing_evidence_and_resolves_aliases():
         ProfileItem(name="Docker", category="skill", level=5, confidence=1, evidence_ids=["y"]),
     ]
     matches, score = match_requirements(requirements, profile, {"p", "q"})
-    assert [item["status"] for item in matches] == ["strong", "partial", "gap"]
+    assert [item["status"] for item in matches] == ["strong", "partial", "unknown"]
     assert matches[1]["evidence_ids"] == ["q"]
     assert score == 53.0
+
+
+def test_jd_distinguishes_alternatives_qualifications_and_verified_gaps():
+    from app.models.profile import ProfileItem
+    from app.services.jobs import prepare_analysis
+
+    jd = ("本科及以上，硕士优先；三年以上后端经验。熟悉 Java 或 Python，并掌握 SQL。"
+          "无需 Kubernetes 经验。了解 Redis，有项目经验优先。能够从零搭建 RAG 系统。")
+    requirements = extract_requirements(jd)
+    skills = {row["name"]: row for row in requirements if row["category"] == "skill"}
+    assert skills["Java"]["alternative_group"] == skills["Python"]["alternative_group"]
+    assert "alternative_group" not in skills["SQL"] and "Kubernetes" not in skills
+    assert skills["Redis"]["priority"] == "required" and skills["RAG"]["minimum_level"] == 4
+    profile = [
+        ProfileItem(name="Python", category="skill", level=3, evidence_ids=["py"]),
+        ProfileItem(name="RAG", category="skill", level=3, evidence_ids=["rag"]),
+    ]
+    result = prepare_analysis(profile, {"py", "rag"}, "后端工程师", jd, 5, requirements, {}, {
+        "education": "associate", "confirmed_gaps": ["Redis"],
+    })
+    matches = {item["name"]: item["status"] for item in result["matches"]}
+    assert matches == {
+        "Java": "unknown", "Python": "strong", "SQL": "unknown", "Redis": "gap", "RAG": "partial",
+    }
+    assert [item["name"] for item in result["report"]["verification_items"]] == ["SQL"]
+    assert {item["skill"] for item in result["learning_path"]} == {"Redis", "RAG"}
+    checks = result["report"]["match_coverage"]["qualification_checks"]
+    assert [(row["status"], row["priority"]) for row in checks] == [
+        ("not_met", "required"), ("unknown", "preferred"), ("unknown", "required"),
+    ]
+    assert "资格不符" in result["report"]["recommendation"]
 
 
 async def test_deleted_evidence_blocks_reuse_of_job_analysis(client):

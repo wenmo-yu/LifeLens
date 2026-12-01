@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     agent_reuse_session_runtime: bool = False
     agent_turn_timeout_seconds: int = Field(default=180, ge=5, le=900)
     agent_max_turns: int = Field(default=6, ge=1, le=MAX_AGENT_TURNS)
+    agent_run_model_calls: int = Field(default=0, ge=0, le=64)
     agent_run_input_bytes: int = Field(default=500_000, ge=2000, le=3_000_000)
     agent_run_tool_calls: int = Field(default=64, ge=1, le=200)
     agent_pending_per_user: int = Field(default=6, ge=1, le=50)

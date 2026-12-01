@@ -39,7 +39,15 @@ from app.runtime.agent import context as agent_context
 from app.runtime.agent import schedule as schedule_service
 from app.runtime.agent import wake as wake_service
 from app.runtime.agent.pool import Pool
-from app.runtime.store import DELETION, RunAccessRevoked, StaleInput, now_seconds, read_scope, scope
+from app.runtime.store import (
+    DELETION,
+    RunAccessRevoked,
+    StaleInput,
+    dialect_insert,
+    now_seconds,
+    read_scope,
+    scope,
+)
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -281,7 +289,6 @@ class AgentScheduler:
         for slot in self.pool.evict_idle():
             await self._retire(slot, "evicted")
         await self._refill_warm()
-        await self._reap_tasks()
         claim = None
         due = now - self.last_dispatch >= 5.0
         saturated = len(self.tasks) >= self.config.max_running
@@ -299,7 +306,7 @@ class AgentScheduler:
             return
         task = asyncio.create_task(self._drive(claim))
         self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
+        task.add_done_callback(self._on_drive_done)
 
     async def run_forever(self) -> None:
         await self.startup()
@@ -315,13 +322,10 @@ class AgentScheduler:
             except TimeoutError:
                 pass
 
-    async def _reap_tasks(self) -> None:
-        for task in list(self.tasks):
-            if task.done():
-                self.tasks.discard(task)
-                exc = task.exception()
-                if exc is not None:
-                    LOG.warning("agent drive failed: %s", type(exc).__name__)
+    def _on_drive_done(self, task: asyncio.Task) -> None:
+        self.tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            LOG.error("agent drive failed", exc_info=error)
 
     async def _retire_deleted_sessions(self) -> None:
         idle = self.pool.idle_bound()
@@ -417,7 +421,6 @@ class AgentScheduler:
             slot = self.pool.reserve(
                 session_id=claim.session_id, generation=generation, run_id=claim.run_id
             )
-        await self._persist_slot(slot)
         return slot
 
     # ---- one run -----------------------------------------------------
@@ -447,6 +450,7 @@ class AgentScheduler:
             if slot is None:
                 await self._fail(claim, "no_capacity", retry=True)
                 return DriveResult("rejected", error="no_capacity")
+            await self._persist_slot(slot)
             cli = self.processes.get(slot.slot_id)
             if cli is None:
                 self.pool.fault(slot, "process_missing")
@@ -863,13 +867,14 @@ class AgentScheduler:
     async def _retire(self, slot, reason: str) -> None:
         if not slot.terminal:
             self.pool.drain(slot, reason)
-            await self._persist_slot(slot)
         process = self.processes.pop(slot.slot_id, None)
-        if process is not None:
-            await process.stop()
-        if not slot.terminal:
-            self.pool.terminate(slot)
-            await self._persist_slot(slot)
+        try:
+            if process is not None:
+                await process.stop()
+        finally:
+            if not slot.terminal:
+                self.pool.terminate(slot)
+                await self._persist_slot(slot)
 
     async def _persist_slot(self, slot) -> None:
         async with self.factory.begin() as session:
@@ -881,19 +886,16 @@ class AgentScheduler:
                 # Deletion holds the same lock while removing bound slots.
                 if await session.get(AgentSession, slot.session_id, populate_existing=True) is None:
                     return
-            record = await session.get(AgentRuntimeSlot, slot.slot_id)
-            if record is None:
-                record = AgentRuntimeSlot(slot_id=slot.slot_id)
-                session.add(record)
-            record.state = slot.state
-            record.generation = slot.generation
-            record.session_id = slot.session_id
-            record.run_id = slot.run_id
-            record.pid = slot.pid
-            record.fencing_token = slot.fencing_token
-            record.restarts = slot.restarts
-            record.diagnostics = dict(slot.diagnostics)
-            record.state_changed_at = _now()
+            state = {
+                "state": slot.state, "generation": slot.generation, "session_id": slot.session_id,
+                "run_id": slot.run_id, "pid": slot.pid, "fencing_token": slot.fencing_token,
+                "restarts": slot.restarts, "diagnostics": dict(slot.diagnostics),
+                "state_changed_at": _now(),
+            }
+            await session.execute(
+                dialect_insert(session, AgentRuntimeSlot).values(slot_id=slot.slot_id, **state)
+                .on_conflict_do_update(index_elements=[AgentRuntimeSlot.slot_id], set_=state)
+            )
 
     async def wait_idle(self, timeout: float = 30.0) -> None:
         deadline = time.monotonic() + timeout

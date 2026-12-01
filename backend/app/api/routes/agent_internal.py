@@ -58,7 +58,7 @@ class ModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     messages: list[ModelMessage] = Field(min_length=1, max_length=40)
-    tools: list[dict] = Field(default_factory=list, max_length=32)
+    tools: list[dict] = Field(default_factory=list, max_length=48)
 
 
 class ToolInvoke(BaseModel):
@@ -185,12 +185,19 @@ def _reserve_model(run: AgentRun, messages: list[dict], offered: list[dict], set
         raise HTTPException(409, "The previous model turn has no committed checkpoint")
     limits = execution.effective_limits(state.get("agent_limits") or {}, settings)
     calls = int(state.get("model_calls", 0))
-    inputs = int(state.get("reserved_input_bytes", 0)) + agent_context.result_size(
-        [messages, offered]
-    )
+    request_bytes = agent_context.result_size([messages, offered])
+    inputs = int(state.get("reserved_input_bytes", 0)) + request_bytes
     reserved = int(state.get("reserved_output_tokens", 0))
-    grant = min(max_tokens, limits["max_output_tokens"] - reserved)
-    if grant <= 0 or inputs > limits["max_input_bytes"] or calls >= limits["max_turns"]:
+    output_room = limits["max_output_tokens"] - reserved
+    input_cap = limits["max_input_bytes"]
+    call_cap = limits["max_model_calls"]
+    rounds = int(state.get("chat_rounds", 0))
+    if not chat_turn:
+        call_cap -= 1
+        input_cap -= min(input_cap // 3, int(state.get("last_chat_bytes", 0)) + 6000)
+        output_room -= min(512, max(1, limits["max_output_tokens"] // 4))
+    grant = min(max_tokens, output_room)
+    if grant <= 0 or inputs > input_cap or calls >= call_cap or rounds >= limits["max_turns"]:
         return 0
     state.update({
         "model_calls": calls + 1,
@@ -201,18 +208,30 @@ def _reserve_model(run: AgentRun, messages: list[dict], offered: list[dict], set
     })
     if chat_turn:
         state["model_inflight"] = True
+        state["chat_rounds"] = rounds + 1
+        state["last_chat_bytes"] = request_bytes
     run.payload = state
     return grant
 
 
 async def _settle_model_grant(session: AsyncSession, token: str | None,
-                              grant: int, actual: int | None) -> None:
-    if actual is not None and 0 <= actual < grant:
-        _, active, _, _ = await _capability(session, token, writing=True)
-        state = dict(active.payload or {})
+                              grant: int, usage: dict[str, int]) -> None:
+    measured = {
+        key: usage[key] for key in ("input_tokens", "output_tokens")
+        if type(usage.get(key)) is int and usage[key] >= 0
+    }
+    if not measured:
+        return
+    _, active, _, _ = await _capability(session, token, writing=True)
+    state = dict(active.payload or {})
+    actual = measured.get("output_tokens")
+    if actual is not None and actual < grant:
         state["reserved_output_tokens"] -= grant - actual
-        active.payload = state
-        await session.commit()
+    totals = dict(state.get("model_usage") or {})
+    for key, amount in measured.items():
+        totals[key] = totals.get(key, 0) + amount
+    active.payload = {**state, "model_usage": totals}
+    await session.commit()
 
 
 class _DomainModel(OpenAICompatibleProvider):
@@ -247,8 +266,8 @@ class _DomainModel(OpenAICompatibleProvider):
 
         factory = async_sessionmaker(self.session.bind)
         async with aclosing(_guarded_stream(response(), factory, self.token)) as stream:
-            value, actual = await anext(stream)
-        await _settle_model_grant(self.session, self.token, grant, actual)
+            value, usage = await anext(stream)
+        await _settle_model_grant(self.session, self.token, grant, usage)
         return value
 
 
@@ -270,7 +289,7 @@ async def complete(
         and (role_allowed is None or tool["name"] in role_allowed)
         and (
             workspace_id == "default"
-            or tool["name"] not in career_tools.NAMES | {"save_career_report"}
+            or tool["name"] not in career_tools.NAMES | career_tools.WRITES
         )
         and (
             "manage" in caller_scopes
@@ -320,6 +339,19 @@ async def complete(
             "role": "system",
             "content": "\n\n".join(instructions),
         })
+    limits = execution.effective_limits(next_payload.get("agent_limits") or {}, settings)
+    input_room = limits["max_input_bytes"] - int(next_payload.get("reserved_input_bytes", 0))
+    output_room = limits["max_output_tokens"] - int(next_payload.get("reserved_output_tokens", 0))
+    if provider not in {"demo", "scripted"} and (
+        int(next_payload.get("model_calls", 0)) >= limits["max_model_calls"] - 1
+        or int(next_payload.get("chat_rounds", 0)) >= limits["max_turns"] - 1
+        or (bool(offered) and (
+            input_room < agent_context.result_size([messages, offered]) * 2
+            or output_room <= min(512, settings.agent_model_max_tokens)
+        ))
+    ):
+        offered = []
+        messages[0]["content"] += "\n请用已有工具结果完成最终答复，并明确无法确认的事项。"
     grant = _reserve_model(
         run, messages, offered, settings,
         max_tokens=settings.agent_model_max_tokens, chat_turn=True,
@@ -342,8 +374,9 @@ async def complete(
             async with aclosing(_guarded_stream(upstream, factory, capability)) as stream:
                 async for event in stream:
                     if event.get("type") == "done" and event.get("usage_known"):
-                        actual = (event.get("usage") or {}).get("output_tokens")
-                        await _settle_model_grant(session, capability, grant, actual)
+                        await _settle_model_grant(
+                            session, capability, grant, event.get("usage") or {},
+                        )
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except HTTPException:
             await session.rollback()
@@ -398,7 +431,7 @@ async def invoke_tool(
     writing = spec is not None and spec.side_effect != "read"
     claim, run, role_allowed, workspace_id = await _capability(session, capability, writing=True)
     if workspace_id != "default" and (
-        payload.name in career_tools.NAMES or payload.name == "save_career_report"
+        payload.name in career_tools.NAMES | career_tools.WRITES
     ):
         return {"ok": False, "code": "tool_not_allowed", "message": "Career workspace required"}
     if payload.session_id and payload.session_id != claim.session_id:
@@ -529,7 +562,7 @@ async def invoke_tool(
         await _capability(session, capability, writing=True)
     result_meta = {}
     data_bytes = agent_context.result_size(result)
-    if payload.name == "generate_career_report" or (
+    if payload.name in career_tools.DRAFTS or (
         payload.name != "read_tool_result" and data_bytes > agent_context.MAX_TOOL_RESULT_BYTES
     ):
         if data_bytes <= MAX_STORED_TOOL_RESULT_BYTES:
@@ -543,6 +576,22 @@ async def invoke_tool(
         else:
             result_meta["result_status"] = "storage_limit_exceeded"
     references = await _evidence_references(session, claim.user_id, result)
+    output_type = {
+        "save_job_analysis": "analysis_id", "save_career_report": "report_id",
+        "save_profile_proposal": "proposal_id",
+    }.get(payload.name)
+    if output_type and output_type in result:
+        state = dict(run.payload or {})
+        saved = [
+            item for item in state.get("saved_outputs", [])
+            if item.get("id") != result[output_type]
+        ]
+        state["saved_outputs"] = [*saved[-4:], {
+            "id": result[output_type], "kind": output_type.split("_")[0],
+            "title": result.get("title", "")[:255],
+        }]
+        run.payload = state
+        run.result = {**(run.result or {}), "saved_outputs": state["saved_outputs"]}
     await session.commit()
     visible = {key: value for key, value in result.items() if not key.startswith("_")}
     return {

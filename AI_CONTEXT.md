@@ -85,6 +85,9 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `agent-runtime/` | 自研 Agent Core M0 原型：ScriptedModel、内存端口、JSONL 双向 RPC | 只用于验证状态机/协议；不要当生产运行时或安全边界 |
 | `desktop/` | Tauri 2 Host：daemon 自动启动、命名管道控制、托盘、关窗后台、NSIS 构建脚本 | 桌面壳与进程边界；不直连业务库、不替代 daemon |
 | `frontend/app/agent/page.tsx` | Agent 工作台：会话、对话、任务进度、审批预览、证据以及专家任务 | 通过持久 API 与 SSE 恢复；窄窗口重排 |
+| `frontend/components/agent-message-body.tsx` | Agent 结果中的安全 Markdown 子集，支持标题、表格、代码块及链接 |
+| `frontend/lib/local-workspace.ts` | 本地访客在同一浏览器会话跨页面保留工作区选择 |
+| `frontend/e2e/agent-history.spec.ts` | 在隔离 SQLite 上测试 151 条消息的向前和增量分页，以及安全排版 |
 | `frontend/app/settings/page.tsx` | 桌面连接、本机模型、自启和托盘设置 | 服务器连接使用 HTTPS 和该服务的令牌 |
 | `frontend/lib/desktop.ts` | Tauri 本机身份桥接、连接选择、自启和通知 | `desktop_session` 只授予内嵌前端 |
 | `backend/app/runtime/daemon/` | 用户级 daemon：单实例、进程监督、Job Object、管道控制面 | 只管进程；不持业务事实，不跑 Agent Loop |
@@ -235,6 +238,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `backend/app/runtime/agent/career_tools.py` | 默认职业工作区的证据、Wiki、岗位、学习和报告草稿工具，复用业务服务 |
 | `backend/app/runtime/agent/continuation.py` / `context.py` | 审批与专家恢复、结构化结果压缩、会话约束和决策记忆 |
 | `backend/app/runtime/agent/execution.py` | 角色模型与预算策略、结构化输出校验 |
+| `backend/app/services/learning_progress.py` | Web 与 Agent 共用的学习进度保存、证据归属核验 |
 | `backend/app/runtime/agent/privacy.py` | Agent 账户记录清理、旧证据代际脱敏与历史游标保留 |
 | `backend/app/runtime/agent/pipe_gateway.py` | 安装版 AppContainer 的管道网关，仅转发模型、工具和检查点 |
 | `backend/app/runtime/agent/cli.py` | 生产 Python Agent Core、JSONL v1、实时模型流、顺序工具调用和整轮审批续跑 |

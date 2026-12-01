@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.database import Base
 from app.models.agent import AgentMessage, AgentRuntimeSlot
 from app.models.run import TERMINAL, AgentRun, RunEvent
 from app.runtime.agent import scheduler as scheduler_module
@@ -17,6 +19,20 @@ from app.security import Principal
 from app.services.privacy import delete_user_account
 
 FAKE_CLI = Path(__file__).with_name("fake_agent_cli.py")
+
+
+@pytest.fixture
+async def session_factory(tmp_path):
+    """Use independent connections for the scheduler and concurrent requests."""
+    path = (tmp_path / "scheduler.db").as_posix()
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+    async with engine.begin() as connection:
+        await connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        await connection.run_sync(Base.metadata.create_all)
+    try:
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -184,6 +200,24 @@ async def test_account_deletion_reaps_active_and_idle_processes(
     finally:
         await scheduler.shutdown()
 
+
+async def test_retirement_stops_process_even_if_slot_storage_fails(session_factory, monkeypatch):
+    scheduler = make_scheduler(session_factory, max_running=1, total_cap=1, warm_target=1)
+    await scheduler.tick()
+    slot = scheduler.pool.slots[0]
+    process = scheduler.processes[slot.slot_id].process
+
+    async def unavailable(_slot):
+        raise OSError("slot storage unavailable")
+
+    monkeypatch.setattr(scheduler, "_persist_slot", unavailable)
+    try:
+        with pytest.raises(OSError, match="slot storage unavailable"):
+            await scheduler._retire(slot, "test")
+        assert process.returncode is not None and slot.terminal
+        assert slot.slot_id not in scheduler.processes
+    finally:
+        await scheduler.shutdown()
 
 async def test_crash_is_retried_and_backoff_refills_pool(session_factory, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CLI_MODE", "crash_first")

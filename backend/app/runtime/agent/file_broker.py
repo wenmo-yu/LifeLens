@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.agent import AgentSession, AgentToolLedger
+from app.models.run import AgentRun
+from app.runtime.store import DELETION, read_scope
 
 FILE_TOOLS = frozenset({"read_workspace_file", "write_workspace_file"})
 VERSION_PATTERN = re.compile(r"[0-9a-f]{64}")
@@ -263,11 +265,17 @@ async def review_effect(
     relative = effect["path"]
     data = _snapshot(_target(policy, relative), policy.max_bytes)
     actual = _version(data)
+    input_epoch = await session.scalar(select(AgentRun.input_epoch).where(
+        AgentRun.id == row.run_id, AgentRun.user_id == user_id,
+    ))
+    epoch = await read_scope(session, user_id, DELETION)
+    redacted = input_epoch is not None and input_epoch < epoch
+    content = data.decode("utf-8", errors="replace") if data is not None and not redacted else None
     reviewed = {
         "id": row.id, "run_id": row.run_id, "status": row.status, "path": relative,
         "before_version": effect.get("before"), "expected_version": effect.get("after"),
         "actual_version": actual,
-        "content": data.decode("utf-8", errors="replace") if data is not None else None,
+        "content": content,
     }
     if confirm is not None:
         if confirm and (actual is None or actual != effect.get("after")):

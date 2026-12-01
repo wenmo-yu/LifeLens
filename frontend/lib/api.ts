@@ -52,14 +52,24 @@ export type ProfileProposal = {
 export type Match = {
   name: string;
   priority: "required" | "preferred";
-  status: "strong" | "partial" | "gap";
+  status: "strong" | "partial" | "gap" | "unknown";
+  assessment_source?: "user_confirmed";
+  alternative_group?: string;
+  raw_quote?: string;
   confidence?: number;
   evidence_ids: string[];
 };
 
+export type JobSelfAssessment = {
+  confirmed_gaps: string[];
+  education: "" | "associate" | "bachelor" | "master" | "doctorate" | null;
+};
+
 export type JobAnalysis = {
   id: string;
+  user_id: string;
   title: string;
+  jd_text: string;
   score: number;
   matches: Match[];
   gaps: Match[];
@@ -79,12 +89,17 @@ export type JobAnalysis = {
     recommendation: string;
     claim_policy: string;
     required_gap_count?: number;
+    required_unknown_count?: number;
     weekly_hours?: number;
+    self_assessment?: JobSelfAssessment;
     match_coverage?: {
       assessed_groups: number;
       total_skill_groups: number;
       coverage: number;
-      qualification_checks: Array<{ requirement_id: string; name: string; status: "unknown" }>;
+      qualification_checks: Array<{
+        requirement_id: string; name: string; status: "unknown" | "met" | "not_met";
+        priority?: "required" | "preferred";
+      }>;
     };
   };
 };
@@ -316,7 +331,9 @@ export function getWorkspaceSession(signal?: AbortSignal) {
 }
 
 export type RunRequest =
-  | { operation: "job_analysis"; input: { title: string; jd_text: string; weekly_hours: number } }
+  | { operation: "job_analysis"; input: {
+    title: string; jd_text: string; weekly_hours: number; self_assessment?: JobSelfAssessment;
+  } }
   | { operation: "report"; input: { job_analysis_id: string } }
   | { operation: "wiki_compile"; input: {
       slug: string; title: string; evidence_ids: string[]; base_version?: number;
@@ -349,6 +366,7 @@ export type BackgroundRun = {
     warnings?: string[];
     evidence_ids?: string[];
     version?: number;
+    saved_outputs?: Array<{ id: string; kind: "analysis" | "report" | "proposal"; title: string }>;
   };
   created_at: string;
 };
@@ -996,6 +1014,10 @@ export function proposeProfileUpdate(userId: string, message: string) {
   });
 }
 
+export function listPendingProfileUpdates(userId: string) {
+  return request<ProfileProposal[]>(`/profiles/${encodeURIComponent(userId)}/proposals?status=pending`);
+}
+
 export function decideProfileUpdate(proposalId: string, approve: boolean) {
   return request<ProfileProposal>(`/profiles/proposals/${proposalId}/decision`, {
     method: "POST",
@@ -1105,6 +1127,7 @@ export type AgentSession = {
   workspace_id: string;
   title: string;
   head_revision: number;
+  history_epoch?: number;
   runtime_generation: number;
   status: string;
   created_at: string;
@@ -1135,7 +1158,8 @@ export type AgentApproval = {
 };
 
 export type ApprovalPreview = {
-  tool: "save_career_note" | "write_workspace_file" | "save_career_report";
+  tool: "save_career_note" | "write_workspace_file" | "save_career_report" |
+    "save_job_analysis" | "save_profile_proposal" | "update_learning_progress";
   target: string;
   content: string;
   expected_version: string | null;
@@ -1177,9 +1201,16 @@ export function listAgentSessions(userId: string) {
   return request<AgentSession[]>(`/agent/sessions?user_id=${encodeURIComponent(userId)}`);
 }
 
-export function listAgentMessages(userId: string, sessionId: string, afterSeq = 0) {
-  const query = new URLSearchParams({ user_id: userId, after_seq: String(afterSeq) });
-  return request<AgentMessage[]>(`/agent/sessions/${encodeURIComponent(sessionId)}/messages?${query}`);
+export function listAgentMessages(userId: string, sessionId: string, options: {
+  after?: number; before?: number; latest?: boolean; limit?: number; signal?: AbortSignal;
+} = {}) {
+  const { after, before, latest, limit, signal } = options;
+  const query = new URLSearchParams({ user_id: userId });
+  if (after !== undefined) query.set("after_seq", String(after));
+  if (before !== undefined) query.set("before_seq", String(before));
+  if (latest) query.set("latest", "true");
+  if (limit) query.set("limit", String(limit));
+  return request<AgentMessage[]>(`/agent/sessions/${encodeURIComponent(sessionId)}/messages?${query}`, { signal });
 }
 
 export function submitAgentTurn(

@@ -10,7 +10,10 @@ from sqlalchemy import select
 
 from app.core.config import WorkspaceGrant
 from app.models.agent import AgentApproval, AgentSession, AgentToolLedger
+from app.models.run import AgentRun
+from app.runtime import store as workflow
 from app.runtime.agent import file_broker, tools
+from app.runtime.agent.privacy import redact_old_evidence
 
 
 def configure(monkeypatch, root, *, extensions=".txt,.md", max_bytes=1024):
@@ -289,6 +292,39 @@ async def test_review_file_effect_compares_hash_without_write(
         decision = await file_broker.review_effect(session, **args, confirm=matches)
         assert decision["status"] == ("succeeded" if matches else "denied")
     assert (tmp_path / "approved.txt").read_bytes() == content
+
+
+async def test_evidence_deletion_preserves_file_review_without_exposing_content(
+    session_factory, tmp_path, monkeypatch,
+):
+    configure(monkeypatch, tmp_path)
+    text = b"review only by file version"
+    path = tmp_path / "pending.txt"
+    path.write_bytes(text)
+    async with session_factory.begin() as db:
+        policy = await file_broker._policy(db, "u1", "s1", "test-actor")
+        run = AgentRun(id="r1", user_id="u1", session_id="s1", operation="agent_turn",
+                       executor_kind="agent", request_key="pending-file", request_hash="h")
+        ledger = AgentToolLedger(
+            user_id="u1", session_id="s1", run_id="r1", invocation_id="pending-file",
+            tool="write_workspace_file", args_digest="h", status="pending",
+            result={
+                "path": "pending.txt", "before": None, "after": hashlib.sha256(text).hexdigest(),
+                "bytes": len(text), "grant": policy.fingerprint,
+            },
+        )
+        db.add_all([run, ledger])
+        await db.flush()
+        effect_id = ledger.id
+        epoch = await workflow.scope(db, "u1", workflow.DELETION, bump=True)
+        await redact_old_evidence(db, "u1", epoch, "")
+    async with session_factory.begin() as db:
+        args = {"user_id": "u1", "effect_id": effect_id, "token_id": "test-actor"}
+        view = await file_broker.review_effect(db, **args)
+        assert view["content"] is None and view["actual_version"] == view["expected_version"]
+        confirmed = await file_broker.review_effect(db, **args, confirm=True)
+        assert confirmed["status"] == "succeeded"
+    assert path.read_bytes() == text
 
 
 async def test_create_if_absent_does_not_replace_concurrent_content(

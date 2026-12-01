@@ -1,7 +1,16 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class JobSelfAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmed_gaps: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=30,
+    )
+    education: Literal["associate", "bachelor", "master", "doctorate"] | None = None
 
 
 class JobAnalyzeRequest(BaseModel):
@@ -9,6 +18,7 @@ class JobAnalyzeRequest(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     jd_text: str = Field(min_length=10, max_length=40_000)
     weekly_hours: int = Field(default=10, ge=1, le=80)
+    self_assessment: JobSelfAssessment | None = None
 
 
 class JobAnalysisRead(BaseModel):

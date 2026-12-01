@@ -82,10 +82,19 @@ def evidence_redactions(user_id: str, epoch: int, original: str = ""):
     yield update(RunEvent).where(
         RunEvent.user_id == user_id, RunEvent.run_id.in_(runs),
     ).values(event_type="privacy.redacted", data={})
-    for record in (AgentApproval, AgentArtifact, AgentToolLedger, AgentToolResult):
+    for record in (AgentApproval, AgentArtifact, AgentToolResult):
         yield delete(record).where(
             record.user_id == user_id, record.run_id.in_(runs),
         )
+    ledger = AgentToolLedger
+    old_entries = (ledger.user_id == user_id) & ledger.run_id.in_(runs)
+    reviewable = (ledger.tool == "write_workspace_file") & ledger.status.in_(("pending", "unknown"))
+    # File intents contain only a relative path, versions, size and grant/fence
+    # metadata. Preserve the receipt so users can reconcile a disk effect.
+    yield delete(ledger).where(old_entries, ~reviewable)
+    yield update(ledger).where(old_entries, reviewable).values(
+        status="unknown", error="needs_review", approval_id=None,
+    )
     # An external team can have no coordinator Run of its own.
     teams = select(AgentTask.team_id).where(
         AgentTask.user_id == user_id, AgentTask.run_id.in_(runs),

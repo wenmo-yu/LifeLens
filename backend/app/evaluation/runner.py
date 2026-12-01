@@ -73,11 +73,14 @@ def run_evaluation(dataset: EvaluationDataset) -> tuple[dict, dict]:
         profile_by_name = {item["name"]: item for item in extracted if item["category"] == "skill"}
         predicted_labels = set()
         for requirement in requirements:
+            if requirement.get("category", "skill") != "skill":
+                continue
             profile_item = profile_by_name.get(requirement["name"], {})
             status = classify_match(
                 profile_item.get("level", 0), profile_item.get("evidence_ids", [])
             )
-            predicted_labels.add((requirement["name"], status))
+            # Frozen development datasets use the legacy label for missing evidence.
+            predicted_labels.add((requirement["name"], "gap" if status == "unknown" else status))
         expected_labels = {(item.name, item.status) for item in case.expected_requirements}
         requirement_predicted.update((case.id, *item) for item in predicted_labels)
         requirement_expected.update((case.id, *item) for item in expected_labels)

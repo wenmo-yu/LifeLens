@@ -60,6 +60,7 @@ def limits(budget: dict) -> dict:
 def effective_limits(requested: dict, settings) -> dict:
     ceilings = {
         "max_turns": settings.agent_max_turns,
+        "max_model_calls": settings.agent_run_model_calls or settings.agent_max_turns,
         "max_input_bytes": settings.agent_run_input_bytes,
         "max_output_tokens": settings.agent_model_max_tokens * settings.agent_max_turns,
     }

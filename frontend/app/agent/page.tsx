@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AgentMessageBody } from "@/components/agent-message-body";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import {
   ApiError,
@@ -8,6 +9,7 @@ import {
   cancelAgentTask,
   cancelRun,
   createAgentSession,
+  createUploadRun,
   decideAgentApproval,
   decideFileEffect,
   getEvidence,
@@ -46,18 +48,33 @@ import {
   type RunEvent,
 } from "@/lib/api";
 import { desktopServer, notify } from "@/lib/desktop";
+import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
 import { RunEventProtocolError } from "@/lib/run-events";
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
 const statusLabel: Record<string, string> = {
   queued: "排队中", running: "执行中", waiting: "等待专家",
   waiting_confirmation: "待审批", interrupted: "等待恢复",
   succeeded: "已完成", failed: "失败", cancelled: "已取消",
 };
+const HISTORY_PAGE = 40;
+const outputLinks = {
+  analysis: { label: "岗位分析与学习计划", section: "matching" },
+  report: { label: "正式报告", section: "report" },
+  proposal: { label: "待审核的画像建议", section: "copilot" },
+};
+
+function mergeMessages(first: AgentMessage[], second: AgentMessage[]) {
+  const bySequence = new Map([...first, ...second].map((message) => [message.message_seq, message]));
+  return [...bySequence.values()].sort((left, right) => left.message_seq - right.message_seq);
+}
 const approvalLabel: Record<string, string> = {
   save_career_note: "保存职业笔记",
   write_workspace_file: "写入工作区文件",
   save_career_report: "保存正式职业报告",
+  save_job_analysis: "保存岗位分析和学习计划",
+  save_profile_proposal: "保存待审核的画像建议",
+  update_learning_progress: "更新学习进度",
 };
 const eventLabel: Record<string, string> = {
   "run.queued": "加入队列", "run.started": "开始执行", "run.acknowledged": "已连接执行进程",
@@ -105,7 +122,7 @@ async function submissionSlot(userId: string, sessionId: string, text: string) {
 export default function AgentPage() {
   const [identity, setIdentity] = useState("");
   const [demo, setDemo] = useState(false);
-  const [demoUser, setDemoUser] = useState("demo-user");
+  const demoUser = useLocalWorkspaceUser();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
 
@@ -146,8 +163,9 @@ export default function AgentPage() {
         <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>
       </div>
       {demo && <details className="agent-demouser">
-        <summary>演示账号</summary>
-        <label>用户标识<input value={demoUser} maxLength={128} onChange={(event) => setDemoUser(event.target.value)} /></label>
+        <summary>本地访客工作区</summary>
+        <label>用户标识<input value={demoUser} maxLength={128} onChange={(event) =>
+          setLocalWorkspaceUser(event.target.value)} /></label>
       </details>}
       {error && <p role="alert">{error} <Link href="/workspace">打开工作台</Link></p>}
       {!userId && !error && !demo && <p role="status">正在确认工作区身份…</p>}
@@ -162,7 +180,14 @@ function Workbench({ userId }: { userId: string }) {
   const [input, setInput] = useState("");
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [selected, setSelected] = useState("");
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [history, setHistory] = useState<{
+    key: string; messages: AgentMessage[]; older: boolean;
+  } | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState("");
+  const historyPane = useRef<HTMLDivElement>(null);
+  const followHistory = useRef(true);
+  const scrollAnchor = useRef<{ key: string; height: number; top: number } | null>(null);
+  const [attachment, setAttachment] = useState<File | null>(null);
   const [runs, setRuns] = useState<BackgroundRun[]>([]);
   const [manualRun, setManualRun] = useState("");
   const [runtime, setRuntime] = useState({ ready: false, model: "" });
@@ -193,9 +218,23 @@ function Workbench({ userId }: { userId: string }) {
   const seen = useRef(new Set<string>());
 
   const selectedSession = sessions.find((session) => session.id === selected);
+  const historyKey = JSON.stringify([userId, selected, selectedSession?.history_epoch ?? 0]);
+  const displayedHistory = history?.key === historyKey ? history : null;
   const runId = manualRun || (selected && runs.find((run) => run.session_id === selected)?.id) || "";
   const current = live?.id === runId ? live : null;
   const teamId = teamOverride || current?.team || "";
+
+  useLayoutEffect(() => {
+    const pane = historyPane.current;
+    if (!pane) return;
+    const anchor = scrollAnchor.current;
+    if (anchor?.key === historyKey) {
+      scrollAnchor.current = null;
+      pane.scrollTop = anchor.top + pane.scrollHeight - anchor.height;
+    } else if (followHistory.current) {
+      pane.scrollTop = pane.scrollHeight;
+    }
+  }, [displayedHistory, historyKey, current?.draft]);
 
   useEffect(() => {
     let mounted = true;
@@ -232,14 +271,27 @@ function Workbench({ userId }: { userId: string }) {
     if (!selected) return;
     const controller = new AbortController();
     let polling = false;
+    let cursor: number | undefined;
     async function refresh() {
       if (controller.signal.aborted || polling) return;
       polling = true;
       try {
-        const [history, nextRuns] = await Promise.all([
-          listAgentMessages(userId, selected), listRuns(userId, controller.signal, selected),
+        const firstPage = cursor === undefined;
+        const [page, nextRuns] = await Promise.all([
+          listAgentMessages(userId, selected, {
+            after: cursor, latest: firstPage, limit: HISTORY_PAGE, signal: controller.signal,
+          }),
+          listRuns(userId, controller.signal, selected),
         ]);
-        if (!controller.signal.aborted) { setMessages(history); setRuns(nextRuns); }
+        if (controller.signal.aborted) return;
+        cursor = page.at(-1)?.message_seq ?? cursor ?? 0;
+        if (firstPage) {
+          setHistory({ key: historyKey, messages: page, older: (page[0]?.message_seq ?? 0) > 1 });
+        } else if (page.length) {
+          setHistory((active) => active?.key === historyKey
+            ? { ...active, messages: mergeMessages(active.messages, page) } : active);
+        }
+        setRuns(nextRuns);
       } catch (caught) {
         if (!controller.signal.aborted) setError(describeError(caught, "刷新会话失败。"));
       } finally {
@@ -249,7 +301,28 @@ function Workbench({ userId }: { userId: string }) {
     queueMicrotask(() => void refresh());
     const timer = setInterval(refresh, 2000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [selected, userId]);
+  }, [selected, userId, historyKey]);
+
+  async function loadEarlier() {
+    const first = displayedHistory?.messages[0];
+    if (!first || loadingEarlier === historyKey) return;
+    setLoadingEarlier(historyKey);
+    try {
+      const page = await listAgentMessages(userId, selected, {
+        before: first.message_seq, limit: HISTORY_PAGE,
+      });
+      const pane = historyPane.current;
+      if (pane) scrollAnchor.current = { key: historyKey, height: pane.scrollHeight, top: pane.scrollTop };
+      setHistory((active) => active?.key === historyKey ? {
+        ...active, messages: mergeMessages(active.messages, page),
+        older: page.length === HISTORY_PAGE && page[0].message_seq > 1,
+      } : active);
+    } catch (caught) {
+      setError(describeError(caught, "无法加载较早的消息，请重试。"));
+    } finally {
+      setLoadingEarlier((active) => active === historyKey ? "" : active);
+    }
+  }
 
   useEffect(() => {
     if (!runId) return;
@@ -355,15 +428,17 @@ function Workbench({ userId }: { userId: string }) {
 
   function select(id: string) {
     if (id === selected) return;
+    followHistory.current = true;
+    scrollAnchor.current = null;
     setSelected(id);
     setLive(null);
     setManualRun("");
     setTeamOverride("");
     setEvidence(null);
     openedEvidence.current = "";
-    setMessages([]);
     setRuns([]);
     setInput("");
+    setAttachment(null);
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -403,6 +478,27 @@ function Workbench({ userId }: { userId: string }) {
         ? caught.message
         : "尚未确认提交结果。保留当前消息重试可找回同一提交。");
     } finally { setBusy(false); submitting.current = false; }
+  }
+
+  async function importAttachment() {
+    if (!attachment || busy || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const identity = JSON.stringify(["file", attachment.name, attachment.size, attachment.lastModified]);
+      const submission = await submissionSlot(userId, selected, identity);
+      const task = await createUploadRun(userId, attachment, false, submission.key);
+      submission.clear();
+      setAttachment(null);
+      setManualRun(task.id);
+      setNotice("附件已交给后台导入。完成后可在资料与结果中核对证据。");
+    } catch (caught) {
+      setError(describeError(caught, "附件导入失败，可保留文件重试。"));
+    } finally {
+      setBusy(false);
+      submitting.current = false;
+    }
   }
 
   async function inspectApproval(item: AgentApproval) {
@@ -499,6 +595,11 @@ function Workbench({ userId }: { userId: string }) {
     <div className="agent-workbench">
       <aside className="input-panel agent-rail" aria-label="会话与通知">
         <h3>会话</h3>
+        <div className="agent-shortcuts">
+          <Link href="/workspace#profile">导入资料与查看画像</Link>
+          <Link href="/workspace#matching">手动分析岗位</Link>
+          <Link href="/demo">体验虚构案例</Link>
+        </div>
         <form className="agent-form" onSubmit={create}>
           <label>会话标题<input value={title} onChange={(event) => setTitle(event.target.value)}
             maxLength={200} placeholder="例如，准备数据分析岗位" /></label>
@@ -558,11 +659,18 @@ function Workbench({ userId }: { userId: string }) {
           {!!runtime.model && <span>{runtime.model === "demo" ? "Demo" : "已配置模型"}</span>}
         </div>
         {!selected && <p>新建会话或打开一个已有会话，继续整理职业资料。</p>}
-        {selected && <div className="agent-history" aria-live="polite">
-          {messages.filter((message) => message.session_id === selected && message.role !== "tool").map((message) => (
+        {selected && <div ref={historyPane} className="agent-history" aria-live="polite" onScroll={(event) => {
+          const pane = event.currentTarget;
+          followHistory.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 64;
+        }}>
+          {displayedHistory?.older && <button type="button" className="secondary"
+            disabled={loadingEarlier === historyKey} onClick={() => void loadEarlier()}>
+            {loadingEarlier === historyKey ? "正在加载…" : "加载较早的消息"}
+          </button>}
+          {displayedHistory?.messages.filter((message) => message.role !== "tool").map((message) => (
             <article key={message.id} className={"agent-message agent-message-" + message.role}>
               <strong>{message.role === "user" ? "你" : "Agent"}</strong>
-              <p>{message.content}</p>
+              {message.role === "assistant" ? <AgentMessageBody text={message.content} /> : <p>{message.content}</p>}
               {message.citations.map((ref, index) => typeof ref.evidence_id === "string" && (
                 <div key={index} className="agent-citation">
                   {typeof ref.quote === "string" && ref.quote && <q>{ref.quote}</q>}
@@ -573,11 +681,19 @@ function Workbench({ userId }: { userId: string }) {
               ))}
             </article>
           ))}
+          {status === "running" && current?.draft && <article className="agent-message">
+            <strong>正在生成</strong><AgentMessageBody text={current.draft} />
+          </article>}
         </div>}
-        {selected && status === "running" && current?.draft && <article className="agent-message">
-          <strong>正在生成</strong><p>{current.draft}</p>
-        </article>}
         {selected && <form className="agent-form" onSubmit={send}>
+          {!input && <div className="agent-shortcuts" aria-label="常用任务">
+            <button type="button" className="secondary" onClick={() =>
+              setInput("从我的经历中找出适合写进简历的项目证据，并列出需要补充的细节。")
+            }>整理简历证据</button>
+            <button type="button" className="secondary" onClick={() =>
+              setInput("查看我已保存的岗位，先请我选择要对比的岗位。")
+            }>对比收藏岗位</button>
+          </div>}
           <label>消息<textarea value={input} rows={4} maxLength={20000} disabled={busy}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
@@ -587,6 +703,14 @@ function Workbench({ userId }: { userId: string }) {
               }
             }} placeholder="例如，找出我能写进项目经历的三条证据" /></label>
           <button type="submit" disabled={busy || !runtime.ready || !input.trim()}>提交一轮</button>
+          <details>
+            <summary>导入附件</summary>
+            <label>选择简历或项目文档<input type="file" accept=".pdf,.docx,.txt,.md,.html,.xlsx,.csv"
+              key={attachment === null ? "empty" : "selected"} onChange={(event) => setAttachment(event.target.files?.[0] ?? null)} /></label>
+            {attachment && <span>{attachment.name}</span>}
+            <button type="button" className="secondary" disabled={!attachment || busy}
+              onClick={() => void importAttachment()}>导入到资料库</button>
+          </details>
           {!runtime.ready && <small>后台调度器暂不可用。检查客户端连接或服务器状态后再提交。</small>}
         </form>}
       </section>
@@ -599,7 +723,14 @@ function Workbench({ userId }: { userId: string }) {
           }}>取消本轮</button>}
           {current?.offline && <small role="status">实时连接已断开，正在续读。</small>}
           {current?.run?.error_code && !waitingForExperts && <p role="status">{errors[current.run.error_code] ?? "任务未完成，可查看执行步骤。"}</p>}
-          {current?.run?.error_code === "needs_review" &&
+          {!!current?.run?.result?.saved_outputs?.length && <ul className="agent-list">
+            {current.run.result.saved_outputs.map((output) => <li key={output.id}>
+              <Link href={`/workspace?${output.kind}=${encodeURIComponent(output.id)}#${outputLinks[output.kind].section}`}>
+                {outputLinks[output.kind].label}{output.title && ` · ${output.title}`}
+              </Link>
+            </li>)}
+          </ul>}
+          {["needs_review", "inputs_deleted"].includes(current?.run?.error_code ?? "") &&
             <button type="button" className="secondary" onClick={() => void inspectRunFileEffect()}>核对文件状态</button>}
           {fileEffect && fileEffect.run_id === runId && <div className="agent-preview">
             <p>{fileEffect.path}</p>

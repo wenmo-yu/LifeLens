@@ -114,7 +114,7 @@ class OpenAICompatibleProvider:
 
     async def generate_json_with_usage(
         self, *, messages: list[dict], operation: str, max_output_tokens: int | None = None,
-    ) -> tuple[dict[str, Any], int | None]:
+    ) -> tuple[dict[str, Any], dict[str, int]]:
         started = time.perf_counter()
         headers = {"Content-Type": "application/json"}
         if self.api_key:
@@ -175,13 +175,17 @@ class OpenAICompatibleProvider:
                 raise ModelUnavailable(reason) from None
             usage = body.get("usage")
             usage = usage if isinstance(usage, dict) else {}
-            actual = usage.get("completion_tokens")
             metric = self._record(operation, started, "success", usage, None)
             span.set_attribute("careerlens.status", "success")
             span.set_attribute("gen_ai.usage.input_tokens", metric.prompt_tokens)
             span.set_attribute("gen_ai.usage.output_tokens", metric.completion_tokens)
             span.set_attribute("careerlens.estimated_cost_usd", metric.estimated_cost_usd)
-            return value, actual if type(actual) is int and actual >= 0 else None
+            return value, {
+                public: usage[key]
+                for public, key in (("input_tokens", "prompt_tokens"),
+                                    ("output_tokens", "completion_tokens"))
+                if type(usage.get(key)) is int and usage[key] >= 0
+            }
 
     def _record(
         self,
