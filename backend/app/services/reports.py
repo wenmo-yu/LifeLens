@@ -185,8 +185,9 @@ async def generate_report(
 
 async def draft_report(
     session: AsyncSession, *, user_id: str, job_analysis_id: str, provider=None,
+    inputs: tuple[dict, dict, str] | None = None,
 ) -> tuple[dict, str, dict]:
-    context, content, title = await report_inputs(
+    context, content, title = inputs or await report_inputs(
         session, user_id=user_id, job_analysis_id=job_analysis_id,
     )
     narrative, diagnostics = await _generate_narrative(

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.runtime.agent import mcp_connectors as connector_service
+from app.runtime.store import StaleInput, check_write_scope
 from app.schemas.mcp_connector import (
     AdmissionCheck,
     AdmissionResult,
@@ -35,6 +36,7 @@ async def register_connector(
 ):
     await _authorize(session, payload.user_id, authorization, "manage")
     try:
+        await check_write_scope(session, payload.user_id)
         record = await connector_service.register(
             session,
             user_id=payload.user_id,
@@ -45,6 +47,8 @@ async def register_connector(
             launch_command=payload.launch_command,
             launch_cwd=payload.launch_cwd,
         )
+    except StaleInput as exc:
+        raise HTTPException(403, str(exc)) from exc
     except connector_service.ConnectorConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     await session.commit()

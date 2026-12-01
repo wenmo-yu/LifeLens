@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.llm.provider import LLMProvider
 from app.models.agent import AgentApproval, AgentArtifact, AgentToolLedger
 from app.models.audit import AuditEvent
 from app.models.evidence import Evidence
@@ -43,6 +44,8 @@ class ToolContext:
     fencing_token: int | None = None
     reauthorize: Callable[[], Awaitable[None]] | None = None
     continuation: dict | None = None
+    result_allowed: Callable[[str], Awaitable[bool]] | None = None
+    provider: LLMProvider | None = None
 
 
 ToolHandler = Callable[[AsyncSession, str, dict, ToolContext], Awaitable[dict]]
@@ -471,6 +474,8 @@ async def invoke(
     fencing_token: int | None = None,
     reauthorize: Callable[[], Awaitable[None]] | None = None,
     continuation: dict | None = None,
+    result_allowed: Callable[[str], Awaitable[bool]] | None = None,
+    provider: LLMProvider | None = None,
 ) -> dict:
     spec = TOOLS.get(name)
     if spec is None:
@@ -495,6 +500,8 @@ async def invoke(
         fencing_token=fencing_token,
         reauthorize=reauthorize,
         continuation=continuation,
+        result_allowed=result_allowed,
+        provider=provider,
     )
     if spec.side_effect == "write":
         prior = await session.scalar(

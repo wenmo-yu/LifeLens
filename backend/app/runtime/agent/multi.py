@@ -19,6 +19,7 @@ from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.core.config import MAX_AGENT_TURNS, get_settings
 from app.models.evidence import Evidence
@@ -231,6 +232,69 @@ async def member_for_run(
         AgentTask.user_id == user_id, AgentTask.run_id == run_id,
         AgentTask.session_id == session_id,
     ).order_by(AgentTask.parent_id.is_(None), AgentTask.created_at.desc(), AgentTask.id).limit(1))
+
+
+async def _tree_root(session: AsyncSession, run: AgentRun) -> AgentTask | AgentRun | None:
+    root = await member_for_run(session, run.id, run.session_id, run.user_id)
+    if root is None:
+        return run
+    visited = set()
+    while root is not None and (parent_id := root.parent_id or root.owner_task_id):
+        if parent_id in visited:
+            return None
+        visited.add(parent_id)
+        root = await get_task(session, user_id=run.user_id, task_id=parent_id)
+    if root is None or root.run_id is None:
+        return root
+    if root.run_id == run.id:
+        return run
+    return await session.scalar(select(AgentRun).where(
+        AgentRun.id == root.run_id, AgentRun.user_id == run.user_id,
+    ).options(undefer(AgentRun.payload)).with_for_update())
+
+
+async def reserve_tool_call(session: AsyncSession, run: AgentRun, limit: int) -> bool:
+    """Debit a Run and its tree under the caller's user-scope lock."""
+    state = dict(run.payload or {})
+    used = int(state.get("tool_calls_used", 0))
+    if used >= limit:
+        return False
+    root = await _tree_root(session, run)
+    if root is None or (isinstance(root, AgentRun) and root.status in TERMINAL_RUN_STATES):
+        return False
+    shared = root.budget if isinstance(root, AgentTask) else root.payload or {}
+    count = int(shared.get("tree_tool_calls_used", shared.get("tool_calls_used", 0)))
+    if count >= limit:
+        return False
+    shared = {**shared, "tree_tool_calls_used": count + 1}
+    if isinstance(root, AgentTask):
+        root.budget = shared
+    else:
+        root.payload = shared
+    run.payload = {**(shared if root is run else state), "tool_calls_used": used + 1}
+    return True
+
+
+async def record_execution_time(
+    session: AsyncSession, *, claim: store.AgentClaim, elapsed_ms: int,
+) -> None:
+    await runtime_store.scope(session, claim.user_id)
+    run = await session.get(
+        AgentRun, claim.run_id, options=(undefer(AgentRun.payload),), with_for_update=True,
+    )
+    if run is None or run.input_epoch != await runtime_store.read_scope(
+        session, claim.user_id, runtime_store.DELETION,
+    ):
+        return
+    root = await _tree_root(session, run)
+    if isinstance(root, AgentTask):
+        budget = root.budget
+        spent = int(budget.get("tree_execution_ms", 0))
+        root.budget = {**budget, "tree_execution_ms": spent + elapsed_ms}
+    elif isinstance(root, AgentRun):
+        payload = root.payload or {}
+        spent = int(payload.get("tree_execution_ms", 0))
+        root.payload = {**payload, "tree_execution_ms": spent + elapsed_ms}
 
 
 async def delegate(

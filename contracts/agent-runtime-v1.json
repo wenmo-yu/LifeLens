@@ -28,7 +28,8 @@
     {"kind": "run.committed", "stage": "committed", "meaning": "Business store validated and committed the outcome."},
     {"kind": "run.interrupted", "stage": "terminal", "meaning": "Lease loss, crash or stale generation; retryable."},
     {"kind": "run.failed", "stage": "terminal", "meaning": "Retries exhausted or a non-retryable failure."},
-    {"kind": "run.cancelled", "stage": "terminal", "meaning": "User rejection or explicit cancel."}
+    {"kind": "run.cancelled", "stage": "terminal", "meaning": "User rejection or explicit cancel."},
+    {"kind": "privacy.redacted", "stage": "progress", "meaning": "An old event was cleared after evidence deletion; its sequence remains available for replay."}
   ],
   "cli_events": [
     "runtime.ready",

@@ -9,7 +9,7 @@ from app.core.database import get_session
 from app.runtime.agent import multi
 from app.runtime.agent import schedule as schedule_service
 from app.runtime.agent.store import AgentConflict, AgentQueueFull
-from app.runtime.store import RunAccessRevoked
+from app.runtime.store import RunAccessRevoked, StaleInput
 from app.schemas.agent_multi import (
     ScheduleCreate,
     ScheduleOccurrenceRead,
@@ -192,6 +192,8 @@ async def create_schedule(
             start_at=payload.start_at,
             role_id=payload.role_id,
         )
+    except StaleInput as exc:
+        raise HTTPException(403, "Schedule authority was revoked") from exc
     except schedule_service.ScheduleConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     await session.commit()

@@ -29,6 +29,7 @@ from app.runtime.agent.capability import Capability
 from app.runtime.store import (
     ACTIVE_QUEUE,
     DELETION,
+    RunAccessRevoked,
     StaleInput,
     close_agent_barriers,
     end,
@@ -39,6 +40,7 @@ from app.runtime.store import (
 from app.runtime.store import (
     scope as lock_user_scope,
 )
+from app.security.auth import account_was_deleted
 from app.services.citations import supported_references
 
 # Must stay in sync with contracts/agent-runtime-v1.json (asserted in tests).
@@ -58,6 +60,7 @@ RUN_EVENT_KINDS = (
     "run.interrupted",
     "run.failed",
     "run.cancelled",
+    "privacy.redacted",
 )
 
 
@@ -101,6 +104,9 @@ class AgentEvent:
 async def create_session(
     session: AsyncSession, *, user_id: str, title: str = "", workspace_id: str = "default"
 ) -> AgentSession:
+    await lock_user_scope(session, user_id)
+    if await account_was_deleted(session, user_id):
+        raise RunAccessRevoked
     record = AgentSession(user_id=user_id, title=title[:200], workspace_id=workspace_id[:36])
     session.add(record)
     await session.flush()
@@ -546,6 +552,7 @@ async def require_active_execution(
             raise StaleClaim("Claim is no longer current")
     run = await session.scalar(
         select(AgentRun).options(undefer(AgentRun.payload)).where(*predicates)
+        .execution_options(populate_existing=True)
     )
     record = await get_session(session, claim.user_id, claim.session_id)
     if run is None or record is None or record.status != "active" or (
@@ -644,6 +651,7 @@ async def settle(
         )
         record.context_memory = context.update_memory(
             record.context_memory, claim.text, text, epoch=run.input_epoch,
+            message_seq=(run.payload or {}).get("input_message_seq"),
         )
     await _append(
         session,

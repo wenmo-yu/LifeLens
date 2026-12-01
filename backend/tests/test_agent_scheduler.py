@@ -13,6 +13,8 @@ from app.models.run import TERMINAL, AgentRun, RunEvent
 from app.runtime.agent import scheduler as scheduler_module
 from app.runtime.agent import store, tools
 from app.runtime.agent.scheduler import AgentScheduler, SchedulerConfig
+from app.security import Principal
+from app.services.privacy import delete_user_account
 
 FAKE_CLI = Path(__file__).with_name("fake_agent_cli.py")
 
@@ -140,6 +142,45 @@ async def test_reuse_is_session_affine_and_releases_capacity(session_factory):
         foreign_row, = await drive_until_terminal(scheduler, session_factory, [foreign])
         assert foreign_row.result["acknowledged"]["slot_id"] != slot.slot_id
         assert slot.state == "terminated"
+    finally:
+        await scheduler.shutdown()
+
+
+@pytest.mark.parametrize("active", [False, True])
+async def test_account_deletion_reaps_active_and_idle_processes(
+    session_factory, monkeypatch, active,
+):
+    if active:
+        monkeypatch.setenv("FAKE_CLI_MODE", "slow")
+    _, run_id = await submit(session_factory, user="retiring", text="part of a private session")
+    scheduler = make_scheduler(
+        session_factory, max_running=1, warm_target=0, reuse_session_runtime=True,
+    )
+    try:
+        if active:
+            await scheduler.tick()
+            async with asyncio.timeout(7):
+                while True:
+                    async with session_factory() as db:
+                        row = await db.get(AgentRun, run_id)
+                        if (row.result or {}).get("acknowledged"):
+                            break
+                    await asyncio.sleep(0.02)
+        else:
+            await drive_until_terminal(scheduler, session_factory, [run_id])
+        slot = scheduler.pool.bound_slots()[0]
+        process = scheduler.processes[slot.slot_id].process
+        assert process.returncode is None
+        async with session_factory() as db:
+            await delete_user_account(db, principal=Principal("retiring", None, ("*",)))
+        if active:
+            await scheduler.wait_idle(9)
+        else:
+            await scheduler.tick()
+        assert process.returncode is not None and not scheduler.pool.bound_slots()
+        async with session_factory() as db:
+            assert await db.get(AgentRun, run_id) is None
+            assert await db.get(AgentRuntimeSlot, slot.slot_id) is None
     finally:
         await scheduler.shutdown()
 

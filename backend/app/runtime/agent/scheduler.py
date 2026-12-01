@@ -28,7 +28,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import get_settings
-from app.models.agent import AgentApproval, AgentRuntimeSlot
+from app.models.agent import AgentApproval, AgentRuntimeSlot, AgentSession
 from app.models.heartbeat import RuntimeHeartbeat
 from app.models.multi import TERMINAL_TASK_STATES, AgentTask
 from app.models.run import AgentRun
@@ -277,6 +277,7 @@ class AgentScheduler:
                 await multi.reconcile_finished_children(session)
         except SQLAlchemyError:
             LOG.exception("Team reconciliation failed")
+        await self._retire_deleted_sessions()
         for slot in self.pool.evict_idle():
             await self._retire(slot, "evicted")
         await self._refill_warm()
@@ -321,6 +322,18 @@ class AgentScheduler:
                 exc = task.exception()
                 if exc is not None:
                     LOG.warning("agent drive failed: %s", type(exc).__name__)
+
+    async def _retire_deleted_sessions(self) -> None:
+        idle = self.pool.idle_bound()
+        if not idle:
+            return
+        async with self.factory() as db:
+            existing = set(await db.scalars(select(AgentSession.id).where(
+                AgentSession.id.in_([slot.session_id for slot in idle]),
+            )))
+        for slot in idle:
+            if slot.idle and slot.session_id not in existing:
+                await self._retire(slot, "session_deleted")
 
     async def _refill_warm(self) -> None:
         if self.pool.warm_deficit() <= 0:
@@ -409,6 +422,7 @@ class AgentScheduler:
 
     # ---- one run -----------------------------------------------------
     async def _drive(self, claim: store.AgentClaim) -> DriveResult:
+        started = time.monotonic()
         slot = None
         heartbeat: asyncio.Task | None = None
         consumer: asyncio.Task | None = None
@@ -549,6 +563,13 @@ class AgentScheduler:
             for task in running:
                 task.cancel()
             await asyncio.gather(*running, return_exceptions=True)
+            try:
+                async with self.factory.begin() as session:
+                    await multi.record_execution_time(
+                        session, claim=claim, elapsed_ms=round((time.monotonic() - started) * 1000),
+                    )
+            except SQLAlchemyError:
+                LOG.exception("Failed to record Agent execution time")
             if slot is not None and not (reuse and await self._reset_slot(slot)):
                 await self._retire(slot, "run_finished")
 
@@ -800,9 +821,8 @@ class AgentScheduler:
         async with self.factory() as session:
             epoch = await read_scope(session, claim.user_id, DELETION)
             identity = await store.get_session(session, claim.user_id, claim.session_id)
-            memory = agent_context.memory_message(
-                identity.context_memory if identity else None, epoch=epoch,
-            )
+            state = identity.context_memory if identity else None
+            memory = agent_context.memory_message(state, epoch=epoch)
             rows = await store.read_messages(
                 session,
                 user_id=claim.user_id,
@@ -818,11 +838,15 @@ class AgentScheduler:
                     AgentRun.input_epoch == epoch,
                 )))
                 rows = [row for row in rows if row.run_id in active_inputs]
-            messages = [
-                {"role": row.role, "content": row.content}
-                for row in rows
-                if row.role in ("user", "assistant")
-            ]
+            messages = []
+            for row in rows:
+                if row.role not in ("user", "assistant"):
+                    continue
+                text = row.content
+                if memory and row.role == "user" and row.message_seq != through_seq:
+                    text = agent_context.current_constraints_only(text, state)
+                if text.strip():
+                    messages.append({"role": row.role, "content": text})
             recent = messages[-self.config.history_limit:]
             excerpt = agent_context.extract_prior_user_context(
                 messages[:-self.config.history_limit]
@@ -849,6 +873,14 @@ class AgentScheduler:
 
     async def _persist_slot(self, slot) -> None:
         async with self.factory.begin() as session:
+            if slot.session_id is not None:
+                owner = await session.get(AgentSession, slot.session_id)
+                if owner is None:
+                    return
+                await scope(session, owner.user_id)
+                # Deletion holds the same lock while removing bound slots.
+                if await session.get(AgentSession, slot.session_id, populate_existing=True) is None:
+                    return
             record = await session.get(AgentRuntimeSlot, slot.slot_id)
             if record is None:
                 record = AgentRuntimeSlot(slot_id=slot.slot_id)

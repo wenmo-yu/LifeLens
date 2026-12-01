@@ -46,6 +46,8 @@ async def create_role(payload: RoleCreate, session: Session, authorization: Auth
             output_schema=payload.output_schema,
             actor_token_id=principal.token_id,
         )
+    except RunAccessRevoked as exc:
+        raise HTTPException(403, "Role authority was revoked") from exc
     except role_service.RoleConflict as exc:
         raise HTTPException(409, str(exc)) from exc
 

@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import MAX_AGENT_TURNS, get_settings
 from app.core.database import get_session
-from app.llm.provider import ModelUnavailable
+from app.llm.provider import DemoProvider, ModelUnavailable, OpenAICompatibleProvider, json_messages
 from app.models.access_token import AccessToken
 from app.models.agent import AgentToolResult
 from app.models.evidence import Evidence
@@ -35,6 +35,7 @@ from app.runtime.agent import (
     mcp_execution,
     model,
     multi,
+    roles,
     store,
     tools,
 )
@@ -43,6 +44,7 @@ from app.runtime.agent import context as agent_context
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
 CapabilityHeader = Annotated[str | None, Header(alias="X-Agent-Capability")]
+MAX_STORED_TOOL_RESULT_BYTES = 4_000_000
 
 
 class ModelMessage(BaseModel):
@@ -176,6 +178,80 @@ async def _guarded_stream(
             await source.aclose()
 
 
+def _reserve_model(run: AgentRun, messages: list[dict], offered: list[dict], settings,
+                   *, max_tokens: int, chat_turn: bool) -> int:
+    state = dict(run.payload or {})
+    if chat_turn and state.get("model_inflight"):
+        raise HTTPException(409, "The previous model turn has no committed checkpoint")
+    limits = execution.effective_limits(state.get("agent_limits") or {}, settings)
+    calls = int(state.get("model_calls", 0))
+    inputs = int(state.get("reserved_input_bytes", 0)) + agent_context.result_size(
+        [messages, offered]
+    )
+    reserved = int(state.get("reserved_output_tokens", 0))
+    grant = min(max_tokens, limits["max_output_tokens"] - reserved)
+    if grant <= 0 or inputs > limits["max_input_bytes"] or calls >= limits["max_turns"]:
+        return 0
+    state.update({
+        "model_calls": calls + 1,
+        "reserved_input_bytes": inputs,
+        "estimated_input_tokens": int(state.get("estimated_input_tokens", 0))
+        + agent_context.estimate_tokens(messages),
+        "reserved_output_tokens": reserved + grant,
+    })
+    if chat_turn:
+        state["model_inflight"] = True
+    run.payload = state
+    return grant
+
+
+async def _settle_model_grant(session: AsyncSession, token: str | None,
+                              grant: int, actual: int | None) -> None:
+    if actual is not None and 0 <= actual < grant:
+        _, active, _, _ = await _capability(session, token, writing=True)
+        state = dict(active.payload or {})
+        state["reserved_output_tokens"] -= grant - actual
+        active.payload = state
+        await session.commit()
+
+
+class _DomainModel(OpenAICompatibleProvider):
+    """A domain JSON request charged to the same Run as the Agent loop."""
+
+    def __init__(
+        self, session: AsyncSession, token: str | None, provider: str, name: str, settings,
+    ):
+        super().__init__(
+            provider=provider, model=name or settings.ai_model, base_url=settings.ai_base_url,
+            api_key=settings.ai_api_key, timeout=settings.agent_model_timeout_seconds,
+        )
+        self.session = session
+        self.token = token
+        self.settings = settings
+
+    async def generate_json(self, *, system_prompt, user_prompt, schema, operation="generation"):
+        messages = json_messages(system_prompt, user_prompt, schema)
+        _, run, _, _ = await _capability(self.session, self.token, writing=True)
+        max_tokens = min(self.settings.agent_model_max_tokens, self.settings.ai_max_output_tokens)
+        grant = _reserve_model(
+            run, messages, [], self.settings, chat_turn=False, max_tokens=max_tokens,
+        )
+        await self.session.commit()
+        if grant <= 0:
+            raise ModelUnavailable("agent_run_budget")
+
+        async def response():
+            yield await self.generate_json_with_usage(
+                messages=messages, operation=operation, max_output_tokens=grant,
+            )
+
+        factory = async_sessionmaker(self.session.bind)
+        async with aclosing(_guarded_stream(response(), factory, self.token)) as stream:
+            value, actual = await anext(stream)
+        await _settle_model_grant(self.session, self.token, grant, actual)
+        return value
+
+
 @router.post("/internal/agent/model/complete")
 async def complete(
     payload: ModelRequest,
@@ -244,29 +320,10 @@ async def complete(
             "role": "system",
             "content": "\n\n".join(instructions),
         })
-    if next_payload.get("model_inflight"):
-        raise HTTPException(409, "The previous model turn has no committed checkpoint")
-    limits = execution.effective_limits(next_payload.get("agent_limits") or {}, settings)
-    model_calls = int(next_payload.get("model_calls", 0))
-    turn_limit = limits["max_turns"]
-    input_limit = limits["max_input_bytes"]
-    input_bytes = len(json.dumps([messages, offered], ensure_ascii=False).encode("utf-8"))
-    total_input = int(next_payload.get("reserved_input_bytes", 0)) + input_bytes
-    reserved = int(next_payload.get("reserved_output_tokens", 0))
-    output_limit = limits["max_output_tokens"]
-    grant = min(settings.agent_model_max_tokens, output_limit - reserved)
-    if total_input > input_limit or model_calls >= turn_limit:
-        grant = 0
-    if grant > 0:
-        next_payload.update({
-            "model_calls": model_calls + 1,
-            "reserved_input_bytes": total_input,
-            "estimated_input_tokens": int(next_payload.get("estimated_input_tokens", 0))
-            + agent_context.estimate_tokens(messages),
-            "reserved_output_tokens": reserved + grant,
-            "model_inflight": True,
-        })
-    run.payload = next_payload
+    grant = _reserve_model(
+        run, messages, offered, settings,
+        max_tokens=settings.agent_model_max_tokens, chat_turn=True,
+    )
     await session.commit()
 
     async def generate():
@@ -285,13 +342,8 @@ async def complete(
             async with aclosing(_guarded_stream(upstream, factory, capability)) as stream:
                 async for event in stream:
                     if event.get("type") == "done" and event.get("usage_known"):
-                        actual = int((event.get("usage") or {}).get("output_tokens", 0))
-                        if 0 <= actual < grant:
-                            _, active, _, _ = await _capability(session, capability, writing=True)
-                            accounting = dict(active.payload or {})
-                            accounting["reserved_output_tokens"] -= grant - actual
-                            active.payload = accounting
-                            await session.commit()
+                        actual = (event.get("usage") or {}).get("output_tokens")
+                        await _settle_model_grant(session, capability, grant, actual)
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except HTTPException:
             await session.rollback()
@@ -376,15 +428,18 @@ async def invoke_tool(
         caller_scopes
     ):
         return {"ok": False, "code": "scope_insufficient", "message": "Tool scope is required"}
-    state = dict(run.payload or {})
-    calls = int(state.get("tool_calls_used", 0))
-    if calls >= get_settings().agent_run_tool_calls:
+    settings = get_settings()
+    if not await multi.reserve_tool_call(session, run, settings.agent_run_tool_calls):
         return {"ok": False, "code": "budget_exhausted", "message": "Tool budget exhausted"}
-    run.payload = {**state, "tool_calls_used": calls + 1}
-    # Only hold the scope lock through database-backed writes. External and
-    # read-only requests can then be cancelled without waiting on network I/O.
-    if not writing:
-        await session.commit()
+    # Charge the attempt independently of business rollback or file intents.
+    await session.commit()
+    if writing:
+        _, run, role_allowed, workspace_id = await _capability(session, capability, writing=True)
+        caller_scopes = await _caller_scopes(session, run)
+        if (role_allowed is not None and payload.name not in role_allowed) or not (
+            {"write", "manage"}.intersection(caller_scopes)
+        ):
+            raise HTTPException(403, "Tool write authority changed")
     if external_call:
         registered = await mcp_execution.model_tools(
             session, user_id=claim.user_id, session_id=claim.session_id,
@@ -415,6 +470,31 @@ async def invoke_tool(
         ):
             raise HTTPException(403, "File write authority changed")
 
+    async def result_allowed(source: str) -> bool:
+        source_spec = tools.TOOLS.get(source)
+        if source_spec is None or (role_allowed is not None and source not in role_allowed):
+            return False
+        if not {"manage", source_spec.scope}.intersection(caller_scopes):
+            return False
+        role_id = ((run.payload or {}).get("role") or {}).get("role_id")
+        if role_id:
+            role = await roles.get_role(session, user_id=claim.user_id, role_id=role_id)
+            if role is None or role.state != "active" or source not in role.tool_allowlist:
+                return False
+        return source not in file_broker.FILE_TOOLS or await file_broker.can_use(
+            session, claim.user_id, claim.session_id, run.actor_token_id,
+            writing=source_spec.side_effect != "read",
+        )
+
+    provider = None
+    if payload.name in career_tools.MODEL_TOOLS:
+        try:
+            mode, name = execution.resolve_model((run.payload or {}).get("role") or {}, settings)
+        except execution.InvalidExecutionSpec as exc:
+            raise HTTPException(422, str(exc)) from exc
+        provider = DemoProvider() if mode in {"demo", "scripted"} else _DomainModel(
+            session, capability, mode, name, settings,
+        )
     try:
         result = await tools.invoke(
             session,
@@ -431,7 +511,12 @@ async def invoke_tool(
             fencing_token=claim.fencing_token,
             reauthorize=reauthorize_write if payload.name == "write_workspace_file" else None,
             continuation=payload.continuation,
+            result_allowed=result_allowed,
+            provider=provider,
         )
+    except ModelUnavailable as exc:
+        await session.rollback()
+        return {"ok": False, "code": "model_unavailable", "message": exc.reason}
     except tools.ToolRejected as exc:
         if exc.persist:
             await session.commit()
@@ -442,24 +527,27 @@ async def invoke_tool(
         )}
     if not writing:
         await _capability(session, capability, writing=True)
-    result_ref = None
-    data_bytes = len(json.dumps(result, ensure_ascii=False).encode("utf-8"))
+    result_meta = {}
+    data_bytes = agent_context.result_size(result)
     if payload.name == "generate_career_report" or (
         payload.name != "read_tool_result" and data_bytes > agent_context.MAX_TOOL_RESULT_BYTES
     ):
-        if data_bytes <= 1_000_000:
+        if data_bytes <= MAX_STORED_TOOL_RESULT_BYTES:
             stored = AgentToolResult(
                 user_id=claim.user_id, run_id=claim.run_id, session_id=claim.session_id,
                 input_epoch=run.input_epoch, tool=payload.name, data=result,
             )
             session.add(stored)
             await session.flush()
-            result_ref = stored.id
+            result_meta["result_ref"] = stored.id
+        else:
+            result_meta["result_status"] = "storage_limit_exceeded"
     references = await _evidence_references(session, claim.user_id, result)
     await session.commit()
+    visible = {key: value for key, value in result.items() if not key.startswith("_")}
     return {
-        "ok": True, "result": agent_context.compact_result(result, tool=payload.name),
-        "evidence_refs": references, **({"result_ref": result_ref} if result_ref else {}),
+        "ok": True, "result": agent_context.compact_result(visible, tool=payload.name),
+        "evidence_refs": references, **result_meta,
     }
 
 

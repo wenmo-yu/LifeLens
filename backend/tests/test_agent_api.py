@@ -1,21 +1,41 @@
 import asyncio
+import json
+from dataclasses import replace
 
 import httpx
+import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import undefer
 
 from app.api.routes import agent as agent_routes
+from app.api.routes import agent_internal
 from app.core.config import get_settings
 from app.core.database import Base, get_session
 from app.main import app
+from app.models.agent import (
+    AgentApproval,
+    AgentArtifact,
+    AgentMessage,
+    AgentRuntimeSlot,
+    AgentSession,
+    AgentToolLedger,
+    AgentToolResult,
+)
 from app.models.career_report import CareerReport
 from app.models.evidence import Evidence
 from app.models.heartbeat import RuntimeHeartbeat
+from app.models.mcp_connector import AgentMcpConnector
+from app.models.multi import AgentTask, AgentTaskBudgetUse, AgentTeamMessage
+from app.models.notification import AgentNotificationRead
 from app.models.profile import ProfileItem
-from app.models.run import AgentRun
+from app.models.role import AgentRole
+from app.models.run import AgentRun, RunEvent
+from app.models.schedule import AgentSchedule, AgentScheduleOccurrence
 from app.runtime import heartbeat
-from app.runtime.agent import capability, cli, model, multi, store, tools
+from app.runtime.agent import capability, cli, context, model, multi, store, tools
+from app.runtime.agent.scheduler import AgentScheduler
 from app.services.jobs import analyze_job
 
 
@@ -103,6 +123,296 @@ async def create_turn(
             session, claim=claim, generation=generation, slot_id="slot-1"
         )
     return session_id, run["id"], claim, generation
+
+
+def _headers(claim, generation):
+    return {"X-Agent-Capability": capability.issue(
+        user_id=claim.user_id, session_id=claim.session_id, run_id=claim.run_id,
+        attempt=claim.attempt, runtime_generation=generation, fencing_token=claim.fencing_token,
+    )}
+
+
+async def test_failed_write_and_delegation_share_durable_tool_budget(agent_api, monkeypatch):
+    client, factory = agent_api
+    settings = get_settings().model_copy(update={"agent_run_tool_calls": 2})
+    monkeypatch.setattr(agent_internal, "get_settings", lambda: settings)
+    _, run_id, claim, generation = await create_turn(client, factory)
+    invoke = "/internal/agent/tools/invoke"
+    headers = _headers(claim, generation)
+    failure = await client.post(invoke, headers=headers, json={"name": "save_career_note"})
+    assert failure.json()["code"] == "approval_required"
+    failure = await client.post(invoke, headers=headers, json={"name": "delegate_experts"})
+    assert not failure.json()["ok"] and failure.json()["code"] != "budget_exhausted"
+    refusal = await client.post(invoke, headers=headers, json={"name": "get_profile"})
+    assert refusal.json()["code"] == "budget_exhausted"
+    async with factory() as db:
+        run = await db.get(AgentRun, run_id, options=(undefer(AgentRun.payload),))
+        assert run.payload["tool_calls_used"] == run.payload["tree_tool_calls_used"] == 2
+        assert not list(await db.scalars(select(AgentArtifact)))
+
+
+async def test_domain_jd_uses_compatible_api_and_shared_model_budget(agent_api, monkeypatch):
+    client, factory = agent_api
+    settings = get_settings().model_copy(update={
+        "agent_model_provider": "openai_compatible", "agent_model_name": "fixture-model",
+        "ai_base_url": "https://model.example.test/v1", "ai_api_key": "fixture",
+        "agent_max_turns": 2,
+    })
+    monkeypatch.setattr(agent_internal, "get_settings", lambda: settings)
+    jd = "Required: VHDL simulation and timing closure"
+    calls = []
+
+    def protocol(request):
+        data = json.loads(request.content)
+        calls.append(data)
+        assert request.url.path == "/v1/chat/completions"
+        assert data["model"] == "fixture-model" and jd in data["messages"][1]["content"]
+        result = {"requirements": [{"name": "VHDL", "priority": "required", "quote": jd}]}
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps(result)}}],
+            "usage": {"prompt_tokens": 31, "completion_tokens": 17},
+        })
+
+    original = agent_internal._DomainModel.__init__
+
+    def use_fixture(instance, *args):
+        original(instance, *args)
+        instance.transport = httpx.MockTransport(protocol)
+
+    monkeypatch.setattr(agent_internal._DomainModel, "__init__", use_fixture)
+    _, run_id, claim, generation = await create_turn(client, factory)
+    async with factory.begin() as db:
+        run = await db.get(AgentRun, run_id, options=(undefer(AgentRun.payload),))
+        run.payload = {**run.payload, "model_calls": 1, "model_inflight": True}
+    args = {"name": "get_job_requirements", "args": {"jd_text": jd}}
+    headers = _headers(claim, generation)
+    first = await client.post("/internal/agent/tools/invoke", headers=headers, json=args)
+    assert first.json()["result"]["requirements"][0]["name"] == "VHDL"
+    assert first.json()["result"]["extraction"]["accepted"] == 1
+    second = await client.post("/internal/agent/tools/invoke", headers=headers, json=args)
+    assert second.json()["result"]["extraction"]["fallback_reason"] == "agent_run_budget"
+    assert len(calls) == 1
+    async with factory() as db:
+        run = await db.get(AgentRun, run_id, options=(undefer(AgentRun.payload),))
+        assert run.payload["model_calls"] == 2 and run.payload["model_inflight"] is True
+        assert run.payload["reserved_output_tokens"] == 17
+
+
+async def test_large_chinese_result_can_be_read_to_the_end(agent_api, monkeypatch):
+    client, factory = agent_api
+    session_id, _, claim, generation = await create_turn(client, factory)
+    long_text = ('中𠮷"' * 10_000) + "结尾"
+    result = {"sections": [{"long": long_text}], "test_payload": "a" * 1_050_000}
+
+    async def fixture(*_args):
+        return result
+
+    name = "get_saved_job"
+    monkeypatch.setitem(tools.TOOLS, name, replace(tools.TOOLS[name], handler=fixture))
+    invoke = "/internal/agent/tools/invoke"
+    headers = _headers(claim, generation)
+    initial = await client.post(invoke, headers=headers, json={"name": name})
+    ref = initial.json()["result_ref"]
+    item = await client.post(invoke, headers=headers, json={
+        "name": "read_tool_result", "args": {"result_id": ref, "section": "sections"},
+    })
+    assert item.json()["result"]["open_section"] == "/sections/0"
+    assembled, offset = [], 0
+    while offset is not None:
+        response = await client.post(invoke, headers=headers, json={
+            "name": "read_tool_result",
+            "args": {"result_id": ref, "section": "/sections/0/long", "offset": offset},
+        })
+        page = response.json()["result"]
+        assert page["offset"] == offset and context.result_size(page) <= 6000
+        assert page["result_id"] == ref
+        assembled.append(page["items"])
+        offset = page["next_offset"]
+    assert "".join(assembled) == long_text
+    async with factory() as db:
+        assert (await db.get(AgentToolResult, ref)).session_id == session_id
+    monkeypatch.setattr(agent_internal, "MAX_STORED_TOOL_RESULT_BYTES", 10_000)
+    overflow = await client.post(invoke, headers=headers, json={"name": name})
+    assert overflow.json()["result_status"] == "storage_limit_exceeded"
+    assert "result_ref" not in overflow.json()
+
+
+async def test_cached_result_rechecks_current_role_tool_permissions(agent_api):
+    client, factory = agent_api
+    session_id, run_id, claim, generation = await create_turn(client, factory)
+    allowed = ["get_job_requirements", "read_tool_result"]
+    async with factory.begin() as db:
+        role = AgentRole(
+            user_id=claim.user_id, name="planner", template="career_coach", prompt="plan",
+            tool_allowlist=allowed,
+        )
+        result = AgentToolResult(
+            user_id=claim.user_id, session_id=session_id, run_id=run_id, input_epoch=0,
+            tool="get_job_requirements", data={"requirements": [{"name": "fixture"}]},
+        )
+        db.add_all([role, result])
+        await db.flush()
+        run = await db.get(AgentRun, run_id, options=(undefer(AgentRun.payload),))
+        run.payload = {**run.payload, "role": {"role_id": role.id, "tool_allowlist": allowed}}
+    invoke = "/internal/agent/tools/invoke"
+    headers = _headers(claim, generation)
+    request = {
+        "name": "read_tool_result", "args": {"result_id": result.id, "section": "requirements"},
+    }
+    assert (await client.post(invoke, headers=headers, json=request)).json()["ok"]
+    async with factory.begin() as db:
+        current = await db.get(AgentRole, role.id)
+        current.tool_allowlist = ["read_tool_result"]
+    denied = await client.post(invoke, headers=headers, json=request)
+    assert denied.json()["code"] == "invalid_args"
+    assert "fixture" not in denied.text
+
+
+async def test_domain_generation_is_cancelled_on_lost_claim(agent_api, monkeypatch):
+    client, factory = agent_api
+    settings = get_settings().model_copy(update={"agent_model_provider": "openai_compatible"})
+    monkeypatch.setattr(agent_internal, "get_settings", lambda: settings)
+    started, closed = asyncio.Event(), asyncio.Event()
+
+    async def silent(_provider, **_kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(agent_internal._DomainModel, "generate_json_with_usage", silent)
+    _, run_id, claim, generation = await create_turn(client, factory)
+    active = asyncio.create_task(client.post(
+        "/internal/agent/tools/invoke", headers=_headers(claim, generation),
+        json={"name": "get_job_requirements", "args": {"jd_text": "Python"}},
+    ))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        cancelled = await client.post(f"/api/v1/runs/{run_id}/cancel",
+                                      params={"user_id": claim.user_id})
+        assert cancelled.status_code == 200
+        assert (await asyncio.wait_for(active, 3)).status_code == 409
+        assert closed.is_set()
+    finally:
+        active.cancel()
+        await asyncio.gather(active, return_exceptions=True)
+
+
+async def _private_agent_rows(factory, claim, secret):
+    async with factory.begin() as db:
+        identity = await db.get(AgentSession, claim.session_id)
+        identity.context_memory = {"secret": secret}
+        identity.title = secret
+        evidence = Evidence(
+            user_id=claim.user_id, source_type="self_statement", source_name="sample",
+            content=secret,
+        )
+        note = AgentArtifact(
+            user_id=claim.user_id, session_id=claim.session_id, run_id=claim.run_id,
+            title=secret, content=secret,
+        )
+        root, children = await multi.create_team(
+            db, user_id=claim.user_id, workspace_id="default", title=secret,
+            inputs=[{"role": "researcher", "input": secret}], token_id=None,
+        )
+        child = children[0]
+        db.add_all([
+            evidence, note,
+            AgentRuntimeSlot(slot_id="account-slot", session_id=claim.session_id,
+                             run_id=claim.run_id, state="running"),
+            AgentTeamMessage(team_id=root.team_id, task_id=None, message_key="sample",
+                             payload={"text": secret}),
+            AgentToolResult(user_id=claim.user_id, session_id=claim.session_id,
+                            run_id=claim.run_id, input_epoch=0,
+                            tool="get_evidence", data={"text": secret}),
+        ])
+        await db.flush()
+        return evidence.id, note.id, child.id, root.team_id
+
+
+async def test_evidence_delete_scrubs_public_history_notes_tasks_and_sse(agent_api):
+    client, factory = agent_api
+    secret = "删掉这份简历后应当清除的唯一内容"
+    identity, run_id, claim, generation = await create_turn(client, factory, text=secret)
+    other_identity, _, other, _ = await create_turn(client, factory, user="unrelated", text=secret)
+    evidence_id, note_id, child_id, team_id = await _private_agent_rows(factory, claim, secret)
+    async with factory.begin() as db:
+        await store.append_event(
+            db, claim=claim, generation=generation, kind="message.delta", data={"text": secret},
+        )
+    deleted = await client.delete(f"/api/v1/evidence/{evidence_id}")
+    assert deleted.status_code == 200, deleted.text
+    params = {"user_id": claim.user_id}
+    history = await client.get(f"/api/v1/agent/sessions/{identity}/messages", params=params)
+    assert history.status_code == 200 and secret not in history.text
+    replay = await client.get(f"/api/v1/runs/{run_id}/stream", params=params)
+    assert replay.status_code == 200 and "privacy.redacted" in replay.text
+    assert secret not in replay.text
+    note = await client.get(f"/api/v1/agent/artifacts/{note_id}", params=params)
+    assert note.status_code == 404
+    async with factory() as db:
+        assert (await db.get(AgentRun, run_id)).status == "cancelled"
+        child = await db.get(AgentTask, child_id)
+        assert child.status == "cancelled" and child.input == "" and child.result == {}
+        assert await db.scalar(select(AgentTeamMessage.id).where(
+            AgentTeamMessage.team_id == team_id,
+        )) is None
+        assert await db.get(AgentSession, other_identity) is not None
+        assert await db.scalar(select(AgentMessage.content).where(
+            AgentMessage.run_id == other.run_id,
+        )) == secret
+    next_turn = await client.post(
+        f"/api/v1/agent/sessions/{identity}/runs", json={**params, "text": "新一轮输入"},
+        headers={"Idempotency-Key": "new-epoch"},
+    )
+    assert next_turn.status_code == 202, next_turn.text
+
+
+async def test_account_delete_removes_agent_rows_and_bound_slot_cannot_reappear(agent_api):
+    client, factory = agent_api
+    identity, run_id, claim, generation = await create_turn(client, factory)
+    await create_turn(client, factory, user="other-account")
+    _, _, child_id, _ = await _private_agent_rows(factory, claim, "private")
+    owned = {"user_id": claim.user_id}
+    async with factory.begin() as db:
+        db.add_all([
+            AgentRole(**owned, name="personal", template="researcher", prompt="personal notes"),
+            AgentApproval(**owned, run_id=run_id, invocation_id="approval", tool="save_career_note",
+                          session_id=identity, args_digest="private"),
+            AgentToolLedger(**owned, run_id=run_id, session_id=identity, invocation_id="approval",
+                            tool="save_career_note", args_digest="private"),
+            AgentMcpConnector(**owned, namespace="private", config_digest="private"),
+            AgentNotificationRead(**owned, fact_key="private"),
+            AgentSchedule(**owned, id="schedule", name="private", prompt="private",
+                          interval_seconds=60, next_due=0),
+            AgentScheduleOccurrence(**owned, schedule_id="schedule", run_id=run_id, due_at=0),
+        ])
+    deleted = await client.delete(f"/api/v1/privacy/{claim.user_id}")
+    assert deleted.status_code == 200, deleted.text
+    counts = deleted.json()["deleted_counts"]
+    assert counts["agent_team_messages"] == counts["agent_task_budget_use"] == 1
+    denied = await client.post("/internal/agent/tools/invoke", headers=_headers(claim, generation),
+                               json={"name": "get_profile"})
+    assert denied.status_code == 409
+    scheduler = AgentScheduler(factory)
+    slot = scheduler.pool.spawn("account-slot")
+    slot.session_id, slot.run_id = identity, run_id
+    await scheduler._persist_slot(slot)
+    async with factory() as db:
+        assert await db.get(AgentRuntimeSlot, "account-slot") is None
+        assert await db.get(AgentTaskBudgetUse, child_id) is None
+        assert await db.scalar(select(AgentTeamMessage.id)) is None
+        for model_type in (
+            AgentApproval, AgentArtifact, AgentMcpConnector, AgentMessage, AgentNotificationRead,
+            AgentRole, AgentRun, AgentSchedule, AgentScheduleOccurrence, AgentSession, AgentTask,
+            AgentToolLedger, AgentToolResult, RunEvent,
+        ):
+            remaining = await db.scalar(select(model_type).where(
+                model_type.user_id == claim.user_id,
+            ))
+            assert remaining is None
+        assert await db.scalar(select(AgentSession).where(AgentSession.user_id == "other-account"))
 
 
 async def test_session_turn_and_history(agent_api):
@@ -441,7 +751,10 @@ async def test_cli_recovers_bad_job_lookup_and_commits_verified_evidence(agent_a
         assert run.result["estimated_input_tokens"] > 0
 
 
-async def test_report_draft_is_previewed_approved_saved_once_and_exported(agent_api, monkeypatch):
+@pytest.mark.parametrize("remote", [False, True])
+async def test_report_draft_is_previewed_approved_saved_once_and_exported(
+    agent_api, monkeypatch, remote,
+):
     client, factory = agent_api
     session_id, run_id, claim, generation = await create_turn(client, factory)
     analysis_id, _ = await _saved_analysis(factory, claim.user_id)
@@ -451,6 +764,24 @@ async def test_report_draft_is_previewed_approved_saved_once_and_exported(agent_
         raise AssertionError("A domain tool must not open an additional model call")
 
     monkeypatch.setattr(reports, "get_llm_provider", unexpected_provider)
+    model_calls = []
+    if remote:
+        settings = get_settings().model_copy(update={
+            "agent_model_provider": "openai_compatible", "agent_model_name": "fixture",
+        })
+        monkeypatch.setattr(agent_internal, "get_settings", lambda: settings)
+
+        async def narrative(_provider, *, messages, operation, max_output_tokens):
+            model_calls.append((operation, max_output_tokens))
+            assert "Platform role" in messages[1]["content"]
+            return {
+                "executive_summary": "生成后应当原样保存的职业报告。",
+                "interview_pitch": "项目经历须可追溯。",
+                "action_suggestions": ["回顾证据"],
+                "cited_evidence_ids": [],
+            }, 50
+
+        monkeypatch.setattr(agent_internal._DomainModel, "generate_json_with_usage", narrative)
 
     def capability_for(attempt, gen):
         return {"X-Agent-Capability": capability.issue(
@@ -510,6 +841,10 @@ async def test_report_draft_is_previewed_approved_saved_once_and_exported(agent_
     assert ids[0] == ids[1]
     report = await client.get(f"/api/v1/reports/{ids[0]}/markdown")
     assert report.status_code == 200 and "CareerLens Report v1" in report.text
+    if remote:
+        assert "生成后应当原样保存的职业报告。" in preview.json()["content"]
+        assert "生成后应当原样保存的职业报告。" in report.text
+        assert len(model_calls) == 1 and model_calls[0][0] == "career_report"
 
 
 async def test_internal_tool_gateway_rejects_identity_and_returns_results(agent_api):

@@ -155,7 +155,7 @@ python -m app.runtime.agent.scheduler
 - 在 `backend/` 运行 `python tools/openai_conformance_server.py --port 8124`，把 `AI_BASE_URL` 指向 `http://127.0.0.1:8124/v1`，可以在本机复跑增量、工具分片、429 和超时。
 - 工作区文件工具默认关闭。为持有效 API 令牌的用户设置 `AGENT_WORKSPACE_ROOT` 和 `AGENT_WORKSPACE_GRANTS`。每条授权包含用户、工作区、根目录下的不重叠子目录及写权限。例如 `[{"user_id":"linche","workspace_id":"default","directory":"linche","write":true}]`。文件须为字节预算内的 UTF-8 文本，扩展名由 `AGENT_FILE_ALLOW_EXTENSIONS` 限定。
 - 读取返回文件版本。覆盖时传入这个版本，新建传入 `null`。写入经过审批，先提交执行意图，再核对当前授权和版本并原子替换。中断后会检查磁盘上的版本，无法确认结果时报告 `needs_review`。
-- `AGENT_RUN_INPUT_BYTES` 和 `AGENT_RUN_TOOL_CALLS` 分别限制一个 Run 的序列化输入字节数和工具调用数。模型轮次和输出预留也随 Run 累计。供应商返回 usage 时按已知输出结算。专家从父轮次的剩余输入和输出预算中分配额度。
+- `AGENT_RUN_INPUT_BYTES` 限制一个 Run 的序列化输入字节数。专家输入和输出额度从父 Run 剩余额度分配。`AGENT_RUN_TOOL_CALLS` 同时限制单个 Run 和整棵任务树的工具调用数。职业工具的模型调用与对话共用 Run 的次数和字节预算。供应商返回 usage 时按已知输出结算。
 - Evidence 和画像保存在账号的默认工作区。其它工作区可以按授权访问各自目录，Agent 的业务检索只在默认工作区可用。
 - `GET/PUT /api/v1/desktop/model` 面向已安装客户端的本机管理身份。响应仅返回模型配置的公开字段。DPAPI 保存的凭证在退出并重新打开客户端后生效。
 

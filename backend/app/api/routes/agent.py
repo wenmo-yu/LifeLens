@@ -90,12 +90,15 @@ async def create_session(
     payload: SessionCreate, session: Session, authorization: Authorization = None
 ):
     await _authorize(session, payload.user_id, authorization, "write")
-    record = await store.create_session(
-        session,
-        user_id=payload.user_id,
-        title=payload.title,
-        workspace_id=payload.workspace_id,
-    )
+    try:
+        record = await store.create_session(
+            session,
+            user_id=payload.user_id,
+            title=payload.title,
+            workspace_id=payload.workspace_id,
+        )
+    except RunAccessRevoked as exc:
+        raise HTTPException(403, "Account access was revoked") from exc
     await session.commit()
     return record
 
@@ -229,6 +232,17 @@ async def preview_approval(
         )
     if approval.tool == "save_career_report":
         try:
+            role = (state or {}).get("role") or {}
+            if role and "generate_career_report" not in role.get("tool_allowlist", []):
+                raise ValueError("The role has no access to this report draft")
+            if role_id := role.get("role_id"):
+                current_role = await role_service.get_role(
+                    session, user_id=user_id, role_id=role_id,
+                )
+                if current_role is None or current_role.state != "active" or (
+                    "generate_career_report" not in current_role.tool_allowlist
+                ):
+                    raise ValueError("The role has no access to this report draft")
             draft = await career_tools.get_tool_result(
                 session, user_id, approval.session_id, args.get("result_id"),
             )

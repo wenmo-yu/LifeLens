@@ -10,12 +10,28 @@ MAX_EVIDENCE_REFS = 50
 MEMORY_BYTES = 2800
 _IMPORTANT = re.compile(
     r"必须|不要|只能|只用|每周|预算|截止|目标|约定|决定|优先|偏好|限制|"
-    r"\b(?:must|only|never|budget|deadline|prefer|decision|we decided|per week)\b",
+    r"\b(?:must|only|never|budget|deadline|prefer|decision|we decided|per week|a week)\b",
     re.IGNORECASE,
+)
+_CONSTRAINT_KEYS = {
+    "weekly_hours": re.compile(
+        r"(?:每周|一周)[^。！？]{0,40}?(?:\d+(?:\.\d+)?|[一二两三四五六七八九十半]+)\s*(?:个)?小时"
+        r"|\b\d+(?:\.\d+)?\s*(?:hours?|hrs?)\s*(?:per|a)\s+week\b",
+        re.IGNORECASE,
+    ),
+    "deadline": re.compile(
+        r"(?:截止|最晚|deadline)[^。！？]{0,25}\d", re.IGNORECASE,
+    ),
+}
+_USER_DECISION = re.compile(
+    r"^(?:[-* ]*)(?:我决定|我确认采用|确认采用|I (?:decide|confirm)\b)", re.IGNORECASE,
+)
+_MODEL_SUGGESTION = re.compile(
+    r"^(?:[-* ]*)(?:建议|决定|决定采用|Suggestion|Decision)[:：]", re.IGNORECASE,
 )
 
 
-def _bytes(value: object) -> int:
+def result_size(value: object) -> int:
     return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
 
@@ -35,7 +51,7 @@ def _rows(rows: list, keys: set[str], *, limit: int = 10) -> list:
 
 
 def compact_result(payload: dict, *, tool: str = "") -> dict:
-    if _bytes(payload) <= MAX_TOOL_RESULT_BYTES:
+    if result_size(payload) <= MAX_TOOL_RESULT_BYTES:
         return payload
     subject = payload.get("report") if tool == "generate_career_report" else payload
     if isinstance(subject, dict):
@@ -56,15 +72,19 @@ def compact_result(payload: dict, *, tool: str = "") -> dict:
                 subject.get("summary") or subject.get("executive_summary") or "", 350,
             )
             result["truncated"] = True
+            if isinstance(payload.get("extraction"), dict):
+                result["extraction"] = payload["extraction"]
             for key in ("matches", "job_matching", "learning_path", "gaps", "skill_gaps"):
-                while _bytes(result) > MAX_TOOL_RESULT_BYTES and result.get(key):
+                while result_size(result) > MAX_TOOL_RESULT_BYTES and result.get(key):
                     result[key].pop()
             return result
         if tool == "compare_jobs" and isinstance(subject.get("jobs"), list):
             return {"truncated": True, "jobs": [
                 {
                     "analysis_id": job["analysis_id"], "title": _excerpt(job["title"], 180),
-                    "score": job["score"], "gaps": _rows(job["gaps"], keys, limit=3),
+                    "score": job["score"], "gaps": _rows(sorted(
+                        job["gaps"], key=lambda row: row.get("priority") != "required",
+                    ), keys, limit=3),
                 }
                 for job in subject["jobs"][:3]
             ]}
@@ -103,7 +123,7 @@ def compact_result(payload: dict, *, tool: str = "") -> dict:
         for item in items[:MAX_EVIDENCE_REFS]
         if isinstance(item, dict) and item.get("evidence_id")
     ]
-    while _bytes(evidence) > MAX_TOOL_RESULT_BYTES - 100:
+    while result_size(evidence) > MAX_TOOL_RESULT_BYTES - 100:
         # Keep IDs for evidence snippets that no longer fit.
         for item in reversed(evidence):
             if "content" in item:
@@ -116,42 +136,83 @@ def compact_result(payload: dict, *, tool: str = "") -> dict:
     return {"excerpt": _excerpt(json.dumps(payload, ensure_ascii=False), 3500), "truncated": True}
 
 
-def update_memory(prior: dict | None, user_text: str, answer: str, *, epoch: int) -> dict:
+def _constraint_key(text: str) -> str:
+    # A question or quoted example can mention a value without changing it.
+    if text.endswith(("?", "？")) or re.search(
+        r"能否|是否|是不是|如果|\b(?:what if|could)\b", text, re.IGNORECASE,
+    ):
+        return ""
+    return next((key for key, pattern in _CONSTRAINT_KEYS.items() if pattern.search(text)), text)
+
+
+def _memory_constraints(state: dict) -> dict:
+    if entries := state.get("entries"):
+        return dict(entries["constraints"])
+    return {
+        key: {"text": line, "source": "user", "message_seq": None}
+        for line in state.get("constraints", []) if (key := _constraint_key(line))
+    }
+
+
+def update_memory(
+    prior: dict | None, user_text: str, answer: str, *, epoch: int, message_seq: int | None = None,
+) -> dict:
     state = prior if prior and prior.get("epoch") == epoch else {}
-    important = [
-        _excerpt(line.strip(), 300)
-        for line in re.split(r"[\n。！？]+", user_text)
-        if _IMPORTANT.search(line)
-    ][:6]
-    decisions = [
-        _excerpt(line.strip(), 220)
+    entries = state.get("entries", {})
+    constraints = _memory_constraints(state)
+    decisions = dict(entries.get("decisions", {}))
+    for line in re.findall(r"[^\n。！？?]+[！？?]?", user_text)[:24]:
+        line = _excerpt(line.strip(), 300)
+        if _USER_DECISION.match(line) and not line.endswith(("?", "？")):
+            decisions[line] = {"text": line, "source": "user", "message_seq": message_seq}
+        elif _IMPORTANT.search(line) and (key := _constraint_key(line)):
+            constraints.pop(key, None)
+            constraints[key] = {"text": line, "source": "user", "message_seq": message_seq}
+    suggestions = [
+        {"text": _excerpt(line.strip(), 220), "source": "assistant", "message_seq": message_seq}
         for line in answer.splitlines()
-        if re.match(r"^(?:[-* ]*)(?:决定|决定采用|Decision)[:：]", line.strip(), re.IGNORECASE)
+        if _MODEL_SUGGESTION.match(line)
     ][:3]
+    constraints = dict(list(constraints.items())[-16:])
+    decisions = dict(list(decisions.items())[-8:])
     return {
         "epoch": epoch,
-        "constraints": list(dict.fromkeys([*state.get("constraints", []), *important]))[-16:],
-        "decisions": list(dict.fromkeys([*state.get("decisions", []), *decisions]))[-8:],
-        "recent": [_excerpt(user_text.strip(), 160), _excerpt(answer.strip(), 220)],
+        "entries": {"constraints": constraints, "decisions": decisions, "suggestions": suggestions},
     }
 
 
 def memory_message(memory: dict | None, *, epoch: int) -> dict | None:
     if not memory or memory.get("epoch") != epoch:
         return None
-    content = "会话历史摘要，可能已过时。以当前用户请求为准。\n"
+    content = "会话历史摘要。当前用户请求优先，助手建议须经用户确认。\n"
+    entries = memory.get("entries", {})
+    constraints = list(_memory_constraints(memory).values())
     lines = [
-        *("用户历史约束：" + item for item in reversed(memory["constraints"])),
-        *("历史决策：" + item for item in reversed(memory["decisions"])),
-        *("上一轮摘录：" + item for item in memory["recent"] if item),
+        *("用户约束：" + entry["text"] for entry in reversed(constraints)),
+        *("用户已确认：" + entry["text"] for entry in reversed(
+            list(entries.get("decisions", {}).values())
+        )),
+        *("助手建议：" + entry["text"] for entry in entries.get("suggestions", [])),
     ]
+    if not lines:
+        return None
     return {"role": "user", "content": _excerpt(content + "\n".join(lines), MEMORY_BYTES),
             "context_memory": True}
 
 
+def current_constraints_only(text: str, memory: dict | None) -> str:
+    """Leave unrelated history intact while dropping superseded recognized values."""
+    current = _memory_constraints(memory or {})
+    return "".join(
+        line for line in re.findall(r"[^\n。！？?]+[\n。！？?]?|[\n。！？?]", text)
+        if (key := _constraint_key(line.strip().rstrip("。！"))) not in _CONSTRAINT_KEYS
+        or key not in current or current[key]["text"] == line.strip().rstrip("。！")
+    )
+
+
 def estimate_tokens(messages: list[dict]) -> int:
     """Conservative planning estimate based on serialized UTF-8 bytes."""
-    return (_bytes(messages) + 1) // 2
+    return (result_size(messages) + 1) // 2
 
 
 def extract_prior_user_context(messages: list[dict]) -> dict | None:
@@ -185,7 +246,7 @@ def compact_turn(
     """Keep recent full exchanges and excerpts of older, completed exchanges."""
     groups = _exchanges(messages)
     limit = min(max_bytes, MAX_PROMPT_BYTES) // 2
-    while groups and (len(messages) > 24 or _bytes(messages) > limit):
+    while groups and (len(messages) > 24 or result_size(messages) > limit):
         oldest = groups.pop(0)
         messages = messages[len(oldest):]
         calls = oldest[0].get("tool_calls", [])
@@ -208,13 +269,13 @@ def pack(
     )
     selected = [item for group in groups[last_user_index:] for item in group]
     limit = min(max_bytes, MAX_PROMPT_BYTES)
-    if len(selected) > MAX_MESSAGES or _bytes(selected) > limit:
+    if len(selected) > MAX_MESSAGES or result_size(selected) > limit:
         raise ValueError("Current input and tool exchanges exceed the prompt budget")
     if memory and len(selected) < MAX_MESSAGES:
-        remaining = max(0, limit - _bytes(selected) - 150)
+        remaining = max(0, limit - result_size(selected) - 150)
         if remaining >= 140:
             candidate = {"role": "user", "content": _excerpt(memory["content"], remaining)}
-            while _bytes([candidate, *selected]) > limit:
+            while result_size([candidate, *selected]) > limit:
                 candidate["content"] = _excerpt(candidate["content"], remaining // 2)
                 remaining //= 2
             selected = [candidate, *selected]
@@ -228,10 +289,10 @@ def pack(
                 + ("\n本轮已核对的证据 ID：" + evidence_ids if evidence_ids else "")
             ),
         }
-        if len(selected) < MAX_MESSAGES and _bytes([excerpts, *selected]) <= limit:
+        if len(selected) < MAX_MESSAGES and result_size([excerpts, *selected]) <= limit:
             selected = [excerpts, *selected]
     for group in reversed(groups[:last_user_index]):
         combined = group + selected
-        if len(combined) <= MAX_MESSAGES and _bytes(combined) <= limit:
+        if len(combined) <= MAX_MESSAGES and result_size(combined) <= limit:
             selected = combined
     return selected

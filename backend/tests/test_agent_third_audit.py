@@ -95,6 +95,10 @@ async def test_long_session_keeps_early_user_constraints_and_discards_old_epoch(
 
     for index in range(51):
         text = "每周最多练习 3 小时" if index == 0 else f"第 {index} 次例行复盘"
+        if index == 1:
+            text = "我确认采用 SQL"
+        elif index == 20:
+            text = "现在每周最多练习 1 小时"
         claim, generation = await add_turn(text, index)
         async with session_factory.begin() as db:
             await store.settle(
@@ -104,8 +108,10 @@ async def test_long_session_keeps_early_user_constraints_and_discards_old_epoch(
     claim, generation = await add_turn("按原来的安排继续", 51)
     scheduler = AgentScheduler(session_factory)
     prompt = context.pack(await scheduler._history(claim))
-    assert any("每周最多练习 3 小时" in item["content"] for item in prompt)
-    assert any("决定：练习 SQL" in item["content"] for item in prompt)
+    assert any("现在每周最多练习 1 小时" in item["content"] for item in prompt)
+    assert all("每周最多练习 3 小时" not in item["content"] for item in prompt)
+    assert any("用户已确认：我确认采用 SQL" in item["content"] for item in prompt)
+    assert all("决定：练习 SQL" not in item["content"] for item in prompt)
     assert prompt[-1]["content"] == "按原来的安排继续"
     async with session_factory.begin() as db:
         await store.settle(
@@ -124,6 +130,7 @@ async def test_nested_delegation_preserves_scope_and_cascades_cancel(session_fac
         row, _ = await store.require_active_execution(
             db, root_claim, generation=root_generation, lock=True,
         )
+        assert await multi.reserve_tool_call(db, row, 2)
         first = await multi.delegate(
             db, run=row, args=delegation, invocation_id="first", args_digest="a" * 64,
             continuation={"turn": 0},
@@ -133,6 +140,7 @@ async def test_nested_delegation_preserves_scope_and_cascades_cancel(session_fac
         row, _ = await store.require_active_execution(
             db, expert, generation=expert_generation, lock=True,
         )
+        assert await multi.reserve_tool_call(db, row, 2)
         second = await multi.delegate(
             db, run=row, args=delegation, invocation_id="second", args_digest="b" * 64,
             continuation={"turn": 0},
@@ -146,6 +154,19 @@ async def test_nested_delegation_preserves_scope_and_cascades_cancel(session_fac
         assert leaf.budget["delegation_depth"] == 2
         assert "delegate_experts" not in leaf.budget["tool_scopes"]
         assert leaf.budget["max_output_tokens"] < member.budget["max_output_tokens"]
+    leaf_claim, leaf_generation = await _claim(session_factory)
+    async with session_factory.begin() as db:
+        row, _ = await store.require_active_execution(
+            db, leaf_claim, generation=leaf_generation, lock=True,
+        )
+        assert not await multi.reserve_tool_call(db, row, 2)
+    async with session_factory.begin() as db:
+        await multi.record_execution_time(db, claim=leaf_claim, elapsed_ms=700)
+        await multi.record_execution_time(db, claim=expert, elapsed_ms=200)
+        await db.flush()
+        root = await db.get(AgentRun, root_id)
+        await db.refresh(root, ["payload"])
+        assert root.payload["tree_execution_ms"] == 900
         await workflow.cancel(db, user_id="audit", run_id=root_id)
         assert (await db.get(AgentRun, leaf.run_id)).status == "cancelled"
         assert (await db.get(AgentRun, expert.run_id)).status == "cancelled"

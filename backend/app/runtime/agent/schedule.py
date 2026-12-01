@@ -19,7 +19,7 @@ from app.models.role import AgentRole
 from app.models.schedule import AgentSchedule, AgentScheduleOccurrence
 from app.runtime.agent import roles as role_service
 from app.runtime.agent import store
-from app.runtime.store import RunAccessRevoked, require_run_actor, scope
+from app.runtime.store import RunAccessRevoked, check_write_scope, require_run_actor, scope
 
 LOG = logging.getLogger(__name__)
 RETRY_DELAY = 30
@@ -54,6 +54,7 @@ async def create_schedule(
         raise ScheduleConflict("interval_seconds must be between 60 and 2592000")
     if misfire_policy not in ("skip", "run_once"):
         raise ScheduleConflict("misfire_policy must be skip or run_once")
+    await check_write_scope(session, user_id)
     role: AgentRole | None = None
     if role_id:
         role = await role_service.get_role(session, user_id=user_id, role_id=role_id)

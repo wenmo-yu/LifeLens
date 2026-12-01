@@ -313,6 +313,8 @@ class _Run:
             bounded_result = agent_context.compact_result(payload, tool=name)
             if result_ref := result.get("result_ref"):
                 bounded_result = {**bounded_result, "result_ref": result_ref}
+            if result_status := result.get("result_status"):
+                bounded_result = {**bounded_result, "result_status": result_status}
             self.history.append(model_gateway.tool_result_message(call_id, name, bounded_result))
             references = result.get("evidence_refs")
             if references is None:  # Compatibility with older gateways and fixtures.
