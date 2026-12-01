@@ -29,18 +29,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   windows-bundle:
     name: Tauri NSIS build (windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -110,7 +114,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: careerlens-desktop-nsis-${{ github.sha }}
@@ -129,7 +133,18 @@ jobs:
             echo "Release already exists for this immutable tag" >&2
             exit 1
           fi
+          notes="$RUNNER_TEMP/desktop-release-notes.md"
+          cat > "$notes" <<'EOF'
+          本版面向 Windows 10/11 x64，随包提供 Python 运行环境。安装后可用本机 Demo 体验资料导入、岗位分析、报告和职业 Agent。
+
+          ### 下载与安装
+
+          1. 下载 `*-setup.exe` 和 `SHA256SUMS.txt`。`THIRD-PARTY.json` 记录随包依赖。
+          2. 在下载目录打开 PowerShell，运行 `Get-ChildItem -Filter '*-setup.exe' | Get-FileHash -Algorithm SHA256`，核对输出与 `SHA256SUMS.txt`。安装包为未签名的预览版。
+          3. 安装后从开始菜单打开 CareerLens。首次体验可以使用工作台里的合成案例。
+          EOF
+          printf '\n[安装、数据位置与恢复说明](https://github.com/wenmo-yu/careerlens/blob/%s/desktop/README.md)\n' "$GITHUB_SHA" >> "$notes"
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
             --verify-tag --prerelease --latest=false \
-            --title "CareerLens Desktop $version (Windows x64)" \
-            --notes "Windows x64 desktop preview with bundled Python runtime. The NSIS installer is unsigned. Verify SHA256SUMS.txt before running it. See desktop/README.md for data and recovery."
+            --title "CareerLens 桌面预览版 $version（Windows x64）" \
+            --notes-file "$notes"
