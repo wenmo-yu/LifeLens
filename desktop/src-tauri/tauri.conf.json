@@ -30,7 +30,7 @@
           "permissions": [
             "allow-daemon-status", "allow-daemon-restart", "allow-daemon-stop",
             "allow-autostart-status", "allow-autostart-set", "allow-notify",
-            "allow-desktop-session"
+            "allow-desktop-session", "allow-open-external-link"
           ]
         },
         {
@@ -40,7 +40,7 @@
           "remote": {
             "urls": ["http://127.0.0.1:8123/agent/*", "http://127.0.0.1:8123/settings/*"]
           },
-          "permissions": ["allow-autostart-status", "allow-autostart-set", "allow-notify"]
+          "permissions": ["allow-autostart-status", "allow-autostart-set", "allow-notify", "allow-open-external-link"]
         }
       ],
       "csp": "default-src 'self' http://tauri.localhost; img-src 'self' asset: http://asset.localhost data: http://tauri.localhost http://127.0.0.1:8123; font-src 'self' data:; style-src 'self' 'unsafe-inline' http://tauri.localhost; script-src 'self' 'unsafe-inline' http://tauri.localhost; connect-src 'self' ipc: http://ipc.localhost http://tauri.localhost http://127.0.0.1:8123 https:"

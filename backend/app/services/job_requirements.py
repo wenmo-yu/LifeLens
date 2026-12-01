@@ -25,6 +25,7 @@ _NEGATED_CLAUSE = re.compile(
     r"^(?:不要求|无需|无须|不需要|不必|not required\b|no need\b)", re.I
 )
 _ALTERNATIVE = re.compile(r"(?:或者|二选一|任选|\b(?:or|either)\b|或)", re.I)
+_OR_JOIN = re.compile(r"或者|或|\bor\b", re.I)
 _AND_BOUNDARY = re.compile(r"并且?|以及|\band\b", re.I)
 _QUALIFICATION = re.compile(
     r"\b(?:degree|certificat\w*|licen[cs]e|years?)\b|本科|学位|学历|专科|研究生|证书|资质|[0-9一二三四五六七八九十]+年",
@@ -47,7 +48,8 @@ def _clauses(text: str):
         whole = text[start:end]
         joins = (
             list(_AND_BOUNDARY.finditer(whole)) if _ALTERNATIVE.search(whole)
-            and not _NEGATED_CLAUSE.match(whole.strip()) else []
+            and not _NEGATED_CLAUSE.match(whole.strip())
+            and not re.search(r"[()（）]|\band/or\b", whole, re.I) else []
         )
         offset = 0
         for join in [*joins, None]:
@@ -83,7 +85,7 @@ class ExtractedRequirement(BaseModel):
 
 
 class RequirementExtraction(BaseModel):
-    requirements: list[ExtractedRequirement] = Field(default_factory=list, max_length=100)
+    requirements: list[ExtractedRequirement] = Field(default_factory=list, max_length=300)
 
 
 def _mentions(text: str, aliases: tuple[str, ...]) -> bool:
@@ -99,8 +101,7 @@ def normalize_skill(name: str) -> str:
     return value
 
 
-def extract_requirements(jd_text: str) -> list[dict]:
-    requirements: dict[str, dict] = {}
+def _prioritized_clauses(jd_text: str):
     section_priority = "required"
     for start, clause in _clauses(jd_text):
         if not clause or _NEGATED_CLAUSE.match(clause):
@@ -115,30 +116,77 @@ def extract_requirements(jd_text: str) -> list[dict]:
         preferred = bool(_PREFERRED.search(clause))
         required = bool(_REQUIRED.search(clause))
         priority = "required" if required else "preferred" if preferred else section_priority
+        yield start, clause, priority
+
+
+def _alternative(start: int, clause: str) -> str | None:
+    return f"alternative:{start}" if _ALTERNATIVE.search(clause) else None
+
+
+def _catalog_requirements(jd_text: str) -> list[dict]:
+    requirements = []
+    for start, clause, priority in _prioritized_clauses(jd_text):
+        preferred = priority == "preferred"
         known = [name for name, aliases in SKILL_ALIASES.items() if _mentions(clause, aliases)]
-        group = f"alternative:{start}" if len(known) > 1 and _ALTERNATIVE.search(clause) else None
+        group = _alternative(start, clause)
         for skill in known:
-            prior = requirements.get(skill)
-            if prior is None or prior["priority"] != "required" or (
-                prior.get("alternative_group") and priority == "required" and group is None
-            ):
-                requirements[skill] = _requirement(skill, "skill", priority, clause, start, group)
+            requirements.append(_requirement(skill, "skill", priority, clause, start, group))
         degree = _DEGREE.search(clause)
         qualification = _QUALIFICATION_CUE.search(clause) and (
             degree or _QUALIFICATION.search(clause)
         )
         if qualification or (degree and preferred):
-            requirements[f"qualification:{clause.casefold()}"] = _requirement(
-                clause, "qualification", priority, clause, start,
-            )
+            requirements.append(_requirement(clause, "qualification", priority, clause, start))
         elif not known and preferred and "项目经验" in clause:
-            requirements[f"preference:{clause.casefold()}"] = _requirement(
-                clause, "preference", "preferred", clause, start,
+            requirements.append(_requirement(clause, "preference", "preferred", clause, start))
+    return requirements
+
+
+def _bounded_requirements(rows: list[dict], clauses: list) -> tuple[list[dict], dict]:
+    ordered = sorted(rows, key=lambda row: row["span_start"])
+    retained = ordered[:100]
+    alternatives: dict[str, list[dict]] = {}
+    for row in retained:
+        if group := row.get("alternative_group"):
+            alternatives.setdefault(group, []).append(row)
+    unresolved = []
+    for start, clause, priority in clauses:
+        group = _alternative(start, clause)
+        members = alternatives.get(group, [])
+        if not group or (not members and _QUALIFICATION.search(clause)):
+            continue
+        parts = _OR_JOIN.split(clause)
+        if len(members) >= 2 and not _AND_BOUNDARY.search(clause) and (
+            len(parts) == 1 or all(
+                any(_mentions(part, SKILL_ALIASES.get(row["name"], (row["name"],)))
+                    for row in members)
+                for part in parts
             )
-    return list(requirements.values())
+        ):
+            continue
+        unresolved.append({"group_id": group, "priority": priority, "quote": clause[:300]})
+        for row in members:
+            row["unresolved_group"] = True
+    return retained, {
+        "identified_count": len(ordered),
+        "retained_count": len(retained),
+        "truncated": len(ordered) > len(retained),
+        "unresolved_groups": unresolved[:100],
+        "unresolved_required": (
+            any(row["priority"] == "required" for row in ordered[100:])
+            or any(row["priority"] == "required" for row in unresolved)
+        ),
+    }
 
 
-def _validated_model_requirement(item: ExtractedRequirement, jd_text: str) -> dict | None:
+def extract_requirements(jd_text: str) -> list[dict]:
+    rows, _ = _bounded_requirements(
+        _catalog_requirements(jd_text), list(_prioritized_clauses(jd_text)),
+    )
+    return rows
+
+
+def _validated_model_requirement(item: ExtractedRequirement, jd_text: str, clauses: list):
     raw_quote = item.quote.strip()
     start = jd_text.find(raw_quote)
     if start < 0:
@@ -162,14 +210,24 @@ def _validated_model_requirement(item: ExtractedRequirement, jd_text: str) -> di
     clause = jd_text[clause_start:start + len(raw_quote)].lstrip(" -•*\t")
     if _NEGATED_CLAUSE.match(quote) or _NEGATED_CLAUSE.match(clause):
         return None
-    priority = item.priority
-    if priority == "preferred" and (not _PREFERRED.search(quote) or _REQUIRED.search(quote)):
-        priority = "required"
-    group = next((
-        f"alternative:{origin}" for origin, clause in _clauses(jd_text)
-        if origin <= start < origin + len(clause) and _ALTERNATIVE.search(clause)
-    ), None) if item.category == "skill" else None
-    return _requirement(name, item.category, priority, raw_quote, start, group)
+    end = start + len(raw_quote)
+    containing_clause = next((
+        (origin, text, priority) for origin, text, priority in clauses
+        if origin < end and origin + len(text) > start
+        and (item.category != "skill" or _mentions(
+            jd_text[max(origin, start):min(origin + len(text), end)], aliases or (name,),
+        ))
+    ), None)
+    if containing_clause is None:
+        return None
+    origin, text, priority = containing_clause
+    if item.category == "skill":
+        if not _mentions(text, aliases or (name,)):
+            return None
+        return _requirement(name, item.category, priority, text, origin, _alternative(origin, text))
+    if item.category == "qualification":
+        name, raw_quote, start = text, text, origin
+    return _requirement(name, item.category, priority, raw_quote, start)
 
 
 async def extract_requirements_with_fallback(
@@ -177,12 +235,14 @@ async def extract_requirements_with_fallback(
 ) -> tuple[list[dict], dict]:
     if len(jd_text) > 40_000:
         raise ValueError("Job descriptions must be no longer than 40000 characters")
-    rules = extract_requirements(jd_text)
+    clauses = list(_prioritized_clauses(jd_text))
+    catalog = _catalog_requirements(jd_text)
+    rules, rule_diagnostics = _bounded_requirements([dict(row) for row in catalog], clauses)
     model = provider or get_llm_provider("analysis")
     if model.diagnostics["provider"] == "demo":
         return rules, {
             "method": "catalog_rules", "model_used": False, "accepted": 0,
-            "coverage": "known_skill_catalog", **model.diagnostics,
+            "coverage": "known_skill_catalog", **rule_diagnostics, **model.diagnostics,
         }
 
     try:
@@ -204,32 +264,24 @@ async def extract_requirements_with_fallback(
             "method": "catalog_rules",
             "model_used": True,
             "accepted": 0,
-            "coverage": "known_skill_catalog", **model_fallback(model, exc, "jd_extraction"),
+            "coverage": "known_skill_catalog", **rule_diagnostics,
+            **model_fallback(model, exc, "jd_extraction"),
         }
 
-    merged = {
-        item["name"].casefold() if item["category"] == "skill"
-        else f"{item['category']}:{item['name'].casefold()}": item for item in rules
-    }
-    catalog_matches = set(merged)
+    merged = {(row["category"], row["id"]): row for row in catalog}
     accepted = 0
     for item in parsed.requirements:
-        valid = _validated_model_requirement(item, jd_text)
+        valid = _validated_model_requirement(item, jd_text, clauses)
         if valid is None:
             continue
-        key = valid["name"].casefold()
-        if valid["category"] != "skill":
-            key = f"{valid['category']}:{key}"
-        if key in catalog_matches:
-            merged[key] = {**valid, **merged[key]}
-        elif merged.get(key, {}).get("priority") != "required":
-            merged[key] = valid
+        merged.setdefault((valid["category"], valid["id"]), valid)
         accepted += 1
-    return list(merged.values())[:100], {
+    requirements, bounded = _bounded_requirements(list(merged.values()), clauses)
+    return requirements, {
         "method": "model_plus_catalog" if accepted else "catalog_rules",
         "model_used": True,
         "accepted": accepted,
         "coverage": "model_with_validated_quotes" if accepted else "known_skill_catalog",
-        "truncated": len(merged) > 100,
+        **bounded,
         **model.diagnostics,
     }

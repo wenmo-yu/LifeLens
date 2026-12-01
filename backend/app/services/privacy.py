@@ -9,13 +9,14 @@ from app.models.access_token import AccessToken
 from app.models.account_deletion import AccountDeletionReceipt, DeletionWork
 from app.models.assessment import AssessmentResult, UserConstraint
 from app.models.audit import AuditEvent
+from app.models.career_documents import CareerDocumentVersion, CareerDossier
 from app.models.career_report import CareerReport
 from app.models.conversation import ConversationMessage, ConversationThread
 from app.models.evidence import Evidence
 from app.models.job_analysis import JobAnalysis
 from app.models.learning import LearningProgress, SavedJob
 from app.models.parsed_block import ParsedBlock
-from app.models.profile import ProfileItem
+from app.models.profile import ProfileBuildState, ProfileItem
 from app.models.profile_extension import DimensionDefinition, ProfileExtension
 from app.models.profile_suppression import ProfileSuppression
 from app.models.profile_update import ProfileUpdateProposal
@@ -29,6 +30,7 @@ from app.runtime.store import DELETION, INPUT, scope
 from app.security import Principal
 from app.security.auth import DELETED_ACCOUNT
 from app.services.audit import add_audit_event
+from app.services.profile_state import record_evidence_change, writable_build_state
 
 
 def _serialize(record, fields: tuple[str, ...]) -> dict:
@@ -72,7 +74,14 @@ async def _redact_derived_data(session: AsyncSession, record: Evidence) -> set[s
     user_id, evidence_id = record.user_id, record.id
     affected_analyses = set()
     for item in await session.scalars(select(JobAnalysis).where(JobAnalysis.user_id == user_id)):
-        if not item.privacy_redacted and not _rows_depend_on(item.matches, evidence_id):
+        has_conflict_ref = isinstance(item.matches, list) and any(
+            isinstance(row, dict) and evidence_id in (row.get("conflicting_evidence_ids") or [])
+            for row in item.matches
+        )
+        if (
+            not item.privacy_redacted and not has_conflict_ref
+            and not _rows_depend_on(item.matches, evidence_id)
+        ):
             continue
         affected_analyses.add(item.id)
         item.matches, item.gaps, item.learning_path = [], [], []
@@ -82,6 +91,9 @@ async def _redact_derived_data(session: AsyncSession, record: Evidence) -> set[s
     for item in await session.scalars(
         select(LearningProgress).where(LearningProgress.user_id == user_id)
     ):
+        if item.plan_id in affected_analyses:
+            await session.delete(item)
+            continue
         refs = item.evidence_ids
         if _valid_refs(refs) and evidence_id not in refs:
             continue
@@ -89,12 +101,32 @@ async def _redact_derived_data(session: AsyncSession, record: Evidence) -> set[s
             [value for value in refs if value != evidence_id] if _valid_refs(refs) else []
         )
         item.note = ""
+        item.revision += 1
 
     for item in await session.scalars(
         select(ProfileExtension).where(ProfileExtension.user_id == user_id)
     ):
         if not _valid_refs(item.evidence_ids) or evidence_id in item.evidence_ids:
             await session.delete(item)
+
+    dossier = await session.get(CareerDossier, user_id)
+    if dossier is not None and any(evidence_id in entry.get("source_refs", [])
+                                   for entry in dossier.entries):
+        dossier.entries = [
+            {**entry, "source_refs": [ref for ref in entry.get("source_refs", [])
+                                     if ref != evidence_id]}
+            for entry in dossier.entries
+        ]
+        dossier.revision += 1
+    versions = await session.scalars(select(CareerDocumentVersion).where(
+        CareerDocumentVersion.user_id == user_id,
+    ))
+    for version in versions:
+        if (
+            evidence_id in version.input_snapshot.get("source_refs", [])
+            or version.input_snapshot.get("analysis_id") in affected_analyses
+        ):
+            await session.delete(version)
 
     metadata = record.source_metadata
     proposal_id = metadata.get("proposal_id") if isinstance(metadata, dict) else None
@@ -179,6 +211,10 @@ async def export_user_data(
     learning_progress = list(
         await session.scalars(select(LearningProgress).where(LearningProgress.user_id == user_id))
     )
+    dossier = await session.get(CareerDossier, user_id)
+    career_documents = list(await session.scalars(select(CareerDocumentVersion).where(
+        CareerDocumentVersion.user_id == user_id,
+    )))
     assessments = list(
         await session.scalars(select(AssessmentResult).where(AssessmentResult.user_id == user_id))
     )
@@ -221,6 +257,13 @@ async def export_user_data(
         "schema_version": "1.0",
         "user_id": user_id,
         "exported_at": datetime.now(UTC).isoformat(),
+        "career_dossier": _serialize(dossier, (
+            "revision", "basic_info", "section_states", "entries", "updated_at",
+        )) if dossier else None,
+        "career_documents": [_serialize(item, (
+            "id", "document_id", "kind", "version", "dossier_revision",
+            "input_snapshot", "content", "created_at",
+        )) for item in career_documents],
         "evidence": [
             _serialize(
                 item,
@@ -414,7 +457,7 @@ async def export_user_data(
                 item,
                 (
                     "id", "plan_id", "skill", "stage", "status", "evidence_ids",
-                    "actual_hours", "note", "created_at", "updated_at",
+                    "actual_hours", "note", "revision", "created_at", "updated_at",
                 ),
             )
             for item in learning_progress
@@ -474,6 +517,7 @@ async def delete_evidence_record(
     *,
     record: Evidence,
     principal: Principal,
+    commit: bool = True,
 ) -> dict:
     await scope(session, record.user_id)
     locked = await session.scalar(
@@ -484,6 +528,7 @@ async def delete_evidence_record(
     await scope(session, record.user_id, bump=True)
     epoch = await scope(session, record.user_id, DELETION, bump=True)
     await agent_privacy.redact_old_evidence(session, record.user_id, epoch, record.content)
+    await record_evidence_change(session, record.user_id)
     profile_items = list(
         await session.scalars(select(ProfileItem).where(ProfileItem.user_id == record.user_id))
     )
@@ -508,6 +553,9 @@ async def delete_evidence_record(
             removed_profile_items += 1
     source_type = record.source_type
     evidence_id = record.id
+    if removed_profile_items or updated_profile_items:
+        state = await writable_build_state(session, record.user_id)
+        state.profile_revision += 1
     affected_analyses = await _redact_derived_data(session, record)
     reports = list(
         await session.scalars(
@@ -596,11 +644,12 @@ async def delete_evidence_record(
             "removed_wiki_pages": len(removed_pages),
         },
     )
-    await session.commit()
     checkpoint = {"status": "queued" if checkpoint_count else "deleted", "deleted": 0}
-    await try_index_now(session, [evidence_id])
-    if await session.get(EvidenceIndexWork, evidence_id) is None:
-        vector.update(status="deleted", backend="qdrant")
+    if commit:
+        await session.commit()
+        await try_index_now(session, [evidence_id])
+        if await session.get(EvidenceIndexWork, evidence_id) is None:
+            vector.update(status="deleted", backend="qdrant")
     return {
         "deleted": True,
         "evidence_id": evidence_id,
@@ -740,9 +789,12 @@ async def delete_user_account(
         RunEvent,
         RunStep,
         AgentRun,
+        CareerDocumentVersion,
+        CareerDossier,
         CareerReport,
         JobAnalysis,
         ProfileUpdateProposal,
+        ProfileBuildState,
         ProfileItem,
         ProfileSuppression,
         Evidence,

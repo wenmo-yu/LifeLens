@@ -3,7 +3,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.job import JobSelfAssessment
+from app.schemas.job import JobAnalysisInput
+from app.schemas.report import ReportDraftInput
 
 RunOperation = Literal[
     "job_analysis", "report", "wiki_compile", "file_import", "media_import", "agent_turn"
@@ -13,13 +14,8 @@ RunStatus = Literal[
 ]
 
 
-class JobInput(BaseModel):
+class JobInput(JobAnalysisInput):
     model_config = ConfigDict(extra="forbid")
-
-    title: str = Field(min_length=1, max_length=255)
-    jd_text: str = Field(min_length=10, max_length=40_000)
-    weekly_hours: int = Field(default=10, ge=1, le=80)
-    self_assessment: JobSelfAssessment | None = None
 
 
 class WikiInput(BaseModel):
@@ -33,10 +29,8 @@ class WikiInput(BaseModel):
     base_version: int | None = Field(default=None, ge=1)
 
 
-class ReportInput(BaseModel):
+class ReportInput(ReportDraftInput):
     model_config = ConfigDict(extra="forbid")
-
-    job_analysis_id: str = Field(min_length=1, max_length=36)
 
 
 class StartRun(BaseModel):

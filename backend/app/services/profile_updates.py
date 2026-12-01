@@ -16,6 +16,7 @@ from app.profile.catalog import ROLE_ALIASES, SKILL_ALIASES
 from app.runtime.index_outbox import try_index_now
 from app.runtime.store import check_write_scope
 from app.services.evidence import create_evidence_chunks
+from app.services.profile_state import read_build_status, writable_build_state
 
 
 class ProposedChange(BaseModel):
@@ -128,9 +129,14 @@ async def draft_changes_with_diagnostics(message: str, *, provider=None) -> tupl
 async def create_proposal(
     session: AsyncSession, *, user_id: str, message: str
 ) -> ProfileUpdateProposal:
+    snapshot = await read_build_status(session, user_id)
     changes = await draft_changes(message)
     await check_write_scope(session, user_id)
-    proposal = ProfileUpdateProposal(user_id=user_id, message=message, changes=changes)
+    if await read_build_status(session, user_id) != snapshot:
+        raise ValueError("Profile data changed. Create a new proposal.")
+    proposal = ProfileUpdateProposal(
+        user_id=user_id, message=message, changes=changes, input_snapshot=snapshot,
+    )
     session.add(proposal)
     await session.commit()
     await session.refresh(proposal)
@@ -167,6 +173,10 @@ async def decide_proposal(
     if proposal.status != "pending":
         raise ValueError("This proposal has already been resolved")
     if approve:
+        if proposal.input_snapshot != await read_build_status(session, user_id):
+            raise ValueError("The profile proposal is out of date. Create a new proposal.")
+        state = await writable_build_state(session, user_id)
+        was_current = state.built_from_evidence_revision == state.evidence_revision
         evidence = await create_evidence_chunks(
             session,
             user_id=proposal.user_id,
@@ -248,6 +258,9 @@ async def decide_proposal(
         )
         for report in reports:
             report.is_stale = True
+        state.profile_revision += 1
+        if was_current:
+            state.built_from_evidence_revision = state.evidence_revision
         proposal.status = "approved"
     else:
         proposal.status = "rejected"

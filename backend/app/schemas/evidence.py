@@ -45,3 +45,11 @@ class ConnectorImportRead(BaseModel):
     duplicate_count: int
     connector: str
 
+
+class GitHubImportRead(ConnectorImportRead):
+    source_items_created: int
+    duplicate_sources: int
+    skipped_sources: int
+    evidence_chunks_created: int
+    diagnostics: list[dict[str, Any]] = Field(default_factory=list)
+

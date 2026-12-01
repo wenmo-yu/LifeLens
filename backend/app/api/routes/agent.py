@@ -45,6 +45,7 @@ from app.schemas.agent import (
 from app.schemas.run import RunRead
 from app.security import authorize_user
 from app.security.auth import authorize_ops
+from app.services.career_documents import render_document
 from app.services.reports import preview_markdown
 
 router = APIRouter()
@@ -248,12 +249,22 @@ async def preview_approval(
             expected_version=args.get("expected_version"),
         )
     if approval.tool == "update_learning_progress":
+        changes = [
+            f"{label}：{args[key]}"
+            for key, label in (("status", "状态"), ("actual_hours", "实际小时"),
+                               ("note", "备注"), ("evidence_ids", "成果证据"))
+            if key in args
+        ]
         return ApprovalPreview(
             tool=approval.tool, target=str(args.get("skill") or "更新学习进度"),
-            content=f"阶段 {args.get('stage', 1)} · {args.get('status', '')}\n"
-                    f"记录 {args.get('actual_hours', 0)} 小时。\n{args.get('note', '')}",
+            content="\n".join([
+                f"计划 {args.get('plan_id')} · 阶段 {args.get('stage')}",
+                f"当前期望版本 {args.get('expected_revision')}",
+                *changes,
+            ]),
         )
     if sources := career_tools.DRAFT_SOURCES.get(approval.tool):
+        needs_fact_confirmation = False
         try:
             role = (state or {}).get("role") or {}
             draft = await career_tools.get_tool_result(
@@ -274,6 +285,12 @@ async def preview_approval(
             if approval.tool == "save_career_report":
                 target = draft.data["title"]
                 content = preview_markdown(target, draft.data["report"])
+            elif approval.tool == "save_career_document":
+                document = draft.data.get("_document")
+                if not document:
+                    raise ValueError("Generate a new document draft before approving")
+                target = document["content"]["title"]
+                content = render_document(document["content"], docx=False).decode()
             elif approval.tool == "save_job_analysis":
                 values = draft.data.get("_analysis")
                 if values is None:
@@ -281,6 +298,15 @@ async def preview_approval(
                 target = values["title"]
                 lines = [values["report"]["summary"], values["jd_text"],
                          values["report"]["recommendation"]]
+                needs_fact_confirmation = career_tools.has_self_assessment(values["report"])
+                if needs_fact_confirmation:
+                    facts = values["report"]["self_assessment"]
+                    lines.append(
+                        "请确认这些是你本次实际提供的情况。\n"
+                        f"已取得学历：{facts.get('education') or '未填写'}\n"
+                        f"确认尚未掌握：{'、'.join(facts['confirmed_gaps']) or '未填写'}\n"
+                        f"每周学习小时：{values['report']['weekly_hours']}"
+                    )
                 lines.extend(step["goal"] for step in values["learning_path"])
                 content = "\n\n".join(lines)
             else:
@@ -288,12 +314,16 @@ async def preview_approval(
                     raise ValueError("Generate a new proposal before approving")
                 target = "保存待审核的画像建议"
                 content = "\n".join(
-                    f"{'移除' if item['action'] == 'remove' else '更新'} · {item['name']}"
+                    f"{'移除' if item['action'] == 'remove' else '更新'} · {item['category']}"
+                    f" / {item['name']} · 等级 {item.get('level', '—')}"
                     for item in draft.data["changes"]
                 )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        return ApprovalPreview(tool=approval.tool, target=target, content=content)
+        return ApprovalPreview(
+            tool=approval.tool, target=target, content=content,
+            requires_self_assessment_confirmation=needs_fact_confirmation,
+        )
     raise HTTPException(409, "This operation does not support a verified preview")
 
 
@@ -309,6 +339,7 @@ async def decide_approval(
         run = await store.decide_approval(
             session, user_id=payload.user_id, run_id=run_id, approve=payload.approve,
             approval_id=payload.approval_id,
+            confirm_self_assessment=payload.confirm_self_assessment,
         )
     except RunAccessRevoked as exc:
         raise HTTPException(403, "Run permission was revoked") from exc

@@ -4,7 +4,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "daemon_status", "daemon_restart", "daemon_stop",
                 "autostart_status", "autostart_set", "notify",
-                "desktop_session",
+                "desktop_session", "open_external_link",
             ]),
         ),
     )

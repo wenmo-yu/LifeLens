@@ -29,7 +29,7 @@ from app.models.heartbeat import RuntimeHeartbeat
 from app.models.mcp_connector import AgentMcpConnector
 from app.models.multi import AgentTask, AgentTaskBudgetUse, AgentTeamMessage
 from app.models.notification import AgentNotificationRead
-from app.models.profile import ProfileItem
+from app.models.profile import ProfileBuildState, ProfileItem
 from app.models.role import AgentRole
 from app.models.run import AgentRun, RunEvent
 from app.models.schedule import AgentSchedule, AgentScheduleOccurrence
@@ -712,6 +712,10 @@ async def _saved_analysis(factory, user_id):
             user_id=user_id, name="Docker", category="skill", level=3, confidence=0.95,
             evidence_ids=["career-fixture"],
         ))
+        session.add(ProfileBuildState(
+            user_id=user_id, evidence_revision=1, profile_revision=1,
+            built_from_evidence_revision=1,
+        ))
     async with factory() as session:
         analysis = await analyze_job(
             session, user_id=user_id, title="Platform role", jd_text="Required: Docker and SQL.",
@@ -862,20 +866,25 @@ async def test_report_draft_is_previewed_approved_saved_once_and_exported(
     report = await client.get(f"/api/v1/reports/{ids[0]}/markdown")
     assert report.status_code == 200 and "CareerLens Report v1" in report.text
     if remote:
-        assert "生成后应当原样保存的职业报告。" in preview.json()["content"]
-        assert "生成后应当原样保存的职业报告。" in report.text
+        assert "生成后应当原样保存的职业报告。" not in preview.json()["content"]
+        assert "回顾证据" in preview.json()["content"]
+        assert "生成后应当原样保存的职业报告。" not in report.text
+        assert "回顾证据" in report.text
         assert len(model_calls) == 1 and model_calls[0][0] == "career_report"
 
 
-async def test_job_draft_and_plan_survive_approval_and_retry(agent_api):
+@pytest.mark.parametrize("fact_confirmation", [None, False, True])
+async def test_job_draft_and_plan_survive_approval_and_retry(agent_api, fact_confirmation):
     client, factory = agent_api
     session_id, run_id, claim, generation = await create_turn(client, factory)
     await _saved_analysis(factory, claim.user_id)
     invoke = "/internal/agent/tools/invoke"
     headers = _headers(claim, generation)
+    proposed = {"confirmed_gaps": ["PostgreSQL"]} if fact_confirmation is not None else None
     draft = await client.post(invoke, headers=headers, json={
         "name": "analyze_skill_gap",
-        "args": {"title": "Backend analyst", "jd_text": "Required: Python and PostgreSQL"},
+        "args": {"title": "Backend analyst", "jd_text": "Required: Python and PostgreSQL",
+                 **({"self_assessment": proposed} if proposed else {})},
     })
     assert draft.json()["ok"], draft.text
     args = {"result_id": draft.json()["result_ref"]}
@@ -891,9 +900,11 @@ async def test_job_draft_and_plan_survive_approval_and_retry(agent_api):
     preview = await client.get(f"/api/v1/agent/approvals/{approval.id}/preview",
                                params={"user_id": claim.user_id})
     assert preview.json()["target"] == "Backend analyst"
+    assert preview.json()["requires_self_assessment_confirmation"] is (proposed is not None)
     assert "Required: Python and PostgreSQL" in preview.json()["content"]
     accepted = await client.post(f"/api/v1/agent/approvals/{run_id}/decision", json={
         "user_id": claim.user_id, "approve": True, "approval_id": approval.id,
+        "confirm_self_assessment": fact_confirmation is True,
     })
     assert accepted.status_code == 200, accepted.text
     async with factory.begin() as db:
@@ -903,12 +914,19 @@ async def test_job_draft_and_plan_survive_approval_and_retry(agent_api):
     headers = _headers(resumed, next_generation)
     write.update({"approval_id": approval.id, "approved": True})
     first = await client.post(invoke, headers=headers, json=write)
+    if fact_confirmation is False:
+        assert not first.json()["ok"]
+        assert "Confirm the displayed self-assessment" in first.json()["message"]
+        return
     second = await client.post(invoke, headers=headers, json=write)
     result = first.json()["result"]
     assert second.json()["result"] == result
     assert result["analysis_id"] == result["plan_id"]
     saved = await client.get(f"/api/v1/jobs/{result['analysis_id']}")
     assert saved.json()["jd_text"] == "Required: Python and PostgreSQL"
+    assert saved.json()["report"]["self_assessment"]["confirmed_gaps"] == (
+        ["PostgreSQL"] if fact_confirmation else []
+    )
     async with factory.begin() as db:
         await store.settle(db, claim=resumed, generation=next_generation, stop_reason="completed",
                            text="Saved the analysis.")
@@ -1059,7 +1077,8 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
     )
     payload = response.json()
     assert payload["write_tools"] == [
-        "save_career_note", "save_career_report", "save_job_analysis", "save_profile_proposal",
+        "save_career_document", "save_career_note", "save_career_report", "save_job_analysis",
+        "save_profile_proposal",
         "update_learning_progress", "write_workspace_file",
     ]
     assert payload["tool_ledger"] is True

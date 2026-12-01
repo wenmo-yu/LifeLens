@@ -159,6 +159,41 @@ with sqlite3.connect(sys.argv[1]) as db:
     } $auth
     $markdown = Invoke-WebRequest "$base/api/v1/reports/$($report.report_id)/markdown" -Headers $auth
     if ($markdown.StatusCode -ne 200 -or -not $markdown.Content) { throw 'Report export failed' }
+    $career = "$base/api/v1/career/demo-user"
+    $projectId = [guid]::NewGuid().ToString()
+    $dossier = @{
+        expected_revision = 0
+        basic_info = @{ name = '林澈'; headline = '数据分析' }
+        entries = @(@{
+            id = $projectId; section = 'project'; title = '销售数据质量检查'
+            bullets = @('用 Python 和 SQL 核对 3 类销售记录。')
+        })
+    } | ConvertTo-Json -Depth 8
+    Invoke-RestMethod "$career/dossier" -Method Put -Headers $auth -ContentType 'application/json; charset=utf-8' -Body $dossier | Out-Null
+    $draftInput = @{ kind = 'resume'; analysis_id = $job.job_analysis_id } | ConvertTo-Json
+    $draft = Invoke-RestMethod "$career/documents/draft" -Method Post -Headers $auth -ContentType 'application/json' -Body $draftInput
+    $draft.content.sections[-1].lines += '在工作台补充的中文成果。'
+    $documentBody = @{
+        input = $draft.input; content = $draft.content
+        dossier_revision = $draft.dossier_revision; deletion_epoch = $draft.deletion_epoch
+        save_key = [guid]::NewGuid().ToString()
+    } | ConvertTo-Json -Depth 12
+    $document = Invoke-RestMethod "$career/documents" -Method Post -Headers $auth -ContentType 'application/json; charset=utf-8' -Body $documentBody
+    $download = "$career/documents/$($document.id)/download"
+    $docxPath = Join-Path $data 'installed-resume.docx'
+    Invoke-WebRequest "${download}?format=docx" -Headers $auth -OutFile $docxPath
+    $checkDocx = @'
+import sys
+from docx import Document
+path = sys.argv[1]
+document = Document(path)
+assert any("在工作台补充的中文成果。" == p.text for p in document.paragraphs)
+document.add_paragraph("本机编辑后可重新打开。")
+document.save(path)
+assert Document(path).paragraphs[-1].text == "本机编辑后可重新打开。"
+'@
+    & $python -E -X utf8 -c $checkDocx $docxPath
+    if ($LASTEXITCODE -ne 0) { throw 'Installed DOCX edit and reopen failed' }
 } finally {
     Stop-CareerLens $app
 }
@@ -169,6 +204,8 @@ try {
     $auth = Wait-CareerLens $app
     $retained = Invoke-RestMethod "$base/api/v1/agent/sessions/$($session.id)?user_id=demo-user" -Headers $auth -TimeoutSec 10
     if ($retained.title -ne 'Installer smoke') { throw 'Reinstallation lost the session' }
+    $retainedResume = Invoke-RestMethod "${download}?format=md" -Headers $auth -TimeoutSec 10
+    if ($retainedResume -notlike '*在工作台补充的中文成果。*') { throw 'Reinstallation lost the résumé' }
 } finally {
     Stop-CareerLens $app
 }
@@ -178,4 +215,4 @@ if (-not (Test-Path -LiteralPath $uninstall -PathType Leaf)) { throw 'NSIS unins
 $removal = Start-Process -FilePath $uninstall -ArgumentList '/S' -PassThru -WindowStyle Hidden
 if (-not $removal.WaitForExit(90000) -or $removal.ExitCode -ne 0) { throw 'Uninstall failed' }
 if (-not (Test-Path -LiteralPath (Join-Path $data 'careerlens.sqlite3'))) { throw 'Uninstall removed user data' }
-Write-Output 'Verified authenticated local services, Agent Run, report export, reinstall and uninstall.'
+Write-Output 'Verified authenticated local services, Agent Run, report and resume exports, reinstall and uninstall.'

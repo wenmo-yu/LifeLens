@@ -69,16 +69,18 @@ class ApprovalDecision(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     approve: bool
     approval_id: str = Field(min_length=1, max_length=36)
+    confirm_self_assessment: bool = False
 
 
 class ApprovalPreview(BaseModel):
     tool: Literal[
-        "save_career_note", "write_workspace_file", "save_career_report",
+        "save_career_note", "write_workspace_file", "save_career_report", "save_career_document",
         "save_job_analysis", "save_profile_proposal", "update_learning_progress",
     ]
     target: str
     content: str
     expected_version: str | None = None
+    requires_self_assessment_confirmation: bool = False
 
 
 class FileEffectDecision(BaseModel):

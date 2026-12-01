@@ -10,6 +10,7 @@ from app.models.career_report import CareerReport
 from app.models.profile import ProfileItem
 from app.models.profile_suppression import ProfileSuppression
 from app.services.profile import rebuild_profile
+from app.services.profile_state import read_build_status
 from app.services.profile_updates import decide_proposal
 
 
@@ -42,6 +43,7 @@ async def test_remove_survives_rebuild():
 
         proposal = ProfileUpdateProposal(
             user_id="u",
+            input_snapshot=await read_build_status(session, "u"),
             message="remove target",
             changes=[
                 {

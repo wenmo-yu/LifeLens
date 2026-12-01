@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.ingestion.contract import ParsedBlock, ParsedDocument
 from app.models.evidence import Evidence
 from app.runtime.agents import Coordinator
-from app.services.jobs import job_inputs, persist_analysis, prepare_analysis
+from app.services.jobs import persist_analysis, prepare_job_analysis
 from app.services.reports import persist_report, report_content, report_inputs
 from app.services.source_ingestion import ingest_source_document
 from app.wiki.compiler import check_page_version, persist_page
@@ -117,16 +117,17 @@ async def prepare_operation(
         return save_upload
 
     if operation == "job_analysis":
-        async with factory() as session:
-            profile, valid_ids = await job_inputs(session, user_id)
         task = await coordinator.delegate("requirement_analyst", {"jd_text": data["jd_text"]})
-        values = prepare_analysis(
-            profile, valid_ids, **data, requirements=task["requirements"],
-            extraction=task["diagnostics"],
-        )
-        await coordinator.verify(
-            valid_ids, [item_id for row in values["matches"] for item_id in row["evidence_ids"]]
-        )
+        async with factory() as session:
+            values = await prepare_job_analysis(
+                session, user_id, **data, requirements=task["requirements"],
+                extraction=task["diagnostics"],
+            )
+            refs = {ref for row in values["matches"] for ref in row["evidence_ids"]}
+            owned = set(await session.scalars(select(Evidence.id).where(
+                Evidence.user_id == user_id, Evidence.id.in_(refs),
+            ))) if refs else set()
+        await coordinator.verify(owned, list(refs))
 
         async def save_job(session: AsyncSession) -> dict:
             record = await persist_analysis(session, user_id, values)
@@ -138,7 +139,8 @@ async def prepare_operation(
         analysis_id = data["job_analysis_id"]
         async with factory() as session:
             context, content, title = await report_inputs(
-                session, user_id=user_id, job_analysis_id=analysis_id
+                session, user_id=user_id, job_analysis_id=analysis_id,
+                assessment_result_ids=data.get("assessment_result_ids"),
             )
         task = await coordinator.delegate("report_writer", context)
         await coordinator.verify(

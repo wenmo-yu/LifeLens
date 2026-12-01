@@ -33,6 +33,12 @@ export function desktopAvailable(): boolean {
   return bridge() !== null;
 }
 
+export async function openDesktopExternalLink(url: string) {
+  const invoke = bridge();
+  if (!invoke) throw new Error("当前环境没有桌面宿主。");
+  await invoke("open_external_link", { url });
+}
+
 export const LOCAL_DESKTOP_API = "http://127.0.0.1:8123/api/v1";
 const DESKTOP_SERVER = "careerlens_desktop_server";
 

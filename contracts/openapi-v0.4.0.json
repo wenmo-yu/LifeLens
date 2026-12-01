@@ -140,8 +140,19 @@
       "ApprovalDecision": {
         "additionalProperties": false,
         "properties": {
+          "approval_id": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Approval Id",
+            "type": "string"
+          },
           "approve": {
             "title": "Approve",
+            "type": "boolean"
+          },
+          "confirm_self_assessment": {
+            "default": false,
+            "title": "Confirm Self Assessment",
             "type": "boolean"
           },
           "user_id": {
@@ -153,7 +164,8 @@
         },
         "required": [
           "user_id",
-          "approve"
+          "approve",
+          "approval_id"
         ],
         "title": "ApprovalDecision",
         "type": "object"
@@ -175,6 +187,11 @@
             ],
             "title": "Expected Version"
           },
+          "requires_self_assessment_confirmation": {
+            "default": false,
+            "title": "Requires Self Assessment Confirmation",
+            "type": "boolean"
+          },
           "target": {
             "title": "Target",
             "type": "string"
@@ -184,6 +201,7 @@
               "save_career_note",
               "write_workspace_file",
               "save_career_report",
+              "save_career_document",
               "save_job_analysis",
               "save_profile_proposal",
               "update_learning_progress"
@@ -503,6 +521,57 @@
         "title": "AuditEventRead",
         "type": "object"
       },
+      "BasicInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "city": {
+            "default": "",
+            "maxLength": 160,
+            "title": "City",
+            "type": "string"
+          },
+          "email": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Email",
+            "type": "string"
+          },
+          "headline": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Headline",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Phone",
+            "type": "string"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "maxLength": 2083,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "title": "BasicInfo",
+        "type": "object"
+      },
       "Body_import_bilibili_export_api_v1_connectors_bilibili_import_post": {
         "properties": {
           "upload": {
@@ -651,8 +720,44 @@
         "title": "Body_upload_run_api_v1_runs_uploads_post",
         "type": "object"
       },
+      "CareerReportEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "action_plan": {
+            "items": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Action Plan",
+            "type": "array"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_plan"
+        ],
+        "title": "CareerReportEdit",
+        "type": "object"
+      },
       "CareerReportGenerateRequest": {
         "properties": {
+          "assessment_result_ids": {
+            "items": {
+              "maxLength": 36,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Assessment Result Ids",
+            "type": "array"
+          },
           "job_analysis_id": {
             "maxLength": 36,
             "minLength": 1,
@@ -667,8 +772,8 @@
           }
         },
         "required": [
-          "user_id",
-          "job_analysis_id"
+          "job_analysis_id",
+          "user_id"
         ],
         "title": "CareerReportGenerateRequest",
         "type": "object"
@@ -1297,6 +1402,43 @@
         "title": "CoverageRead",
         "type": "object"
       },
+      "DesktopModelSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "default": "",
+            "format": "password",
+            "maxLength": 1024,
+            "title": "Api Key",
+            "type": "string",
+            "writeOnly": true
+          },
+          "base_url": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "default": "demo",
+            "enum": [
+              "demo",
+              "openai_compatible",
+              "local"
+            ],
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "title": "DesktopModelSettings",
+        "type": "object"
+      },
       "DimensionToggle": {
         "properties": {
           "description": {
@@ -1354,6 +1496,340 @@
           "label"
         ],
         "title": "DimensionToggle",
+        "type": "object"
+      },
+      "DocumentContent": {
+        "properties": {
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentSection"
+            },
+            "maxItems": 150,
+            "title": "Sections",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "sections"
+        ],
+        "title": "DocumentContent",
+        "type": "object"
+      },
+      "DocumentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Id"
+          },
+          "entry_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 80,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Ids"
+          },
+          "kind": {
+            "enum": [
+              "personal_bio",
+              "interview_intro",
+              "resume"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "language": {
+            "default": "zh-CN",
+            "enum": [
+              "zh-CN",
+              "en"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 500,
+            "maximum": 2400.0,
+            "minimum": 50.0,
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "polish": {
+            "default": false,
+            "title": "Polish",
+            "type": "boolean"
+          },
+          "purpose": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "DocumentInput",
+        "type": "object"
+      },
+      "DocumentSection": {
+        "properties": {
+          "heading": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Heading",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "maxLength": 1600,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Lines",
+            "type": "array"
+          },
+          "visible": {
+            "default": true,
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "title": "DocumentSection",
+        "type": "object"
+      },
+      "DocumentWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/DocumentContent"
+          },
+          "deletion_epoch": {
+            "minimum": 0.0,
+            "title": "Deletion Epoch",
+            "type": "integer"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "dossier_revision": {
+            "minimum": 0.0,
+            "title": "Dossier Revision",
+            "type": "integer"
+          },
+          "expected_version": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "input": {
+            "$ref": "#/components/schemas/DocumentInput"
+          },
+          "save_key": {
+            "format": "uuid",
+            "title": "Save Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "content",
+          "dossier_revision",
+          "deletion_epoch",
+          "save_key"
+        ],
+        "title": "DocumentWrite",
+        "type": "object"
+      },
+      "DossierEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "bullets": {
+            "items": {
+              "maxLength": 1600,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Bullets",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "organization": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Organization",
+            "type": "string"
+          },
+          "period": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Period",
+            "type": "string"
+          },
+          "role": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Role",
+            "type": "string"
+          },
+          "section": {
+            "enum": [
+              "education",
+              "project",
+              "work",
+              "internship",
+              "award",
+              "research",
+              "skill",
+              "certificate",
+              "volunteering"
+            ],
+            "title": "Section",
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "maxLength": 160,
+              "type": "string"
+            },
+            "maxItems": 24,
+            "title": "Skills",
+            "type": "array"
+          },
+          "source_refs": {
+            "items": {
+              "maxLength": 36,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "status": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "maxLength": 2083,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "section",
+          "title"
+        ],
+        "title": "DossierEntry",
+        "type": "object"
+      },
+      "DossierWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "basic_info": {
+            "$ref": "#/components/schemas/BasicInfo"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/DossierEntry"
+            },
+            "maxItems": 80,
+            "title": "Entries",
+            "type": "array"
+          },
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "section_states": {
+            "additionalProperties": {
+              "enum": [
+                "not_provided",
+                "none",
+                "provided"
+              ],
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "education",
+                "project",
+                "work",
+                "internship",
+                "award",
+                "research",
+                "skill",
+                "certificate",
+                "volunteering"
+              ]
+            },
+            "title": "Section States",
+            "type": "object"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "DossierWrite",
         "type": "object"
       },
       "EvalCase": {
@@ -1800,6 +2276,91 @@
         "title": "EvidenceTextCreate",
         "type": "object"
       },
+      "FileEffectDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "user_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "confirm"
+        ],
+        "title": "FileEffectDecision",
+        "type": "object"
+      },
+      "GitHubImportRead": {
+        "properties": {
+          "connector": {
+            "title": "Connector",
+            "type": "string"
+          },
+          "created_count": {
+            "title": "Created Count",
+            "type": "integer"
+          },
+          "diagnostics": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "duplicate_count": {
+            "title": "Duplicate Count",
+            "type": "integer"
+          },
+          "duplicate_sources": {
+            "title": "Duplicate Sources",
+            "type": "integer"
+          },
+          "evidence_chunks_created": {
+            "title": "Evidence Chunks Created",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "skipped_count": {
+            "title": "Skipped Count",
+            "type": "integer"
+          },
+          "skipped_sources": {
+            "title": "Skipped Sources",
+            "type": "integer"
+          },
+          "source_items_created": {
+            "title": "Source Items Created",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "created_count",
+          "skipped_count",
+          "duplicate_count",
+          "connector",
+          "source_items_created",
+          "duplicate_sources",
+          "skipped_sources",
+          "evidence_chunks_created"
+        ],
+        "title": "GitHubImportRead",
+        "type": "object"
+      },
       "GitHubImportRequest": {
         "properties": {
           "repos": {
@@ -1809,6 +2370,21 @@
             "maxItems": 20,
             "title": "Repos",
             "type": "array"
+          },
+          "reviewed_snapshots": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 10,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed Snapshots"
           },
           "token": {
             "format": "password",
@@ -1900,6 +2476,12 @@
             "title": "Situation",
             "type": "string"
           },
+          "task": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Task",
+            "type": "string"
+          },
           "title": {
             "maxLength": 255,
             "minLength": 1,
@@ -1976,6 +2558,30 @@
             "title": "Score",
             "type": "number"
           },
+          "score_applicable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "title": "Score Applicable"
+          },
+          "skill_match_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "title": "Skill Match Score"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -1996,7 +2602,9 @@
           "gaps",
           "learning_path",
           "report",
-          "created_at"
+          "created_at",
+          "score_applicable",
+          "skill_match_score"
         ],
         "title": "JobAnalysisRead",
         "type": "object"
@@ -2040,9 +2648,9 @@
           }
         },
         "required": [
-          "user_id",
           "title",
-          "jd_text"
+          "jd_text",
+          "user_id"
         ],
         "title": "JobAnalyzeRequest",
         "type": "object"
@@ -2443,6 +3051,48 @@
         "title": "NotificationRead",
         "type": "object"
       },
+      "ProfileFreshness": {
+        "properties": {
+          "built_from_evidence_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built From Evidence Revision"
+          },
+          "evidence_revision": {
+            "title": "Evidence Revision",
+            "type": "integer"
+          },
+          "profile_revision": {
+            "title": "Profile Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "needs_evidence",
+              "needs_build",
+              "legacy_unknown",
+              "stale",
+              "current"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "evidence_revision",
+          "profile_revision",
+          "built_from_evidence_revision"
+        ],
+        "title": "ProfileFreshness",
+        "type": "object"
+      },
       "ProfileItemRead": {
         "properties": {
           "category": {
@@ -2667,6 +3317,9 @@
             "title": "Count",
             "type": "integer"
           },
+          "freshness": {
+            "$ref": "#/components/schemas/ProfileFreshness"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ProfileItemRead"
@@ -2682,7 +3335,8 @@
         "required": [
           "user_id",
           "items",
-          "count"
+          "count",
+          "freshness"
         ],
         "title": "ProfileRead",
         "type": "object"
@@ -2702,6 +3356,18 @@
             },
             "title": "Evidence Ids",
             "type": "array"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
           },
           "note": {
             "default": "",
@@ -2928,6 +3594,16 @@
       "ReportInput": {
         "additionalProperties": false,
         "properties": {
+          "assessment_result_ids": {
+            "items": {
+              "maxLength": 36,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Assessment Result Ids",
+            "type": "array"
+          },
           "job_analysis_id": {
             "maxLength": 36,
             "minLength": 1,
@@ -3054,6 +3730,14 @@
             "title": "Created At",
             "type": "string"
           },
+          "effective_budget": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "readOnly": true,
+            "title": "Effective Budget",
+            "type": "object"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3135,7 +3819,8 @@
           "state",
           "session_id",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "effective_budget"
         ],
         "title": "RoleRead",
         "type": "object"
@@ -3735,9 +4420,9 @@
           }
         },
         "required": [
-          "user_id",
           "title",
-          "jd_text"
+          "jd_text",
+          "user_id"
         ],
         "title": "SavedJobCreate",
         "type": "object"
@@ -3758,6 +4443,10 @@
           },
           "notes": {
             "title": "Notes",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
             "type": "string"
           },
           "source_type": {
@@ -3787,9 +4476,70 @@
           "source_type",
           "source_url",
           "notes",
-          "created_at"
+          "created_at",
+          "revision"
         ],
         "title": "SavedJobRead",
+        "type": "object"
+      },
+      "SavedJobUpdate": {
+        "properties": {
+          "jd_text": {
+            "maxLength": 40000,
+            "minLength": 1,
+            "title": "Jd Text",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "revision": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Revision",
+            "type": "string"
+          },
+          "source_type": {
+            "default": "pasted",
+            "maxLength": 30,
+            "title": "Source Type",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "title": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "user_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "jd_text",
+          "user_id",
+          "revision"
+        ],
+        "title": "SavedJobUpdate",
         "type": "object"
       },
       "ScheduleCreate": {
@@ -4237,6 +4987,17 @@
           "input": {
             "title": "Input",
             "type": "string"
+          },
+          "owner_task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Task Id"
           },
           "parent_id": {
             "anyOf": [
@@ -5512,6 +6273,197 @@
           }
         },
         "summary": "Read Artifact",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/file-effects": {
+      "get": {
+        "operationId": "list_file_effects_api_v1_agent_file_effects_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List File Effects",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/file-effects/{effect_id}": {
+      "get": {
+        "operationId": "inspect_file_effect_api_v1_agent_file_effects__effect_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "effect_id",
+            "required": true,
+            "schema": {
+              "title": "Effect Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect File Effect",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/file-effects/{effect_id}/decision": {
+      "post": {
+        "operationId": "decide_file_effect_api_v1_agent_file_effects__effect_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "effect_id",
+            "required": true,
+            "schema": {
+              "title": "Effect Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileEffectDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide File Effect",
         "tags": [
           "agent"
         ]
@@ -8614,6 +9566,566 @@
         ]
       }
     },
+    "/api/v1/career/{user_id}/documents": {
+      "get": {
+        "operationId": "list_documents_api_v1_career__user_id__documents_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Documents Api V1 Career  User Id  Documents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Documents",
+        "tags": [
+          "career-documents"
+        ]
+      },
+      "post": {
+        "operationId": "create_document_api_v1_career__user_id__documents_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Document Api V1 Career  User Id  Documents Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Document",
+        "tags": [
+          "career-documents"
+        ]
+      }
+    },
+    "/api/v1/career/{user_id}/documents/draft": {
+      "post": {
+        "operationId": "create_draft_api_v1_career__user_id__documents_draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Draft Api V1 Career  User Id  Documents Draft Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Draft",
+        "tags": [
+          "career-documents"
+        ]
+      }
+    },
+    "/api/v1/career/{user_id}/documents/{document_id}": {
+      "delete": {
+        "operationId": "delete_document_api_v1_career__user_id__documents__document_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Document",
+        "tags": [
+          "career-documents"
+        ]
+      }
+    },
+    "/api/v1/career/{user_id}/documents/{version_id}/download": {
+      "get": {
+        "operationId": "download_document_api_v1_career__user_id__documents__version_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "md",
+              "enum": [
+                "md",
+                "docx"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Document",
+        "tags": [
+          "career-documents"
+        ]
+      }
+    },
+    "/api/v1/career/{user_id}/dossier": {
+      "get": {
+        "operationId": "get_dossier_api_v1_career__user_id__dossier_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Dossier Api V1 Career  User Id  Dossier Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dossier",
+        "tags": [
+          "career-documents"
+        ]
+      },
+      "put": {
+        "operationId": "put_dossier_api_v1_career__user_id__dossier_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DossierWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Dossier Api V1 Career  User Id  Dossier Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Dossier",
+        "tags": [
+          "career-documents"
+        ]
+      }
+    },
+    "/api/v1/career/{user_id}/dossier/source-draft/{evidence_id}": {
+      "get": {
+        "operationId": "get_source_draft_api_v1_career__user_id__dossier_source_draft__evidence_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "evidence_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Evidence Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Source Draft Api V1 Career  User Id  Dossier Source Draft  Evidence Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Source Draft",
+        "tags": [
+          "career-documents"
+        ]
+      }
+    },
     "/api/v1/catalog/courses": {
       "get": {
         "operationId": "get_courses_api_v1_catalog_courses_get",
@@ -8878,7 +10390,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConnectorImportRead"
+                  "$ref": "#/components/schemas/GitHubImportRead"
                 }
               }
             },
@@ -8896,6 +10408,67 @@
           }
         },
         "summary": "Import Github",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/github/preview": {
+      "post": {
+        "operationId": "preview_github_api_v1_connectors_github_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Github Api V1 Connectors Github Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Github",
         "tags": [
           "connectors"
         ]
@@ -9164,6 +10737,177 @@
         "summary": "Upsert Constraint",
         "tags": [
           "profile-extensions"
+        ]
+      }
+    },
+    "/api/v1/constraints/me/{kind}": {
+      "delete": {
+        "operationId": "clear_constraint_api_v1_constraints_me__kind__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Clear Constraint Api V1 Constraints Me  Kind  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Constraint",
+        "tags": [
+          "profile-extensions"
+        ]
+      }
+    },
+    "/api/v1/desktop/model": {
+      "get": {
+        "operationId": "read_desktop_model_api_v1_desktop_model_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Desktop Model",
+        "tags": [
+          "agent"
+        ]
+      },
+      "put": {
+        "operationId": "save_desktop_model_api_v1_desktop_model_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopModelSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Desktop Model",
+        "tags": [
+          "agent"
         ]
       }
     },
@@ -10032,6 +11776,100 @@
         "summary": "Read Evidence",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "list_analyses_api_v1_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 160,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Analyses Api V1 Jobs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Analyses",
+        "tags": [
+          "jobs"
         ]
       }
     },
@@ -11164,6 +13002,76 @@
         ]
       }
     },
+    "/api/v1/profiles/{user_id}/interview-stories/draft/{entry_id}": {
+      "get": {
+        "operationId": "draft_interview_story_api_v1_profiles__user_id__interview_stories_draft__entry_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Draft Interview Story Api V1 Profiles  User Id  Interview Stories Draft  Entry Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draft Interview Story",
+        "tags": [
+          "profile-extensions"
+        ]
+      }
+    },
     "/api/v1/profiles/{user_id}/interview-stories/{story_id}": {
       "delete": {
         "operationId": "delete_interview_story_api_v1_profiles__user_id__interview_stories__story_id__delete",
@@ -11993,6 +13901,74 @@
         ]
       }
     },
+    "/api/v1/reports/{report_id}/revision": {
+      "post": {
+        "operationId": "edit_report_api_v1_reports__report_id__revision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CareerReportEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerReportRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Report",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/runs": {
       "get": {
         "operationId": "list_runs_api_v1_runs_get",
@@ -12018,6 +13994,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
             }
           },
           {
@@ -12784,6 +14778,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "instance",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Instance",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -12837,6 +14841,46 @@
             "schema": {
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 160,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           },
           {
@@ -12959,6 +15003,25 @@
             }
           },
           {
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ids"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -13069,6 +15132,72 @@
           }
         },
         "summary": "Delete Saved Job",
+        "tags": [
+          "learning"
+        ]
+      },
+      "put": {
+        "operationId": "update_saved_job_api_v1_saved_jobs__job_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedJobUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedJobRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Saved Job",
         "tags": [
           "learning"
         ]

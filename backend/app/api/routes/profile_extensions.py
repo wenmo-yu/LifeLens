@@ -7,7 +7,7 @@ layout, and interview stories must point at the user's own Evidence.
 
 import json
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import delete, select
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.models.assessment import UserConstraint
+from app.models.career_documents import CareerDossier
 from app.models.evidence import Evidence
 from app.models.profile_extension import DimensionDefinition, ProfileExtension
 from app.runtime.store import check_write_scope
@@ -76,6 +77,22 @@ async def list_constraints(
         select(UserConstraint).where(UserConstraint.user_id == user_id)
     )
     return [{"kind": row.kind, "value": row.value, "strength": row.strength} for row in rows]
+
+
+@router.delete("/constraints/me/{kind}")
+async def clear_constraint(
+    kind: str, user_id: str, session: Session, authorization: Authorization = None,
+) -> dict:
+    await authorize_user(
+        session, user_id=user_id, authorization=authorization, required_scope="write",
+        touch=False,
+    )
+    await check_write_scope(session, user_id)
+    await session.execute(delete(UserConstraint).where(
+        UserConstraint.user_id == user_id, UserConstraint.kind == kind,
+    ))
+    await session.commit()
+    return {"deleted": True}
 
 
 @router.get("/profiles/{user_id}/dimensions")
@@ -268,6 +285,36 @@ async def list_interview_stories(
     }
 
 
+@router.get("/profiles/{user_id}/interview-stories/draft/{entry_id}")
+async def draft_interview_story(
+    user_id: str,
+    entry_id: UUID,
+    session: Session,
+    authorization: Authorization = None,
+) -> dict:
+    await authorize_user(
+        session, user_id=user_id, authorization=authorization, required_scope="read"
+    )
+    dossier = await session.get(CareerDossier, user_id)
+    entry = next(
+        (row for row in (dossier.entries if dossier else []) if row["id"] == str(entry_id)),
+        None,
+    )
+    if entry is None or entry["section"] not in {"project", "work", "internship", "research"}:
+        raise HTTPException(404, "Experience not found")
+    refs = list(await session.scalars(select(Evidence.id).where(
+        Evidence.user_id == user_id, Evidence.id.in_(entry.get("projection_ids", [])),
+    )))
+    if not refs:
+        raise HTTPException(409, "The experience no longer has an available evidence record")
+    story = InterviewStory(
+        user_id=user_id, title=entry["title"], evidence_ids=refs,
+        situation=" · ".join(filter(None, (entry["organization"], entry["period"]))),
+        task=entry["role"],
+    )
+    return {**story.model_dump(), "notes": entry["bullets"]}
+
+
 @router.post("/profiles/{user_id}/interview-stories")
 async def create_interview_story(
     user_id: str,
@@ -297,6 +344,7 @@ async def create_interview_story(
         value_json={
             "title": payload.title,
             "situation": payload.situation,
+            "task": payload.task,
             "action": payload.action,
             "result": payload.result,
             "status": "证据支持" if payload.evidence_ids else "待补证据",

@@ -8,6 +8,11 @@ MAX_PROMPT_BYTES = 60_000
 MAX_TOOL_RESULT_BYTES = 6_000
 MAX_EVIDENCE_REFS = 50
 MEMORY_BYTES = 2800
+_DECISION_KEYS = (
+    "score_applicable", "skill_match_score", "qualification_summary", "freshness",
+    "unresolved_required", "required_unknown_count", "required_gap_count",
+    "self_assessment_status",
+)
 _IMPORTANT = re.compile(
     r"必须|不要|只能|只用|每周|预算|截止|目标|约定|决定|优先|偏好|限制|"
     r"\b(?:must|only|never|budget|deadline|prefer|decision|we decided|per week|a week)\b",
@@ -57,7 +62,8 @@ def compact_result(payload: dict, *, tool: str = "") -> dict:
     if isinstance(subject, dict):
         keys = {"name", "skill", "priority", "status", "stage", "weeks", "goal", "evidence_ids"}
         result = {
-            key: subject[key] for key in ("analysis_id", "score", "title", "plan_id")
+            key: subject[key]
+            for key in ("analysis_id", "score", "title", "plan_id", *_DECISION_KEYS)
             if key in subject
         }
         for key in ("gaps", "skill_gaps", "matches", "job_matching", "learning_path"):
@@ -73,7 +79,12 @@ def compact_result(payload: dict, *, tool: str = "") -> dict:
             )
             result["truncated"] = True
             if isinstance(payload.get("extraction"), dict):
-                result["extraction"] = payload["extraction"]
+                result["extraction"] = {
+                    key: payload["extraction"][key]
+                    for key in ("method", "identified_count", "retained_count", "truncated",
+                                "unresolved_required", "fallback_reason")
+                    if key in payload["extraction"]
+                }
             for key in ("matches", "job_matching", "learning_path", "gaps", "skill_gaps"):
                 while result_size(result) > MAX_TOOL_RESULT_BYTES and result.get(key):
                     result[key].pop()
@@ -82,6 +93,7 @@ def compact_result(payload: dict, *, tool: str = "") -> dict:
             return {"truncated": True, "jobs": [
                 {
                     "analysis_id": job["analysis_id"], "title": _excerpt(job["title"], 180),
+                    **{key: job[key] for key in _DECISION_KEYS if key in job},
                     "score": job["score"], "gaps": _rows(sorted(
                         job["gaps"], key=lambda row: row.get("priority") != "required",
                     ), keys, limit=3),
@@ -91,6 +103,7 @@ def compact_result(payload: dict, *, tool: str = "") -> dict:
         if tool in {"get_profile", "get_learning_progress"}:
             return {
                 "truncated": True, "total": len(payload.get("items", [])),
+                **({"freshness": payload["freshness"]} if "freshness" in payload else {}),
                 "items": _rows(payload.get("items", []), keys | {
                     "category", "level", "confidence", "actual_hours",
                 }, limit=12),

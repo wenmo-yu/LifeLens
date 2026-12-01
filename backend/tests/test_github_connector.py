@@ -69,7 +69,7 @@ async def test_fetch_builds_items_without_leaking_token():
     assert skipped == 0
     assert len(items) == 1
     item = items[0]
-    assert item.external_id == "github:octo/demo@2026-11-01T10:00:00Z"
+    assert item.external_id == f"github:octo/demo:{item.metadata['github_snapshot']}"
     assert "README 摘录" in item.content
     assert "FastAPI" in item.content
     assert item.metadata["claim_strength"] == "self_reported_published"
@@ -183,3 +183,43 @@ async def test_import_endpoint_stores_evidence_and_handles_errors(client, monkey
     )
     assert failed.status_code == 422
     assert "令牌无效" in failed.json()["detail"]
+
+
+async def test_preview_imports_only_reviewed_snapshot_and_keeps_project_counts(client, monkeypatch):
+    readme = "使用 Python 完成项目核对。\n\n" + "\n\n".join(
+        f"第 {index} 项实践。" * 60 for index in range(8)
+    )
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/user":
+            return httpx.Response(200, json={"login": "octo"})
+        if path == "/repos/octo/demo":
+            return httpx.Response(200, json=_repo_payload(id=812))
+        if path == "/repos/octo/demo/readme":
+            return httpx.Response(200, text=readme)
+        return httpx.Response(404)
+
+    async def fetch(**kwargs):
+        return await fetch_github_items(transport=_transport(handler), **kwargs)
+
+    monkeypatch.setattr(connectors_route, "fetch_github_items", fetch)
+    user = {"user_id": "github-preview"}
+    preview = await client.post("/api/v1/connectors/github/preview", json={
+        **user, "token": TOKEN, "repos": ["octo/demo", "octo/hidden"],
+    })
+    assert preview.is_success, preview.text
+    choices = preview.json()["choices"]
+    assert len(choices) == 1 and choices[0]["repo"] == "octo/demo"
+    assert preview.json()["diagnostics"][0]["repo"] == "octo/hidden"
+    assert (await client.get("/api/v1/evidence", params=user)).json()["items"] == []
+
+    selection = {**user, "token": TOKEN, "repos": ["octo/demo"],
+                 "reviewed_snapshots": {"octo/demo": choices[0]["snapshot"]}}
+    got = await client.post("/api/v1/connectors/github/import", json=selection)
+    assert got.is_success, got.text
+    body = got.json()
+    assert body["source_items_created"] == 1 and body["evidence_chunks_created"] > 1
+    assert TOKEN not in got.text and TOKEN not in preview.text
+    duplicate = await client.post("/api/v1/connectors/github/import", json=selection)
+    assert duplicate.json()["duplicate_sources"] == 1
+    assert duplicate.json()["evidence_chunks_created"] == 0

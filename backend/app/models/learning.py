@@ -49,6 +49,7 @@ class LearningProgress(Base):
     evidence_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     actual_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
     )

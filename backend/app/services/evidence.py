@@ -11,6 +11,7 @@ from app.ingestion.contract import content_fingerprint
 from app.models.evidence import Evidence
 from app.runtime.index_outbox import enqueue_index, try_index_now
 from app.runtime.store import check_write_scope
+from app.services.profile_state import record_evidence_change
 
 
 def _source_entry(source_type: str, source_name: str, metadata: dict[str, Any]) -> dict[str, Any]:
@@ -64,6 +65,7 @@ async def resolve_evidence(
         record = Evidence(**values)
         session.add(record)
         await session.flush()
+        await record_evidence_change(session, user_id)
         return record
     record = await session.scalar(query)
     if record is None:
@@ -72,7 +74,9 @@ async def resolve_evidence(
         )
         await session.execute(statement)
         record = (await session.scalars(query)).one()
-    _append_source(record, entry)
+        await record_evidence_change(session, user_id)
+    elif _append_source(record, entry):
+        await record_evidence_change(session, user_id)
     return record
 
 

@@ -1,12 +1,25 @@
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class CareerReportGenerateRequest(BaseModel):
-    user_id: str = Field(min_length=1, max_length=128)
+class ReportDraftInput(BaseModel):
     job_analysis_id: str = Field(min_length=1, max_length=36)
+    assessment_result_ids: list[Annotated[str, Field(min_length=1, max_length=36)]] = Field(
+        default_factory=list, max_length=3,
+    )
+
+
+class CareerReportGenerateRequest(ReportDraftInput):
+    user_id: str = Field(min_length=1, max_length=128)
+
+
+class CareerReportEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action_plan: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(max_length=12)
+    note: str = Field(default="", max_length=2000)
 
 
 class CareerReportRead(BaseModel):

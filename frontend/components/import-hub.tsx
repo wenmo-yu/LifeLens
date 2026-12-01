@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSourceRegistry, importGitHubRepos, importPublicLinks, type SourceSpec } from "@/lib/api";
+import { getSourceRegistry, importGitHubRepos, importPublicLinks, previewGitHubRepos,
+  type GitHubPreview, type SourceSpec } from "@/lib/api";
 
 type LinkDraft = { url: string; title: string; note: string; confirmed: boolean };
 
-export function ImportHub({ userId, onNotice }: {
-  userId: string; onNotice: (text: string) => void;
+export function ImportHub({ userId, onNotice, onImported }: {
+  userId: string; onNotice: (text: string) => void; onImported: () => void;
 }) {
   const [sources, setSources] = useState<SourceSpec[]>([]);
   const [draft, setDraft] = useState<LinkDraft>({
@@ -16,6 +17,9 @@ export function ImportHub({ userId, onNotice }: {
   const [repos, setRepos] = useState("");
   const [repoConsent, setRepoConsent] = useState(false);
   const [githubBusy, setGithubBusy] = useState(false);
+  const [preview, setPreview] = useState<GitHubPreview | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [diagnostics, setDiagnostics] = useState<GitHubPreview["diagnostics"]>([]);
 
   useEffect(() => {
     void getSourceRegistry().then((payload) => setSources(payload.sources)).catch(() => undefined);
@@ -31,30 +35,46 @@ export function ImportHub({ userId, onNotice }: {
       url: draft.url.trim(), title: draft.title.trim(),
       note: draft.note.trim(), confirmed: true,
     }]).then((result) => {
+      onImported();
       onNotice(`已生成 ${result.created_count} 条证据卡，跳过 ${result.skipped_count} 条；系统未访问链接。`);
       setDraft({ url: "", title: "", note: "", confirmed: false });
     }).catch((error) => onNotice(error instanceof Error ? error.message : "保存失败"));
   }
 
-  function submitGithub() {
+  function previewGithub() {
     const repoList = repos.split(/[\n,]+/).map((row) => row.trim()).filter(Boolean);
     if (token.trim().length < 20) {
       onNotice("请粘贴完整的只读令牌（通常以 github_pat_ 或 ghp_ 开头）。");
       return;
     }
     if (!repoConsent) {
-      onNotice("请确认仓库属于你自己，且令牌只有只读权限。");
+      onNotice("请确认使用只读令牌读取你选择的项目资料。");
       return;
     }
     setGithubBusy(true);
-    void importGitHubRepos(userId, token.trim(), repoList).then((result) => {
-      onNotice(`已读取 ${result.created_count} 个仓库，跳过 ${result.skipped_count} 个；令牌未保存。`);
+    void previewGitHubRepos(userId, token.trim(), repoList).then((result) => {
+      setPreview(result);
+      setChecked([]);
+      setDiagnostics(result.diagnostics);
+      if (!result.choices.length) setToken("");
+      onNotice(result.choices.length ? "请检查并勾选要导入的项目。" : "当前没有可导入的仓库资料。");
+    }).catch((error) => {
       setToken("");
-      setRepos("");
-      setRepoConsent(false);
-    }).catch((error) => onNotice(
-      error instanceof Error ? error.message : "GitHub 导入失败，令牌未保存。",
-    )).finally(() => setGithubBusy(false));
+      onNotice(error instanceof Error ? error.message : "无法预览 GitHub 项目。");
+    }).finally(() => setGithubBusy(false));
+  }
+
+  function submitGithub() {
+    if (!preview || !checked.length || githubBusy) return;
+    const reviewed = Object.fromEntries(preview.choices.filter((item) => checked.includes(item.repo))
+      .map((item) => [item.repo, item.snapshot]));
+    setGithubBusy(true);
+    void importGitHubRepos(userId, token.trim(), Object.keys(reviewed), reviewed).then((result) => {
+      onImported();
+      setDiagnostics([...preview.diagnostics, ...result.diagnostics]);
+      onNotice(`导入 ${result.source_items_created} 个项目，新增 ${result.evidence_chunks_created} 条证据；重复 ${result.duplicate_sources}，跳过 ${result.skipped_sources}。`);
+    }).catch((error) => onNotice(error instanceof Error ? error.message : "GitHub 导入失败。"))
+      .finally(() => { setToken(""); setPreview(null); setChecked([]); setGithubBusy(false); });
   }
 
   return (
@@ -102,21 +122,35 @@ export function ImportHub({ userId, onNotice }: {
           <label>只读令牌
             <input type="password" value={token} autoComplete="off" spellCheck={false}
               placeholder="github_pat_… 或 ghp_…"
-              onChange={(event) => setToken(event.target.value)} />
+              disabled={githubBusy || Boolean(preview)} onChange={(event) => setToken(event.target.value)} />
           </label>
           <label>仓库（可选，每行一个 owner/name；留空则取最近推送的 10 个）
             <textarea value={repos} placeholder={"octo/demo\nocto/another-repo"}
-              onChange={(event) => setRepos(event.target.value)} />
+              disabled={githubBusy || Boolean(preview)} onChange={(event) => setRepos(event.target.value)} />
           </label>
         </div>
         <label className="link-consent">
           <input type="checkbox" checked={repoConsent}
-            onChange={(event) => setRepoConsent(event.target.checked)} />
-          <span>我确认这些仓库属于我自己，令牌只勾选了 Contents 与 Metadata 的只读权限。</span>
+            disabled={githubBusy || Boolean(preview)} onChange={(event) => setRepoConsent(event.target.checked)} />
+          <span>我允许用只读令牌预览所选项目，并将在预览后决定入库条目。</span>
         </label>
-        <button type="button" disabled={githubBusy} onClick={submitGithub}>
-          {githubBusy ? "读取中…" : "读取仓库并生成证据"}
-        </button>
+        {preview ? <>
+          {preview.choices.map((item) => <details key={item.repo}>
+            <summary>{item.name} · {item.visibility}</summary>
+            <label><input type="checkbox" checked={checked.includes(item.repo)} disabled={githubBusy}
+              onChange={(event) => setChecked((prior) => event.target.checked
+                ? [...prior, item.repo] : prior.filter((repo) => repo !== item.repo))} />导入此仓库</label>
+            <p>{item.content}</p>
+          </details>)}
+          <button type="button" disabled={githubBusy || !checked.length} onClick={submitGithub}>导入选中的项目</button>
+          <button type="button" className="secondary" disabled={githubBusy} onClick={() => {
+            setToken(""); setPreview(null); setChecked([]);
+          }}>取消</button>
+        </> : <button type="button" disabled={githubBusy} onClick={previewGithub}>
+          {githubBusy ? "读取中…" : "预览仓库"}
+        </button>}
+        {diagnostics.length > 0 && <ul>{diagnostics.map((item) =>
+          <li key={`${item.repo}:${item.status}`}>{item.repo} · {item.message}</li>)}</ul>}
         <details className="github-guide">
           <summary>怎么创建一个最小权限的令牌（约 1 分钟）</summary>
           <ol>

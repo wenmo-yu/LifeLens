@@ -31,7 +31,13 @@ def build_learning_path(matches: list[dict], *, title: str, weekly_hours: int) -
             item["name"],
         )
     )
-    by_name = {item["name"]: item for item in candidates}
+    by_name = {}
+    for item in candidates:
+        prev = by_name.get(item["name"])
+        if prev is None:
+            by_name[item["name"]] = item
+        elif item.get("minimum_level", 3) > prev.get("minimum_level", 3):
+            by_name[item["name"]] = {**prev, "minimum_level": item["minimum_level"]}
     ordered = {}
 
     def place(item: dict) -> None:
@@ -42,7 +48,7 @@ def build_learning_path(matches: list[dict], *, title: str, weekly_hours: int) -
                 place(prior)
         ordered[name] = item
 
-    for candidate in candidates:
+    for candidate in by_name.values():
         place(candidate)
     planned = list(ordered.values())[:4]
     use_shared_project = sum(item["name"] in SHARED_PROJECT for item in planned) >= 2
@@ -50,10 +56,11 @@ def build_learning_path(matches: list[dict], *, title: str, weekly_hours: int) -
     next_week = 1
     for index, item in enumerate(planned, start=1):
         level = item.get("level", 0)
+        target_level = item.get("minimum_level", 3)
         hours = (
             (18 if item["priority"] == "required" else 10)
             if level == 0
-            else (6 + max(0, 3 - level) * 3)
+            else (6 + max(0, target_level - level) * 3)
         )
         weeks = max(1, ceil(hours / weekly_hours))
         practice, artifact = PRACTICE_TASKS.get(
@@ -69,6 +76,7 @@ def build_learning_path(matches: list[dict], *, title: str, weekly_hours: int) -
                 "skill": item["name"],
                 "priority": item["priority"],
                 "current_level": level,
+                "target_level": target_level,
                 "estimated_hours": hours,
                 "start_week": next_week,
                 "weeks": weeks,

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,10 +18,18 @@ class ProfileItemRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ProfileFreshness(BaseModel):
+    status: Literal["needs_evidence", "needs_build", "legacy_unknown", "stale", "current"]
+    evidence_revision: int
+    profile_revision: int
+    built_from_evidence_revision: int | None
+
+
 class ProfileRead(BaseModel):
     user_id: str
     items: list[ProfileItemRead]
     count: int
+    freshness: ProfileFreshness
 
 
 class ProfileProposalCreate(BaseModel):

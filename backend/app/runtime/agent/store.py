@@ -769,7 +769,7 @@ async def wait_for_approval(
 
 async def decide_approval(
     session: AsyncSession, *, user_id: str, run_id: str, approve: bool,
-    approval_id: str,
+    approval_id: str, confirm_self_assessment: bool = False,
 ) -> AgentRun | None:
     await lock_user_scope(session, user_id)
     run = await session.scalar(
@@ -802,6 +802,9 @@ async def decide_approval(
     if approve:
         await require_run_authority(session, run)
     approval.status = "approved" if approve else "denied"
+    approval.self_assessment_confirmed = (
+        approve and approval.tool == "save_job_analysis" and confirm_self_assessment
+    )
     approval.decision_by = user_id
     approval.decided_at = datetime.now(UTC)
     run.confirmation = approval.status

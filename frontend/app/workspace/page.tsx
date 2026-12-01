@@ -2,21 +2,22 @@
 
 import { ImportResultCard } from "@/components/import-result-card";
 import { AssessmentCard } from "@/components/assessment-card";
+import { CareerDocuments } from "@/components/career-documents";
 import { ImportHub } from "@/components/import-hub";
 import { CapabilityCards, ProfileModes } from "@/components/profile-enhancements";
 import { CourseCatalog, LearningBoard, RoleSuggestions } from "@/components/learning-board";
 import { CoverageCard, EvidenceTimeline, ProfileRadar, SkillMatrix } from "@/components/profile-insights";
-import { matchStatus, ReportOverview, ScoreBreakdown } from "@/components/score-breakdown";
+import { EvidenceReference, matchStatus, ReportOverview, ScoreBreakdown } from "@/components/score-breakdown";
 import { RunCenter } from "@/components/run-center";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   SESSION_CHANGE, clearAccessToken, getEvaluationRuns, getObservabilitySummary,
-  getWorkspaceSession, registerOwner, resetWorkspaceRequests, runBenchmarkRegression, setAccessToken,
+  getWorkspaceSession, listAssessmentResults, registerOwner, resetWorkspaceRequests, runBenchmarkRegression, setAccessToken,
   workspaceRequestSignal,
-  type EvaluationRun, type KnowledgeMode, type LearningPlanStep, type ObservabilitySummary,
-  type JobSelfAssessment, type WorkspaceSession,
+  type AssessmentResult, type EvaluationRun, type KnowledgeMode, type LearningPlanStep, type ObservabilitySummary,
+  type JobSelfAssessment, type SavedJob, type WorkspaceSession,
 } from "@/lib/api";
 import { useWorkspace } from "@/lib/use-workspace";
 import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
@@ -130,8 +131,14 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
   canOperate: boolean;
   onDeleted: (message: string) => void;
 }) {
+  const [selectedJobIds, setSelectedJobIds] = useState<string[]>([]);
+  const [savedSearch, setSavedSearch] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
+  const [savedEdit, setSavedEdit] = useState<SavedJob | null>(null);
+  const [assessmentChoices, setAssessmentChoices] = useState<AssessmentResult[] | null>(null);
+  const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<string[]>([]);
   const {
-    evidenceText, setEvidenceText, profile, overview, evidenceList, jobTitle, setJobTitle, jdText, setJdText, weeklyHours, setWeeklyHours, education, setEducation, confirmedGaps, setConfirmedGaps, analysis, analysisChanged, roleSuggestions, courses, savedJobs, savedJobTitle, setSavedJobTitle, report, chatInput, setChatInput, chat, knowledgeMode, setKnowledgeMode, wikiSources, wikiSelection, setWikiSelection, wikiTitle, setWikiTitle, confirmWiki, setConfirmWiki, openedWiki, memoryInput, setMemoryInput, proposal, evaluation, telemetry, deleteEvidenceId, setDeleteEvidenceId, accountDeletionConfirm, setAccountDeletionConfirm, auditEvents, busy, notice, setNotice, resourceStatus, retryResources, browserDraft, setBrowserDraft, selectedCaptureItems, setSelectedCaptureItems, latestRun, importResult, setImportResult, tasksVersion, openRunResult, handleBuildProfile, handleJob, handleSaveJob, handleRecommendRoles, handleProgress, handleChat, loadWikiSources, handleWikiCompile, openWiki, handleReport, handleReportDownload, handleProposal, handleDecision, handleBilibili, handleWeibo, handleBrowserCapture, handleConfirmBrowserCapture, handleMedia, handleDocument, handleEvaluation, handleExport, handleLoadAudit, handleDeleteEvidence, handleDeleteAccount, skills,
+    evidenceText, setEvidenceText, profile, overview, evidenceList, jobTitle, setJobTitle, jdText, setJdText, weeklyHours, setWeeklyHours, education, setEducation, confirmedGaps, setConfirmedGaps, analysis, analysisChanged, roleSuggestions, courses, savedJobs, savedJobTitle, setSavedJobTitle, report, chatInput, setChatInput, chat, knowledgeMode, setKnowledgeMode, wikiSources, wikiSelection, setWikiSelection, wikiTitle, setWikiTitle, confirmWiki, setConfirmWiki, openedWiki, memoryInput, setMemoryInput, proposal, evaluation, telemetry, deleteEvidenceId, setDeleteEvidenceId, accountDeletionConfirm, setAccountDeletionConfirm, auditEvents, busy, notice, setNotice, resourceStatus, retryResources, browserDraft, setBrowserDraft, selectedCaptureItems, setSelectedCaptureItems, latestRun, importResult, setImportResult, tasksVersion, openRunResult, handleBuildProfile, handleJob, handleSaveJob, handleCompareJobs, handleOpenJob, jobComparison, savedFilter, setSavedFilter, handleEditSavedJob, handleDeleteSavedJob, jobHistory, loadJobHistory, handleRecommendRoles, planProgress, handleProgress, handleChat, loadWikiSources, handleWikiCompile, openWiki, handleReport, handleReportRevision, handleReportDownload, handleProposal, handleDecision, handleBilibili, handleWeibo, handleBrowserCapture, handleConfirmBrowserCapture, handleMedia, handleDocument, handleEvaluation, handleExport, handleLoadAudit, handleDeleteEvidence, handleDeleteAccount, skills,
   } = useWorkspace(userId, canOperate, onDeleted);
   const currentAnalysis = analysisChanged ? null : analysis;
 
@@ -162,6 +169,8 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           <a href="#report"><b>3</b><span><strong>职业报告</strong><small>Report</small></span></a>
           <a href="#copilot"><b>4</b><span><strong>追问</strong><small>Copilot</small></span></a>
           <a href="#assessment"><b>5</b><span><strong>自我探索</strong><small>Optional</small></span></a>
+          <a href="#dossier">个人档案</a>
+          <a href="#outputs">我的产出</a>
         </nav>
       </div>
 
@@ -184,6 +193,13 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           <form id="import-form" className="panel input-panel" onSubmit={handleBuildProfile}>
             <label>个人经历与自述<textarea rows={9} value={evidenceText} onChange={(event) => setEvidenceText(event.target.value)} required /></label>
             <button disabled={busy !== null}>{busy === "profile" ? "正在构建…" : "导入并生成画像"}<span>↗</span></button>
+            <button type="button" className="secondary" onClick={() => handleBuildProfile()}
+              disabled={busy !== null || (profile?.freshness?.status === "needs_evidence" && evidenceList.length === 0)}>
+              根据已导入的资料更新画像
+            </button>
+            {profile?.freshness?.status === "needs_evidence" && <small>请先导入可读资料。扫描件有待 OCR 时可以另传带文字层的文件。</small>}
+            {(["stale", "needs_build", "legacy_unknown"] as const).some((status) => status === profile?.freshness?.status)
+              && <small>资料尚未纳入当前画像。更新后可用于岗位技能分析。</small>}
           </form>
           <div className="panel profile-panel">
             <div className="panel-title"><h3>Structured Profile</h3><span>{profile ? `${profile.count} ITEMS` : "WAITING"}</span></div>
@@ -219,7 +235,8 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           </div>
         )}
         <ProfileModes userId={userId} onNotice={(text) => setNotice({ kind: "ok", text })} />
-        <ImportHub userId={userId} onNotice={(text) => setNotice({ kind: "ok", text })} />
+        <ImportHub userId={userId} onImported={retryResources}
+          onNotice={(text) => setNotice({ kind: "ok", text })} />
         <div className="connector-strip">
           <div><span>IMPORT HUB / 用户主动提供</span><h3>从个人数据源继续补充证据</h3><p>只支持用户上传文件、平台导出文件与当前页手动采集；不读取 Cookie、不自动翻页、不后台爬取。点赞/收藏/关注只作兴趣线索，不会变成能力事实。</p></div>
           <label className="upload-card"><b>Bilibili Export</b><small>JSON · 视频标题 / 简介 / 字幕 / 标签</small><input type="file" accept="application/json,.json" onChange={handleBilibili} disabled={busy !== null} /><i>{busy === "bilibili" ? "导入中…" : "选择导出文件 ↗"}</i></label>
@@ -273,9 +290,10 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           </div>
           <div className="score-card">
             <span>证据支持的匹配</span>
-            <strong>{currentAnalysis?.matches.length
-              ? <>{currentAnalysis.score}<small>%</small></>
-              : <span className="score-empty">{currentAnalysis ? "仅资格" : "待分析"}</span>}</strong>
+            <strong>{currentAnalysis?.skill_match_score != null
+              ? <>{currentAnalysis.skill_match_score}<small>%</small></>
+              : <span className="score-empty">{currentAnalysis?.score_applicable === false
+                ? "本次无技能分" : currentAnalysis ? "历史分析" : "待分析"}</span>}</strong>
             <p>{analysisChanged ? "岗位输入已变化，请重新分析。" : currentAnalysis?.report.recommendation ?? "完成画像后提交岗位描述"}</p>
             {currentAnalysis && <small className="score-disclaimer">
               规则匹配分，不是录用概率
@@ -287,8 +305,100 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
         <div className="jd-save-row">
           <label>保存当前 JD 用于对比<input value={savedJobTitle} placeholder={jobTitle || "岗位名称"} onChange={(event) => setSavedJobTitle(event.target.value)} /></label>
           <button type="button" onClick={handleSaveJob} disabled={busy !== null}>保存 JD</button>
-          <span>已保存 {savedJobs.length} 份 · 最多对比 3 份</span>
+          <span>可选择两到三份进行对比</span>
         </div>
+        <details><summary>岗位收藏与对比</summary>
+          <form className="input-panel" onSubmit={(event) => {
+            event.preventDefault();
+            setSavedFilter({ q: savedSearch.trim(), offset: 0 });
+          }}>
+            <label>搜索收藏<input value={savedSearch} maxLength={160}
+              onChange={(event) => setSavedSearch(event.target.value)} /></label>
+            <button disabled={busy !== null}>查找岗位</button>
+          </form>
+          {!savedJobs.length && <p>当前页没有匹配的岗位。</p>}
+          {savedJobs.slice(0, 10).map((job) => <div key={job.id}>
+            <label><input type="checkbox" checked={selectedJobIds.includes(job.id)}
+              disabled={busy !== null || (selectedJobIds.length >= 3 && !selectedJobIds.includes(job.id))}
+              onChange={(event) => setSelectedJobIds((prior) => event.target.checked
+                ? [...prior, job.id] : prior.filter((id) => id !== job.id))} />{job.title}</label>
+            <button className="secondary" type="button" disabled={busy !== null}
+              onClick={() => handleOpenJob(job)}>打开 JD</button>
+            <button className="secondary" type="button" disabled={busy !== null}
+              onClick={() => setSavedEdit(job)}>编辑收藏</button>
+            <button className="secondary" type="button" disabled={busy !== null}
+              onClick={() => {
+                if (window.confirm(`从收藏移除「${job.title}」？`)) void handleDeleteSavedJob(job.id, () => {
+                  setSelectedJobIds((prior) => prior.filter((id) => id !== job.id));
+                  setSavedEdit((prior) => prior?.id === job.id ? null : prior);
+                });
+              }}>移除收藏</button>
+          </div>)}
+          {savedFilter.offset > 0 && <button type="button" className="secondary" disabled={busy !== null}
+            onClick={() => setSavedFilter({ ...savedFilter, offset: savedFilter.offset - 10 })}>上一页收藏</button>}
+          {savedJobs.length > 10 && <button type="button" className="secondary" disabled={busy !== null}
+            onClick={() => setSavedFilter({ ...savedFilter, offset: savedFilter.offset + 10 })}>下一页收藏</button>}
+          {savedEdit && <form className="input-panel" onSubmit={(event) => {
+            event.preventDefault();
+            void handleEditSavedJob(savedEdit, () => setSavedEdit(null));
+          }}>
+            <label>收藏标题<input maxLength={255} required value={savedEdit.title}
+              onChange={(event) => setSavedEdit({ ...savedEdit, title: event.target.value })} /></label>
+            <label>收藏原文<textarea maxLength={40000} required value={savedEdit.jd_text}
+              onChange={(event) => setSavedEdit({ ...savedEdit, jd_text: event.target.value })} /></label>
+            <label>收藏备注<textarea maxLength={4000} value={savedEdit.notes}
+              onChange={(event) => setSavedEdit({ ...savedEdit, notes: event.target.value })} /></label>
+            <button disabled={busy !== null}>保存收藏修改</button>
+            <button type="button" className="secondary" onClick={() => setSavedEdit(null)}>取消编辑</button>
+          </form>}
+          {selectedJobIds.length > 0 && <p>已选 {selectedJobIds.length} 份
+            <button type="button" className="secondary" disabled={busy !== null}
+              onClick={() => setSelectedJobIds([])}>清除选择</button></p>}
+          <button type="button" disabled={busy !== null || selectedJobIds.length < 2}
+            onClick={() => handleCompareJobs(selectedJobIds)}>对比所选 JD</button>
+          {jobComparison.length === selectedJobIds.length && jobComparison.length > 0 &&
+            jobComparison.every((job) => selectedJobIds.includes(job.id)) &&
+            <div className="role-grid">{jobComparison.map((job) => {
+              const comparison = job.analysis;
+              return <article key={job.id}>
+                <h4>{job.title}</h4>
+                {comparison?.freshness === "current" ? <>
+                  <p>技能匹配 {comparison.skill_match_score == null ? "无适用技能分" : `${comparison.skill_match_score}%`}</p>
+                  <p>技能组有证据 {comparison.coverage.assessed_groups} / {comparison.coverage.total_skill_groups}</p>
+                  <p>必需技能待核实 {comparison.required_unknown_count} 项 · 确认缺口 {comparison.required_gap_count} 项</p>
+                  <p>必需资格待核实 {comparison.qualification_summary.required_unknown} 项 · 暂不符合 {comparison.qualification_summary.required_not_met} 项</p>
+                  {comparison.unresolved_required && <p>有必需条件需对照原文核实。</p>}
+                  <p>已排入学习计划 {comparison.estimated_hours} 小时</p>
+                  <p>{comparison.recommendation}</p>
+                  <a href={`/workspace?analysis=${encodeURIComponent(comparison.analysis_id)}#matching`}>查看分析详情</a>
+                </> : <p>{comparison?.freshness === "stale" ? "分析已过期。请打开 JD 重新分析。" : "请打开 JD 并完成岗位分析。"}</p>}
+                <details><summary>查看 JD 原文</summary><p style={{ whiteSpace: "pre-wrap" }}>{job.jd_text}</p></details>
+              </article>;
+            })}</div>}
+        </details>
+        <details onToggle={(event) => {
+          if (event.currentTarget.open && !jobHistory) loadJobHistory();
+        }}><summary>岗位分析历史</summary>
+          <form className="input-panel" onSubmit={(event) => {
+            event.preventDefault();
+            loadJobHistory(historySearch.trim());
+          }}>
+            <label>搜索分析标题<input maxLength={160} value={historySearch}
+              onChange={(event) => setHistorySearch(event.target.value)} /></label>
+            <button disabled={busy !== null}>查找分析</button>
+          </form>
+          {jobHistory && <>
+            {!jobHistory.items.length && <p>当前页没有岗位分析。</p>}
+            <ul>{jobHistory.items.map((item) => <li key={item.id}>
+              <a href={`/workspace?analysis=${encodeURIComponent(item.id)}#matching`}>{item.title}</a>
+              {" · "}{item.freshness === "current" ? "当前" : "历史"}{" · "}{item.created_at.slice(0, 10)}
+            </li>)}</ul>
+            {jobHistory.offset > 0 && <button type="button" className="secondary" disabled={busy !== null}
+              onClick={() => loadJobHistory(jobHistory.q, jobHistory.offset - 15)}>上一页分析</button>}
+            {jobHistory.has_more && <button type="button" className="secondary" disabled={busy !== null}
+              onClick={() => loadJobHistory(jobHistory.q, jobHistory.offset + 15)}>下一页分析</button>}
+          </>}
+        </details>
         <div className="role-actions">
           <button type="button" onClick={handleRecommendRoles} disabled={busy !== null}>{busy === "roles" ? "生成中…" : "查看相邻职业方向"}</button>
           <small>方向来自本地教学模板；理由必须回到真实技能与证据，不使用人格测评结果排序。</small>
@@ -297,18 +407,29 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
         {currentAnalysis && <div className="match-grid">
           <div className="match-table">
             <div className="table-row head"><span>岗位要求</span><span>状态</span><span>证据</span></div>
-            {currentAnalysis.matches.map((match) => <div className="table-row" key={match.name}>
+            {currentAnalysis.matches.map((match, index) => <div className="table-row" key={match.id ?? index}>
               <span>{match.name}<small>{match.priority === "preferred" ? "加分项" : "必需"}{match.alternative_group && " · 同组任选其一"}</small></span>
               <span className={`pill ${match.status}`}>{matchStatus(match)}</span>
-              <span>{match.evidence_ids.length ? `${match.evidence_ids.length} 条` : "暂无"}</span>
+              <div>{match.evidence_ids.map((id, index) => <EvidenceReference key={id}
+                id={id} label={`证据 ${index + 1}`} />)}
+                {match.conflicting_evidence_ids?.map((id) => <EvidenceReference key={id}
+                  id={id} label="核对与自陈冲突的旧证据" />)}
+                {!match.evidence_ids.length && !match.conflicting_evidence_ids?.length && <span>暂无</span>}
+              </div>
             </div>)}
           </div>
           <div className="path-card"><h3>学习与练习</h3><p className="path-disclaimer">为已确认的缺口和部分满足的要求安排练习。</p>{currentAnalysis.learning_path.length ? currentAnalysis.learning_path.map((step) => <article key={step.skill}><b>0{step.stage}</b><div><strong>{step.skill}</strong><p>{step.goal}</p><small>{step.start_week ? `第 ${step.start_week} 周起 · ` : ""}预计 {step.weeks} 周{step.estimated_hours ? ` / ${step.estimated_hours} 小时` : ""}</small></div></article>) : <Empty text="先核实证据，或确认需要学习的技能。" />}</div>
         </div>}
-        {currentAnalysis && <LearningBoard steps={currentAnalysis.learning_path as LearningPlanStep[]} onProgress={handleProgress} />}
+        {analysis && <LearningBoard key={analysis.id} steps={analysis.learning_path as LearningPlanStep[]}
+          items={planProgress} busy={busy !== null} onProgress={handleProgress} />}
+        {!!analysis?.report.unplanned_gaps?.length && <p className="insight-note">
+          本轮尚未排入学习计划的技能 · {analysis.report.unplanned_gaps.join("、")}
+        </p>}
         <CourseCatalog courses={courses} />
       </section>
 
+      <CareerDocuments userId={userId} evidence={evidenceList}
+        analysisId={currentAnalysis?.id} onDossierSaved={retryResources} />
       <section className="workspace report-section" id="report">
         <div className="section-heading">
           <div><span>03</span><h2>完整职业报告</h2></div>
@@ -320,9 +441,24 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
             <h3>{report?.title ?? "等待岗位分析"}</h3>
             <p>{report?.content.executive_summary ?? "先完成目标 JD 分析，再生成八个固定章节的职业报告。模型只负责在证据边界内润色；不可用时自动生成确定性版本。"}</p>
             <div className="report-actions">
-              <button type="button" onClick={handleReport} disabled={busy !== null || !currentAnalysis}>{busy === "report" ? "生成中…" : report ? "生成新版本" : "生成职业报告"}</button>
+              <button type="button" onClick={() => handleReport(selectedAssessmentIds)} disabled={busy !== null || !currentAnalysis}>{busy === "report" ? "生成中…" : report ? "生成新版本" : "生成职业报告"}</button>
               <button type="button" className="secondary" onClick={handleReportDownload} disabled={busy !== null || !report}>{busy === "report-download" ? "导出中…" : "下载 Markdown"}</button>
             </div>
+            <details><summary>选择要加入报告的自我探索记录（可选）</summary>
+              <button type="button" className="secondary" onClick={() => void listAssessmentResults(userId)
+                .then((rows) => {
+                  setAssessmentChoices(rows);
+                  setSelectedAssessmentIds((ids) => ids.filter((id) => rows.some((row) => row.id === id)));
+                }).catch(() => setNotice({ kind: "error", text: "无法读取自我探索记录。" }))}>读取记录</button>
+              {assessmentChoices?.length === 0 && <p>还没有自我探索记录。</p>}
+              {assessmentChoices?.map((item) => <label key={item.id}>
+                <input type="checkbox" checked={selectedAssessmentIds.includes(item.id)}
+                  disabled={selectedAssessmentIds.length >= 3 && !selectedAssessmentIds.includes(item.id)}
+                  onChange={(event) => setSelectedAssessmentIds((ids) => event.target.checked
+                    ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />
+                {item.instrument} · {item.taken_at.slice(0, 10)}
+              </label>)}
+            </details>
             {currentAnalysis && <small>生成依据为 {currentAnalysis.title}（分析 {currentAnalysis.id.slice(0, 8)}）</small>}
             {analysisChanged && <small>岗位输入已变化，请先重新分析。</small>}
             {report && <div className="report-meta"><span>VERSION {report.version}</span><span>{report.model_diagnostics.provider} / {report.model_diagnostics.model}</span><span>{report.content.referenced_evidence_ids.length} EVIDENCE</span>{report.is_stale && <span className="stale">STALE</span>}</div>}
@@ -330,7 +466,8 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           <div className="report-preview">
             {report ? <>
               <article><b>01</b><div><span>个人职业画像</span><strong>{report.content.core_capabilities.slice(0, 4).map((item) => item.name).join(" · ") || "等待画像"}</strong></div></article>
-              <article><b>02</b><div><span>推荐就业方向</span><strong>{report.content.career_direction.primary_role} · {report.content.career_direction.match_score}%</strong></div></article>
+              <article><b>02</b><div><span>推荐就业方向</span><strong>{report.content.career_direction.primary_role} · {report.content.career_direction.match_score == null
+                ? "本次无技能分" : `${report.content.career_direction.match_score}%`}</strong></div></article>
               <article><b>03</b><div><span>能力缺口</span><strong>{report.content.skill_gaps.map((item) => item.name).join(" · ") || "当前 JD 无明确缺口"}</strong></div></article>
               <article><b>04</b><div><span>下一步行动</span><strong>{report.content.action_plan[0]}</strong></div></article>
               <blockquote>{report.content.interview_pitch}</blockquote>
@@ -342,7 +479,8 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
             )}
           </div>
         </div>
-        {report && <ReportOverview key={report.id} content={report.content} />}
+        {report && <ReportOverview key={report.id} content={report.content}
+          busy={busy !== null} onSave={handleReportRevision} />}
       </section>
 
       <section className="workspace copilot" id="copilot">

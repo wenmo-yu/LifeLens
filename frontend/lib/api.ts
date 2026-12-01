@@ -31,7 +31,17 @@ export type ProfileItem = {
   updated_at?: string;
 };
 
-export type Profile = { user_id: string; items: ProfileItem[]; count: number };
+export type Profile = {
+  user_id: string;
+  items: ProfileItem[];
+  count: number;
+  freshness?: {
+    status: "needs_evidence" | "needs_build" | "legacy_unknown" | "stale" | "current";
+    evidence_revision: number;
+    profile_revision: number;
+    built_from_evidence_revision: number | null;
+  };
+};
 
 export type ProfileProposal = {
   id: string;
@@ -50,11 +60,14 @@ export type ProfileProposal = {
 };
 
 export type Match = {
+  id?: string;
   name: string;
   priority: "required" | "preferred";
   status: "strong" | "partial" | "gap" | "unknown";
   assessment_source?: "user_confirmed";
   alternative_group?: string;
+  unresolved_group?: boolean;
+  conflicting_evidence_ids?: string[];
   raw_quote?: string;
   confidence?: number;
   evidence_ids: string[];
@@ -71,6 +84,8 @@ export type JobAnalysis = {
   title: string;
   jd_text: string;
   score: number;
+  score_applicable?: boolean | null;
+  skill_match_score?: number | null;
   matches: Match[];
   gaps: Match[];
   learning_path: Array<{
@@ -92,10 +107,13 @@ export type JobAnalysis = {
     required_unknown_count?: number;
     weekly_hours?: number;
     self_assessment?: JobSelfAssessment;
+    unresolved_required?: boolean;
+    unplanned_gaps?: string[];
+    group_results?: Array<Pick<Match, "priority" | "status"> & { id: string; scorable: boolean }>;
     match_coverage?: {
       assessed_groups: number;
       total_skill_groups: number;
-      coverage: number;
+      coverage: number | null;
       qualification_checks: Array<{
         requirement_id: string; name: string; status: "unknown" | "met" | "not_met";
         priority?: "required" | "preferred";
@@ -122,11 +140,13 @@ export type CareerReport = {
       evidence_ids: string[];
     }>;
     evidence_catalog: Array<{ id: string; source_type: string; source_name: string }>;
-    career_direction: { primary_role: string; match_score: number; recommendation: string };
+    career_direction: { primary_role: string; match_score: number | null; recommendation: string };
     job_matching: Match[];
     skill_gaps: Match[];
     learning_path: JobAnalysis["learning_path"];
     action_plan: string[];
+    user_note?: string;
+    self_exploration?: Array<{ instrument: string; version: string; scores: Record<string, unknown> }>;
     referenced_evidence_ids: string[];
   };
   markdown: string;
@@ -334,7 +354,7 @@ export type RunRequest =
   | { operation: "job_analysis"; input: {
     title: string; jd_text: string; weekly_hours: number; self_assessment?: JobSelfAssessment;
   } }
-  | { operation: "report"; input: { job_analysis_id: string } }
+  | { operation: "report"; input: { job_analysis_id: string; assessment_result_ids?: string[] } }
   | { operation: "wiki_compile"; input: {
       slug: string; title: string; evidence_ids: string[]; base_version?: number;
     }; requires_confirmation?: boolean };
@@ -588,10 +608,23 @@ export function importPublicLinks(userId: string, cards: Array<{
   );
 }
 
-export function importGitHubRepos(userId: string, token: string, repos: string[]) {
-  return request<{ created_count: number; skipped_count: number; duplicate_count: number; connector: string }>(
+export type GitHubPreview = {
+  choices: Array<{ repo: string; name: string; snapshot: string; content: string; visibility: string }>;
+  diagnostics: Array<{ repo: string; status: string; message: string }>;
+};
+export function previewGitHubRepos(userId: string, token: string, repos: string[]) {
+  return request<GitHubPreview>("/connectors/github/preview", {
+    method: "POST", body: JSON.stringify({ user_id: userId, token, repos }),
+  });
+}
+export function importGitHubRepos(userId: string, token: string, repos: string[], reviewed?: Record<string, string>) {
+  return request<{
+    created_count: number; skipped_count: number; duplicate_count: number; connector: string;
+    source_items_created: number; evidence_chunks_created: number; skipped_sources: number;
+    duplicate_sources: number; diagnostics: GitHubPreview["diagnostics"];
+  }>(
     "/connectors/github/import",
-    { method: "POST", body: JSON.stringify({ user_id: userId, token, repos }) },
+    { method: "POST", body: JSON.stringify({ user_id: userId, token, repos, reviewed_snapshots: reviewed }) },
   );
 }
 
@@ -728,6 +761,22 @@ export type SavedJob = {
   source_url: string | null;
   notes: string;
   created_at: string;
+  revision: string;
+};
+
+export type SavedJobComparison = SavedJob & {
+  analysis?: { freshness: "missing" | "stale" } | {
+    freshness: "current";
+    analysis_id: string;
+    skill_match_score: number | null;
+    unresolved_required: boolean;
+    required_unknown_count: number;
+    required_gap_count: number;
+    qualification_summary: { required_not_met: number; required_unknown: number };
+    coverage: NonNullable<JobAnalysis["report"]["match_coverage"]>;
+    estimated_hours: number;
+    recommendation: string;
+  };
 };
 
 export type LearningPlanStep = JobAnalysis["learning_path"][number] & {
@@ -749,29 +798,55 @@ export function saveJob(payload: {
   user_id: string; title: string; jd_text: string; source_type?: string;
   source_url?: string | null; notes?: string;
 }) { return request<SavedJob>("/saved-jobs", { method: "POST", body: JSON.stringify(payload) }); }
-export function listSavedJobs(userId: string) {
-  const query = new URLSearchParams({ user_id: userId });
+export function listSavedJobs(userId: string, q = "", offset = 0, limit = 11) {
+  const query = new URLSearchParams({ user_id: userId, q, offset: String(offset), limit: String(limit) });
   return request<SavedJob[]>(`/saved-jobs?${query}`);
+}
+export function updateSavedJob(userId: string, row: SavedJob) {
+  const { id, title, jd_text, source_type, source_url, notes, revision } = row;
+  return request<SavedJob>(`/saved-jobs/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ user_id: userId, title, jd_text, source_type, source_url, notes, revision }),
+  });
+}
+export type JobHistoryEntry = {
+  id: string; title: string; created_at: string; freshness: "current" | "historical";
+};
+export function listJobAnalyses(userId: string, q = "", offset = 0) {
+  const query = new URLSearchParams({ user_id: userId, q, offset: String(offset) });
+  return request<{ items: JobHistoryEntry[]; has_more: boolean }>(`/jobs?${query}`);
 }
 export function deleteSavedJob(id: string, userId: string) {
   const query = new URLSearchParams({ user_id: userId });
   return request<{ deleted: boolean }>(`/saved-jobs/${encodeURIComponent(id)}?${query}`, { method: "DELETE" });
 }
-export function compareSavedJobs(userId: string) {
+export function compareSavedJobs(userId: string, ids: string[] = []) {
   const query = new URLSearchParams({ user_id: userId });
-  return request<{ count: number; jobs: SavedJob[]; note: string }>(`/saved-jobs/compare?${query}`);
+  for (const id of ids) query.append("ids", id);
+  return request<{ count: number; jobs: SavedJobComparison[]; note: string }>(`/saved-jobs/compare?${query}`);
 }
+export type LearningProgressEntry = {
+  skill: string;
+  stage: number;
+  status: string;
+  evidence_ids: string[];
+  actual_hours: number;
+  note: string;
+  revision: number;
+};
+
+export type ProgressChanges = Partial<Pick<LearningProgressEntry, "status" | "evidence_ids" | "actual_hours" | "note">>;
+
 export function getLearningPlan(planId: string, userId: string) {
   const query = new URLSearchParams({ user_id: userId });
-  return request<{ plan_id: string; items: Array<{ skill: string; stage: number; status: string; evidence_ids: string[]; actual_hours: number; note: string }> }>(
+  return request<{ plan_id: string; items: LearningProgressEntry[] }>(
     `/learning/plans/${encodeURIComponent(planId)}?${query}`,
   );
 }
-export function updateLearningProgress(planId: string, userId: string, payload: {
-  skill: string; stage: number; status: string; evidence_ids?: string[]; actual_hours?: number; note?: string;
-}) {
+export function updateLearningProgress(planId: string, userId: string, payload:
+  ProgressChanges & { skill: string; stage: number; expected_revision: number }) {
   const query = new URLSearchParams({ user_id: userId });
-  return request<{ skill: string; stage: number; status: string }>(
+  return request<LearningProgressEntry>(
     `/learning/plans/${encodeURIComponent(planId)}/progress?${query}`,
     { method: "POST", body: JSON.stringify(payload) },
   );
@@ -936,6 +1011,10 @@ export function getConstraints(userId: string) {
   const query = new URLSearchParams({ user_id: userId });
   return request<Array<{ kind: string; value: string; strength: number }>>(`/constraints/me?${query}`);
 }
+export function clearConstraint(userId: string, kind: string) {
+  const query = new URLSearchParams({ user_id: userId });
+  return request<{ deleted: boolean }>(`/constraints/me/${encodeURIComponent(kind)}?${query}`, { method: "DELETE" });
+}
 export function putConstraint(payload: {
   user_id: string; kind: string; value: string; strength?: number;
 }) { return request<{ kind: string; value: string }>("/constraints/me", { method: "PUT", body: JSON.stringify(payload) }); }
@@ -967,6 +1046,7 @@ export type InterviewStory = {
   key: string;
   title: string;
   situation?: string;
+  task?: string;
   action?: string;
   result?: string;
   status: string;
@@ -991,9 +1071,18 @@ export function getInterviewStories(userId: string) {
     `/profiles/${encodeURIComponent(userId)}/interview-stories`
   );
 }
+export type InterviewStoryDraft = Pick<InterviewStory,
+  "title" | "situation" | "task" | "action" | "result" | "evidence_ids"> & { notes: string[] };
+
+export function draftInterviewStory(userId: string, entryId: string) {
+  return request<InterviewStoryDraft>(
+    `/profiles/${encodeURIComponent(userId)}/interview-stories/draft/${encodeURIComponent(entryId)}`,
+  );
+}
+
 export function createInterviewStory(userId: string, payload: {
   user_id: string; title: string; situation?: string; action?: string;
-  result?: string; evidence_ids: string[];
+  task?: string; result?: string; evidence_ids: string[];
 }) {
   return request<{ id: string; status: string }>(
     `/profiles/${encodeURIComponent(userId)}/interview-stories`,
@@ -1041,6 +1130,108 @@ export function generateCareerReport(userId: string, jobAnalysisId: string) {
 
 export function downloadCareerReport(reportId: string) {
   return requestText(`/reports/${encodeURIComponent(reportId)}/markdown`);
+}
+export function saveReportRevision(reportId: string, actions: string[], note: string) {
+  return request<CareerReport>(`/reports/${encodeURIComponent(reportId)}/revision`, {
+    method: "POST", body: JSON.stringify({ action_plan: actions, note }),
+  });
+}
+
+export type DossierEntry = {
+  id: string;
+  section: "education" | "project" | "work" | "internship" | "award" | "research"
+    | "skill" | "certificate" | "volunteering";
+  title: string;
+  organization: string;
+  role: string;
+  period: string;
+  status: string;
+  url: string | null;
+  skills: string[];
+  bullets: string[];
+  source_refs: string[];
+};
+export type CareerDossier = {
+  revision: number;
+  basic_info: { name: string; headline: string; city: string; email: string; phone: string; website: string | null };
+  section_states: Partial<Record<DossierEntry["section"], "not_provided" | "none" | "provided">>;
+  entries: DossierEntry[];
+};
+export type DocumentInput = {
+  kind: "personal_bio" | "interview_intro" | "resume";
+  entry_ids: string[] | null;
+  language: "zh-CN" | "en";
+  purpose: string;
+  max_chars: number;
+  analysis_id: string | null;
+  polish?: boolean;
+};
+export type DocumentContent = {
+  title: string;
+  sections: Array<{ heading: string; lines: string[]; visible: boolean }>;
+};
+export type CareerDocumentDraft = {
+  input: DocumentInput;
+  content: DocumentContent;
+  dossier_revision: number;
+  deletion_epoch: number;
+  generation_method: string;
+  polish_status?: string;
+  polish_suggestions?: Array<{ section: number; index: number; original: string; text: string }>;
+};
+export type CareerDocumentVersion = {
+  id: string;
+  document_id: string;
+  version: number;
+  kind: DocumentInput["kind"];
+  dossier_revision: number;
+  input_snapshot: DocumentInput;
+  content: DocumentContent;
+  created_at: string;
+};
+
+function careerPath(userId: string) {
+  return `/career/${encodeURIComponent(userId)}`;
+}
+export function getCareerDossier(userId: string) {
+  return request<CareerDossier>(`${careerPath(userId)}/dossier`);
+}
+export function saveCareerDossier(userId: string, value: CareerDossier) {
+  const { revision, ...data } = value;
+  return request<CareerDossier>(`${careerPath(userId)}/dossier`, {
+    method: "PUT", body: JSON.stringify({ ...data, expected_revision: revision }),
+  });
+}
+export function getDossierSourceDraft(userId: string, id: string) {
+  return request<DossierEntry>(`${careerPath(userId)}/dossier/source-draft/${encodeURIComponent(id)}`);
+}
+export function getCareerDocuments(userId: string, offset = 0) {
+  return request<CareerDocumentVersion[]>(`${careerPath(userId)}/documents?offset=${offset}`);
+}
+export function draftCareerDocument(userId: string, input: DocumentInput) {
+  return request<CareerDocumentDraft>(`${careerPath(userId)}/documents/draft`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function saveCareerDocument(
+  userId: string, draft: CareerDocumentDraft, key: string, version?: CareerDocumentVersion,
+) {
+  const { input, content, dossier_revision, deletion_epoch } = draft;
+  return request<CareerDocumentVersion>(`${careerPath(userId)}/documents`, {
+    method: "POST", body: JSON.stringify({
+      input, content, dossier_revision, deletion_epoch, save_key: key,
+      document_id: version?.document_id, expected_version: version?.version ?? 0,
+    }),
+  });
+}
+export async function downloadCareerDocument(userId: string, id: string, format: "docx" | "md") {
+  const response = await scopedFetch(`${careerPath(userId)}/documents/${encodeURIComponent(id)}/download?format=${format}`);
+  if (!response.ok) throw await responseError(response);
+  return response.blob();
+}
+export async function deleteCareerDocument(userId: string, id: string) {
+  const response = await scopedFetch(`${careerPath(userId)}/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!response.ok) throw await responseError(response);
 }
 
 export function listWikiEvidence(userId: string, offset = 0) {
@@ -1159,10 +1350,11 @@ export type AgentApproval = {
 
 export type ApprovalPreview = {
   tool: "save_career_note" | "write_workspace_file" | "save_career_report" |
-    "save_job_analysis" | "save_profile_proposal" | "update_learning_progress";
+    "save_job_analysis" | "save_profile_proposal" | "update_learning_progress" | "save_career_document";
   target: string;
   content: string;
   expected_version: string | null;
+  requires_self_assessment_confirmation?: boolean;
 };
 
 export type RuntimeCapabilities = {
@@ -1232,10 +1424,12 @@ export function previewAgentApproval(userId: string, id: string) {
   return request<ApprovalPreview>("/agent/approvals/" + encodeURIComponent(id) + "/preview?" + query);
 }
 
-export function decideAgentApproval(userId: string, approval: AgentApproval, approve: boolean) {
+export function decideAgentApproval(userId: string, approval: AgentApproval, approve: boolean,
+  confirmSelfAssessment = false) {
   return request<Record<string, unknown>>(
     "/agent/approvals/" + encodeURIComponent(approval.run_id) + "/decision",
-    { method: "POST", body: JSON.stringify({ user_id: userId, approve, approval_id: approval.id }) },
+    { method: "POST", body: JSON.stringify({ user_id: userId, approve, approval_id: approval.id,
+      confirm_self_assessment: confirmSelfAssessment }) },
   );
 }
 

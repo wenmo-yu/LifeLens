@@ -26,8 +26,9 @@ async def mark_reports_stale(session: AsyncSession, user_id: str) -> int:
         )
     ))
     for report in reports:
-        report.is_stale = True
-    return len(reports)
+        if "assessment_result_ids" not in report.content:
+            report.is_stale = True
+    return sum(report.is_stale for report in reports)
 
 
 async def record_assessment(
@@ -62,7 +63,17 @@ async def delete_assessment_result(
 ) -> None:
     """Delete one result and flag dependent reports stale in the same commit."""
     user_id = record.user_id
-    await check_write_scope(session, user_id)
+    await check_write_scope(session, user_id, bump=True)
     await session.delete(record)
+    for report in await session.scalars(select(CareerReport).where(
+        CareerReport.user_id == user_id, CareerReport.privacy_redacted.is_(False),
+    )):
+        if record.id in report.content.get("assessment_result_ids", []):
+            report.privacy_redacted = True
+            report.is_stale = True
+            report.title = "已清除的报告"
+            report.content = {}
+            report.markdown = ""
+            report.model_diagnostics = {}
     await mark_reports_stale(session, user_id)
     await session.commit()

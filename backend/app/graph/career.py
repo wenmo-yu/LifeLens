@@ -358,7 +358,11 @@ async def run_career_graph(
                 {
                     "id": job_analysis.id,
                     "title": job_analysis.title,
-                    "score": job_analysis.score,
+                    "score": job_analysis.report.get("skill_match_score"),
+                    "score_applicable": job_analysis.report.get("score_applicable"),
+                    "qualification_checks": job_analysis.report.get("match_coverage", {}).get(
+                        "qualification_checks", [],
+                    ),
                     "matches": job_analysis.matches,
                     "gaps": job_analysis.gaps,
                     "verification": job_analysis.report.get(

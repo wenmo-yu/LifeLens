@@ -75,6 +75,7 @@ const approvalLabel: Record<string, string> = {
   save_job_analysis: "保存岗位分析和学习计划",
   save_profile_proposal: "保存待审核的画像建议",
   update_learning_progress: "更新学习进度",
+  save_career_document: "保存简介或简历",
 };
 const eventLabel: Record<string, string> = {
   "run.queued": "加入队列", "run.started": "开始执行", "run.acknowledged": "已连接执行进程",
@@ -193,7 +194,9 @@ function Workbench({ userId }: { userId: string }) {
   const [runtime, setRuntime] = useState({ ready: false, model: "" });
   const [approvals, setApprovals] = useState<AgentApproval[]>([]);
   const [preview, setPreview] = useState<{ id: string; data: ApprovalPreview } | null>(null);
+  const [confirmedFactsFor, setConfirmedFactsFor] = useState("");
   const [fileEffect, setFileEffect] = useState<FileEffect | null>(null);
+  const [pendingFileEffects, setPendingFileEffects] = useState<{ id: string; run_id: string }[] | null>(null);
   const [notifications, setNotifications] = useState<AgentNotification[]>([]);
   const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
   const [evidence, setEvidence] = useState<EvidenceItem | null>(null);
@@ -486,7 +489,9 @@ function Workbench({ userId }: { userId: string }) {
     setBusy(true);
     setError("");
     try {
-      const identity = JSON.stringify(["file", attachment.name, attachment.size, attachment.lastModified]);
+      const hash = await crypto.subtle.digest("SHA-256", await attachment.arrayBuffer());
+      const digest = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const identity = JSON.stringify(["file", attachment.name, digest]);
       const submission = await submissionSlot(userId, selected, identity);
       const task = await createUploadRun(userId, attachment, false, submission.key);
       submission.clear();
@@ -503,6 +508,7 @@ function Workbench({ userId }: { userId: string }) {
 
   async function inspectApproval(item: AgentApproval) {
     setPreview(null);
+    setConfirmedFactsFor("");
     setError("");
     try {
       setPreview({ id: item.id, data: await previewAgentApproval(userId, item.id) });
@@ -514,7 +520,7 @@ function Workbench({ userId }: { userId: string }) {
     setBusy(true);
     setError("");
     try {
-      await decideAgentApproval(userId, item, approve);
+      await decideAgentApproval(userId, item, approve, confirmedFactsFor === item.id);
       setApprovals((items) => items.filter((record) => item.id !== record.id));
       setPreview(null);
       setNotice(approve ? "已批准所展示的操作，等待后台执行。" : "已拒绝该操作。");
@@ -559,11 +565,15 @@ function Workbench({ userId }: { userId: string }) {
     } catch (caught) { setError(describeError(caught, "操作专家任务失败。")); }
   }
 
-  async function inspectRunFileEffect() {
+  async function loadFileEffects() {
     try {
-      const pending = (await listFileEffects(userId)).find((item) => item.run_id === runId);
-      if (!pending) throw new Error("本轮没有待核对的文件记录。");
-      setFileEffect(await inspectFileEffect(userId, pending.id));
+      setPendingFileEffects(await listFileEffects(userId));
+    } catch (caught) { setError(describeError(caught, "读取待核对文件失败。")); }
+  }
+
+  async function openFileEffect(id: string) {
+    try {
+      setFileEffect(await inspectFileEffect(userId, id));
     } catch (caught) { setError(describeError(caught, "文件核对失败。")); }
   }
 
@@ -571,6 +581,7 @@ function Workbench({ userId }: { userId: string }) {
     try {
       await decideFileEffect(userId, effect.id, confirm);
       setFileEffect(null);
+      setPendingFileEffects((items) => items?.filter((item) => item.id !== effect.id) ?? null);
     } catch (caught) { setError(describeError(caught, "保存核对决定失败。")); }
   }
 
@@ -730,9 +741,17 @@ function Workbench({ userId }: { userId: string }) {
               </Link>
             </li>)}
           </ul>}
-          {["needs_review", "inputs_deleted"].includes(current?.run?.error_code ?? "") &&
-            <button type="button" className="secondary" onClick={() => void inspectRunFileEffect()}>核对文件状态</button>}
-          {fileEffect && fileEffect.run_id === runId && <div className="agent-preview">
+          <details>
+            <summary>核对待确认的文件</summary>
+            <button type="button" className="secondary" onClick={() => void loadFileEffects()}>读取待核对记录</button>
+            {pendingFileEffects?.length === 0 && <p>当前没有待核对记录。</p>}
+            <ul>{pendingFileEffects?.map((item) => <li key={item.id}>
+              <button type="button" className="secondary" onClick={() => void openFileEffect(item.id)}>
+                任务 {item.run_id.slice(0, 8)} · 记录 {item.id.slice(0, 8)}
+              </button>
+            </li>)}</ul>
+          </details>
+          {fileEffect && <div className="agent-preview">
             <p>{fileEffect.path}</p>
             <small>写入前版本 {fileEffect.before_version ?? "无"}</small>
             <small>预期版本 {fileEffect.expected_version ?? "无"}</small>
@@ -766,7 +785,13 @@ function Workbench({ userId }: { userId: string }) {
               {preview.data.tool === "write_workspace_file" &&
                 <small>{preview.data.expected_version ? "替换已核对版本 " + preview.data.expected_version : "创建新文件"}</small>}
               <pre tabIndex={0}>{preview.data.content}</pre>
-              <button type="button" disabled={busy} onClick={() => void decide(item, true)}>批准此操作</button>
+              {preview.data.requires_self_assessment_confirmation && <label>
+                <input type="checkbox" checked={confirmedFactsFor === item.id} onChange={(event) =>
+                  setConfirmedFactsFor(event.target.checked ? item.id : "")} />
+                我确认预览中列出的已取得学历及尚未掌握的能力。
+              </label>}
+              <button type="button" disabled={busy || (preview.data.requires_self_assessment_confirmation
+                && confirmedFactsFor !== item.id)} onClick={() => void decide(item, true)}>批准此操作</button>
             </div> : <button type="button" className="secondary" onClick={() => void inspectApproval(item)}>核对操作内容</button>}
             <button type="button" className="secondary" disabled={busy} onClick={() => void decide(item, false)}>拒绝</button>
           </li>)}</ul>

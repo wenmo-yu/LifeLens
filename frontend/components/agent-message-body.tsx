@@ -1,4 +1,7 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { desktopAvailable, openDesktopExternalLink } from "@/lib/desktop";
 
 const inline = /\[([^\]\n]+)\]\(([^()\s]+)\)|\x60([^\x60\n]+)\x60|\*\*([^*\n]+)\*\*/g;
 const fence = /^\s*(\x60{3,}|~{3,})([\w+-]*)\s*$/;
@@ -8,10 +11,22 @@ const bullet = /^\s*(?:[-*+]|\d+\.)\s+(.+)$/;
 function safeHref(value: string): string | undefined {
   try {
     const url = new URL(value);
-    if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+    if ((url.protocol === "https:" || url.protocol === "http:") &&
+        !url.username && !url.password) return url.href;
   } catch {
     if (/^\/(?![\\/])[^\s\\]*$/.test(value)) return value;
   }
+}
+
+function MessageLink({ href, label }: { href: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (href.startsWith("/")) return <a href={href}>{label}</a>;
+  return <><a href={href} target="_blank" rel="noopener noreferrer" onClick={(event) => {
+    if (!desktopAvailable()) return;
+    event.preventDefault();
+    setFailed(false);
+    void openDesktopExternalLink(href).catch(() => setFailed(true));
+  }}>{label}</a>{failed && <small role="status"> 系统浏览器打开失败，请复制链接地址。</small>}</>;
 }
 
 function textParts(text: string): ReactNode[] {
@@ -22,7 +37,7 @@ function textParts(text: string): ReactNode[] {
     parts.push(text.slice(from, index));
     const [, label, rawHref, code, emph] = match;
     const href = rawHref && safeHref(rawHref);
-    if (href) parts.push(<a key={index} href={href} rel="noreferrer">{label}</a>);
+    if (href) parts.push(<MessageLink key={index} href={href} label={label} />);
     else if (code) parts.push(<code key={index}>{code}</code>);
     else if (emph) parts.push(<strong key={index}>{emph}</strong>);
     else parts.push(label || match[0]);

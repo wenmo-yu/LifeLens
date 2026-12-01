@@ -7,6 +7,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 
+class ProfileBuildState(Base):
+    __tablename__ = "profile_build_states"
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    evidence_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    profile_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    built_from_evidence_revision: Mapped[int | None] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class ProfileItem(Base):
     __tablename__ = "profile_items"
 

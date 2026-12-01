@@ -1,10 +1,80 @@
 from app.graph import career
 from app.models.evidence import Evidence
 from app.profile.extractor import extract_profile_items
+from app.runtime.agent.context import MAX_TOOL_RESULT_BYTES, compact_result, result_size
 from app.services import reports
 from app.services.job_requirements import extract_requirements, extract_requirements_with_fallback
 from app.services.jobs import match_requirements
 from app.services.learning_path import build_learning_path
+
+
+async def test_qualification_only_rest_flow_has_no_skill_score(client):
+    user = {"user_id": "qualification-only"}
+    response = await client.post("/api/v1/jobs/analyze", json={
+        **user, "title": "储备岗位", "jd_text": "具备本科及以上学历，持有相关职业资格证书。",
+        "self_assessment": {"education": "bachelor"},
+    })
+    assert response.status_code == 200, response.text
+    analysis = response.json()
+    assert analysis["score_applicable"] is False
+    assert analysis["skill_match_score"] is None
+    assert analysis["report"]["match_coverage"]["coverage"] is None
+    assert [q["status"] for q in analysis["report"]["match_coverage"]["qualification_checks"]] == [
+        "met", "unknown",
+    ]
+    assert analysis["learning_path"] == []
+    generated = await client.post("/api/v1/reports", json={
+        **user, "job_analysis_id": analysis["id"],
+    })
+    assert generated.is_success, generated.text
+    direction = generated.json()["content"]["career_direction"]
+    assert direction["match_score"] is None
+    assert generated.json()["content"]["core_capabilities"] == []
+
+
+async def test_requirement_occurrences_keep_shared_skill_and_inherit_section():
+    jd = "要求 Python 或 Rust；必须 Python。\n加分项：熟悉 Polars。"
+    requirements, _ = await extract_requirements_with_fallback(jd, StubProvider({
+        "requirements": [
+            {"name": "Rust", "priority": "required", "quote": "Rust"},
+            {"name": "Polars", "priority": "required", "quote": "Polars"},
+        ],
+    }))
+    python = [row for row in requirements if row["name"] == "Python"]
+    rust = next(row for row in requirements if row["name"] == "Rust")
+    assert len(python) == 2
+    assert python[0]["alternative_group"] == rust["alternative_group"]
+    assert "alternative_group" not in python[1]
+    assert next(row for row in requirements if row["name"] == "Polars")["priority"] == "preferred"
+
+
+def test_compact_job_comparison_keeps_qualification_and_nullable_score():
+    job = {
+        "analysis_id": "sample", "title": "岗位", "score": 0,
+        "score_applicable": False, "skill_match_score": None,
+        "qualification_summary": {"required_not_met": 1, "required_unknown": 2},
+        "required_gap_count": 0, "required_unknown_count": 0, "unresolved_required": True,
+        "gaps": [], "matches": [{"name": "条目" * 200}] * 40,
+    }
+    compact = compact_result({"jobs": [job]}, tool="compare_jobs")
+    assert compact["truncated"] and result_size(compact) <= MAX_TOOL_RESULT_BYTES
+    result = compact["jobs"][0]
+    assert result["skill_match_score"] is None and result["score_applicable"] is False
+    assert result["qualification_summary"]["required_not_met"] == 1
+    assert result["unresolved_required"] is True
+
+
+async def test_compound_alternative_marks_incomplete_instead_of_counting_members():
+    from app.services.jobs import prepare_analysis
+
+    jd = "必须 Python 或（Java 并且 SQL）。本科及以上或相关资质。"
+    requirements, extraction = await extract_requirements_with_fallback(jd)
+    result = prepare_analysis(
+        [], set(), "信息系统岗位", jd, 10, requirements, extraction, {"education": "bachelor"},
+    )
+    assert extraction["unresolved_required"]
+    assert result["report"]["score_applicable"] is False
+    assert result["report"]["match_coverage"]["qualification_checks"][0]["status"] == "unknown"
 
 
 class StubProvider:

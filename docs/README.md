@@ -4,6 +4,7 @@
 
 | 文档 | 主要内容 |
 | --- | --- |
+| [产品能力与数据格式](product-capabilities.md) | 按输入、操作与输出核对资料、个人档案、岗位和简历 |
 | [界面展示](showcase.md) | Web 首页、工作台、持久 Agent 和 Windows 设置 |
 | [系统架构](architecture.md) | Web 部署、桌面进程、Copilot、后台 Worker 和 Agent Run 的时序 |
 | [桌面与持久 Agent](desktop-and-agent.md) | Windows 启动、会话、审批、计划、通知与外接 MCP |

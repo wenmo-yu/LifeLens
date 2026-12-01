@@ -2,8 +2,13 @@
 
 import { useEffect, useState } from "react";
 import {
-  getConstraints, getDimensions, putConstraint, putDimension, type DimensionView,
+  clearConstraint, getConstraints, getDimensions, putConstraint, putDimension, type DimensionView,
 } from "@/lib/api";
+
+const CONSTRAINT_NAMES: Record<string, string> = {
+  target_role: "目标岗位", location: "地点", work_mode: "工作方式",
+  weekly_time: "每周时间", compensation: "薪酬期望", industry: "行业偏好", general: "其他",
+};
 
 /** Constraints and custom dimensions: display/filter only, never scoring. */
 export function AssessmentProfileTools({ userId, onNotice }: {
@@ -15,6 +20,7 @@ export function AssessmentProfileTools({ userId, onNotice }: {
     kind: string; value: string; strength: number;
   }>>([]);
   const [constraintText, setConstraintText] = useState("");
+  const [constraintKind, setConstraintKind] = useState("target_role");
   const [dimensionKey, setDimensionKey] = useState("");
   const [dimensionLabel, setDimensionLabel] = useState("");
 
@@ -39,15 +45,26 @@ export function AssessmentProfileTools({ userId, onNotice }: {
     <>
       <div className="assessment-constraints">
         <h4>约束条件（自陈，用于过滤不参与评分）</h4>
-        <label>新增约束<input value={constraintText} placeholder="例如：只考虑本地或远程"
+        <label>偏好类别<select value={constraintKind} onChange={(event) => {
+          setConstraintKind(event.target.value);
+          setConstraintText(constraints.find((item) => item.kind === event.target.value)?.value ?? "");
+        }}>{Object.entries(CONSTRAINT_NAMES).map(([key, value]) =>
+          <option key={key} value={key}>{value}</option>)}</select></label>
+        <label>偏好内容<input value={constraintText} placeholder="例如：成都或远程"
           onChange={(event) => setConstraintText(event.target.value)} /></label>
         <button type="button" disabled={!constraintText.trim()} onClick={() => void putConstraint({
-          user_id: userId, kind: "general", value: constraintText.trim(), strength: 3,
+          user_id: userId, kind: constraintKind, value: constraintText.trim(), strength: 3,
         }).then(() => { setConstraintText(""); return refresh(); })
           .catch((error) => onNotice(error instanceof Error ? error.message : "保存失败"))}>
           保存约束
         </button>
-        <ul>{constraints.map((row) => <li key={row.kind}>{row.kind} · {row.value}（强度 {row.strength}）</li>)}</ul>
+        <ul>{constraints.map((row) => <li key={row.kind}>{CONSTRAINT_NAMES[row.kind] ?? row.kind} · {row.value}
+          <button type="button" className="secondary" onClick={() => {
+            setConstraintKind(row.kind); setConstraintText(row.value);
+          }}>编辑</button>
+          <button type="button" className="secondary" onClick={() => void clearConstraint(userId, row.kind)
+            .then(refresh).catch(() => onNotice("清除偏好失败。"))}>清除</button>
+        </li>)}</ul>
       </div>
 
       <div className="assessment-dimensions">

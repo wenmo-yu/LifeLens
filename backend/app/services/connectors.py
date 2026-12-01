@@ -15,8 +15,11 @@ async def import_connector_items(
     source_type: str,
     items: list[ConnectorItem],
     expected_deletion: int | None = None,
+    stats: dict | None = None,
 ) -> tuple[list[Evidence], int]:
     await check_write_scope(session, user_id, expected_deletion=expected_deletion, bump=True)
+    before = set(await session.scalars(select(Evidence.id).where(Evidence.user_id == user_id))
+                 ) if stats is not None else set()
     current = await session.scalars(
         select(Evidence).where(
             Evidence.user_id == user_id,
@@ -47,4 +50,6 @@ async def import_connector_items(
         known_ids.add(item.external_id)
     await session.commit()
     await try_index_now(session, [record.id for record in created])
+    if stats is not None:
+        stats["evidence_chunks_created"] = len({item.id for item in created} - before)
     return created, duplicate_count

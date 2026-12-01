@@ -18,6 +18,7 @@ from app.models.agent import (
 )
 from app.models.assessment import AssessmentResult, UserConstraint
 from app.models.audit import AuditEvent
+from app.models.career_documents import CareerDocumentVersion, CareerDossier
 from app.models.career_report import CareerReport
 from app.models.conversation import ConversationMessage, ConversationThread
 from app.models.evaluation import EvaluationRun
@@ -30,7 +31,7 @@ from app.models.mcp_connector import AgentMcpConnector
 from app.models.multi import AgentTask, AgentTaskBudgetUse, AgentTeamMessage
 from app.models.notification import AgentNotificationRead
 from app.models.parsed_block import ParsedBlock
-from app.models.profile import ProfileItem
+from app.models.profile import ProfileBuildState, ProfileItem
 from app.models.profile_extension import DimensionDefinition, ProfileExtension
 from app.models.profile_suppression import ProfileSuppression
 from app.models.profile_update import ProfileUpdateProposal
@@ -58,6 +59,8 @@ __all__ = [
     "DimensionDefinition",
     "ProfileExtension",
     "AuditEvent",
+    "CareerDossier",
+    "CareerDocumentVersion",
     "CareerReport",
     "ConversationThread",
     "ConversationMessage",
@@ -78,6 +81,7 @@ __all__ = [
     "AgentRole",
     "AgentWakeReport",
     "ParsedBlock",
+    "ProfileBuildState",
     "ProfileItem",
     "ProfileSuppression",
     "ProfileUpdateProposal",

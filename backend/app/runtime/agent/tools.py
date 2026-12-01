@@ -24,6 +24,7 @@ from app.retrieval.service import search_evidence
 from app.runtime.agent import career_tools, file_broker, multi
 from app.runtime.agent.store import AgentQueueFull
 from app.services.profile import read_profile
+from app.services.profile_state import read_build_status
 
 MAX_NOTE_TITLE = 200
 MAX_NOTE_CONTENT = 20_000
@@ -112,6 +113,7 @@ async def _get_profile(
 ) -> dict:
     items = await read_profile(session, user_id)
     return {
+        "freshness": await read_build_status(session, user_id),
         "items": [
             {
                 "category": item.category,

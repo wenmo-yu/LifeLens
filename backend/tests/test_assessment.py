@@ -40,6 +40,45 @@ async def test_assessment_requires_consent_and_valid_answers(client):
     assert ok.json()["result"]["top"][0][0] == "deep_focus"
 
 
+async def test_report_edits_keep_facts_and_only_selected_assessment_affects_privacy(client):
+    user_id = "assessment-report-owner"
+    user = {"user_id": user_id}
+    analyzed = await client.post("/api/v1/jobs/analyze", json={
+        **user, "title": "资格岗位", "jd_text": "候选人应具备本科及以上学历。",
+    })
+    assert analyzed.is_success, analyzed.text
+    request = {**user, "job_analysis_id": analyzed.json()["id"]}
+    plain = await client.post("/api/v1/reports", json=request)
+    assert plain.is_success, plain.text
+    result = await client.post("/api/v1/assessments/work_preference/submit", json={
+        **user, "instrument": "work_preference", "answers": {"deep_focus": 5}, "consent": True,
+    })
+    assert result.is_success, result.text
+    stored = await client.get("/api/v1/assessments/results", params=user)
+    assessment_id = stored.json()[0]["id"]
+    selected = await client.post("/api/v1/reports", json={
+        **request, "assessment_result_ids": [assessment_id],
+    })
+    assert selected.is_success, selected.text
+    result = selected.json()
+    assert result["content"]["assessment_result_ids"] == [assessment_id]
+    edited = await client.post(f"/api/v1/reports/{result['id']}/revision", json={
+        "action_plan": ["先核对招聘资格"], "note": "需要向招聘方确认等效条件。",
+    })
+    assert edited.is_success, edited.text
+    changed = edited.json()
+    assert changed["version"] > result["version"]
+    assert changed["content"]["career_direction"] == result["content"]["career_direction"]
+    assert changed["content"]["action_plan"] == ["先核对招聘资格"]
+    assert "需要向招聘方确认等效条件。" in changed["markdown"]
+    removed = await client.delete(f"/api/v1/assessments/results/{assessment_id}", params=user)
+    assert removed.is_success, removed.text
+    for record in (result, changed):
+        assert (await client.get(f"/api/v1/reports/{record['id']}/markdown")).status_code == 410
+    original = await client.get(f"/api/v1/reports/{plain.json()['id']}")
+    assert original.is_success and not original.json()["is_stale"]
+
+
 async def test_assessment_does_not_change_skill_coverage(client):
     user_id = "assess-facts"
     created = await client.post(

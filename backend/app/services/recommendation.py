@@ -7,6 +7,7 @@ is derived from the user's real skill items and still-present Evidence IDs.
 from app.catalog.loader import load_courses, load_roles
 from app.models.evidence import Evidence
 from app.models.profile import ProfileItem
+from app.services.jobs import supported_skills
 from app.services.learning_path import build_learning_path
 
 
@@ -24,11 +25,8 @@ def recommend_roles(
     """
     live_ids = {record.id for record in evidence}
     skills = {
-        _normalise(item.name): item
-        for item in items
-        if item.category == "skill"
-        and item.evidence_ids
-        and any(eid in live_ids for eid in item.evidence_ids)
+        _normalise(item.name): refs
+        for item, refs in supported_skills(items, live_ids).values()
     }
     rows = []
     for role in load_roles():
@@ -42,8 +40,7 @@ def recommend_roles(
         evidence_ids = sorted({
             eid
             for name in matched + nice_matched
-            for eid in skills[name].evidence_ids
-            if eid in live_ids
+            for eid in skills[name]
         })
         rows.append({
             "role_id": role["role_id"],

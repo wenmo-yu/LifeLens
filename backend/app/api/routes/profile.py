@@ -15,6 +15,7 @@ from app.schemas.profile_overview import ProfileOverviewRead
 from app.security import authorize_user
 from app.services.profile import read_profile, rebuild_profile
 from app.services.profile_overview import build_agent_manifest, build_profile_overview
+from app.services.profile_state import read_build_status
 from app.services.profile_updates import create_proposal, decide_proposal, list_proposals
 
 router = APIRouter()
@@ -54,7 +55,8 @@ async def rebuild(
         items = await rebuild_profile(session, user_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return ProfileRead(user_id=user_id, items=items, count=len(items))
+    freshness = await read_build_status(session, user_id)
+    return ProfileRead(user_id=user_id, items=items, count=len(items), freshness=freshness)
 
 
 @router.get("/{user_id}", response_model=ProfileRead)
@@ -65,7 +67,8 @@ async def get_profile(
         session, user_id=user_id, authorization=authorization, required_scope="read"
     )
     items = await read_profile(session, user_id)
-    return ProfileRead(user_id=user_id, items=items, count=len(items))
+    freshness = await read_build_status(session, user_id)
+    return ProfileRead(user_id=user_id, items=items, count=len(items), freshness=freshness)
 
 
 @router.post("/{user_id}/proposals", response_model=ProfileProposalRead)
@@ -78,7 +81,10 @@ async def propose_update(
     await authorize_user(
         session, user_id=user_id, authorization=authorization, required_scope="write"
     )
-    return await create_proposal(session, user_id=user_id, message=payload.message)
+    try:
+        return await create_proposal(session, user_id=user_id, message=payload.message)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/{user_id}/proposals", response_model=list[ProfileProposalRead])

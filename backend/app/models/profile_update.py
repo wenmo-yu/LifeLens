@@ -16,6 +16,7 @@ class ProfileUpdateProposal(Base):
     user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     changes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    input_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.database import Base
 from app.models import Evidence, ProfileItem, ProfileUpdateProposal
+from app.services.profile_state import read_build_status
 from app.services.profile_updates import decide_proposal
 
 
@@ -34,6 +35,7 @@ async def test_approved_update_commits_evidence_and_profile_together(monkeypatch
                     }
                 ],
                 status="pending",
+                input_snapshot=await read_build_status(session, "atomic-user"),
             )
         )
         await session.commit()

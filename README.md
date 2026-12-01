@@ -2,9 +2,9 @@
 
 # CareerLens
 
-**把简历、项目记录和岗位要求放在一起。每条匹配结论都可以回到证据。**
+**把职业资料、求职决定和个人产出放在同一个工作台。**
 
-[运行 Web Demo](#快速开始) · [Windows 桌面源码](desktop/README.md) · [界面展示](docs/showcase.md) · [技术文档](docs/README.md) · [在线教程](https://wenmo-yu.github.io/careerlens/)
+[快速体验](#快速开始) · [功能一览](#功能一览) · [Windows 桌面](desktop/README.md) · [界面展示](docs/showcase.md) · [技术文档](docs/README.md) · [在线教程](https://wenmo-yu.github.io/careerlens/)
 
 [![Quality Gate](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/wenmo-yu/careerlens/actions/workflows/quality.yml)
 [![Release](https://img.shields.io/github/v/release/wenmo-yu/careerlens)](https://github.com/wenmo-yu/careerlens/releases)
@@ -12,20 +12,25 @@
 
 </div>
 
-想申请 AI 应用开发岗位时，可以把做过的项目导入 CareerLens，再贴上岗位描述。它会从经历里抽取技能和项目证据，把岗位要求逐项标成「有依据」「部分符合」「待补足」，并按你每周能投入的时间排学习任务。点开一条结论，就能核对使用了哪份材料和哪段原文。
+学生、在职工作者和转行者都可以在 CareerLens 整理教育与项目经历，核对招聘资格和技能证据，跟踪学习进度。个人档案可用于制作简介、自我介绍和可编辑的简历。准备投递时，可以为具体岗位调整经历顺序，并把分析保存为一份可回查来源的职业报告。
 
 默认 Demo 使用确定性模型，开箱可以用虚构案例跑一轮。调试真实回复时，可接入 DeepSeek、其他 OpenAI-compatible API 或本机模型。
 
-## 先看一条使用路线
+## 功能一览
 
-| 你的问题 | 可以在项目里做什么 |
+| 提供资料或操作 | 能得到的结果 |
 | --- | --- |
-| 我的经历能证明哪些能力？ | 粘贴自述，上传 PDF、DOCX、XLSX、文本或沿用浏览器采集等授权来源。从导入结果、技能矩阵和时间线回查证据。 |
-| 两份岗位哪份更适合我？ | 保存并对比岗位，查看逐项判断和扣分依据，生成职业报告。把缺口拆到学习看板，记录课程和作品进度。 |
-| 我做的项目能支持这条回答吗？ | 在 Copilot 切换 RAG、Wiki 或混合检索，展开引用。Wiki 支持版本、来源和回滚。 |
-| 我能让 Agent 保留工作进度吗？ | `/agent` 可以继续会话、查看 Run 事件、处理写工具审批、搜索任务和查看计划、通知。启动方式见[持久 Agent](docs/desktop-and-agent.md)。 |
-| 我的工作和兴趣偏好怎么记录？ | 三份项目自写的自陈测评可以辅助探索。偏好与能力证据分别保存，JD 匹配分由证据和岗位规则计算。 |
-| 数据能带走或删除吗？ | 使用细粒度令牌、JSON 导出、单条证据删除、账号清理及审计。详见[数据与证据生命周期](docs/data-and-evidence.md)。 |
+| 上传简历、项目文档，粘贴自述或导入现有资料 | 证据资料库、可按新资料更新的画像、技能矩阵与时间线 |
+| 用只读令牌预览 GitHub 仓库并勾选 | 仓库元数据、README 摘录与来源证据，可在档案中补充本人职责和成果 |
+| 填写教育、实习、工作、项目、科研、奖项、证书和技能 | 可继续维护的个人档案。可逐字段采纳资料，也可只填已有经历 |
+| 填写工作风格、职业兴趣与大五特质自评 | 个人结果与历史。自评只用于探索与反思，不计入岗位能力分 |
+| 保存目标岗位，核对资格和技能组 | 并排对比已存 JD、岗位分析、学习路线与 Markdown 职业报告 |
+| 登记学习状态、实际时间、成果证据和备注 | 刷新后可恢复的学习进度 |
+| 从档案选经历、用途、语言与目标岗位 | 可编辑的个人简介、面试自我介绍和简历。简介可复制文本或下载 Markdown，简历可另下载可编辑 DOCX |
+| 选择一段已确认的经历 | 写出有出处的 STAR 面试故事，可在工作台编辑草稿并保存 |
+| 使用 Copilot 或持久 Agent | 证据问答、Wiki、可恢复会话、专家任务和受控写入审批 |
+
+文档入口支持 PDF、DOCX、XLSX、TXT、Markdown、CSV、TSV、HTML/HTM 和特定导出的 ZIP。扫描 PDF 显示待 OCR。图片 OCR、音视频 ASR 需要单独配置。可从 B 站、微博导出资料，也可导入手动浏览器采集结果。GitHub 预览读取选中仓库的元数据与 README 摘录。公开链接卡保存用户提供的内容。 [完整功能与格式](docs/product-capabilities.md) · [数据与证据生命周期](docs/data-and-evidence.md)
 
 ![CareerLens 产品首页，提供证据导入、画像和岗位分析的入口](docs/assets/overview.jpg)
 
@@ -41,13 +46,15 @@
 docker compose up -d --build
 ```
 
-打开 [Web 工作台](http://localhost:3000/workspace)，用预填的虚构经历和岗位完成「导入 → 画像 → 岗位匹配 → 报告」。API 的 OpenAPI 交互文档在 [Swagger](http://localhost:8000/docs)。
+想先体验，可从首页进入独立虚构案例。打开 [Web 工作台](http://localhost:3000/workspace) 可从空白档案开始，填写经历或上传带文字的简历。随后可以更新画像、分析岗位，也可直接进入「我的产出」生成简介和简历。API 调试见 [Swagger](http://localhost:8000/docs)。
 
 维护者可在 PowerShell 运行 `./scripts/docker-smoke.ps1`，用一次性合成数据验收 API、后台 Worker 和 MCP。向量服务出现异常时，可从 [API 与配置](docs/api-and-configuration.md#本地启动)核对当前检索模式及健康状态。
 
 ### Windows 桌面
 
 Windows 客户端复用 Web 工作台。安装预览包含本机运行环境和 SQLite，打开后即可在 Demo 中试用。桌面设置可配置本机模型，也可连接已有 CareerLens HTTPS 服务。在 GitHub Releases 找 `desktop-v*` 预览及校验值，或者按桌面指南从源码启动。 [安装与源码指南](desktop/README.md) · [GitHub Releases](https://github.com/wenmo-yu/careerlens/releases)
+
+档案和新版产出工作流可从本页对应的源码启动。Windows 安装包包含其标签对应的源码功能，下载前请核对发布说明。
 
 ### 持久 Agent 和教程
 
@@ -66,7 +73,7 @@ flowchart LR
   API --> DB[("业务库")]
   Worker <--> DB
   Scheduler <--> DB
-  Scheduler --> CLI["绑定单轮的 Python Agent CLI"]
+  Scheduler --> CLI["Python Agent CLI · 会话、续跑与工具调用"]
   CLI -->|"模型和工具请求"| API
   API --> Q[("Qdrant · 可重建索引")]
 ```

@@ -8,13 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm import get_llm_provider
 from app.llm.provider import model_fallback
+from app.models.assessment import AssessmentResult
 from app.models.career_report import CareerReport
 from app.models.evidence import Evidence
 from app.models.job_analysis import JobAnalysis
 from app.runtime.store import check_write_scope, read_scope
 from app.services.citations import validated_citations
-from app.services.jobs import job_analysis_is_current
+from app.services.jobs import job_analysis_is_current, supported_skills
 from app.services.profile import read_profile
+from app.services.profile_state import read_build_status
 
 
 class StaleJobAnalysisError(ValueError):
@@ -48,12 +50,16 @@ async def _generate_narrative(
     context: dict[str, Any], allowed_ids: set[str], *, provider=None,
 ) -> tuple[dict, dict]:
     provider = provider or get_llm_provider("analysis")
+    score = context["score"]
+    pitch = (
+        f"我正在核对 {context['target_role']} 的招聘资格和可接受的等效条件。"
+        if score is None
+        else f"我将结合现有经历说明与 {context['target_role']} 相关的能力，"
+             "并逐项说明尚待核实的要求。"
+    )
     fallback = {
         "executive_summary": context["summary"],
-        "interview_pitch": (
-            f"我与 {context['target_role']} 的当前可验证匹配度为 {context['score']}%。"
-            "我的能力陈述均可回溯到项目或经历证据，同时会明确说明尚未补齐的能力。"
-        ),
+        "interview_pitch": pitch,
         "action_suggestions": context["actions"],
         "cited_evidence_ids": [],
     }
@@ -98,8 +104,8 @@ async def _generate_narrative(
             [summary, pitch, *actions], generated.get("cited_evidence_ids", []), allowed_ids
         )
         return {
-            "executive_summary": summary,
-            "interview_pitch": pitch,
+            "executive_summary": fallback["executive_summary"],
+            "interview_pitch": fallback["interview_pitch"],
             "action_suggestions": actions or fallback["action_suggestions"],
             "cited_evidence_ids": cited,
         }, diagnostics
@@ -119,6 +125,8 @@ def _render_markdown(title: str, version: int, content: dict[str, Any]) -> str:
     ])
     path = content["learning_path"]
     actions = content["action_plan"]
+    score = content["career_direction"]["match_score"]
+    match_text = f"{score}%" if score is not None else "不适用"
 
     lines = [
         f"# {_safe_inline(title)}",
@@ -150,7 +158,7 @@ def _render_markdown(title: str, version: int, content: dict[str, Any]) -> str:
             "## 04 推荐就业方向",
             "",
             f"- 目标方向：**{content['career_direction']['primary_role']}**",
-            f"- 当前可验证匹配度：**{content['career_direction']['match_score']}%**",
+            f"- 技能证据匹配分：**{match_text}**",
             "",
             "## 05 目标岗位匹配",
             "",
@@ -181,15 +189,24 @@ def _render_markdown(title: str, version: int, content: dict[str, Any]) -> str:
     lines.extend(["", "## 08 求职行动建议", ""])
     lines.extend([f"- {item}" for item in actions])
     lines.extend(["", "### 面试表达", "", content["interview_pitch"], ""])
+    if explorations := content.get("self_exploration"):
+        lines.extend(["", "## 自我探索记录", "", "以下为本人选入报告的自评，不计入岗位分。"])
+        for item in explorations:
+            lines.append(f"- {_safe_inline(item['instrument'])} · {_safe_inline(item['version'])}")
+            lines.append(f"  - {json.dumps(item['scores'], ensure_ascii=False)}")
+    if note := content.get("user_note"):
+        lines.extend(["", "## 本人备注", "", note])
     return "\n".join(lines)
 
 
 async def generate_report(
-    session: AsyncSession, *, user_id: str, job_analysis_id: str
+    session: AsyncSession, *, user_id: str, job_analysis_id: str,
+    assessment_result_ids: list[str] | None = None,
 ) -> CareerReport:
     generation = await read_scope(session, user_id)
     content, title, diagnostics = await draft_report(
         session, user_id=user_id, job_analysis_id=job_analysis_id,
+        assessment_result_ids=assessment_result_ids,
     )
     await check_write_scope(session, user_id, expected=generation)
     record = await persist_report(
@@ -204,9 +221,11 @@ async def generate_report(
 async def draft_report(
     session: AsyncSession, *, user_id: str, job_analysis_id: str, provider=None,
     inputs: tuple[dict, dict, str] | None = None,
+    assessment_result_ids: list[str] | None = None,
 ) -> tuple[dict, str, dict]:
     context, content, title = inputs or await report_inputs(
         session, user_id=user_id, job_analysis_id=job_analysis_id,
+        assessment_result_ids=assessment_result_ids,
     )
     narrative, diagnostics = await _generate_narrative(
         context, set(context["evidence_ids"]), provider=provider,
@@ -215,14 +234,14 @@ async def draft_report(
 
 
 async def report_inputs(
-    session: AsyncSession, *, user_id: str, job_analysis_id: str
+    session: AsyncSession, *, user_id: str, job_analysis_id: str,
+    assessment_result_ids: list[str] | None = None,
 ) -> tuple[dict, dict, str]:
     analysis = await session.get(JobAnalysis, job_analysis_id)
     if analysis is None or analysis.user_id != user_id:
         raise ValueError("Job analysis not found for this user")
-    profile = await read_profile(session, user_id)
-    if not profile:
-        raise ValueError("Build the user profile before generating a report")
+    profile_dependency = analysis.report.get("profile_dependency", True)
+    profile = await read_profile(session, user_id) if profile_dependency else []
 
     referenced_ids = sorted({value for item in profile for value in item.evidence_ids})
     evidence_records = list(
@@ -231,26 +250,48 @@ async def report_inputs(
         )
     )
     evidence_by_id = {item.id: item for item in evidence_records}
-    if not job_analysis_is_current(analysis, profile, set(evidence_by_id)):
+    freshness = await read_build_status(session, user_id) if profile_dependency else None
+    if not job_analysis_is_current(analysis, profile, set(evidence_by_id), freshness):
         raise StaleJobAnalysisError("Job analysis is out of date. Analyze the JD again.")
+    skills = list(supported_skills(profile, set(evidence_by_id)).values())
+    grounded_experience = [
+        (item, sorted(set(item.evidence_ids) & evidence_by_id.keys()))
+        for item in profile if item.category == "experience"
+        and set(item.evidence_ids) & evidence_by_id.keys()
+    ]
     grouped: dict[str, list[str]] = defaultdict(list)
-    for item in profile:
+    for item, _ in [*skills, *grounded_experience]:
         grouped[item.category].append(item.name)
 
     actions = _deterministic_actions(analysis)
     context = {
         "target_role": analysis.title,
-        "score": analysis.score,
+        "score": analysis.report.get("skill_match_score"),
         "summary": analysis.report["summary"],
-        "skills": [item.name for item in profile if item.category == "skill"],
+        "skills": [item.name for item, _ in skills],
         "matches": analysis.matches,
         "gaps": analysis.gaps,
         "verification": analysis.report.get("verification_items", analysis.gaps),
         "learning_path": analysis.learning_path,
         "actions": actions,
+        "qualification_checks": analysis.report["match_coverage"]["qualification_checks"],
         "evidence_ids": sorted(evidence_by_id),
     }
+    selected = list(dict.fromkeys(assessment_result_ids or []))
+    results = {}
+    if selected:
+        results = {row.id: row for row in await session.scalars(select(AssessmentResult).where(
+            AssessmentResult.user_id == user_id, AssessmentResult.id.in_(selected),
+            AssessmentResult.consent.is_(True),
+        ))}
+        if set(selected) != results.keys():
+            raise ValueError("A selected self-exploration result is no longer available")
     content = {
+        "assessment_result_ids": selected,
+        "self_exploration": [{
+            "instrument": results[id].instrument, "version": results[id].version,
+            "scores": results[id].result_json.get("scores", {}),
+        } for id in selected],
         "profile": dict(grouped),
         "core_capabilities": [
             {
@@ -258,10 +299,9 @@ async def report_inputs(
                 "category": item.category,
                 "level": item.level,
                 "confidence": item.confidence,
-                "evidence_ids": sorted(set(item.evidence_ids) & evidence_by_id.keys()),
+                "evidence_ids": evidence_ids,
             }
-            for item in profile
-            if item.category in {"skill", "experience"}
+            for item, evidence_ids in [*skills, *grounded_experience]
         ],
         "evidence_catalog": [
             {
@@ -274,8 +314,10 @@ async def report_inputs(
         ],
         "career_direction": {
             "primary_role": analysis.title,
-            "profile_target_roles": grouped.get("target_role", []),
-            "match_score": analysis.score,
+            "profile_target_roles": [
+                item.name for item in profile if item.category == "target_role"
+            ],
+            "match_score": analysis.report.get("skill_match_score"),
             "recommendation": analysis.report["recommendation"],
         },
         "job_matching": analysis.matches,
@@ -309,7 +351,7 @@ def preview_markdown(title: str, content: dict) -> str:
 
 async def persist_report(
     session: AsyncSession, *, user_id: str, job_analysis_id: str, title: str,
-    content: dict, diagnostics: dict,
+    content: dict, diagnostics: dict, is_stale: bool = False,
 ) -> CareerReport:
     # Version allocation is a max(version)+1 read followed by an insert. Under
     # concurrent generation two requests can read the same max; the unique
@@ -329,6 +371,7 @@ async def persist_report(
             content=content,
             markdown=_render_markdown(title, version, content),
             model_diagnostics=diagnostics,
+            is_stale=is_stale,
         )
         try:
             async with session.begin_nested():
@@ -343,6 +386,23 @@ async def persist_report(
             continue
         return record
     raise RuntimeError("Could not allocate a unique report version") from last_error
+
+
+async def edit_report_actions(
+    session: AsyncSession, user_id: str, report_id: str, *, actions: list[str], note: str,
+) -> CareerReport:
+    await check_write_scope(session, user_id)
+    source = await session.get(CareerReport, report_id, populate_existing=True)
+    if source is None or source.user_id != user_id or source.privacy_redacted:
+        raise LookupError("Career report no longer available")
+    content = {**source.content, "action_plan": actions, "user_note": note}
+    result = await persist_report(
+        session, user_id=user_id, job_analysis_id=source.job_analysis_id, title=source.title,
+        content=content, diagnostics=source.model_diagnostics, is_stale=source.is_stale,
+    )
+    await session.commit()
+    await session.refresh(result)
+    return result
 
 
 async def list_reports(

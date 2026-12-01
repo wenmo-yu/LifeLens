@@ -14,10 +14,16 @@ import { AssessmentResultView } from "@/components/assessment-result-view";
 
 const INTRO = "先问真实选择，3 分钟可跳过；完整量表另存，不写入事实画像。";
 
-export function AssessmentCard({ userId, onNotice }: {
+type AssessmentProps = {
   userId: string;
   onNotice: (text: string) => void;
-}) {
+};
+
+export function AssessmentCard(props: AssessmentProps) {
+  return <AssessmentContent key={props.userId} {...props} />;
+}
+
+function AssessmentContent({ userId, onNotice }: AssessmentProps) {
   const [instruments, setInstruments] = useState<AssessmentInstrumentSummary[]>([]);
   const [instrumentId, setInstrumentId] = useState("");
   const [instrument, setInstrument] = useState<AssessmentInstrument | null>(null);
@@ -25,17 +31,21 @@ export function AssessmentCard({ userId, onNotice }: {
   const [results, setResults] = useState<AssessmentResult[]>([]);
   const [latest, setLatest] = useState<AssessmentComputed | null>(null);
   const [latestId, setLatestId] = useState<string | null>(null);
+  const selectedInstrument = instrument?.instrument_id === instrumentId ? instrument : null;
 
   useEffect(() => {
+    let active = true;
     void listAssessmentInstruments()
       .then((payload) => {
+        if (!active) return;
         setInstruments(payload.instruments);
         setInstrumentId((current) => current || payload.instruments[0]?.instrument_id || "");
       })
-      .catch(() => setInstruments([]));
+      .catch(() => { if (active) setInstruments([]); });
     void listAssessmentResults(userId)
-      .then(setResults)
-      .catch(() => setResults([]));
+      .then((value) => { if (active) setResults(value); })
+      .catch(() => { if (active) setResults([]); });
+    return () => { active = false; };
   }, [userId]);
 
   useEffect(() => {
@@ -79,26 +89,29 @@ export function AssessmentCard({ userId, onNotice }: {
             <button key={row.instrument_id} type="button"
               aria-pressed={row.instrument_id === instrumentId}
               className={row.instrument_id === instrumentId ? "active" : ""}
-              onClick={() => setInstrumentId(row.instrument_id)}>
+              onClick={() => {
+                setInstrumentId(row.instrument_id);
+                setLatest(null); setLatestId(null); setLoadError("");
+              }}>
               <strong>{row.title}</strong>
               <small>{row.item_count} 题 · 约 {row.estimated_minutes} 分钟</small>
             </button>
           ))}
         </div>
-        {instrument && (
+        {selectedInstrument && (
           <div className="instrument-meta">
-            <p>{instrument.construct}</p>
-            <small>{instrument.response_scale.prompt} · 许可：{instrument.license.license}</small>
+            <p>{selectedInstrument.construct}</p>
+            <small>{selectedInstrument.response_scale.prompt} · 许可：{selectedInstrument.license.license}</small>
           </div>
         )}
         {loadError && <p className="instrument-error">{loadError}</p>}
       </div>
 
-      {instrument && (
+      {selectedInstrument && (
         <AssessmentInstrumentRunner
-          key={instrument.instrument_id}
+          key={selectedInstrument.instrument_id}
           userId={userId}
-          instrument={instrument}
+          instrument={selectedInstrument}
           onNotice={onNotice}
           onSubmitted={handleSubmitted}
         />

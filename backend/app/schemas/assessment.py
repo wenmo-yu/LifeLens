@@ -52,6 +52,7 @@ class InterviewStory(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     title: str = Field(min_length=1, max_length=255)
     situation: str = Field(default="", max_length=2000)
+    task: str = Field(default="", max_length=2000)
     action: str = Field(default="", max_length=2000)
     result: str = Field(default="", max_length=2000)
     evidence_ids: list[str] = Field(default_factory=list)

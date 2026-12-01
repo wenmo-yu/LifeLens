@@ -15,6 +15,7 @@ from app.schemas.chat import ChatMessage, ChatRequest, ChatResponse
 from app.security import authorize_user
 from app.services.jobs import job_analysis_is_current
 from app.services.profile import read_profile
+from app.services.profile_state import read_build_status
 
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -71,7 +72,8 @@ async def chat(
         live_ids = set(await session.scalars(select(Evidence.id).where(
             Evidence.user_id == payload.user_id, Evidence.id.in_(refs),
         )))
-        if not job_analysis_is_current(analysis, profile, live_ids):
+        freshness = await read_build_status(session, payload.user_id)
+        if not job_analysis_is_current(analysis, profile, live_ids, freshness):
             if payload.job_analysis_id:
                 raise HTTPException(
                     status_code=409, detail="Job analysis is out of date. Analyze the JD again."

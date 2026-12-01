@@ -6,9 +6,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_session
 from app.models.career_report import CareerReport
 from app.runtime.store import StaleInput
-from app.schemas.report import CareerReportGenerateRequest, CareerReportRead
+from app.schemas.report import CareerReportEdit, CareerReportGenerateRequest, CareerReportRead
 from app.security import authorize_user
-from app.services.reports import StaleJobAnalysisError, generate_report, list_reports
+from app.services.reports import (
+    StaleJobAnalysisError,
+    edit_report_actions,
+    generate_report,
+    list_reports,
+)
 
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -89,3 +94,21 @@ async def get_report(
     authorization: Annotated[str | None, Header()] = None,
 ) -> CareerReportRead:
     return await _authorized_report(report_id, session, authorization)
+
+
+@router.post("/{report_id}/revision", response_model=CareerReportRead, status_code=201)
+async def edit_report(
+    report_id: str, payload: CareerReportEdit, session: Session,
+    authorization: Annotated[str | None, Header()] = None,
+) -> CareerReportRead:
+    source = await _authorized_report(report_id, session, authorization)
+    await authorize_user(
+        session, user_id=source.user_id, authorization=authorization, required_scope="write",
+        touch=False,
+    )
+    try:
+        return await edit_report_actions(
+            session, source.user_id, report_id, actions=payload.action_plan, note=payload.note,
+        )
+    except LookupError as exc:
+        raise HTTPException(410, str(exc)) from exc

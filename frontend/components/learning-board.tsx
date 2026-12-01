@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Course, LearningPlanStep, RoleSuggestion } from "@/lib/api";
+import type { Course, LearningPlanStep, LearningProgressEntry, ProgressChanges, RoleSuggestion } from "@/lib/api";
 
 const STATUS_OPTIONS = ["待开始", "进行中", "待提交作品", "已核对", "暂停"];
 
@@ -48,16 +48,49 @@ export function CourseCatalog({ courses, skill }: { courses: Course[]; skill?: s
   );
 }
 
-export function LearningBoard({ steps, onProgress }: {
-  steps: LearningPlanStep[];
-  onProgress: (step: LearningPlanStep, status: string) => void;
+function ProgressEditor({ value, busy, onSave }: {
+  value?: LearningProgressEntry;
+  busy: boolean;
+  onSave: (changes: ProgressChanges, revision: number) => void;
 }) {
-  const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState(value?.status ?? "待开始");
+  const [hours, setHours] = useState(value?.actual_hours ?? 0);
+  const [note, setNote] = useState(value?.note ?? "");
+  const [evidence, setEvidence] = useState(value?.evidence_ids.join("、") ?? "");
+  return (
+    <form className="learning-actions" onSubmit={(event) => {
+      event.preventDefault();
+      const ids = evidence.split(/[、，,\s]+/).filter(Boolean);
+      const changes: ProgressChanges = {};
+      if (status !== (value?.status ?? "待开始")) changes.status = status;
+      if (hours !== (value?.actual_hours ?? 0)) changes.actual_hours = hours;
+      if (note !== (value?.note ?? "")) changes.note = note;
+      if (JSON.stringify(ids) !== JSON.stringify(value?.evidence_ids ?? [])) changes.evidence_ids = ids;
+      if (Object.keys(changes).length) onSave(changes, value?.revision ?? 0);
+    }}>
+      <label>进度状态<select value={status} disabled={busy} onChange={(event) => setStatus(event.target.value)}>
+        {STATUS_OPTIONS.map((option) => <option key={option}>{option}</option>)}
+      </select></label>
+      <label>实际学习小时<input type="number" min="0" max="10000" value={hours}
+        disabled={busy} onChange={(event) => setHours(Number(event.target.value))} /></label>
+      <label>成果证据 ID<input value={evidence} disabled={busy} onChange={(event) => setEvidence(event.target.value)} /></label>
+      <label>备注<input value={note} maxLength={2000} disabled={busy} onChange={(event) => setNote(event.target.value)} /></label>
+      <button className="secondary" disabled={busy}>保存学习进度</button>
+    </form>
+  );
+}
+
+export function LearningBoard({ steps, items, busy, onProgress }: {
+  steps: LearningPlanStep[];
+  items: LearningProgressEntry[] | null;
+  busy: boolean;
+  onProgress: (step: LearningPlanStep, changes: ProgressChanges, revision: number) => void;
+}) {
   if (!steps.length) return <p className="insight-empty">完成岗位分析后可生成按周排布的学习计划。</p>;
   return (
     <div className="learning-board">
       {steps.map((step) => {
-        const status = statusOverrides[step.skill] ?? step.progress_status ?? "待开始";
+        const value = items?.find((row) => row.skill === step.skill && row.stage === step.stage);
         return (
           <article key={`${step.stage}-${step.skill}`}>
             <div className="learning-week">
@@ -71,15 +104,10 @@ export function LearningBoard({ steps, onProgress }: {
                 <li key={resource.course_id}><a href={resource.url} target="_blank" rel="noreferrer">{resource.title}</a>（{resource.estimated_hours}h）</li>
               ))}</ul>}
               <small className="insight-note">验收：{step.verification || step.goal}</small>
-              <div className="learning-actions">
-                <select value={status} onChange={(event) => {
-                  setStatusOverrides((current) => ({ ...current, [step.skill]: event.target.value }));
-                  onProgress(step, event.target.value);
-                }}>
-                  {STATUS_OPTIONS.map((option) => <option key={option}>{option}</option>)}
-                </select>
-                <small>产物：{step.deliverables.join("、") || "待定义"}</small>
-              </div>
+              <small>产物：{step.deliverables.join("、") || "待定义"}</small>
+              {items === null ? <small>正在读取已保存的学习进度。</small> : <ProgressEditor
+                key={value?.revision ?? 0} value={value} busy={busy}
+                onSave={(changes, revision) => onProgress(step, changes, revision)} />}
             </div>
           </article>
         );

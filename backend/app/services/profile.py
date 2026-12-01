@@ -7,6 +7,7 @@ from app.models.profile import ProfileItem
 from app.models.profile_suppression import ProfileSuppression
 from app.profile.llm_extractor import extract_profile_with_fallback
 from app.runtime.store import check_write_scope, read_scope
+from app.services.profile_state import writable_build_state
 
 
 async def rebuild_profile(session: AsyncSession, user_id: str) -> list[ProfileItem]:
@@ -56,6 +57,9 @@ async def rebuild_profile(session: AsyncSession, user_id: str) -> list[ProfileIt
     await session.execute(delete(ProfileItem).where(ProfileItem.user_id == user_id))
     records = [ProfileItem(user_id=user_id, **item) for item in extracted]
     session.add_all(records)
+    state = await writable_build_state(session, user_id)
+    state.profile_revision += 1
+    state.built_from_evidence_revision = state.evidence_revision
     # The profile is the basis for reports; once it changes, existing reports
     # no longer reflect the current picture and must be regenerated.
     reports = list(

@@ -81,6 +81,7 @@ D:/work/career/                     本地工作区，不是 Git 仓库
 | `frontend/` | Next.js 工作台与公开页 | 界面、交互、SSE、截图 |
 | `docs-site/` | Docsify 教程站壳、侧栏、构建脚本 | 改教程站、发布 Pages、链接/锚点 |
 | `docs/` | 公开技术文档 | 架构、数据、Agent/检索、运维口径；`docs/adr/` 是 V4 决策记录 |
+| `docs/product-capabilities.md` | 工作台输入、处理和导出格式 | 改入口、README 或产品功能时核对 |
 | `contracts/` | V4 版本化机器可读契约：OpenAPI、API 基线、Runtime JSONL v1、daemon、agent runtime/multi/schedule/role/inbox/mcp-connector/wake/file broker | 改跨端/跨进程接口前先读；不要把 JSONL 日志当业务事实 |
 | `agent-runtime/` | 自研 Agent Core M0 原型：ScriptedModel、内存端口、JSONL 双向 RPC | 只用于验证状态机/协议；不要当生产运行时或安全边界 |
 | `desktop/` | Tauri 2 Host：daemon 自动启动、命名管道控制、托盘、关窗后台、NSIS 构建脚本 | 桌面壳与进程边界；不直连业务库、不替代 daemon |
@@ -530,6 +531,9 @@ Windows 源码启动通过 `desktop/scripts/start.ps1` 构建宿主并由 daemon
 | --- | --- | --- |
 | 新增/修改 API | `api/router.py` → 对应 `api/routes/*.py` → `schemas/*.py` → `services/*.py` | `tests/` 对应测试、`docs/api-and-configuration.md` |
 | 证据导入与去重 | `services/source_ingestion.py` → `services/evidence.py` → `models/evidence.py` → `ingestion/files.py` | `tests/test_source_dedup.py`、`tests/test_multiformat_parsing.py` |
+| 档案、画像新鲜度、简介、简历与 STAR | `backend/app/api/routes/career_documents.py` → `services/career_documents.py` / `profile_state.py` → `models/career_documents.py`；STAR 草稿复用 `api/routes/profile_extensions.py` | `frontend/components/career-documents.tsx`、`backend/tests/test_career_documents.py`、`docs/product-capabilities.md` |
+| 岗位收藏与分析历史 | `backend/app/api/routes/learning.py`、`api/routes/jobs.py`、`services/jobs.py` | `frontend/lib/use-workspace.ts`、`frontend/app/workspace/page.tsx`、`backend/tests/test_learning_progress.py` |
+| Agent 外链 | `frontend/components/agent-message-body.tsx`、`frontend/lib/desktop.ts`、`desktop/src-tauri/src/main.rs` | `desktop/src-tauri/tauri.conf.json`、`desktop/scripts/test-install.ps1` |
 | 画像与长期记忆 | `services/profile.py` → `profile_updates.py` → `graph/career.py` → `models/profile*.py` | `tests/test_atomic_profile_update.py`、`test_profile_correction_heuristics.py` |
 | JD 匹配与排期 | `services/jobs.py` → `job_requirements.py` → `learning_path.py` → `models/job_analysis.py` | `docs/job-matching-and-planning.md`、`tests/test_job_intelligence.py` |
 | Copilot / LangGraph | `graph/career.py` → `graph/checkpoint.py` → `services/citations.py` → `llm/provider.py` | `tests/test_profile_jobs_chat.py`、`docs/agent-and-retrieval.md` |

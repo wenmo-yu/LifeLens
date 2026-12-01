@@ -12,7 +12,6 @@ from app.core.database import Base
 from app.models.agent import AgentApproval, AgentMessage
 from app.models.evidence import Evidence
 from app.models.multi import AgentTask
-from app.models.profile import ProfileItem
 from app.models.run import AgentRun
 from app.models.schedule import AgentSchedule
 from app.runtime import store as workflow
@@ -28,6 +27,7 @@ from app.runtime.agent import (
 )
 from app.security.auth import create_access_token
 from app.services.jobs import analyze_job
+from app.services.profile import rebuild_profile
 
 
 async def _queue(factory, user="audit", token_id=None):
@@ -312,12 +312,9 @@ async def test_career_tools_use_domain_results_and_account_scope(session_factory
         db.add(item)
         await db.flush()
         evidence_id = item.id
-        db.add(ProfileItem(
-            user_id="audit", category="skill", name="Python", confidence=1, level=2,
-            evidence_ids=[evidence_id],
-        ))
     jd = {"title": "Developer", "jd_text": "Required: Python and Docker."}
     async with session_factory() as db:
+        await rebuild_profile(db, "audit")
         analysis = await analyze_job(db, user_id="audit", weekly_hours=6, **jd)
         analysis_id = analysis.id
     async with session_factory.begin() as db:

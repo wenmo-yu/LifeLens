@@ -10,7 +10,7 @@ from app.core.database import Base
 from app.mcp import server as mcp_server
 from app.models.audit import AuditEvent
 from app.models.evidence import Evidence
-from app.models.profile import ProfileItem
+from app.models.profile import ProfileBuildState, ProfileItem
 from app.security.auth import create_access_token
 
 
@@ -76,6 +76,10 @@ async def test_mcp_job_report_flow_is_audited(monkeypatch):
                 evidence_ids=[evidence.id],
             )
         )
+        session.add(ProfileBuildState(
+            user_id="mcp-user", evidence_revision=1, profile_revision=1,
+            built_from_evidence_revision=1,
+        ))
         await session.commit()
 
     monkeypatch.setattr(mcp_server, "SessionFactory", session_factory)

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class JobSelfAssessment(BaseModel):
@@ -13,12 +13,15 @@ class JobSelfAssessment(BaseModel):
     education: Literal["associate", "bachelor", "master", "doctorate"] | None = None
 
 
-class JobAnalyzeRequest(BaseModel):
-    user_id: str = Field(min_length=1, max_length=128)
+class JobAnalysisInput(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     jd_text: str = Field(min_length=10, max_length=40_000)
     weekly_hours: int = Field(default=10, ge=1, le=80)
     self_assessment: JobSelfAssessment | None = None
+
+
+class JobAnalyzeRequest(JobAnalysisInput):
+    user_id: str = Field(min_length=1, max_length=128)
 
 
 class JobAnalysisRead(BaseModel):
@@ -36,6 +39,16 @@ class JobAnalysisRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    @computed_field
+    @property
+    def score_applicable(self) -> bool | None:
+        return self.report.get("score_applicable")
+
+    @computed_field
+    @property
+    def skill_match_score(self) -> float | None:
+        return self.report.get("skill_match_score")
+
 
 class RequirementV2(BaseModel):
     id: str
@@ -52,5 +65,5 @@ class MatchCoverage(BaseModel):
     method: Literal["requirement_coverage_v1"] = "requirement_coverage_v1"
     assessed_groups: int
     total_skill_groups: int
-    coverage: float
+    coverage: float | None
     qualification_checks: list[dict[str, Any]]

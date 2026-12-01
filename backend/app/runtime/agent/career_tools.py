@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import String, select
 
 from app.llm.provider import DemoProvider
-from app.models.agent import AgentArtifact, AgentToolResult
+from app.models.agent import AgentApproval, AgentArtifact, AgentToolResult
+from app.models.career_documents import CareerDocumentVersion, CareerDossier
 from app.models.career_report import CareerReport
 from app.models.evidence import Evidence
 from app.models.job_analysis import JobAnalysis
@@ -14,14 +16,26 @@ from app.models.learning import LearningProgress, SavedJob
 from app.models.profile_update import ProfileUpdateProposal
 from app.runtime.agent.context import MAX_TOOL_RESULT_BYTES, result_size
 from app.runtime.store import DELETION, read_scope
+from app.schemas.career_documents import DocumentInput, DocumentWrite
+from app.schemas.job import JobAnalysisInput, JobSelfAssessment
+from app.services.career_documents import dossier_view, draft_document, save_document
 from app.services.job_requirements import extract_requirements_with_fallback
 from app.services.jobs import (
     job_analysis_is_current,
+    job_comparison_fields,
+    job_decision_fields,
     job_inputs,
     persist_analysis,
-    prepare_analysis,
+    prepare_job_analysis,
 )
-from app.services.learning_progress import ProgressCreate, save_progress
+from app.services.learning_progress import (
+    ProgressCreate,
+    owned_plan,
+    progress_item,
+    read_progress,
+    save_progress,
+)
+from app.services.profile_state import read_build_status
 from app.services.profile_updates import draft_changes_with_diagnostics
 from app.services.reports import draft_report, persist_report, report_inputs
 from app.wiki.search import search_wiki_pages
@@ -59,7 +73,7 @@ async def search_wiki(session, user_id, args, _context):
 
 async def get_job_requirements(_session, _user_id, args, context):
     requirements, extraction = await extract_requirements_with_fallback(
-        text_arg(args, "jd_text", 16_000), provider=context.provider or DOMAIN_RULES,
+        text_arg(args, "jd_text", 40_000), provider=context.provider or DOMAIN_RULES,
     )
     return {"requirements": requirements, "extraction": extraction}
 
@@ -70,21 +84,29 @@ async def _analysis(session, user_id, analysis_id, profile, valid_ids):
     ))
     if row is None or row.privacy_redacted:
         raise ValueError("Job analysis not found")
-    if not job_analysis_is_current(row, profile, valid_ids):
+    freshness = await read_build_status(session, user_id)
+    if not job_analysis_is_current(row, profile, valid_ids, freshness):
         raise ValueError("Job analysis is out of date. Analyze the JD again.")
     return row
 
 
+def has_self_assessment(report: dict) -> bool:
+    facts = report.get("self_assessment") or {}
+    return bool(facts.get("education") or facts.get("confirmed_gaps"))
+
+
 def _analysis_result(row):
     return {
-        "analysis_id": row.id, "title": row.title, "score": row.score,
+        **job_comparison_fields(row), "title": row.title, "score": row.score,
         "matches": row.matches, "gaps": row.gaps, "summary": row.report["summary"],
+        "verify": row.report.get("verification_items", []),
+        "extraction": row.report.get("requirement_extraction", {}),
     }
 
 
 async def get_job_analysis(session, user_id, args, _context):
     analysis_id = text_arg(args, "analysis_id", 36)
-    profile, valid_ids = await job_inputs(session, user_id)
+    profile, valid_ids = await job_inputs(session, user_id, require_profile=False)
     return _analysis_result(await _analysis(session, user_id, analysis_id, profile, valid_ids))
 
 
@@ -95,30 +117,39 @@ async def compare_jobs(session, user_id, args, _context):
     ids = [text_arg({"id": item}, "id", 36) for item in ids]
     if len(set(ids)) != len(ids):
         raise ValueError("Provide distinct analysis IDs")
-    profile, valid_ids = await job_inputs(session, user_id)
+    profile, valid_ids = await job_inputs(session, user_id, require_profile=False)
     return {"jobs": [_analysis_result(
         await _analysis(session, user_id, item, profile, valid_ids),
     ) for item in ids]}
 
 
 async def _job_draft(session, user_id, args, context):
-    title = text_arg(args, "title", 255)
-    jd = text_arg(args, "jd_text", 16_000)
-    hours = args.get("weekly_hours", 6)
-    if type(hours) is not int or not 1 <= hours <= 40:
-        raise ValueError("weekly_hours must be an integer from 1 to 40")
-    profile, valid_ids = await job_inputs(session, user_id)
+    job = JobAnalysisInput.model_validate({
+        key: val for key, val in args.items() if key in _JD
+    })
     requirements, extraction = await extract_requirements_with_fallback(
-        jd, provider=context.provider or DOMAIN_RULES,
+        job.jd_text, provider=context.provider or DOMAIN_RULES,
     )
-    return prepare_analysis(profile, valid_ids, title, jd, hours, requirements, extraction)
+    return await prepare_job_analysis(
+        session, user_id, **job.model_dump(), requirements=requirements, extraction=extraction,
+    )
 
 
 async def analyze_skill_gap(session, user_id, args, context):
     result = await _job_draft(session, user_id, args, context)
+    proposed = has_self_assessment(result["report"])
+    def visible(rows):
+        return [
+            {**row, "assessment_source": "proposed"}
+            if proposed and row.get("assessment_source") == "user_confirmed" else row
+            for row in rows
+        ]
     return {
         "draft": True, "title": result["title"], "_analysis": result,
-        "score": result["score"], "gaps": result["gaps"], "matches": result["matches"],
+        **job_decision_fields(result["report"]),
+        "self_assessment_status": "proposed" if proposed else "empty",
+        "score": result["score"], "gaps": visible(result["gaps"]),
+        "matches": visible(result["matches"]),
         "verify": result["report"]["verification_items"],
         "coverage": result["report"]["match_coverage"],
         "extraction": result["report"]["requirement_extraction"],
@@ -127,8 +158,7 @@ async def analyze_skill_gap(session, user_id, args, context):
 
 async def get_learning_plan(session, user_id, args, _context):
     analysis_id = text_arg(args, "analysis_id", 36)
-    profile, valid_ids = await job_inputs(session, user_id)
-    row = await _analysis(session, user_id, analysis_id, profile, valid_ids)
+    row = await owned_plan(session, user_id, analysis_id)
     return {"analysis_id": row.id, "learning_path": row.learning_path}
 
 
@@ -136,6 +166,8 @@ async def propose_learning_plan(session, user_id, args, context):
     result = await _job_draft(session, user_id, args, context)
     return {
         "draft": True, "title": result["title"], "learning_path": result["learning_path"],
+        **job_decision_fields(result["report"]),
+        "self_assessment_status": "proposed" if has_self_assessment(result["report"]) else "empty",
         "_analysis": result,
         "extraction": result["report"]["requirement_extraction"],
     }
@@ -143,13 +175,7 @@ async def propose_learning_plan(session, user_id, args, context):
 
 async def get_learning_progress(session, user_id, args, _context):
     plan_id = text_arg(args, "plan_id", 128)
-    rows = await session.scalars(select(LearningProgress).where(
-        LearningProgress.user_id == user_id, LearningProgress.plan_id == plan_id,
-    ).order_by(LearningProgress.stage).limit(50))
-    return {"plan_id": plan_id, "items": [{
-        "skill": row.skill, "stage": row.stage, "status": row.status,
-        "actual_hours": row.actual_hours, "evidence_ids": row.evidence_ids,
-    } for row in rows]}
+    return await read_progress(session, user_id, plan_id)
 
 
 def _report_input_digest(inputs) -> str:
@@ -170,12 +196,16 @@ async def generate_career_report(session, user_id, args, context):
     }
 
 
-async def propose_profile_update(_session, _user_id, args, context):
+async def propose_profile_update(session, user_id, args, context):
     message = text_arg(args, "message", 2000)
+    snapshot = await read_build_status(session, user_id)
     changes, diagnostics = await draft_changes_with_diagnostics(
         message, provider=context.provider or DOMAIN_RULES,
     )
-    return {"draft": True, "changes": changes, "diagnostics": diagnostics, "_message": message}
+    return {
+        "draft": True, "changes": changes, "diagnostics": diagnostics, "_message": message,
+        "_profile_snapshot": snapshot,
+    }
 
 
 async def get_career_report(session, user_id, args, _context):
@@ -190,6 +220,62 @@ async def get_career_report(session, user_id, args, _context):
             "stale": report.is_stale, "report": report.content}
 
 
+async def get_career_dossier(session, user_id, args, _context):
+    source = dossier_view(await session.get(CareerDossier, user_id))
+    offset = args.get("offset", 0)
+    entries = source["entries"]
+    end = offset + 5
+    return {
+        "revision": source["revision"],
+        "items": [
+            {key: row[key] for key in ("id", "section", "title", "role", "skills", "source_refs")}
+            for row in entries[offset:end]
+        ],
+        "next_offset": end if end < len(entries) else None,
+    }
+
+
+async def list_career_documents(session, user_id, args, _context):
+    offset = args.get("offset", 0)
+    rows = list(await session.scalars(select(CareerDocumentVersion).where(
+        CareerDocumentVersion.user_id == user_id,
+    ).order_by(CareerDocumentVersion.created_at.desc(), CareerDocumentVersion.id.desc())
+        .offset(offset).limit(6)))
+    return {
+        "items": [
+            {"document_version_id": row.id, "document_id": row.document_id,
+             "title": row.content["title"], "kind": row.kind, "version": row.version}
+            for row in rows[:5]
+        ],
+        "next_offset": offset + 5 if len(rows) > 5 else None,
+    }
+
+
+async def generate_career_document(session, user_id, args, _context):
+    draft = await draft_document(session, user_id, DocumentInput.model_validate(args))
+    return {
+        "draft": True, "kind": draft["input"]["kind"], "title": draft["content"]["title"],
+        "sections": len(draft["content"]["sections"]), "_document": draft,
+    }
+
+
+async def save_career_document(session, user_id, args, context):
+    stored = await get_tool_result(
+        session, user_id, context.session_id, args.get("result_id"), allowed=context.result_allowed,
+    )
+    if stored.tool != "generate_career_document" or "_document" not in stored.data:
+        raise ValueError("Use the result reference of an approved career document draft")
+    draft = stored.data["_document"]
+    payload = DocumentWrite(
+        input=draft["input"], content=draft["content"], dossier_revision=draft["dossier_revision"],
+        deletion_epoch=draft["deletion_epoch"],
+        save_key=uuid5(NAMESPACE_URL, f"{user_id}:{context.session_id}:{stored.id}"),
+    )
+    row = await save_document(session, user_id, payload)
+    return {"document_version_id": row.id, "document_id": row.document_id,
+            "title": row.content["title"], "version": row.version}
+
+
 async def save_job_analysis(session, user_id, args, context):
     draft = await get_tool_result(
         session, user_id, context.session_id, args.get("result_id"), allowed=context.result_allowed,
@@ -197,8 +283,18 @@ async def save_job_analysis(session, user_id, args, context):
     if draft.tool not in DRAFT_SOURCES["save_job_analysis"] or "_analysis" not in draft.data:
         raise ValueError("Use the result reference of an analysis or learning plan draft")
     values = draft.data["_analysis"]
-    profile, evidence_ids = await job_inputs(session, user_id)
-    if not job_analysis_is_current(JobAnalysis(**values), profile, evidence_ids):
+    if has_self_assessment(values["report"]):
+        approval = (
+            await session.get(AgentApproval, context.approval_id) if context.approval_id else None
+        )
+        if (
+            approval is None or not approval.self_assessment_confirmed
+            or approval.user_id != user_id or approval.args_digest != context.args_digest
+        ):
+            raise ValueError("Confirm the displayed self-assessment before saving this analysis.")
+    profile, evidence_ids = await job_inputs(session, user_id, require_profile=False)
+    freshness = await read_build_status(session, user_id)
+    if not job_analysis_is_current(JobAnalysis(**values), profile, evidence_ids, freshness):
         raise ValueError("The profile evidence changed. Generate a new analysis draft.")
     row = await persist_analysis(session, user_id, values)
     return {"analysis_id": row.id, "plan_id": row.id, "title": row.title}
@@ -211,8 +307,12 @@ async def save_profile_proposal(session, user_id, args, context):
     if (draft.tool != "propose_profile_update" or not draft.data.get("changes")
             or "_message" not in draft.data):
         raise ValueError("Use the result reference of a non-empty profile proposal")
+    snapshot = await read_build_status(session, user_id)
+    if draft.data.get("_profile_snapshot") != snapshot:
+        raise ValueError("The profile changed. Generate a new proposal draft.")
     row = ProfileUpdateProposal(
         user_id=user_id, message=draft.data["_message"], changes=draft.data["changes"],
+        input_snapshot=snapshot,
     )
     session.add(row)
     await session.flush()
@@ -224,13 +324,10 @@ async def update_learning_progress(session, user_id, args, _context):
     progress = ProgressCreate.model_validate(
         {key: val for key, val in args.items() if key != "plan_id"},
     )
-    profile, valid_ids = await job_inputs(session, user_id)
-    analysis = await _analysis(session, user_id, plan_id, profile, valid_ids)
-    if not any(step["stage"] == progress.stage and step["skill"] == progress.skill
-               for step in analysis.learning_path):
-        raise ValueError("The skill and stage must match the saved learning plan")
+    if progress.expected_revision is None:
+        raise ValueError("Read the current stage revision first, or use 0 for a new stage.")
     row = await save_progress(session, user_id, plan_id, progress)
-    return {"plan_id": plan_id, "skill": row.skill, "stage": row.stage, "status": row.status}
+    return {"plan_id": plan_id, **progress_item(row)}
 
 
 async def _list_page(session, statement, args, column, *, offset_key="offset", size=5):
@@ -420,11 +517,18 @@ _ID = {"type": "string", "minLength": 1, "maxLength": 36}
 _OFFSET = {"type": "integer", "minimum": 0, "maximum": 1_000_000_000}
 _DISCOVER = {"query": {"type": "string", "minLength": 1, "maxLength": 100}, "offset": _OFFSET}
 _JD = {
-    "title": {"type": "string", "minLength": 1, "maxLength": 255},
-    "jd_text": {"type": "string", "minLength": 1, "maxLength": 16_000},
-    "weekly_hours": {"type": "integer", "minimum": 1, "maximum": 40},
+    key: value for key, value in JobAnalysisInput.model_json_schema()["properties"].items()
+    if key != "self_assessment"
 }
+_JD["self_assessment"] = JobSelfAssessment.model_json_schema()
 SPECS = (
+    (get_career_dossier, "List confirmed dossier entries without contact details.",
+     {"offset": _OFFSET}, []),
+    (list_career_documents, "List saved résumé and introduction versions.",
+     {"offset": _OFFSET}, []),
+    (generate_career_document, "Prepare a résumé or introduction for user preview and approval.",
+     {key: value for key, value in DocumentInput.model_json_schema()["properties"].items()
+      if key != "polish"}, ["kind"]),
     (get_career_report, "Read an existing career report and its version.", {"report_id": _ID},
      ["report_id"]),
     (list_saved_jobs, "Find saved jobs by title. Follow next_offset.", _DISCOVER, []),
@@ -451,7 +555,7 @@ SPECS = (
      ["analysis_ids"]),
     (analyze_skill_gap, "Match a JD against the user's evidence-backed profile.", _JD,
      ["title", "jd_text"]),
-    (get_learning_plan, "Read the learning path of a current saved job analysis.",
+    (get_learning_plan, "Read the learning path of a saved job analysis.",
      {"analysis_id": _ID}, ["analysis_id"]),
     (propose_learning_plan, "Draft a learning path for a JD without saving it.", _JD,
      ["title", "jd_text"]),
@@ -465,19 +569,22 @@ SPECS = (
 
 NAMES = frozenset(handler.__name__ for handler, _, _, _ in SPECS)
 DRAFT_SOURCES = {
+    "save_career_document": frozenset({"generate_career_document"}),
     "save_job_analysis": frozenset({"analyze_skill_gap", "propose_learning_plan"}),
     "save_career_report": frozenset({"generate_career_report"}),
     "save_profile_proposal": frozenset({"propose_profile_update"}),
 }
 DRAFTS = frozenset().union(*DRAFT_SOURCES.values())
 WRITE_SPECS = (
+    (save_career_document, "Save a reviewed career document after user approval.",
+     {"result_id": _ID}, ["result_id"]),
     (save_job_analysis, "Save a reviewed job analysis and its learning plan after user approval.",
      {"result_id": _ID}, ["result_id"]),
     (save_profile_proposal, "Save a reviewed profile proposal pending a separate decision.",
      {"result_id": _ID}, ["result_id"]),
     (update_learning_progress, "Update a saved plan stage after user approval.",
      {"plan_id": _ID, **ProgressCreate.model_json_schema()["properties"]},
-     ["plan_id", "skill", "stage", "status"]),
+     ["plan_id", "skill", "stage", "expected_revision"]),
 )
 WRITES = frozenset({"save_career_report", *(handler.__name__ for handler, *_ in WRITE_SPECS)})
 MODEL_TOOLS = frozenset({

@@ -122,7 +122,7 @@ export function buildScoreBreakdown(analysis: JobAnalysis | null): ScoreBreakdow
     return { required: 0, preferred: 0, strong: 0, partial: 0, gap: 0, total: 0,
       note: "完成岗位分析后显示分数构成；规则分不是录用概率。" };
   }
-  const matches = analysis.matches ?? [];
+  const matches = analysis.report?.group_results ?? analysis.matches ?? [];
   const count = (key: "required" | "preferred") =>
     matches.filter((item) => item.priority === key).length;
   const statusCount = (key: "strong" | "partial" | "gap") =>
