@@ -4,7 +4,7 @@ LifeLens 是本地优先的个人成长工作台，帮助你把个人记录和�
 
 私有桌面支持个人记录、历史版本、选定记录导出、每周计划、实际投入和周复盘。资料、画像、岗位、学习、职业产物及受控运行时继承自 CareerLens。
 
-当前开发版本为 Windows 本地预览 `0.1.0-rc.1`，可按以下步骤从源码运行。[变更记录](CHANGELOG.md)
+当前源码为 S5 发布候选 `0.1.0-rc.2-candidate`。Windows 本地预览 `0.1.0-rc.1` 安装包属于 S1 基线，不代表当前候选；正式 Windows 安装包与自托管 Web 端到端尚未取得通过证据。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
 
 ## 本地运行
 
@@ -26,8 +26,12 @@ pnpm --dir frontend install --frozen-lockfile
 docker compose up --build
 ~~~
 
-LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。当前 Web 工作台提供继承的资料导入、画像和职业功能，个人记录与每周计划在 Windows 客户端使用。桌面与 Web 各自使用部署环境中的数据。默认 Compose 用于本机开发。正式自托管使用生产配置、独立凭证和受控网络边界。[部署安全事项](SECURITY.md)
+LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。当前 Web 工作台提供继承的资料导入、画像和职业功能；个人记录、每周计划、目标与计划、复盘与产物的导航入口在 Windows 客户端提供。桌面与 Web 各自使用部署环境中的数据。默认 Compose 用于本机开发，正式自托管使用生产配置、独立凭证和受控网络边界；本机未取得 Docker 下的端到端通过证据。[部署安全事项](SECURITY.md) · [支持矩阵](docs/release/SUPPORT_MATRIX.md)
 
 ## 继承与许可证
 
-保留 CareerLens 的 MIT 版权，独立记录来源提交和 LifeLens 的应用边界。继承的知识和教学文档用于维护现有职业能力。[继承决策](docs/adr/0034-lifelens-foundation.md) · [MIT 许可证](LICENSE)
+保留 CareerLens 的 MIT 版权，独立记录来源提交和 LifeLens 的应用边界。继承的知识和教学文档用于维护现有职业能力。[继承决策](docs/adr/0034-lifelens-foundation.md) · [MIT 许可证](LICENSE) · [第三方说明](docs/release/THIRD_PARTY_NOTICES.md)
+
+## 发布候选状态
+
+候选版本与 91 项场景逐项结果见[场景矩阵](docs/release/SCENARIO_MATRIX.md)。安装与升级、隐私数据流、版本记录和合成演示分别见[发布文档](docs/release/README.md)。当前候选没有已验证的 Windows 安装包和自托管 Web 结果，也没有创建 GitHub Release；不要把源码候选当成正式发布。

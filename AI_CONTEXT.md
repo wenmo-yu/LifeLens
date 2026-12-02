@@ -18,5 +18,6 @@ S0 基线继承自 CareerLens 第六轮固定提交。LifeLens 的新业务从 S
 | S2 资料导入与个人档案 | frontend/app/import/、frontend/app/profile/、backend/app/api/routes/personal_imports.py、backend/app/api/routes/personal_profile.py、backend/app/services/personal_import.py、backend/app/services/personal_profile.py、docs/contracts/personal-profile-v2.md |
 | S3 目标、决策与共享资源账本 | frontend/app/planning/、backend/app/api/routes/personal_planning.py、backend/app/services/personal_planning.py、backend/app/models/personal_planning.py、docs/contracts/personal-planning-v3.md |
 | S4 复盘、产物与选择性迁移 | frontend/app/review/、backend/app/api/routes/personal_reflection.py、backend/app/services/personal_reflection.py、backend/app/models/personal_reflection.py、docs/contracts/personal-review-v4.md |
+| S5 发布候选材料 | docs/release/、README.md、CHANGELOG.md、本地交付/S5（工作区外） |
 
 历史技术文档、教程和样例在 docs、tutorials 和 examples。默认排除依赖、缓存、测试产物和数据库。
