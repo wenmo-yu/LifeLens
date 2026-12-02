@@ -1948,3 +1948,75 @@ export function adoptLearning(id: string, input: {
     method: "POST", body: JSON.stringify(input),
   });
 }
+
+// S4 复盘、产物与迁移
+export type PeriodicReview = {
+  id: string; revision: number; period_type: string; period_start: string;
+  period_end: string; time_zone: string; input_snapshot: Record<string, unknown>;
+  summary: Record<string, number>; findings: string; next_adjustment: string;
+  status: string; created_at: string;
+};
+export type PersonalArtifact = {
+  id: string; artifact_type: string; title: string; version: number;
+  content: { markdown?: string; sections?: string };
+  input_manifest: Record<string, unknown>; source_refs: string[];
+  privacy_scope: string; status: string; created_at: string;
+};
+export type MigrationBatch = {
+  id: string; status: string; source_schema_version: string; source_hash: string;
+  summary: Record<string, unknown>; mapping: Record<string, unknown>; created_at: string;
+};
+
+export function listReviews() {
+  return request<PeriodicReview[]>("/personal/reviews");
+}
+export function createReview(input: {
+  request_key: string; period_type: "week" | "month" | "year"; period_start: string;
+  findings: string; next_adjustment?: string; status?: string;
+}) {
+  return request<PeriodicReview>("/personal/reviews", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function reviseReview(id: string, input: {
+  request_key: string; findings: string; next_adjustment?: string; status?: string;
+}) {
+  return request<PeriodicReview>(`/personal/reviews/${id}/revision`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function listArtifacts() {
+  return request<PersonalArtifact[]>("/personal/artifacts");
+}
+export function generateArtifact(input: {
+  request_key: string; artifact_type: string; title: string;
+  review_id?: string | null; privacy_scope?: string;
+}) {
+  return request<PersonalArtifact>("/personal/artifacts", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function editArtifact(id: string, input: { content: { markdown: string }; title?: string }) {
+  return request<PersonalArtifact>(`/personal/artifacts/${id}`, {
+    method: "PATCH", body: JSON.stringify(input),
+  });
+}
+export function exportArtifactText(id: string, format: "md" | "json" = "md") {
+  return requestText(`/personal/artifacts/${id}/export?format=${format}`);
+}
+export function deleteArtifact(id: string) {
+  return request<void>(`/personal/artifacts/${id}`, { method: "DELETE" });
+}
+export function previewMigration(input: {
+  request_key: string; schema_version: string; payload: Record<string, unknown>;
+}) {
+  return request<MigrationBatch>("/personal/migrations/preview", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function listMigrations() {
+  return request<MigrationBatch[]>("/personal/migrations");
+}
+export function commitMigration(id: string) {
+  return request<MigrationBatch>(`/personal/migrations/${id}/commit`, { method: "POST" });
+}
