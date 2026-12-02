@@ -4,7 +4,7 @@ LifeLens 是本地优先的个人成长工作台，帮助你把个人记录和�
 
 私有桌面支持个人记录、历史版本、选定记录导出、每周计划、实际投入和周复盘。资料、画像、岗位、学习、职业产物及受控运行时继承自 CareerLens。
 
-当前源码为 S5 发布候选 `0.1.0-rc.2-candidate`。构建快照 `c6bdc7a` 的 Windows x64 安装包已在新装、重装、卸载和 `rc.1` 原地升级中通过；后续源码修复尚未重新打包。自托管 Web 端到端与正式发布仍未取得通过证据，也没有 GitHub Release。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
+当前源码为 S5 发布候选 `0.1.0-rc.2-candidate`，已按授权合并到 `main`（合并提交 `406a2fe`，源码头 `b66bc4a`）。构建快照 `c6bdc7a` 的 Windows x64 安装包已在新装、重装、卸载和 `rc.1` 原地升级中通过；后续源码修复尚未重新打包。自托管 Web 端到端与正式发布仍未取得通过证据，也没有 GitHub Release。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
 
 ## 本地运行
 
