@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "profile": [
+    {
+      "id": "synthetic-profile-1",
+      "category": "项目",
+      "name": "虚构数据看板",
+      "level": 3,
+      "confidence": 0.8,
+      "evidence_ids": ["synthetic-evidence-1"]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "synthetic-evidence-1",
+      "source_type": "self_statement",
+      "source_name": "合成简历片段",
+      "content": "参与过一个虚构的数据看板项目，负责需求整理与单元测试。"
+    }
+  ],
+  "learning_progress": [
+    {
+      "id": "synthetic-learning-1",
+      "plan_id": "synthetic-plan-1",
+      "skill": "SQL",
+      "stage": 1,
+      "status": "已完成",
+      "actual_hours": 6,
+      "note": "历史整小时汇总，无具体日期与时长"
+    }
+  ],
+  "job_analyses": [
+    {
+      "id": "synthetic-job-1",
+      "title": "合成岗位分析",
+      "note": "原职业分析保持原版本，不在 S4 迁移范围"
+    }
+  ]
+}

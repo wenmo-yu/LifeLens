@@ -1,0 +1,89 @@
+"""S4 周期复盘、产物与选择性迁移的 API 结构。"""
+
+from datetime import date, datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+PeriodType = Literal["week", "month", "year"]
+ArtifactType = Literal[
+    "review_report", "personal_manual", "life_plan", "decision_memo", "context_pack"
+]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReviewInput(_Strict):
+    request_key: UUID
+    period_type: PeriodType
+    period_start: date
+    findings: str = Field(default="", max_length=6000)
+    next_adjustment: str = Field(default="", max_length=2000)
+    status: Literal["draft", "confirmed"] = "draft"
+
+
+class ReviewRevision(_Strict):
+    request_key: UUID
+    findings: str = Field(max_length=6000)
+    next_adjustment: str = Field(default="", max_length=2000)
+    status: Literal["draft", "confirmed"] = "confirmed"
+
+
+class ReviewRead(BaseModel):
+    id: str
+    revision: int
+    period_type: str
+    period_start: date
+    period_end: date
+    time_zone: str
+    input_snapshot: dict
+    summary: dict
+    findings: str
+    next_adjustment: str
+    status: str
+    created_at: datetime
+
+
+class ArtifactGenerate(_Strict):
+    request_key: UUID
+    artifact_type: ArtifactType
+    title: str = Field(min_length=1, max_length=300)
+    review_id: str | None = None
+    privacy_scope: Literal["personal", "sensitive"] = "personal"
+
+
+class ArtifactEdit(_Strict):
+    content: dict[str, object] = Field(min_length=1)
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+
+
+class ArtifactRead(BaseModel):
+    id: str
+    artifact_type: str
+    title: str
+    version: int
+    content: dict
+    input_manifest: dict
+    source_refs: list[str]
+    privacy_scope: str
+    status: str
+    created_at: datetime
+
+
+class MigrationInput(_Strict):
+    request_key: UUID
+    schema_version: str = Field(min_length=1, max_length=32)
+    payload: dict[str, object]
+
+
+class MigrationRead(BaseModel):
+    id: str
+    status: str
+    source_schema_version: str
+    source_hash: str
+    summary: dict
+    mapping: dict
+    created_at: datetime

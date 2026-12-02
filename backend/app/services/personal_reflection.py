@@ -1,0 +1,648 @@
+"""S4 领域服务：周期复盘、可编辑产物、选择性上下文包与受限迁移。
+
+所有统计从权威领域服务读取；模型只生成可编辑草稿的场景不在本切片开放，
+本服务提供的是确定性汇总，不编造完成率或情绪趋势。
+"""
+
+import hashlib
+import json
+from calendar import monthrange
+from datetime import UTC, date, datetime, timedelta
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+from app.models.personal_record import PersonalRecord
+from app.models.personal_reflection import (
+    PersonalArtifact,
+    PersonalMigrationBatch,
+    PersonalReview,
+)
+from app.runtime.store import check_write_scope
+from app.schemas.personal_reflection import (
+    ArtifactEdit,
+    ArtifactGenerate,
+    ArtifactRead,
+    MigrationInput,
+    MigrationRead,
+    ReviewInput,
+    ReviewRead,
+    ReviewRevision,
+)
+from app.services import personal_planning as planning
+from app.services import personal_week as weeks
+
+SCHEMA_VERSION = "lifelens-context-1"
+SUPPORTED_MIGRATION_VERSIONS = {"1.0"}
+SUPPORTED_MIGRATION_TYPES = {"profile", "evidence", "learning_progress"}
+UNSUPPORTED_MIGRATION_TYPES = {
+    "job_analyses", "career_reports", "career_documents", "personal_weeks",
+    "personal_profile", "personal_record_history", "runtime", "credentials",
+}
+
+
+class ReflectionConflict(ValueError):
+    pass
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _period_end(period_type: str, start: date) -> date:
+    if period_type == "week":
+        if start.weekday() != 0:
+            raise ValueError("周复盘请选择星期一")
+        return start + timedelta(days=6)
+    if period_type == "month":
+        if start.day != 1:
+            raise ValueError("月复盘请选择当月第一天")
+        return start.replace(day=monthrange(start.year, start.month)[1])
+    if period_type == "year":
+        if start.month != 1 or start.day != 1:
+            raise ValueError("年复盘请选择一月一日")
+        return date(start.year, 12, 31)
+    raise ValueError("不支持的复盘周期")
+
+
+def _week_starts(start: date, end: date) -> list[date]:
+    first = start - timedelta(days=start.weekday())
+    result = []
+    current = first
+    while current <= end:
+        result.append(current)
+        current += timedelta(days=7)
+    return result[:12]
+
+
+async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> dict:
+    goals = await planning.list_goals(db, user_id)
+    decisions = await planning.list_decisions(db, user_id)
+    plans = await planning.list_plans(db, user_id, limit=50)
+    in_period = [plan for plan in plans if start <= plan.week_start <= end]
+    week_views = [await weeks.read_week(db, user_id, week) for week in _week_starts(start, end)]
+    claim_rows = await db.execute(
+        select(PersonalClaim, PersonalClaimVersion).join(
+            PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
+        ).where(
+            PersonalClaim.user_id == user_id,
+            PersonalClaim.deleted_at.is_(None),
+            PersonalClaimVersion.approval_status == "confirmed",
+            PersonalClaimVersion.known_to.is_(None),
+            PersonalClaim.privacy_scope == "personal",
+        )
+    )
+    claims = [
+        {
+            "id": row.id,
+            "subject_key": version.subject_key,
+            "excerpt": version.context_excerpt,
+            "valid_from": version.valid_from.isoformat() if version.valid_from else None,
+            "known_from": version.known_from.isoformat(),
+        }
+        for row, version in claim_rows
+    ]
+    actions = [action for plan in in_period for action in plan.actions]
+    summary = {
+        "goal_count": len(goals),
+        "decision_count": len(decisions),
+        "decided_count": sum(1 for item in decisions if item.selected_option),
+        "plan_count": len(in_period),
+        "active_plan_count": sum(1 for plan in in_period if plan.status == "active"),
+        "action_count": len(actions),
+        "completed_action_count": sum(1 for action in actions if action.completed),
+        "known_actual_minutes": sum(action.actual_minutes for action in actions),
+        "unknown_actual_entries": sum(1 for action in actions if action.actual_minutes is None),
+        "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
+        "needs_replan_weeks": sum(1 for item in week_views if item.needs_replan),
+        "claim_count": len(claims),
+    }
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "generated_at": _now().isoformat(),
+        "goals": [
+            {"id": item.id, "title": item.title, "status": item.status, "revision": item.revision}
+            for item in goals
+        ],
+        "decisions": [
+            {"id": item.id, "question": item.question,
+             "selected_option": item.selected_option, "revision": item.revision}
+            for item in decisions
+        ],
+        "plans": [
+            {
+                "id": item.id, "logical_key": item.logical_key,
+                "week_start": item.week_start.isoformat(),
+                "status": item.status, "revision": item.revision,
+                "action_count": len(item.actions),
+            }
+            for item in in_period
+        ],
+        "claims": claims,
+        "summary": summary,
+    }
+
+
+def _review_view(row: PersonalReview) -> ReviewRead:
+    return ReviewRead(
+        id=row.id,
+        revision=row.revision,
+        period_type=row.period_type,
+        period_start=row.period_start,
+        period_end=row.period_end,
+        time_zone=row.time_zone,
+        input_snapshot=dict(row.input_snapshot),
+        summary=dict(row.summary),
+        findings=row.findings,
+        next_adjustment=row.next_adjustment,
+        status=row.status,
+        created_at=row.created_at.astimezone(UTC),
+    )
+
+
+async def create_review(db: AsyncSession, user_id: str, data: ReviewInput):
+    await check_write_scope(db, user_id)
+    end = _period_end(data.period_type, data.period_start)
+    existing = await db.scalar(
+        select(PersonalReview).where(
+            PersonalReview.user_id == user_id,
+            PersonalReview.request_key == str(data.request_key),
+        )
+    )
+    if existing is not None:
+        if (
+            existing.deleted_at is not None
+            or existing.period_type != data.period_type
+            or existing.period_start != data.period_start
+        ):
+            raise ReflectionConflict("本次保存请求已用于其他周期")
+        return _review_view(existing)
+    snapshot = await _snapshot(db, user_id, data.period_start, end)
+    first_week = await weeks.read_week(
+        db, user_id, data.period_start - timedelta(days=data.period_start.weekday())
+    )
+    time_zone = first_week.time_zone or "Asia/Shanghai"
+    row = PersonalReview(
+        id=str(uuid4()),
+        user_id=user_id,
+        request_key=str(data.request_key),
+        period_type=data.period_type,
+        period_start=data.period_start,
+        period_end=end,
+        time_zone=time_zone,
+        revision=1,
+        input_snapshot=snapshot,
+        summary=snapshot["summary"],
+        findings=data.findings,
+        next_adjustment=data.next_adjustment,
+        status=data.status,
+        created_at=_now(),
+    )
+    db.add(row)
+    await db.flush()
+    return _review_view(row)
+
+
+async def revise_review(db: AsyncSession, user_id: str, review_id: str, data: ReviewRevision):
+    await check_write_scope(db, user_id)
+    current = await db.scalar(
+        select(PersonalReview).where(
+            PersonalReview.id == review_id,
+            PersonalReview.user_id == user_id,
+            PersonalReview.deleted_at.is_(None),
+        )
+    )
+    if current is None:
+        raise LookupError("找不到该周期复盘")
+    snapshot = await _snapshot(db, user_id, current.period_start, current.period_end)
+    current.status = "superseded"
+    row = PersonalReview(
+        id=str(uuid4()),
+        user_id=user_id,
+        request_key=str(data.request_key),
+        period_type=current.period_type,
+        period_start=current.period_start,
+        period_end=current.period_end,
+        time_zone=current.time_zone,
+        revision=current.revision + 1,
+        input_snapshot=snapshot,
+        summary=snapshot["summary"],
+        findings=data.findings,
+        next_adjustment=data.next_adjustment,
+        status=data.status,
+        created_at=_now(),
+    )
+    db.add(row)
+    await db.flush()
+    return _review_view(row)
+
+
+async def list_reviews(db: AsyncSession, user_id: str) -> list:
+    rows = await db.scalars(
+        select(PersonalReview).where(
+            PersonalReview.user_id == user_id, PersonalReview.deleted_at.is_(None)
+        ).order_by(PersonalReview.period_start.desc(), PersonalReview.revision.desc())
+    )
+    return [_review_view(row) for row in rows]
+
+
+async def read_review(db: AsyncSession, user_id: str, review_id: str):
+    row = await db.scalar(
+        select(PersonalReview).where(
+            PersonalReview.id == review_id,
+            PersonalReview.user_id == user_id,
+            PersonalReview.deleted_at.is_(None),
+        )
+    )
+    if row is None:
+        raise LookupError("找不到该周期复盘")
+    return _review_view(row)
+
+
+def _artifact_view(row: PersonalArtifact) -> ArtifactRead:
+    return ArtifactRead(
+        id=row.id,
+        artifact_type=row.artifact_type,
+        title=row.title,
+        version=row.version,
+        content=dict(row.content),
+        input_manifest=dict(row.input_manifest),
+        source_refs=list(row.source_refs),
+        privacy_scope=row.privacy_scope,
+        status=row.status,
+        created_at=row.created_at.astimezone(UTC),
+    )
+
+
+async def _generate_content(
+    db: AsyncSession, user_id: str, artifact_type: str, review, privacy_scope: str,
+) -> tuple[dict, dict, list[str]]:
+    goals = await planning.list_goals(db, user_id)
+    decisions = await planning.list_decisions(db, user_id)
+    plans = await planning.list_plans(db, user_id, limit=20)
+    snapshot = dict(review.input_snapshot) if review else await _snapshot(
+        db, user_id, date.today() - timedelta(days=7), date.today()
+    )
+    claims = [item for item in snapshot.get("claims", []) if item.get("excerpt")]
+    source_refs = [item["id"] for item in claims]
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _now().isoformat(),
+        "artifact_type": artifact_type,
+        "review_id": review.id if review else None,
+        "review_revision": review.revision if review else None,
+        "input_counts": dict(snapshot.get("summary", {})),
+        "excluded_categories": ["sensitive", "raw_chat", "credentials", "import_messages"],
+        "privacy_scope": privacy_scope,
+    }
+    lines = [f"# LifeLens {artifact_type}", ""]
+    if artifact_type == "personal_manual":
+        lines.append("## 已确认的当前陈述")
+        lines.extend(f"- {item['subject_key']}：{item['excerpt']}" for item in claims)
+        lines.extend(["", "未确认假设、私密内容和原始聊天未纳入本说明书。"])
+        source_refs = [item["id"] for item in claims]
+    elif artifact_type == "life_plan":
+        lines.append("## 目标与计划")
+        lines.extend(f"- {item.title}（{item.status}，优先级 {item.priority}）" for item in goals)
+        lines.append("")
+        lines.extend(
+            f"- {item.week_start}：{item.status}，行动 {len(item.actions)} 项" for item in plans
+        )
+        source_refs = [item.id for item in goals] + [item.id for item in plans]
+    elif artifact_type == "decision_memo":
+        lines.append("## 决策记录")
+        lines.extend(
+            f"- {item.question} → {item.selected_option or '尚未决定'}"
+            f"（理由：{item.rationale or '未填写'}）"
+            for item in decisions
+        )
+        source_refs = [item.id for item in decisions]
+    elif artifact_type == "review_report":
+        summary = snapshot.get("summary", {})
+        lines.extend([
+            f"周期：{snapshot.get('period_start')} 至 {snapshot.get('period_end')}",
+            f"计划 {summary.get('plan_count', 0)} 份 · 行动 {summary.get('action_count', 0)} 项 · "
+            f"已完成 {summary.get('completed_action_count', 0)} 项",
+            f"已知实际投入 {summary.get('known_actual_minutes', 0)} 分钟",
+            "",
+            "## 观察与调整",
+            review.findings if review else "尚未填写观察。",
+            "",
+            review.next_adjustment if review else "尚未填写下一步调整。",
+        ])
+        source_refs = [item.id for item in plans]
+    else:
+        lines.extend([
+            "## 选择性上下文包",
+            "只包含用户确认的个人陈述、目标、决策与复盘摘要；不含原始聊天、密钥和私密内容。",
+            "",
+            "### 当前陈述",
+        ])
+        lines.extend(f"- {item['subject_key']}：{item['excerpt']}" for item in claims)
+        lines.extend(["", "### 目标"])
+        lines.extend(f"- {item.title}（{item.status}）" for item in goals)
+        lines.extend(["", "### 决策"])
+        lines.extend(
+            f"- {item.question} → {item.selected_option or '尚未决定'}"
+            for item in decisions
+        )
+        if review:
+            lines.extend(["", "### 周期复盘", review.findings])
+        source_refs = (
+            [item["id"] for item in claims]
+            + [item.id for item in goals]
+            + [item.id for item in decisions]
+        )
+    manifest["source_ref_count"] = len(source_refs)
+    return {"markdown": "\n".join(lines), "sections": artifact_type}, manifest, source_refs
+
+
+async def generate_artifact(db: AsyncSession, user_id: str, data: ArtifactGenerate):
+    await check_write_scope(db, user_id)
+    if data.privacy_scope == "sensitive" and data.artifact_type == "context_pack":
+        raise ReflectionConflict("上下文包不能标记为敏感范围")
+    existing = await db.scalar(
+        select(PersonalArtifact).where(
+            PersonalArtifact.user_id == user_id,
+            PersonalArtifact.id == str(data.request_key),
+        )
+    )
+    if existing is not None:
+        raise ReflectionConflict("该产物已存在，请通过编辑创建新版本")
+    review = None
+    if data.review_id:
+        review = await read_review(db, user_id, data.review_id)
+    content, manifest, refs = await _generate_content(
+        db, user_id, data.artifact_type, review, data.privacy_scope
+    )
+    row = PersonalArtifact(
+        version_id=str(uuid4()),
+        id=str(data.request_key),
+        user_id=user_id,
+        artifact_type=data.artifact_type,
+        title=data.title,
+        version=1,
+        content=content,
+        input_manifest=manifest,
+        source_refs=refs,
+        privacy_scope=data.privacy_scope,
+        status="draft",
+        created_at=_now(),
+    )
+    db.add(row)
+    await db.flush()
+    return _artifact_view(row)
+
+
+async def edit_artifact(db: AsyncSession, user_id: str, artifact_id: str, data: ArtifactEdit):
+    await check_write_scope(db, user_id)
+    current = await db.scalar(
+        select(PersonalArtifact).where(
+            PersonalArtifact.id == artifact_id,
+            PersonalArtifact.user_id == user_id,
+            PersonalArtifact.deleted_at.is_(None),
+        ).order_by(PersonalArtifact.version.desc())
+    )
+    if current is None:
+        raise LookupError("找不到该产物")
+    row = PersonalArtifact(
+        version_id=str(uuid4()),
+        id=artifact_id,
+        user_id=user_id,
+        artifact_type=current.artifact_type,
+        title=data.title or current.title,
+        version=current.version + 1,
+        content=dict(data.content),
+        input_manifest=dict(current.input_manifest),
+        source_refs=list(current.source_refs),
+        privacy_scope=current.privacy_scope,
+        status="confirmed",
+        created_at=_now(),
+    )
+    db.add(row)
+    await db.flush()
+    return _artifact_view(row)
+
+
+async def list_artifacts(db: AsyncSession, user_id: str) -> list:
+    rows = await db.scalars(
+        select(PersonalArtifact).where(
+            PersonalArtifact.user_id == user_id, PersonalArtifact.deleted_at.is_(None)
+        ).order_by(PersonalArtifact.created_at.desc(), PersonalArtifact.version.desc())
+    )
+    return [_artifact_view(row) for row in rows]
+
+
+async def read_artifact(
+    db: AsyncSession, user_id: str, artifact_id: str, version: int | None = None,
+):
+    query = select(PersonalArtifact).where(
+        PersonalArtifact.id == artifact_id,
+        PersonalArtifact.user_id == user_id,
+        PersonalArtifact.deleted_at.is_(None),
+    )
+    if version is not None:
+        query = query.where(PersonalArtifact.version == version)
+    row = await db.scalar(query.order_by(PersonalArtifact.version.desc()))
+    if row is None:
+        raise LookupError("找不到该产物版本")
+    return _artifact_view(row)
+
+
+def render_artifact(artifact, export_format: str) -> tuple[str, str]:
+    if export_format == "json":
+        content = json.dumps(artifact.model_dump(mode="json"), ensure_ascii=False, indent=2)
+        return content, "application/json"
+    markdown = artifact.content.get("markdown")
+    if not isinstance(markdown, str) or not markdown.strip():
+        raise ReflectionConflict("该产物没有可导出的 Markdown 正文")
+    return markdown + "\n", "text/markdown; charset=utf-8"
+
+
+async def forget_artifact(db: AsyncSession, user_id: str, artifact_id: str) -> None:
+    await check_write_scope(db, user_id)
+    rows = await db.scalars(select(PersonalArtifact).where(
+        PersonalArtifact.id == artifact_id, PersonalArtifact.user_id == user_id,
+    ))
+    if not rows:
+        raise LookupError("找不到该产物")
+    for row in rows:
+        row.deleted_at = _now()
+
+
+def _migration_view(row: PersonalMigrationBatch) -> MigrationRead:
+    return MigrationRead(
+        id=row.id,
+        status=row.status,
+        source_schema_version=row.source_schema_version,
+        source_hash=row.source_hash,
+        summary=dict(row.summary),
+        mapping=dict(row.mapping),
+        created_at=row.created_at.astimezone(UTC),
+    )
+
+
+def _analyze_migration(payload: dict, requested_version: str) -> tuple[dict, dict, str]:
+    version = str(requested_version or payload.get("schema_version") or "")
+    if version not in SUPPORTED_MIGRATION_VERSIONS:
+        raise ReflectionConflict(f"不支持的导出版本：{version or '未知'}")
+    source_version = str(payload.get("schema_version") or version)
+    if source_version != version:
+        raise ReflectionConflict("请求版本与导出文件版本不一致")
+    digest = hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    summary = {"supported": {}, "skipped": {}, "unsupported_types": [], "missing_fields": []}
+    mapping: dict[str, list[dict]] = {}
+    for item_type in SUPPORTED_MIGRATION_TYPES:
+        rows = payload.get(item_type) or []
+        if not isinstance(rows, list):
+            raise ReflectionConflict(f"{item_type} 必须是数组")
+        valid = []
+        invalid = 0
+        for item in rows:
+            if not isinstance(item, dict) or not item.get("id"):
+                invalid += 1
+                continue
+            if item_type == "profile" and not item.get("name"):
+                invalid += 1
+                continue
+            if item_type == "evidence" and not item.get("content"):
+                invalid += 1
+                continue
+            if item_type == "learning_progress" and not item.get("skill"):
+                invalid += 1
+                continue
+            valid.append(item)
+        summary["supported"][item_type] = len(valid)
+        if invalid:
+            summary["missing_fields"].append(f"{item_type}: {invalid}")
+        mapping[item_type] = [
+            {
+                "source_id": str(item["id"]),
+                "target_key": str(
+                    uuid5(NAMESPACE_URL, f"lifelens:migration:{item_type}:{item['id']}")
+                ),
+                "target_type": "personal_record",
+            }
+            for item in valid
+        ]
+    for key in payload:
+        if key in UNSUPPORTED_MIGRATION_TYPES or (
+            key not in SUPPORTED_MIGRATION_TYPES and key != "schema_version"
+        ):
+            summary["unsupported_types"].append(key)
+    summary["unsupported_types"] = sorted(set(summary["unsupported_types"]))
+    summary["skipped"] = {
+        name: len(payload[name]) for name in summary["unsupported_types"]
+        if isinstance(payload.get(name), list)
+    }
+    return summary, mapping, digest
+
+
+async def preview_migration(db: AsyncSession, user_id: str, data: MigrationInput):
+    await check_write_scope(db, user_id)
+    summary, mapping, digest = _analyze_migration(data.payload, data.schema_version)
+    existing = await db.scalar(
+        select(PersonalMigrationBatch).where(
+            PersonalMigrationBatch.user_id == user_id,
+            PersonalMigrationBatch.request_key == str(data.request_key),
+        )
+    )
+    if existing and existing.status == "committed" and existing.source_hash != digest:
+        raise ReflectionConflict("已提交的迁移请求不能用于不同内容")
+    if existing:
+        existing.summary = summary
+        existing.mapping = mapping
+        existing.source_hash = digest
+        existing.source_schema_version = data.schema_version
+        existing.status = "preview"
+        await db.flush()
+        return _migration_view(existing)
+    row = PersonalMigrationBatch(
+        id=str(uuid4()),
+        user_id=user_id,
+        request_key=str(data.request_key),
+        source_schema_version=data.schema_version,
+        source_hash=digest,
+        summary=summary,
+        mapping=mapping,
+        status="preview",
+        created_at=_now(),
+    )
+    db.add(row)
+    await db.flush()
+    return _migration_view(row)
+
+
+def _migration_body(item_type: str, item: dict) -> str:
+    if item_type == "profile":
+        return f"迁移自 CareerLens 档案：{item.get('category', '未分类')} / {item.get('name')}"
+    if item_type == "evidence":
+        source = item.get("source_name", "未命名来源")
+        return f"迁移自 CareerLens 资料：{source}\n\n{item.get('content')}"
+    return (
+        f"迁移自 CareerLens 学习进度：{item.get('skill')}（{item.get('status', '状态未知')}）；"
+        "历史整小时仅作展示，未计入周容量"
+    )
+
+
+async def commit_migration(db: AsyncSession, user_id: str, batch_id: str):
+    from app.schemas.personal_record import RecordInput
+    from app.services import personal_record as records
+
+    await check_write_scope(db, user_id)
+    row = await db.get(PersonalMigrationBatch, batch_id)
+    if row is None or row.user_id != user_id or row.deleted_at is not None:
+        raise LookupError("找不到该迁移预览")
+    if row.status == "committed":
+        return _migration_view(row)
+    created = 0
+    for item_type, entries in row.mapping.items():
+        for entry in entries:
+            payload = RecordInput(body=_migration_body(item_type, entry), event_date=None)
+            existing = await db.scalar(
+                select(PersonalRecord).where(
+                    PersonalRecord.user_id == user_id,
+                    PersonalRecord.request_key == entry["target_key"],
+                )
+            )
+            result = await records.create_record(db, user_id, entry["target_key"], payload)
+            if existing is None:
+                created += 1
+            entry["target_id"] = result.id
+    row.status = "committed"
+    row.summary = {**row.summary, "committed_count": created}
+    await db.flush()
+    return _migration_view(row)
+
+
+async def list_migrations(db: AsyncSession, user_id: str) -> list:
+    rows = await db.scalars(
+        select(PersonalMigrationBatch).where(
+            PersonalMigrationBatch.user_id == user_id,
+            PersonalMigrationBatch.deleted_at.is_(None),
+        ).order_by(PersonalMigrationBatch.created_at.desc())
+    )
+    return [_migration_view(row) for row in rows]
+
+
+async def export_reflection_data(db: AsyncSession, user_id: str) -> list[dict]:
+    models = (PersonalReview, PersonalArtifact, PersonalMigrationBatch)
+    result = {}
+    for model in models:
+        rows = await db.scalars(select(model).where(model.user_id == user_id))
+        result[model.__tablename__] = [
+            {column.name: getattr(row, column.name) for column in model.__table__.columns}
+            for row in rows
+        ]
+    return [result]
+
+
+async def purge_reflection(db: AsyncSession, user_id: str) -> None:
+    for model in (PersonalArtifact, PersonalReview, PersonalMigrationBatch):
+        await db.execute(delete(model).where(model.user_id == user_id))
