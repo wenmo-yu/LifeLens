@@ -4,7 +4,7 @@ LifeLens 是本地优先的个人成长工作台，帮助你把个人记录和�
 
 私有桌面支持个人记录、历史版本、选定记录导出、每周计划、实际投入和周复盘。资料、画像、岗位、学习、职业产物及受控运行时继承自 CareerLens。
 
-当前源码为 S5 发布候选 `0.1.0-rc.2-candidate`。Windows 本地预览 `0.1.0-rc.1` 安装包属于 S1 基线，不代表当前候选；正式 Windows 安装包与自托管 Web 端到端尚未取得通过证据。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
+当前源码为 S5 发布候选 `0.1.0-rc.2-candidate`。构建快照 `c6bdc7a` 的 Windows x64 安装包已在新装、重装、卸载和 `rc.1` 原地升级中通过；后续源码修复尚未重新打包。自托管 Web 端到端与正式发布仍未取得通过证据，也没有 GitHub Release。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
 
 ## 本地运行
 
@@ -34,4 +34,4 @@ LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。Web �
 
 ## 发布候选状态
 
-候选版本与 91 项场景逐项结果见[场景矩阵](docs/release/SCENARIO_MATRIX.md)。安装与升级、隐私数据流、版本记录和合成演示分别见[发布文档](docs/release/README.md)。当前候选没有已验证的 Windows 安装包和自托管 Web 结果，也没有创建 GitHub Release；不要把源码候选当成正式发布。
+候选版本与 91 项场景逐项结果见[场景矩阵](docs/release/SCENARIO_MATRIX.md)。安装与升级、隐私数据流、版本记录和合成演示分别见[发布文档](docs/release/README.md)。当前本机有已验证的 `0.1.0-rc.2` 安装包，但它不包含最新源码修复；自托管 Web 端到端与正式发布门禁仍未完成，也没有创建 GitHub Release。不要把源码候选当成正式发布。

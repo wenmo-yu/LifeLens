@@ -3,8 +3,9 @@
 import { SiteHeader } from "@/components/site-chrome";
 import {
   activatePlan, changePlanStatus, chooseDecision, createDecision, createGoal,
-  listDecisions, listGoals, listPlans, logPlanProgress, readLedger, savePlanDraft,
-  type PersonalGoal, type PersonalPlan, type PlanRevisions,
+  listDecisions, listGoals, listPlans, logPlanProgress, proposeDecisionCandidate,
+  readLedger, savePlanDraft,
+  type DecisionCandidate, type PersonalGoal, type PersonalPlan, type PlanRevisions,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
@@ -58,6 +59,7 @@ function PlanningBody() {
   const [decisions, setDecisions] = useState<Awaited<ReturnType<typeof listDecisions>>>([]);
   const [plans, setPlans] = useState<PersonalPlan[]>([]);
   const [ledger, setLedger] = useState<Awaited<ReturnType<typeof readLedger>> | null>(null);
+  const [candidates, setCandidates] = useState<Record<string, DecisionCandidate>>({});
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -75,6 +77,7 @@ function PlanningBody() {
       setDecisions(decisionList);
       setPlans(planList);
       setLedger(ledgerView);
+      setCandidates({});
       setError("");
     }, (failure) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
@@ -92,6 +95,33 @@ function PlanningBody() {
     } catch (failure) {
       setError(errorMessage(failure));
     }
+  }
+
+  async function loadCandidate(decisionId: string) {
+    setError("");
+    setNotice("");
+    try {
+      const candidate = await proposeDecisionCandidate(decisionId);
+      setCandidates((current) => ({ ...current, [decisionId]: candidate }));
+      setNotice("候选仅供参考，不会替你保存决定。");
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }
+
+  async function adoptCandidate(
+    decision: Awaited<ReturnType<typeof listDecisions>>[number],
+    candidate: DecisionCandidate,
+  ) {
+    if (candidate.revision !== decision.revision) {
+      setError("决策已更新，请重新生成候选。");
+      return;
+    }
+    await run(() => chooseDecision(decision.id, {
+      revision: decision.revision,
+      selected_option: candidate.selected_option,
+      rationale: candidate.rationale,
+    }), "已采用候选并保存为你确认的决定。");
   }
 
   async function submitGoal(event: FormEvent<HTMLFormElement>) {
@@ -195,6 +225,18 @@ function PlanningBody() {
                 <option key={option} value={option}>{option}</option>)}</select></label>
               <label>理由<textarea name="rationale" rows={2} maxLength={2000} /></label>
               <button type="submit">保存决定</button>
+              <button type="button" className="secondary"
+                onClick={() => void loadCandidate(decision.id)}>生成候选建议</button>
+              {candidates[decision.id] && <div className={styles.extra}>
+                <strong>候选：{candidates[decision.id].selected_option}</strong>
+                <p>{candidates[decision.id].rationale}</p>
+                <small>来源：{candidates[decision.id].provider} · {candidates[decision.id].model}
+                  {candidates[decision.id].fallback ? " · 模型不可用，已降级" : ""}</small>
+                <button type="button" className="secondary"
+                  onClick={() => void adoptCandidate(decision, candidates[decision.id])}>
+                  采用候选并保存决定
+                </button>
+              </div>}
             </form>}
         </li>)}</ul>
         <form className={styles.form} onSubmit={(event) => { void submitDecision(event); }}>

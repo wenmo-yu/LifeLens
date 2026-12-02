@@ -1077,6 +1077,7 @@ export function compareSavedJobs(userId: string, ids: string[] = []) {
   return request<{ count: number; jobs: SavedJobComparison[]; note: string }>(`/saved-jobs/compare?${query}`);
 }
 export type LearningProgressEntry = {
+  id: string;
   skill: string;
   stage: number;
   status: string;
@@ -1834,6 +1835,11 @@ export type PersonalDecision = {
   assumptions: string; selected_option: string | null; rationale: string;
   decided_at: string | null; created_at: string;
 };
+export type DecisionCandidate = {
+  decision_id: string; revision: number; question: string; options: string[];
+  criteria: string[]; selected_option: string; rationale: string;
+  provider: string; model: string; fallback: boolean; fallback_reason: string | null;
+};
 export type PlanAction = {
   id: string; title: string; goal_ids: string[]; planned_minutes: number;
   week_start: string; depends_on: string[]; due_date: string | null;
@@ -1890,6 +1896,18 @@ export function chooseDecision(id: string, input: {
   return request<PersonalDecision>(`/personal/decisions/${id}/choice`, {
     method: "POST", body: JSON.stringify(input),
   });
+}
+export function proposeDecisionCandidate(id: string) {
+  return request<DecisionCandidate>(`/personal/decisions/${id}/candidate`, { method: "POST" });
+}
+export function activateCareerLearningToWeek(input: {
+  user_id: string; request_key: string; learning_id: string; goal_id: string;
+  title: string; planned_minutes: number; week_start: string; revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(
+    `/learning/plans/${encodeURIComponent(input.learning_id)}/activate-to-week`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
 }
 export type InterviewQuestion = {
   id: string; prompt: string; answer: string | null; skipped: boolean;
