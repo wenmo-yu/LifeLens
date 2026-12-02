@@ -1,0 +1,50 @@
+.budget {
+  margin-block: 1rem 1.5rem;
+  padding: clamp(.9rem, 2vw, 1.35rem);
+  border: 1px solid var(--line, #c8c1b2);
+  border-radius: .6rem;
+  background: var(--paper, #fffdf8);
+}
+
+.budgetTop, .planTitle, .commands {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem 1rem;
+}
+
+.budgetTop, .planTitle { justify-content: space-between; }
+.budgetTop p { margin: .35rem 0 0; }
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .5rem;
+  margin: 1rem 0 0;
+}
+
+.metrics > div {
+  padding: .65rem;
+  border: 1px solid var(--line, #c8c1b2);
+  border-radius: .45rem;
+}
+
+.metrics dd { margin: .25rem 0 0; font-size: 1.05rem; font-weight: 700; }
+.overbooked { color: #8c2b24; margin: .8rem 0 0; }
+.columns > section { min-width: 0; }
+.mainPanel { grid-column: 1 / -1; }
+.plans .plan {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--line, #c8c1b2);
+  border-radius: .45rem;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 1rem;
+}
+.planTitle span { font-size: .9rem; }
+.commands { margin-block: .9rem; }
+.plans .commands button { display: inline-block; width: auto; }
+
+@media (max-width: 560px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

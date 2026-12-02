@@ -6,8 +6,8 @@ import "./globals.css";
 // styles/base.css. Removing next/font/google keeps offline and air-gapped
 // builds deterministic; no webfont request is needed to render the product.
 export const metadata: Metadata = {
-  title: "LifeLens · 让每一个职业判断都有证据",
-  description: "从个人证据到职业画像、岗位匹配、职业报告与可追问的决策工作台。",
+  title: "LifeLens · 个人成长工作台",
+  description: "记录经历和个人档案，按可用时间安排目标与行动，并根据实际投入复盘。",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

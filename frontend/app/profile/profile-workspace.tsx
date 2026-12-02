@@ -182,7 +182,7 @@ export function ProfileWorkspace() {
             <div className={styles.group} key={group.key}>
               <h3>{subjectTitles[group.key] ?? categoryTitles[group.key.split(".")[0]] ?? "其他陈述"}</h3>
               {group.items.map((claim) => (
-                <div className={styles.item} key={`${claim.id}-${claim.revision}`}>
+                <div className={styles.item} key={`${claim.id}-${claim.revision}`} id={`claim-${claim.id}`}>
                   <p className={styles.itemText}>{claimText(claim)}</p>
                   <div className={styles.meta}>
                     <span>{claimStatus(claim)}</span>

@@ -26,7 +26,7 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await expect(page.getByRole("heading", { name: "预览：synthetic.md" })).toBeVisible();
   await expect(page.getByRole("paragraph").filter({ hasText: source })).toBeVisible();
   await page.getByRole("button", { name: "保存并生成候选" }).click();
-  await expect(page.getByText("资料已保存到本机。")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "生成 1 条候选" })).toBeVisible();
 
   await page.goto("/profile");
   await expect(page.getByText(source, { exact: true })).toBeVisible();
@@ -40,7 +40,8 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await expect(page.getByText("已保存本周容量和目标。")).toBeVisible();
 
   await page.goto("/planning");
-  await expect(page.getByText(/周容量 180 分钟/)).toBeVisible();
+  const ledger = page.getByRole("region", { name: "本周资源账本" });
+  await expect(ledger.getByText("180 分钟").first()).toBeVisible();
   await page.getByLabel("目标名称").fill(goal);
   await page.getByRole("button", { name: "保存目标", exact: true }).click();
   await page.getByRole("checkbox", { name: goal }).check();
@@ -49,18 +50,66 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await page.getByLabel("预计分钟", { exact: true }).fill("90");
   await page.getByRole("button", { name: "校验并保存草稿" }).click();
   await page.getByRole("button", { name: "激活", exact: true }).click();
-  await expect(page.getByText(/已使用 0 \/ 预留 90 分钟/)).toBeVisible();
+  await expect(ledger.getByText("90 分钟").first()).toBeVisible();
+  await page.getByText("记录实际投入", { exact: true }).click();
   await page.getByLabel("实际分钟（留空表示未知）").fill("30");
   await page.getByLabel("结果备注").fill("合成的实际投入");
   await page.getByRole("button", { name: "保存投入" }).click();
-  await expect(page.getByText(/已使用 30 \/ 预留 60 分钟/)).toBeVisible();
+  await expect(ledger.getByText("30 分钟", { exact: true })).toBeVisible();
+  await expect(ledger.getByText("60 分钟", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "暂停", exact: true }).click();
+  await expect(ledger.getByText("0 分钟", { exact: true })).toBeVisible();
+  await page.getByText("补记历史投入", { exact: true }).click();
+  await page.getByLabel("实际分钟（留空表示未知）").fill("10");
+  await page.getByLabel("结果备注").fill("待撤回的合成补记");
+  await page.getByRole("button", { name: "保存投入" }).click();
+  await expect(ledger.getByText("40 分钟", { exact: true })).toBeVisible();
+  await page.getByText("投入明细与更正", { exact: true }).click();
+  const originalLog = page.getByRole("listitem").filter({
+    has: page.getByText("合成的实际投入", { exact: true }),
+  }).filter({ hasText: "30 分钟" }).last();
+  await originalLog.getByText("更正这条投入", { exact: true }).click();
+  await originalLog.getByLabel("实际分钟", { exact: true }).fill("35");
+  await originalLog.getByRole("button", { name: "保存更正" }).click();
+  await expect(ledger.getByText("45 分钟", { exact: true })).toBeVisible();
+  const extraLog = page.getByRole("listitem").filter({
+    has: page.getByText("待撤回的合成补记", { exact: true }),
+  }).filter({ hasText: "10 分钟" }).last();
+  await extraLog.getByText("更正这条投入", { exact: true }).click();
+  const confirmWithdraw = page.waitForEvent("dialog");
+  const withdraw = extraLog.getByRole("button", { name: "撤回这条投入" }).click();
+  await (await confirmWithdraw).accept();
+  await withdraw;
+  await expect(ledger.getByText("35 分钟", { exact: true })).toBeVisible();
+  await expect(page.getByText("已暂停", { exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ledger.scrollIntoViewIfNeeded();
+  await expect(ledger).toBeInViewport();
+  const ledgerWidth = await ledger.evaluate((node) => ({
+    content: node.scrollWidth, available: node.clientWidth,
+  }));
+  expect(ledgerWidth.content).toBeLessThanOrEqual(ledgerWidth.available + 1);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  const note = `时间线来源测试 ${stamp}`;
+  await page.goto("/records");
+  await page.getByLabel("记录正文").fill(note);
+  await page.getByRole("button", { name: "保存记录" }).click();
+  await expect(page.getByRole("button", { name: new RegExp(note) })).toBeVisible();
 
   await page.goto("/timeline");
   await expect(page.getByText("合成的实际投入", { exact: true })).toBeVisible();
+  await expect(page.getByText("待撤回的合成补记", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "日期未填写" })).toBeVisible();
+  await page.getByRole("listitem").filter({ hasText: note })
+    .getByRole("link", { name: "打开个人记录来源" }).click();
+  await expect(page.getByLabel("记录正文")).toHaveValue(note);
+
   await page.goto("/review");
-  await page.getByLabel("观察与依据").fill("本周完成 30 分钟的合成练习。");
+  await page.getByLabel("观察与依据").fill("本周完成 35 分钟的合成练习。");
   await page.getByRole("button", { name: "生成复盘", exact: true }).click();
-  await expect(page.getByText(/已知投入 30 分钟/)).toBeVisible();
+  await expect(page.getByText(/已知投入 35 分钟/)).toBeVisible();
 
   await page.getByRole("button", { name: "选择上下文包内容" }).click();
   await page.getByRole("checkbox", { name: goal }).check();

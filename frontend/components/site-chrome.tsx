@@ -55,7 +55,7 @@ export function SiteHeader({ active }: { active: Page }) {
       <span className="site-crumb">LifeLens <b>/ {crumbs[active]}</b></span>
       <Link className="site-brand" href="/" aria-label="LifeLens 首页">
         <span className="site-brand-mark">L<span>·</span></span>
-        <span className="site-brand-word">LifeLens<small>EVIDENCE → DECISION</small></span>
+        <span className="site-brand-word">LifeLens</span>
       </Link>
       <nav className="site-nav" aria-label="主导航">
         {entries}

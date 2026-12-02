@@ -9,6 +9,13 @@ import {
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
+import disclosure from "./context-pack.module.css";
+
+const contextCategories = [
+  ["claim_ids", "已确认陈述"],
+  ["goal_ids", "目标"],
+  ["decision_ids", "决策"],
+] as const;
 
 function today() {
   const now = new Date();
@@ -83,15 +90,17 @@ function ReviewBody() {
     const aligned = type === "week" ? mondayOf(start)
       : type === "month" ? `${start.slice(0, 7)}-01`
         : `${start.slice(0, 4)}-01-01`;
-    await run(() => createReview({
-      request_key: crypto.randomUUID(),
-      period_type: type as "week" | "month" | "year",
-      period_start: aligned,
-      findings: String(values.get("findings")),
-      next_adjustment: String(values.get("adjustment") ?? ""),
-      status: "confirmed",
-    }), "周期复盘已生成，数字来自权威记录。");
-    form.reset();
+    await run(async () => {
+      await createReview({
+        request_key: crypto.randomUUID(),
+        period_type: type as "week" | "month" | "year",
+        period_start: aligned,
+        findings: String(values.get("findings")),
+        next_adjustment: String(values.get("adjustment") ?? ""),
+        status: "confirmed",
+      });
+      form.reset();
+    }, "周期复盘已生成，数字来自权威记录。");
   }
 
   async function submitMigration(event: FormEvent<HTMLFormElement>) {
@@ -135,13 +144,14 @@ function ReviewBody() {
           <label>下周调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
           <button type="submit">生成复盘</button>
         </form>
-        <ul className={styles.list}>{reviews.map((review) => <li key={review.id}>
+        <ul className={styles.list}>{reviews.map((review) => <li key={review.id} id={`review-${review.id}`}>
           {review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
+          {review.status === "superseded" && " · 历史版本"}
           <p>计划 {review.summary.plan_count ?? 0} 份 · 行动 {review.summary.action_count ?? 0} 项
             {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟</p>
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <p className={styles.content}>{review.findings}</p>
-          <form className={styles.form} onSubmit={(event) => {
+          {review.status !== "superseded" && <form className={styles.form} onSubmit={(event) => {
             event.preventDefault();
             const values = new FormData(event.currentTarget);
             void run(() => reviseReview(review.id, {
@@ -153,7 +163,7 @@ function ReviewBody() {
             <label>补充观察<textarea name="findings" rows={2} required maxLength={6000} /></label>
             <label>调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
             <button type="submit" className="secondary">保存新版本</button>
-          </form>
+          </form>}
         </li>)}</ul>
       </section>
 
@@ -212,6 +222,7 @@ function ContextPackForm({ reviews, onSaved }: {
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [selectedCount, setSelectedCount] = useState(0);
   const [preview, setPreview] = useState<{
     selection: ContextSelection; markdown: string; preview_hash: string;
   } | null>(null);
@@ -233,6 +244,7 @@ function ContextPackForm({ reviews, onSaved }: {
         })),
       ]);
       setOpened(true);
+      setSelectedCount(0);
     } catch (error) {
       setMessage(errorMessage(error));
     } finally {
@@ -286,12 +298,27 @@ function ContextPackForm({ reviews, onSaved }: {
     {message && <p role="status">{message}</p>}
     {opened ? <>
       <form className={styles.form} onSubmit={(event) => { void renderPreview(event); }}
-        onChange={() => setPreview(null)}>
-        <fieldset disabled={busy}>
+        onChange={(event) => {
+          const selection = new FormData(event.currentTarget);
+          const count = contextCategories.reduce(
+            (sum, [field]) => sum + selection.getAll(field).length, 0,
+          );
+          setSelectedCount(count + Number(Boolean(selection.get("review_id"))));
+          setPreview(null);
+        }}>
+        <fieldset className={disclosure.choices} disabled={busy}>
           <legend>选择要放入上下文包的内容</legend>
-          {inputs.map((item) => <label key={item.id}>
-            <input type="checkbox" name={item.field} value={item.id} /> {item.label}
-          </label>)}
+          {contextCategories.map(([field, label]) => {
+            const options = inputs.filter((item) => item.field === field);
+            if (!options.length) return null;
+            return <fieldset key={field}>
+              <legend>{label}</legend>
+              {options.map((item) => <label className={disclosure.choice} key={item.id}>
+                <input type="checkbox" name={field} value={item.id} />
+                <span>{item.label}</span>
+              </label>)}
+            </fieldset>;
+          })}
           <label>复盘观察
             <select name="review_id">
               <option value="">不包含</option>
@@ -301,7 +328,13 @@ function ContextPackForm({ reviews, onSaved }: {
             </select>
           </label>
         </fieldset>
-        <button type="submit" className="secondary" disabled={busy}>预览实际正文</button>
+        <div className={styles.actions}>
+          <button type="submit" className="secondary" disabled={busy || !selectedCount}>预览实际正文</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => {
+            setPreview(null);
+            setOpened(false);
+          }}>取消</button>
+        </div>
       </form>
       {preview && <>
         <label>核对上下文包正文<textarea value={preview.markdown} rows={8} readOnly /></label>

@@ -31,6 +31,8 @@
 - 计划使用 `draft/active/paused/superseded/cancelled`。激活限于当前草稿，普通与职业学习激活共用事务。替换限于同一计划版本链的活动行动。
 - 幂等：`request_key` 绑定主体和规范内容；同键不同内容返回冲突。
 - 取消或结束目标会解除活动排期关系。仍服务其他目标的行动与实际日志保留。隐私删除额外撤回有明确引用的产物及复盘，并从账号导出排除目标正文。
+- 历史补记使用 `POST /personal/plans/{id}/progress` 的 `historical: true`。服务验证计划确实经过激活、行动所属周和当前账本版本。补记不改变计划状态。
+- `GET /personal/plans/{id}/progress` 读取计划版本链的投入明细。单条更正使用原计划 ID 和投入 ID 走 `PATCH /personal/plans/{id}/progress/{log_id}`，按独立投入版本和账本版本保存。传入 `entry: null` 撤回投入。原值留在修订历史中，撤回后的日志退出账本、时间线和新复盘。
 
 ## 验收映射
 

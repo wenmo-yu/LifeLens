@@ -82,6 +82,7 @@ class PersonalPlan(Base):
     input_revision_set: Mapped[dict] = mapped_column(JSON, nullable=False)
     feasibility: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    was_activated: Mapped[bool] = mapped_column(nullable=False, default=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -102,3 +103,6 @@ class PersonalPlanLog(Base):
     outcome: Mapped[str] = mapped_column(Text, nullable=False, default="")
     completed: Mapped[bool] = mapped_column(nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    withdrawn: Mapped[bool] = mapped_column(nullable=False, default=False)
+    edits: Mapped[list] = mapped_column(JSON, nullable=False, default=list)

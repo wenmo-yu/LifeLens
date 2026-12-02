@@ -20,6 +20,8 @@ from app.schemas.personal_planning import (
     PlanDraftUpdate,
     PlanInput,
     PlanProgress,
+    PlanProgressRead,
+    PlanProgressUpdate,
     PlanRead,
     PlanStatusInput,
 )
@@ -114,6 +116,12 @@ async def propose_decision_candidate(
         raise _error(exc) from exc
 
 
+@router.get("/decisions/candidate-capability")
+async def decision_candidate_capability(db: Session, authorization: Auth = None):
+    await personal_owner(db, authorization, "read")
+    return {"offline_demo": planning.decision_demo_available()}
+
+
 @router.post("/decisions/{decision_id}/choice", response_model=DecisionRead)
 async def choose_decision(
     decision_id: str, payload: DecisionChoice, db: Session, authorization: Auth = None,
@@ -198,6 +206,31 @@ async def log_plan_progress(
         raise HTTPException(422, "计划 ID 不一致")
     return await _save(
         db, planning.log_progress, await personal_owner(db, authorization, "write"), payload,
+    )
+
+
+@router.get("/plans/{plan_id}/progress", response_model=list[PlanProgressRead])
+async def list_plan_progress(
+    plan_id: str, db: Session, authorization: Auth = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await planning.list_progress(db, owner, plan_id, limit=limit, offset=offset)
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.patch("/plans/{plan_id}/progress/{log_id}", response_model=PlanProgressRead)
+async def amend_plan_progress(
+    plan_id: str, log_id: str, payload: PlanProgressUpdate, db: Session,
+    authorization: Auth = None,
+):
+    scope = "delete" if payload.entry is None else "write"
+    return await _save(
+        db, planning.amend_progress, await personal_owner(db, authorization, scope),
+        plan_id, log_id, payload,
     )
 
 

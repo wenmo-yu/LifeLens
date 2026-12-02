@@ -307,6 +307,59 @@ async def status_change(client, headers, plan, status, ledger_revision):
     return response.json()
 
 
+async def test_paused_progress_is_versioned_without_reactivating_plan(client, private_desktop):
+    owner = await register(client, "remediation-owner")
+    other = await register(client, "another-account")
+    await capacity(client, owner, 600)
+    goal = await new_goal(client, owner, "历史投入验证")
+    plan = await draft(client, owner, goal, minutes=400)
+    root = f"{PLANS}/{plan['id']}"
+    active = await client.post(root + "/activate", headers=owner, json=activate_body(plan, 0))
+    assert active.status_code == 200
+    paused = await status_change(client, owner, active.json(), "paused", 1)
+    original = {
+        "occurred_on": WEEK.isoformat(), "actual_minutes": 30,
+        "outcome": "补记的合成投入", "completed": False,
+    }
+    payload = {
+        **original, "plan_id": plan["id"], "revision": paused["revision"],
+        "historical": True, "action_id": paused["actions"][0]["id"], "request_key": key(),
+        "revisions": {"capacity_revision": 1, "ledger_revision": 2},
+    }
+    rejected = await client.post(root + "/progress", headers=owner, json={
+        **payload, "historical": False,
+    })
+    assert rejected.status_code == 409
+    logged = await client.post(root + "/progress", headers=owner, json=payload)
+    assert logged.status_code == 200, logged.text
+    assert logged.json()["status"] == "paused"
+    assert logged.json()["spent_minutes"] == 30 and logged.json()["reserved_minutes"] == 0
+    entries = await client.get(root + "/progress", headers=owner)
+    assert entries.status_code == 200 and len(entries.json()) == 1
+    log = entries.json()[0]
+    path = f"{root}/progress/{log['id']}"
+    correction = {
+        "request_key": key(), "revision": 1, "ledger_revision": 3,
+        "entry": {**original, "actual_minutes": 45},
+    }
+    assert (await client.patch(path, headers=other, json=correction)).status_code == 404
+    edited = await client.patch(path, headers=owner, json=correction)
+    assert edited.status_code == 200 and edited.json()["actual_minutes"] == 45
+    retry = await client.patch(path, headers=owner, json=correction)
+    assert retry.json()["revision"] == 2
+    replay = await client.post(root + "/progress", headers=owner, json=payload)
+    assert replay.status_code == 200 and replay.json()["spent_minutes"] == 45
+    withdrawn = await client.patch(path, headers=owner, json={
+        "request_key": key(), "revision": 2, "ledger_revision": 4, "entry": None,
+    })
+    assert withdrawn.status_code == 200 and withdrawn.json()["withdrawn"]
+    ledger = await client.get(f"{PLANS}/ledger/{WEEK}", headers=owner)
+    assert ledger.json()["spent_minutes"] == ledger.json()["reserved_minutes"] == 0
+    assert ledger.json()["revision"] == 5
+    timeline = await client.get("/api/v1/personal/timeline", headers=owner)
+    assert original["outcome"] not in timeline.text
+
+
 async def ledger(client, headers):
     response = await client.get(f"{PLANS}/ledger/{WEEK.isoformat()}", headers=headers)
     assert response.status_code == 200, response.text

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   ApiError, createPersonalRecord, deletePersonalRecord, downloadPersonalRecords,
@@ -20,6 +21,12 @@ function message(error: unknown) {
 }
 
 export function RecordsWorkspace() {
+  const params = useSearchParams();
+  const source = params.get("record");
+  return <RecordsBody key={source} source={source} />;
+}
+
+function RecordsBody({ source }: { source: string | null }) {
   const [items, setItems] = useState<PersonalRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
@@ -36,6 +43,20 @@ export function RecordsWorkspace() {
   const lastCreate = useRef<{ key: string; input: string } | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const detailRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!source) return;
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    void readPersonalRecord(source, undefined, controller.signal).then((record) => {
+      if (controller.signal.aborted) return;
+      setOpened(record);
+      setDraft({ id: record.id, revision: record.revision, body: record.body, date: record.event_date ?? "" });
+    }, (failure) => {
+      if (!controller.signal.aborted) setError(message(failure));
+    });
+    return () => controller.abort();
+  }, [source]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -143,7 +164,7 @@ export function RecordsWorkspace() {
         lastCreate.current = null;
         setOffset(0);
       }
-      setStatus("已保存到本机。");
+      setStatus("记录已保存。");
       setRefresh((value) => value + 1);
       channel.current?.postMessage({});
     } catch (failure) {
@@ -220,7 +241,7 @@ export function RecordsWorkspace() {
       <header className={styles.title}>
         <div>
           <h1>个人记录</h1>
-          <p>保存在本机工作区。发生日期可以留空。</p>
+            <p>记录保存在当前工作区。发生日期可以留空。</p>
         </div>
         <button type="button" className="secondary" onClick={startNew} disabled={busy}>新建记录</button>
       </header>
