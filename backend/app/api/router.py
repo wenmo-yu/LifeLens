@@ -18,6 +18,8 @@ from app.api.routes import (
     jobs,
     learning,
     observability,
+    personal_imports,
+    personal_profile,
     personal_records,
     personal_weeks,
     privacy,
@@ -52,6 +54,8 @@ router.include_router(runs.router, prefix="/runs", tags=["runs"])
 router.include_router(privacy.router, prefix="/privacy", tags=["privacy"])
 router.include_router(personal_records.router, tags=["personal"])
 router.include_router(personal_weeks.router, tags=["personal"])
+router.include_router(personal_profile.router, tags=["personal"])
+router.include_router(personal_imports.router, tags=["personal"])
 router.include_router(wiki.router, prefix="/wiki", tags=["wiki"])
 router.include_router(catalog.router, prefix="/catalog", tags=["catalog"])
 router.include_router(recommendations.router, prefix="/recommendations", tags=["recommendations"])

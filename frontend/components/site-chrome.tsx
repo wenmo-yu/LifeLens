@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { DesktopOnly } from "@/components/desktop-only";
 
-type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week";
+type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import";
 
 const links: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
@@ -21,10 +22,14 @@ const crumbs: Record<Page, string> = {
   settings: "设置",
   records: "个人记录",
   week: "每周计划",
+  profile: "个人档案",
+  import: "资料导入",
 };
 const productLinks = [
-  { href: "/records", label: "个人记录", page: "records" },
-  { href: "/week", label: "每周计划", page: "week" },
+  { href: "/records", label: "个人记录", page: "records", desktopOnly: true },
+  { href: "/week", label: "每周计划", page: "week", desktopOnly: true },
+  { href: "/import", label: "资料导入", page: "import", desktopOnly: true },
+  { href: "/profile", label: "个人档案", page: "profile", desktopOnly: true },
   { href: "/agent", label: "职业 Agent", page: "agent" },
   { href: "/workspace", label: "资料与结果", page: "workspace" },
   { href: "/settings", label: "设置", page: "settings" },
@@ -33,6 +38,12 @@ const productLinks = [
 export function SiteHeader({ active }: { active: Page }) {
   const inProduct = productLinks.some((link) => link.page === active);
   const navigation = inProduct ? productLinks : links;
+  const entries = navigation.map((link) => {
+    const entry = <Link key={link.href} href={link.href} aria-current={active === link.page ? "page" : undefined}>
+      {link.label}
+    </Link>;
+    return "desktopOnly" in link ? <DesktopOnly key={link.href}>{entry}</DesktopOnly> : entry;
+  });
   return (
     <header className="site-header">
       <span className="site-crumb">LifeLens <b>/ {crumbs[active]}</b></span>
@@ -41,16 +52,11 @@ export function SiteHeader({ active }: { active: Page }) {
         <span className="site-brand-word">LifeLens<small>EVIDENCE → DECISION</small></span>
       </Link>
       <nav className="site-nav" aria-label="主导航">
-        {navigation.map((link) => (
-          <Link key={link.href} href={link.href} aria-current={active === link.page ? "page" : undefined}>
-            {link.label}
-          </Link>
-        ))}
+        {entries}
       </nav>
       <details className="site-mobile-menu">
         <summary>菜单</summary>
-        <div>{navigation.map((link) => <Link href={link.href} key={link.href}
-          aria-current={active === link.page ? "page" : undefined}>{link.label}</Link>)}</div>
+        <div>{entries}</div>
       </details>
       {!inProduct && <Link className="site-nav-action" href="/workspace">
         进入工作台 <span>↗</span>

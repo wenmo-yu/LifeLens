@@ -15,5 +15,6 @@ S0 基线继承自 CareerLens 第六轮固定提交。LifeLens 的新业务从 S
 | 检查与验证 | CONTRIBUTING.md、backend/pyproject.toml、frontend/package.json、.github/workflows/quality.yml |
 | 个人工作区 S1 契约 | docs/contracts/personal-record-v1.md、docs/contracts/personal-week-v1.md、contracts/personal-record-v1.schema.json |
 | 本地个人记录与每周计划 | frontend/app/records/、frontend/app/week/、backend/app/api/routes/personal_records.py、backend/app/api/routes/personal_weeks.py、backend/app/services/personal_record.py、backend/app/services/personal_week.py |
+| S2 资料导入与个人档案 | frontend/app/import/、frontend/app/profile/、backend/app/api/routes/personal_imports.py、backend/app/api/routes/personal_profile.py、backend/app/services/personal_import.py、backend/app/services/personal_profile.py、docs/contracts/personal-profile-v2.md |
 
 历史技术文档、教程和样例在 docs、tutorials 和 examples。默认排除依赖、缓存、测试产物和数据库。

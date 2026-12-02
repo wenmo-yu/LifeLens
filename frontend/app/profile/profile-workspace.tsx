@@ -1,0 +1,200 @@
+"use client";
+
+import { SiteHeader } from "@/components/site-chrome";
+import {
+  createProfileClaim, decideProfileClaim, deleteProfileClaim,
+  listProfileClaims, readControlledContext, readPersonalSpec,
+  type ControlledContext, type PersonalSpec, type ProfileClaim,
+} from "@/lib/api";
+import { claimStatus, claimText, groupClaims, specHighlights } from "@/lib/profile-s2";
+import { useEffect, useState, type FormEvent } from "react";
+import styles from "./s2.module.css";
+
+const subjects = [
+  "self_report.current_focus",
+  "preferences.learning_method",
+  "reflection.note",
+  "custom.custom_note",
+];
+const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message : "操作失败，请重试。";
+}
+
+export function ProfileWorkspace() {
+  const [claims, setClaims] = useState<ProfileClaim[]>([]);
+  const [spec, setSpec] = useState<PersonalSpec | null>(null);
+  const [context, setContext] = useState<ControlledContext | null>(null);
+  const [purpose, setPurpose] = useState("self");
+  const [subject, setSubject] = useState(subjects[0]);
+  const [text, setText] = useState("");
+  const [validFrom, setValidFrom] = useState("");
+  const [sensitive, setSensitive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function load() {
+    const [nextClaims, nextSpec, nextContext] = await Promise.all([
+      listProfileClaims(), readPersonalSpec(), readControlledContext(purpose),
+    ]);
+    setClaims(nextClaims);
+    setSpec(nextSpec);
+    setContext(nextContext);
+  }
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      listProfileClaims(), readPersonalSpec(), readControlledContext(purpose),
+    ]).then(([nextClaims, nextSpec, nextContext]) => {
+      if (!active) return;
+      setClaims(nextClaims);
+      setSpec(nextSpec);
+      setContext(nextContext);
+    }, (failure) => {
+      if (active) setError(message(failure));
+    });
+    return () => { active = false; };
+  }, [purpose]);
+
+  async function run(action: () => Promise<unknown>, ok: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+      await load();
+      setNotice(ok);
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function propose(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!text.trim()) {
+      setError("请输入自述内容。");
+      return;
+    }
+    const draft = {
+      subject_key: subject,
+      kind: subject === "preferences.learning_method" ? "preference" : "self_report",
+      value: { text: text.trim() },
+      valid_from: validFrom || null,
+      date_precision: validFrom ? "day" : "unknown",
+      privacy_scope: sensitive ? "sensitive" : "personal",
+      source_refs: ["manual:profile"],
+    };
+    void run(() => createProfileClaim(draft, crypto.randomUUID()), "已保存候选陈述，等待确认。");
+    setText("");
+    setValidFrom("");
+  }
+
+  const groups = groupClaims(claims);
+
+  return (
+    <main className="site-page">
+      <SiteHeader active="profile" />
+      <div className={styles.workspace}>
+        <div className={styles.heading}>
+          <h1>个人档案与说明书</h1>
+          <span className={styles.muted}>来源可回查 · 当前与历史分开查询</span>
+        </div>
+        {error && <p className={styles.error}>{error}</p>}
+        {notice && <p className={styles.notice}>{notice}</p>}
+
+        <div className={styles.grid}>
+          <section className={styles.card}>
+            <h2>添加陈述候选</h2>
+            <form className={styles.form} onSubmit={propose}>
+              <label>
+                主体键
+                <select className={styles.select} value={subject} onChange={(event) => setSubject(event.target.value)}>
+                  {subjects.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+              <label>
+                自述内容
+                <textarea className={styles.textarea} value={text} onChange={(event) => setText(event.target.value)} />
+              </label>
+              <label>
+                生效日期（可留空）
+                <input className={styles.input} type="date" value={validFrom} onChange={(event) => setValidFrom(event.target.value)} />
+              </label>
+              <label>
+                <input type="checkbox" checked={sensitive} onChange={(event) => setSensitive(event.target.checked)} />
+                标记为敏感内容（默认不进入规划上下文）
+              </label>
+              <button className={styles.button} type="submit" disabled={busy}>保存候选</button>
+            </form>
+          </section>
+
+          <section className={styles.card}>
+            <h2>个人说明书</h2>
+            <p className={styles.muted}>{spec ? specHighlights(spec) : "正在读取…"}</p>
+            <p className={styles.muted}>
+              已确认内容只使用已审核陈述；起始日期未知的当前自述单独列出，不进入精确历史查询。
+            </p>
+            <label className={styles.form}>
+              受控上下文用途
+              <select className={styles.select} value={purpose} onChange={(event) => setPurpose(event.target.value)}>
+                <option value="self">自我查看</option>
+                <option value="planning">计划</option>
+                <option value="export">导出</option>
+              </select>
+            </label>
+            {context && <p className={styles.muted}>
+              策略 {context.policy_version} · 选中 {context.claims.length} 条 · 排除 {context.excluded_count} 条
+            </p>}
+          </section>
+        </div>
+
+        <section className={styles.card}>
+          <h2>时序陈述与待审候选</h2>
+          {groups.length === 0 && <p className={styles.muted}>还没有陈述。导入资料或手动添加一条候选。</p>}
+          {groups.map((group) => (
+            <div className={styles.group} key={group.key}>
+              <h3>{group.key}</h3>
+              {group.items.map((claim) => (
+                <div className={styles.item} key={`${claim.id}-${claim.revision}`}>
+                  <p className={styles.itemText}>{claimText(claim)}</p>
+                  <div className={styles.meta}>
+                    <span>{claimStatus(claim)}</span>
+                    <span>版本 {claim.revision}</span>
+                    <span>生效 {claim.valid_from ?? "起始未知"}</span>
+                    <span>{claim.privacy_scope === "sensitive" ? "敏感" : "一般"}</span>
+                    <span>{timestamp.format(new Date(claim.known_from))}</span>
+                    {claim.source_refs.map((ref) => <span key={ref}>{ref}</span>)}
+                  </div>
+                  <div className={styles.actions}>
+                    {claim.approval_status === "proposed" && <>
+                      <button className={styles.button} disabled={busy}
+                        onClick={() => void run(() => decideProfileClaim(claim.id, claim.revision, "confirm"), "已确认陈述。")}>
+                        确认
+                      </button>
+                      <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
+                        onClick={() => void run(() => decideProfileClaim(claim.id, claim.revision, "reject"), "已拒绝候选。")}>
+                        拒绝
+                      </button>
+                    </>}
+                    <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
+                      onClick={() => void run(() => deleteProfileClaim(claim.id, claim.revision), "陈述已撤回。")}>
+                      撤回
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </section>
+        {context && <p className={styles.muted}>
+          {context.manifest.policy_version as string} · 来源清单 {Array.isArray(context.manifest.source_refs) ? context.manifest.source_refs.length : 0} 项（内容不复制到上下文清单）
+        </p>}
+      </div>
+    </main>
+  );
+}

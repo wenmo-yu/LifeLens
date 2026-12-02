@@ -579,6 +579,142 @@ export async function downloadPersonalRecords(items: PersonalRecordSelection[], 
   return (await localPersonalFetch("/records/export", { method: "POST", body: JSON.stringify({ items, format }) })).blob();
 }
 
+export type ProfileClaim = {
+  id: string;
+  revision: number;
+  subject_key: string;
+  kind: string;
+  value: Record<string, unknown>;
+  valid_from: string | null;
+  valid_to: string | null;
+  date_precision: string;
+  known_from: string;
+  known_to: string | null;
+  approval_status: string;
+  privacy_scope: string;
+  source_refs: string[];
+  excerpt: string;
+};
+
+export type ProfileDraft = {
+  subject_key: string;
+  kind: string;
+  value: Record<string, unknown>;
+  valid_from?: string | null;
+  valid_to?: string | null;
+  date_precision?: string;
+  privacy_scope?: string;
+  source_refs?: string[];
+};
+
+export type PersonalSpec = {
+  generated_at: string;
+  confirmed: ProfileClaim[];
+  unknown_start: ProfileClaim[];
+  source_count: number;
+};
+
+export type ControlledContext = {
+  purpose: string;
+  valid_at: string;
+  known_at: string;
+  policy_version: string;
+  claims: ProfileClaim[];
+  excluded_count: number;
+  manifest: Record<string, unknown>;
+};
+
+export type ImportPreview = {
+  filename: string;
+  format: string;
+  source_hash: string;
+  conversation_count: number;
+  message_count: number;
+  user_count: number;
+  first_at: string | null;
+  last_at: string | null;
+  roles: string[];
+  branches: string[];
+  unsupported: string[];
+  messages: Array<{
+    message_id: string | null; parent_id: string | null; role: string;
+    branch: string; occurred_at: string | null; excerpt: string; primary_branch: boolean;
+  }>;
+};
+
+export type ImportBatch = {
+  id: string;
+  filename: string;
+  source_format: string;
+  source_hash: string;
+  summary: Record<string, unknown>;
+  created_at: string;
+  deleted_at: string | null;
+};
+
+export type ImportResult = {
+  batch: ImportBatch;
+  saved_messages: number;
+  duplicate_messages: number;
+  proposals_created: number;
+  proposal_ids: string[];
+};
+
+export async function listProfileClaims(signal?: AbortSignal) {
+  return (await localPersonalFetch("/profile/claims", { signal })).json() as Promise<ProfileClaim[]>;
+}
+
+export function createProfileClaim(input: ProfileDraft, key: string) {
+  return localPersonalFetch("/profile/claims", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  }).then((response) => response.json() as Promise<ProfileClaim>);
+}
+
+export function decideProfileClaim(id: string, revision: number, decision: "confirm" | "reject") {
+  return localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}/decision`, {
+    method: "POST", body: JSON.stringify({ revision, decision }),
+  }).then((response) => response.json() as Promise<ProfileClaim>);
+}
+
+export async function deleteProfileClaim(id: string, revision: number) {
+  await localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}?revision=${revision}`, {
+    method: "DELETE",
+  });
+}
+
+export function readPersonalSpec() {
+  return localPersonalFetch("/profile/spec").then((response) => response.json() as Promise<PersonalSpec>);
+}
+
+export function readControlledContext(purpose: string) {
+  return localPersonalFetch(`/profile/context?purpose=${encodeURIComponent(purpose)}`)
+    .then((response) => response.json() as Promise<ControlledContext>);
+}
+
+export function previewPersonalImport(input: {
+  filename: string; content: string; encoding?: "text" | "base64";
+}) {
+  return localPersonalFetch("/imports/preview", {
+    method: "POST", body: JSON.stringify(input),
+  }).then((response) => response.json() as Promise<ImportPreview>);
+}
+
+export function commitPersonalImport(input: {
+  filename: string; content: string; encoding?: "text" | "base64"; create_proposals?: boolean;
+}, key: string) {
+  return localPersonalFetch("/imports", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  }).then((response) => response.json() as Promise<ImportResult>);
+}
+
+export function listPersonalImports() {
+  return localPersonalFetch("/imports").then((response) => response.json() as Promise<ImportBatch[]>);
+}
+
+export async function deletePersonalImport(id: string) {
+  await localPersonalFetch(`/imports/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export type WeekAction = {
   id: string; title: string; planned_minutes: number;
   actual_minutes: number; unknown_entries: number; completed: boolean;
