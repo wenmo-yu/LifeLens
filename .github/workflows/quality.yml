@@ -31,6 +31,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
+      COVERAGE_CORE: sysmon
       LIFELENS_AGENT_TEST_POSTGRES_URL: postgresql+asyncpg://lifelens_ci:lifelens_ci@127.0.0.1:55432/lifelens_ci
     defaults:
       run:
