@@ -16,6 +16,8 @@ from app.models.evidence import Evidence
 from app.models.job_analysis import JobAnalysis
 from app.models.learning import LearningProgress, SavedJob
 from app.models.parsed_block import ParsedBlock
+from app.models.personal_record import PersonalRecord
+from app.models.personal_week import PersonalWeek
 from app.models.profile import ProfileBuildState, ProfileItem
 from app.models.profile_extension import DimensionDefinition, ProfileExtension
 from app.models.profile_suppression import ProfileSuppression
@@ -30,6 +32,8 @@ from app.runtime.store import DELETION, INPUT, scope
 from app.security import Principal
 from app.security.auth import DELETED_ACCOUNT
 from app.services.audit import add_audit_event
+from app.services.personal_record import export_record_history, purge_records
+from app.services.personal_week import export_week_data, purge_weeks
 from app.services.profile_state import record_evidence_change, writable_build_state
 
 
@@ -164,6 +168,8 @@ async def export_user_data(
     session: AsyncSession, *, principal: Principal
 ) -> dict:
     user_id = principal.user_id
+    personal_records = await export_record_history(session, user_id)
+    personal_weeks = await export_week_data(session, user_id)
     runs = list(await session.scalars(select(AgentRun).where(AgentRun.user_id == user_id)))
     steps = list(await session.scalars(select(RunStep).where(RunStep.user_id == user_id)))
     events = list(await session.scalars(select(RunEvent).where(RunEvent.user_id == user_id)))
@@ -255,6 +261,8 @@ async def export_user_data(
     await session.commit()
     return {
         "schema_version": "1.0",
+        "personal_record_history": personal_records,
+        "personal_weeks": personal_weeks,
         "user_id": user_id,
         "exported_at": datetime.now(UTC).isoformat(),
         "career_dossier": _serialize(dossier, (
@@ -745,6 +753,8 @@ async def delete_user_account(
             .where(ConversationMessage.user_id == user_id).distinct()
         ))
     deleted_counts = {
+        "personal_records": await _count_user_records(session, PersonalRecord, user_id),
+        "personal_weeks": await _count_user_records(session, PersonalWeek, user_id),
         "evidence": await _count_user_records(session, Evidence, user_id),
         "profile_items": await _count_user_records(session, ProfileItem, user_id),
         "job_analyses": await _count_user_records(session, JobAnalysis, user_id),
@@ -771,6 +781,8 @@ async def delete_user_account(
         "run_events": await _count_user_records(session, RunEvent, user_id),
     }
     deleted_counts.update(await agent_privacy.delete_account_records(session, user_id))
+    await purge_weeks(session, user_id)
+    await purge_records(session, user_id)
 
     pending_ids = set(await session.scalars(
         select(EvidenceIndexWork.evidence_id).where(EvidenceIndexWork.user_id == user_id)

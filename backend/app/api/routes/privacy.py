@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 async def export_data(
     user_id: str,
     session: Session,
+    response: Response,
     authorization: Annotated[str | None, Header()] = None,
 ) -> dict:
     principal = await authorize_user(
@@ -29,6 +30,7 @@ async def export_data(
         authorization=authorization,
         required_scope="export",
     )
+    response.headers["Cache-Control"] = "no-store"
     return await export_user_data(session, principal=principal)
 
 

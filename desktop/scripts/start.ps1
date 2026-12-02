@@ -1,6 +1,7 @@
 param(
     [string]$Python,
-    [string]$DataDir = (Join-Path $env:LOCALAPPDATA 'LifeLens\Desktop'),
+    [string]$DataDir,
+    [switch]$Demo,
     [switch]$SkipBuild
 )
 
@@ -13,6 +14,10 @@ if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
     throw 'Create the Python environment described in desktop/README.md, or pass -Python.'
 }
 $pythonExe = (Resolve-Path -LiteralPath $Python).Path
+if (-not $DataDir) {
+    $space = if ($Demo) { 'Demo' } else { 'Desktop' }
+    $DataDir = Join-Path $env:LOCALAPPDATA "LifeLens\$space"
+}
 
 if (-not $SkipBuild) {
     & pnpm --dir (Join-Path $repo 'frontend') build:desktop
@@ -34,6 +39,7 @@ $config = @{
     backend = $backend
     frontend = Join-Path $repo 'frontend\out'
     data_dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDir)
+    demo = $Demo.IsPresent
 } | ConvertTo-Json
 [IO.File]::WriteAllText(
     (Join-Path $release 'lifelens-source.json'), $config, [Text.UTF8Encoding]::new($false)

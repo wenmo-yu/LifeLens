@@ -1,8 +1,16 @@
-# Changelog
+# LifeLens 变更记录
 
-All notable changes to CareerLens are documented here.
+## 未发布
 
-## Unreleased
+首个 Windows 本地预览候选为 `0.1.0-rc.1`。
+
+- 新增私有个人记录，支持写入、修订、历史回查、选定内容的 Markdown 和 JSON 导出及删除。
+- 新增本周容量、目标和行动，记录实际投入，按新容量重排后可回查历史计划和复盘来源，并保存下周调整草稿。
+- 安装使用独立本机身份和数据目录。删除个人记录时同步撤回周计划中的来源引用。
+
+## CareerLens 继承历史
+
+### 继承快照当时的未发布改动
 
 - 岗位收藏支持搜索分页、编辑和移除，并保留独立的分析历史。个人档案支持逐字段合并资料。文档草稿可选择获取模型措辞建议，用户核对后再采用。
 - Windows 客户端的 Agent 外链由系统浏览器打开。安装回归覆盖编辑并重开 DOCX、重装后读取已保存简历。
@@ -163,7 +171,7 @@ All notable changes to CareerLens are documented here.
 - Dependabot 的 Python 生态指错：仓库有 `backend/uv.lock` 且镜像由 uv 构建，应使用 `uv` 而不是 `pip`。
 - GitHub 仓库地址带 `?tab=readme` 或 `#install` 时被误判为非法 `owner/name`：规范化时先剥离 query 与 fragment。
 
-## 0.4.0 - 2026-11-19
+### CareerLens 0.4.0 - 2026-11-19
 
 Runtime release: long-running work moves off the request thread into a durable,
 resumable background worker with a live task center in the workbench.
@@ -180,7 +188,7 @@ resumable background worker with a live task center in the workbench.
 - Production build: SSE progress decoding now uses a manual `TextDecoder` instead of `TextDecoderStream`, which no longer type-checks under TypeScript's stricter `Uint8Array<ArrayBufferLike>` generic. `pnpm build` succeeds again.
 - Job matching and learning-plan computation: priority labels stay local to each JD clause, `weekly_hours` is validated, and required work is scheduled before optional gaps.
 
-## 0.3.0 - 2026-11-18
+### CareerLens 0.3.0 - 2026-11-18
 
 Knowledge organization release: compiled, versioned Wiki pages with query-time
 mode switching and configurable model roles.
@@ -202,7 +210,7 @@ mode switching and configurable model roles.
 - Updated Next.js and its ESLint config to 16.4.5 for security fixes.
 - Job scoring keeps priority labels local to each JD clause, makes missing required skills explicit, and schedules required work before optional gaps. Reports and Copilot no longer reuse outdated job analyses.
 
-## 0.2.0 - 2026-11-18
+### CareerLens 0.2.0 - 2026-11-18
 
 A foundation release: robustness fixes plus a structure-aware ingestion layer,
 source-level deduplication, and durable multi-turn context.
@@ -228,7 +236,7 @@ source-level deduplication, and durable multi-turn context.
 - Approval of a profile update now commits the correction evidence, profile changes, and proposal status in a single transaction; a mid-approval failure can no longer leave orphan evidence behind.
 - `/health/ready` now returns HTTP 503 with `status: degraded` when a dependency is unavailable, so orchestrators can stop routing traffic to unhealthy instances.
 
-## 0.1.0 - 2026-10-16
+### CareerLens 0.1.0 - 2026-10-16
 
 ### Added
 

@@ -1,0 +1,49 @@
+.workspace {
+  max-width: 76rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 3rem);
+}
+
+.title, .actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+
+.title { margin-block-end: 1.5rem; }
+.title h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.5rem); }
+.title p { margin: .45rem 0 0; }
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(13rem, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.panel {
+  min-width: 0;
+  padding: clamp(.9rem, 2vw, 1.4rem);
+  border: 1px solid var(--line, #c8c1b2);
+  border-radius: .6rem;
+  background: var(--paper, #fffdf8);
+}
+
+.panel h2, .extra h3 { margin: 0; }
+.form, .list { display: grid; gap: .85rem; margin: 1rem 0; }
+.form label, .extra label { display: grid; gap: .35rem; }
+.form textarea { width: 100%; resize: vertical; }
+.form input { max-width: 14rem; }
+.list { list-style: none; padding: 0; }
+.list button { display: grid; gap: .35rem; width: 100%; text-align: left; }
+.list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list small { font-weight: normal; }
+.content { white-space: pre-wrap; overflow-wrap: anywhere; }
+.extra { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line, #c8c1b2); }
+.error { color: #8c2b24; }
+
+@media (max-width: 850px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}

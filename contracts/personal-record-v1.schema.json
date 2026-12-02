@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "LifeLens Personal Record v1",
-  "description": "S1 contract for manually captured personal records. No route is exposed in S0.",
+  "description": "A private personal record revision returned from the LifeLens local API.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "body", "event_date", "recorded_at", "revision"],
   "properties": {
     "id": {"type": "string", "format": "uuid"},
-    "body": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "body": {"type": "string", "minLength": 1, "maxLength": 65536, "pattern": "\\S"},
     "event_date": {"type": ["string", "null"], "format": "date"},
     "recorded_at": {"type": "string", "format": "date-time"},
     "revision": {"type": "integer", "minimum": 1}

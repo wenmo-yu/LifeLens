@@ -59,8 +59,8 @@ jobs:
           path: _site
 
   deploy:
-    # PR 只打包校验，不发布；只有 push 到 main 或手动触发才部署
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # 仓库维护者确认启用 Pages 后才部署文档站。
+    if: vars.ENABLE_DOCS_PAGES == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: build
     runs-on: ubuntu-latest
     environment:

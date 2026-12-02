@@ -11,6 +11,25 @@ import tomllib
 from pathlib import Path
 
 
+def _locked_requirements(source: Path) -> str:
+    exported = subprocess.check_output(
+        ["uv", "export", "--locked", "--no-emit-project", "--extra", "desktop", "--no-annotate"],
+        cwd=source,
+        encoding="utf-8",
+    )
+    requirements = []
+    omitted = False
+    for line in exported.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        if not line[0].isspace():
+            package = line.split("==", 1)[0].lower()
+            omitted = package in {"pymupdf", "pymupdfb"}
+        if not omitted:
+            requirements.append(line)
+    return "\n".join(requirements) + "\n"
+
+
 def main() -> None:
     if os.name != "nt" or struct.calcsize("P") != 8:
         raise SystemExit("Stage the installer on Windows x64")
@@ -36,12 +55,13 @@ def main() -> None:
     )
     site = python / "Lib" / "site-packages"
     project = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    dependencies = [
-        item for item in project["dependencies"] if not item.lower().startswith("pymupdf")
-    ]
+    requirements = stage / "requirements.lock.txt"
+    requirements.write_text(_locked_requirements(source), encoding="utf-8")
     subprocess.run(
-        [sys.executable, "-m", "pip", "install", "--only-binary=:all:", "--target", str(site),
-         *dependencies, "pypdf>=6,<7"],
+        [
+            sys.executable, "-m", "pip", "install", "--only-binary=:all:", "--require-hashes",
+            "--no-deps", "--target", str(site), "-r", str(requirements),
+        ],
         check=True,
     )
     distributions = [

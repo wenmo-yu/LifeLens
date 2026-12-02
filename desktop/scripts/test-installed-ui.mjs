@@ -26,6 +26,12 @@ try {
   await page.getByRole("textbox", { name: "会话标题" }).fill("Installed UI");
   await page.getByRole("button", { name: "新建会话" }).click();
   await expect(page.getByRole("button", { name: "Installed UI" })).toBeVisible({ timeout: 10_000 });
+  await page.goto(new URL("/records/", url).href);
+  await page.getByRole("textbox", { name: "记录正文" }).fill("Windows 安装验收的合成记录");
+  await page.getByRole("button", { name: "保存记录" }).click();
+  await expect(page.getByRole("button", { name: /Windows 安装验收的合成记录/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: /Windows 安装验收的合成记录/ })).toBeVisible();
 } finally {
   await browser.close();
 }

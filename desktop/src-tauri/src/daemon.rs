@@ -84,9 +84,11 @@ struct SourceRuntime {
     backend: PathBuf,
     frontend: PathBuf,
     data_dir: PathBuf,
+    #[serde(default)]
+    demo: bool,
 }
 
-fn source_command() -> Result<Option<Command>, String> {
+fn source_command() -> Result<Option<(Command, Option<PathBuf>)>, String> {
     let config_path = env::current_exe()
         .map_err(|error| error.to_string())?
         .with_file_name(SOURCE_CONFIG);
@@ -105,12 +107,16 @@ fn source_command() -> Result<Option<Command>, String> {
     }
     let mut command = Command::new(&source.python);
     command
-        .args(["-m", "app.runtime.daemon", "--source", "--data-dir"])
+        .args(["-E", "-m", "app.runtime.daemon", "--source", "--data-dir"])
         .arg(&source.data_dir)
-        .arg("--frontend-dir")
-        .arg(&source.frontend)
         .current_dir(&source.backend);
-    Ok(Some(command))
+    if source.demo {
+        command.arg("--frontend-dir").arg(&source.frontend);
+        Ok(Some((command, None)))
+    } else {
+        command.arg("--private");
+        Ok(Some((command, Some(source.data_dir.join("lifelens-desktop-session.dpapi")))))
+    }
 }
 
 pub struct DaemonState {
@@ -189,8 +195,12 @@ impl DaemonState {
     fn configured_command(&self, resources: Option<&Path>) -> Result<Option<(Command, bool)>, String> {
         let daemon_exe = env::var("LIFELENS_DAEMON_EXE").unwrap_or_default();
         if daemon_exe.is_empty() {
-            if let Some(command) = source_command()? {
-                return Ok(Some((command, true)));
+            if let Some((command, session)) = source_command()? {
+                let demo = session.is_none();
+                if let Ok(mut slot) = self.private_session.lock() {
+                    *slot = session;
+                }
+                return Ok(Some((command, demo)));
             }
             let Some(root) = resources.map(|directory| directory.join("runtime")) else {
                 return Ok(None);
@@ -253,10 +263,8 @@ impl DaemonState {
             if !self.child_running() {
                 return false;
             }
-            if let Ok(status) = control::send(&self.pipe_name, "status", json!({})) {
-                if status["daemon"]["pid"].as_u64() == Some(u64::from(pid))
-                    && status["backend"]["healthy"].as_bool() == Some(true)
-                {
+            if let Ok(status) = control::owned_status(&self.pipe_name, pid) {
+                if status["backend"]["healthy"].as_bool() == Some(true) {
                     self.ready.store(true, Ordering::SeqCst);
                     return true;
                 }
@@ -320,8 +328,23 @@ mod control {
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const OPEN_EXISTING: u32 = 3;
     const INVALID_HANDLE_VALUE: isize = -1;
+    const TH32CS_SNAPPROCESS: u32 = 2;
 
     type Handle = isize;
+
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap_id: usize,
+        module_id: u32,
+        threads: u32,
+        parent_pid: u32,
+        priority: i32,
+        flags: u32,
+        executable: [u16; 260],
+    }
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -350,6 +373,10 @@ mod control {
             lp_overlapped: *mut std::ffi::c_void,
         ) -> i32;
         fn CloseHandle(h_object: Handle) -> i32;
+        fn GetNamedPipeServerProcessId(pipe: Handle, process_id: *mut u32) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> Handle;
+        fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
     }
 
     fn wide(value: &str) -> Vec<u16> {
@@ -436,10 +463,44 @@ mod control {
         }
     }
 
+    fn direct_child(pid: u32, parent: u32) -> bool {
+        // A Windows venv shim may launch the interpreter as its direct child.
+        // Use the OS process relationship, never a PID claimed by the pipe peer.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let mut entry: ProcessEntry = std::mem::zeroed();
+            entry.size = std::mem::size_of::<ProcessEntry>() as u32;
+            let mut found = false;
+            let mut present = Process32FirstW(snapshot, &mut entry);
+            while present != 0 {
+                if entry.pid == pid {
+                    found = entry.parent_pid == parent;
+                    break;
+                }
+                present = Process32NextW(snapshot, &mut entry);
+            }
+            close(snapshot);
+            found
+        }
+    }
+
+    pub fn owned_status(pipe_name: &str, launcher_pid: u32) -> Result<Value, String> {
+        send_command(pipe_name, "status", json!({}), Some(launcher_pid))
+    }
+
     /// One connection carries `hello` and the actual command. The daemon's
     /// session state is per connection, so splitting frames across connections
     /// would always produce `not_ready`.
     pub fn send(pipe_name: &str, command: &str, params: Value) -> Result<Value, String> {
+        send_command(pipe_name, command, params, None)
+    }
+
+    fn send_command(
+        pipe_name: &str, command: &str, params: Value, launcher_pid: Option<u32>,
+    ) -> Result<Value, String> {
         let hello = json!({
             "command": "hello",
             "params": {
@@ -452,6 +513,14 @@ mod control {
 
         for _ in 0..HANDSHAKE_ATTEMPTS {
             let handle = open_pipe(pipe_name)?;
+            let mut server_pid = 0;
+            if let Some(pid) = launcher_pid {
+                let identified = unsafe { GetNamedPipeServerProcessId(handle, &mut server_pid) };
+                if identified == 0 || (server_pid != pid && !direct_child(server_pid, pid)) {
+                    close(handle);
+                    return Err("daemon pipe does not belong to the desktop child".to_string());
+                }
+            }
             let handshake = exchange(handle, &hello);
             match handshake {
                 Ok(response) if response.get("ok") == Some(&Value::Bool(true)) => {
@@ -462,6 +531,11 @@ mod control {
                     let result = exchange(handle, &request);
                     close(handle);
                     let response = result?;
+                    if launcher_pid.is_some()
+                        && response["daemon"]["pid"].as_u64() != Some(u64::from(server_pid))
+                    {
+                        return Err("daemon reported a different process from its pipe".to_string());
+                    }
                     if response.get("ok") != Some(&Value::Bool(true)) {
                         let code = response
                             .get("code")
@@ -496,5 +570,9 @@ mod control {
         // No named pipes off Windows: the Host remains fully compilable and
         // the commands fail cleanly instead of touching any local process.
         Err("daemon control requires Windows named pipes".to_string())
+    }
+
+    pub fn owned_status(pipe_name: &str, _launcher_pid: u32) -> Result<Value, String> {
+        send(pipe_name, "status", json!({}))
     }
 }

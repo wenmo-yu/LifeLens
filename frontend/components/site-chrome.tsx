@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings";
+type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week";
 
 const links: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
@@ -19,15 +19,19 @@ const crumbs: Record<Page, string> = {
   workspace: "工作台",
   agent: "职业 Agent",
   settings: "设置",
+  records: "个人记录",
+  week: "每周计划",
 };
 const productLinks = [
+  { href: "/records", label: "个人记录", page: "records" },
+  { href: "/week", label: "每周计划", page: "week" },
   { href: "/agent", label: "职业 Agent", page: "agent" },
   { href: "/workspace", label: "资料与结果", page: "workspace" },
   { href: "/settings", label: "设置", page: "settings" },
 ] as const;
 
 export function SiteHeader({ active }: { active: Page }) {
-  const inProduct = active === "workspace" || active === "agent" || active === "settings";
+  const inProduct = productLinks.some((link) => link.page === active);
   const navigation = inProduct ? productLinks : links;
   return (
     <header className="site-header">

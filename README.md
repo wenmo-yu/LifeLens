@@ -1,8 +1,10 @@
 # LifeLens
 
-LifeLens 是本地优先的个人成长工作台。开发从 Windows 本地场景切入，目标是把个人记录、当前约束、行动计划和复盘连起来。
+LifeLens 是本地优先的个人成长工作台，帮助你把个人记录和可用时间变成一周行动，并根据实际投入调整计划。
 
-当前为 S0 工程基线。已有工作台来自 CareerLens，提供资料、画像、岗位、学习、产物及受控运行时。LifeLens 的个人记录与复盘将在 S1 开发。
+私有桌面支持个人记录、历史版本、选定记录导出、每周计划、实际投入和周复盘。资料、画像、岗位、学习、职业产物及受控运行时继承自 CareerLens。
+
+当前开发版本为 Windows 本地预览 `0.1.0-rc.1`，可按以下步骤从源码运行。[变更记录](CHANGELOG.md)
 
 ## 本地运行
 
@@ -16,7 +18,7 @@ pnpm --dir frontend install --frozen-lockfile
 .\desktop\scripts\start.ps1 -Python .\backend\.venv\Scripts\python.exe
 ~~~
 
-桌面源码预览用于合成示例。桌面 API 使用 127.0.0.1:8223。默认数据保存在当前用户的 LifeLens 桌面目录。运行正式验证和本地开发说明见[桌面启动](desktop/README.md)与[贡献指南](CONTRIBUTING.md)。
+桌面默认启用本机身份，API 使用 127.0.0.1:8223。数据保存在当前用户的 LifeLens 桌面目录。个人记录和计划在左侧工作台中打开。合成演示使用 -Demo 和独立数据目录。[桌面启动](desktop/README.md) · [贡献指南](CONTRIBUTING.md)
 
 ## 本地 Web 部署
 

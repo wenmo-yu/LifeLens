@@ -65,6 +65,14 @@ export function SiteSidebar() {
 
         <div className="sidebar-group">
           <span className="sidebar-label">工作台分区</span>
+          <Link href="/records" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/records") ? "page" : undefined}>
+            个人记录
+          </Link>
+          <Link href="/week" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/week") ? "page" : undefined}>
+            每周计划
+          </Link>
           {workspaceSections.map((section) => (
             <Link
               key={section.href}

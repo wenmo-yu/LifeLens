@@ -526,6 +526,111 @@ async function responseError(response: Response) {
   );
 }
 
+async function localPersonalFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const scope = requestScope.signal;
+  const token = await desktopSessionToken();
+  if (!token) throw new ApiError(401, "请在启用了本机身份的 LifeLens 桌面端打开个人工作区。");
+  scope.throwIfAborted();
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", "Bearer " + token);
+  if (init.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
+    ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
+    credentials: "omit", redirect: "error", cache: "no-store",
+  });
+  scope.throwIfAborted();
+  if (response.status === 401) throw new ApiError(401, "本机凭证已失效，请重新打开桌面客户端。");
+  if (!response.ok) throw await responseError(response);
+  return response;
+}
+
+type PersonalRecordInput = { body: string; event_date: string | null };
+type PersonalRecordSelection = { id: string; revision: number };
+export type PersonalRecord = PersonalRecordInput & PersonalRecordSelection & { recorded_at: string };
+
+export async function listPersonalRecords(offset: number, limit: number, signal?: AbortSignal) {
+  return (await localPersonalFetch("/records?offset=" + offset + "&limit=" + limit, { signal }))
+    .json() as Promise<PersonalRecord[]>;
+}
+
+export async function readPersonalRecord(id: string, revision?: number, signal?: AbortSignal) {
+  return (await localPersonalFetch("/records/" + encodeURIComponent(id)
+    + (revision === undefined ? "" : "?revision=" + revision), { signal }))
+    .json() as Promise<PersonalRecord>;
+}
+
+export async function createPersonalRecord(input: PersonalRecordInput, key: string) {
+  return (await localPersonalFetch("/records", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  })).json() as Promise<PersonalRecord>;
+}
+
+export async function editPersonalRecord(id: string, input: PersonalRecordInput & { revision: number }) {
+  return (await localPersonalFetch("/records/" + encodeURIComponent(id), {
+    method: "PUT", body: JSON.stringify(input),
+  })).json() as Promise<PersonalRecord>;
+}
+
+export async function deletePersonalRecord(id: string, revision: number) {
+  await localPersonalFetch("/records/" + encodeURIComponent(id) + "?revision=" + revision, { method: "DELETE" });
+}
+
+export async function downloadPersonalRecords(items: PersonalRecordSelection[], format: "json" | "md") {
+  return (await localPersonalFetch("/records/export", { method: "POST", body: JSON.stringify({ items, format }) })).blob();
+}
+
+export type WeekAction = {
+  id: string; title: string; planned_minutes: number;
+  actual_minutes: number; unknown_entries: number; completed: boolean;
+};
+
+export type WeekPlan = {
+  week_start: string; revision: number; time_zone: string | null;
+  capacity_minutes: number | null; goal: string | null;
+  source_record: PersonalRecordSelection | null;
+  actions: WeekAction[];
+  logs: Array<{ revision: number; action_id: string; occurred_on: string;
+    actual_minutes: number | null; completed: boolean; outcome: string }>;
+  history: Array<{ revision: number; known_at: string; capacity_minutes: number; goal: string }>;
+  spent_minutes: number; reserved_minutes: number; available_minutes: number | null;
+  needs_replan: boolean; draft_goal: string | null; draft_source_revision: number | null;
+};
+
+export async function readPersonalWeek(week: string, revision?: number, signal?: AbortSignal) {
+  return (await localPersonalFetch("/weeks/" + encodeURIComponent(week)
+    + (revision === undefined ? "" : "?revision=" + revision), { signal }))
+    .json() as Promise<WeekPlan>;
+}
+
+async function updatePersonalWeek(week: string, action: string, method: string, input: object) {
+  return (await localPersonalFetch("/weeks/" + encodeURIComponent(week) + "/" + action, {
+    method, body: JSON.stringify(input),
+  })).json() as Promise<WeekPlan>;
+}
+
+export function saveWeekCapacity(week: string, input: {
+  revision: number; time_zone: string; capacity_minutes: number; goal: string; source_record_id: string | null;
+}) {
+  return updatePersonalWeek(week, "capacity", "PUT", input);
+}
+
+export function saveWeekPlan(week: string, revision: number, actions: Array<{
+  id: string | null; title: string; planned_minutes: number;
+}>) {
+  return updatePersonalWeek(week, "plan", "PUT", { revision, actions });
+}
+
+export function saveWeekActual(week: string, input: {
+  revision: number; request_key: string; action_id: string; occurred_on: string;
+  actual_minutes: number | null; completed: boolean; outcome: string;
+}) {
+  return updatePersonalWeek(week, "actual", "POST", input);
+}
+
+export function saveWeekAdjustment(week: string, revision: number, goal: string) {
+  return updatePersonalWeek(week, "adjustment", "POST", { revision, goal });
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await scopedFetch(path, {
     ...init,

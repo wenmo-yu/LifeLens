@@ -46,8 +46,19 @@ def main() -> int:
             parser.error("--frontend-dir must point to the Next.js desktop export")
         data_dir = args.data_dir.resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
+        session_file = data_dir / "lifelens-desktop-session.dpapi"
+        demo_marker = data_dir / ".lifelens-demo"
+        if args.private and demo_marker.exists():
+            parser.error("Private mode requires a data directory separate from Demo")
+        private_identity_exists = (
+            session_file.exists() or session_file.with_suffix(".json").exists()
+        )
+        if not args.private and private_identity_exists:
+            parser.error("Demo mode requires a separate data directory")
+        if not args.private:
+            demo_marker.touch()
         if args.private:
-            config.local_session_file = data_dir / "lifelens-desktop-session.dpapi"
+            config.local_session_file = session_file
             if args.sandbox_runtime is not None:
                 config.sandbox_runtime = args.sandbox_runtime.resolve()
         config.base_env = {

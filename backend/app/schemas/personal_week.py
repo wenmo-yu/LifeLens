@@ -1,0 +1,104 @@
+from datetime import date, datetime
+from typing import Annotated
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+Minutes = Annotated[int, Field(ge=0, le=10_080, strict=True)]
+GoalText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class WeekCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=0, strict=True)
+
+
+class WeekCapacity(WeekCommand):
+    time_zone: str = Field(min_length=1, max_length=128)
+    capacity_minutes: Minutes
+    goal: GoalText
+    source_record_id: UUID | None = None
+
+    @field_validator("time_zone")
+    @classmethod
+    def validate_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ValueError("请选择有效的工作区时区") from exc
+        return value
+
+
+class WeekPlannedAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID | None = None
+    title: GoalText
+    planned_minutes: Minutes
+
+
+class WeekPlan(WeekCommand):
+    actions: list[WeekPlannedAction] = Field(max_length=50)
+
+
+class WeekActual(WeekCommand):
+    request_key: UUID
+    action_id: UUID
+    occurred_on: date
+    actual_minutes: Minutes | None = None
+    outcome: str = Field(default="", max_length=2000)
+    completed: bool = Field(default=False, strict=True)
+
+
+class WeekAdjustment(WeekCommand):
+    goal: GoalText
+
+
+class WeekSource(BaseModel):
+    id: UUID
+    revision: int
+
+
+class WeekLogRead(BaseModel):
+    revision: int
+    action_id: UUID
+    occurred_on: date
+    actual_minutes: int | None
+    outcome: str
+    completed: bool
+
+
+class WeekActionRead(BaseModel):
+    id: UUID
+    title: str
+    planned_minutes: int
+    actual_minutes: int
+    unknown_entries: int
+    completed: bool
+
+
+class WeekVersionRead(BaseModel):
+    revision: int
+    known_at: datetime
+    capacity_minutes: int
+    goal: str
+
+
+class WeekRead(BaseModel):
+    week_start: date
+    revision: int
+    time_zone: str | None = None
+    capacity_minutes: int | None = None
+    goal: str | None = None
+    source_record: WeekSource | None = None
+    actions: list[WeekActionRead] = Field(default_factory=list)
+    logs: list[WeekLogRead] = Field(default_factory=list)
+    history: list[WeekVersionRead] = Field(default_factory=list)
+    spent_minutes: int = 0
+    reserved_minutes: int = 0
+    available_minutes: int | None = None
+    needs_replan: bool = False
+    draft_goal: str | None = None
+    draft_source_revision: int | None = None

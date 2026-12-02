@@ -29,6 +29,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = ["pypdf>=6,<7"]
 dev = [
   # 9.0.3 fixes PYSEC-2026-1845 (world-writable tmp dir on UNIX).
   "pytest>=9.0.3,<10",

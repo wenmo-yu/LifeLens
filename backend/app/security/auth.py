@@ -130,30 +130,30 @@ async def account_was_deleted(session: AsyncSession, user_id: str) -> bool:
 async def authorize_user(
     session: AsyncSession,
     *,
-    user_id: str,
+    user_id: str | None,
     authorization: str | None,
     required_scope: str,
     touch: bool = False,
 ) -> Principal:
     settings = get_settings()
     mode = settings.auth_mode.lower()
-    if mode == "disabled" or (mode == "optional" and not authorization):
+    if user_id is not None and (mode == "disabled" or (mode == "optional" and not authorization)):
         if await account_was_deleted(session, user_id):
             raise HTTPException(status_code=410, detail="This account has been deleted")
         return Principal(user_id=user_id, token_id=None, scopes=("*",))
     record = await verify_access_token(session, bearer_value(authorization))
     if record is None:
         raise HTTPException(status_code=401, detail="Invalid, expired or revoked access token")
-    if record.user_id != user_id:
+    if user_id is not None and record.user_id != user_id:
         raise HTTPException(status_code=403, detail="Token cannot access another user")
-    if await account_was_deleted(session, user_id):
+    if await account_was_deleted(session, record.user_id):
         raise HTTPException(status_code=401, detail="Invalid, expired or revoked access token")
     if required_scope not in record.scopes and "manage" not in record.scopes:
         raise HTTPException(status_code=403, detail=f"Missing required scope: {required_scope}")
     if touch:
         record.last_used_at = datetime.now(UTC)
         await session.flush()
-    return Principal(user_id=user_id, token_id=record.id, scopes=tuple(record.scopes))
+    return Principal(user_id=record.user_id, token_id=record.id, scopes=tuple(record.scopes))
 
 
 async def authorize_ops(
