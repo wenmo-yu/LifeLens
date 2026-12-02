@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { DesktopOnly } from "@/components/desktop-only";
 
 type Page = "home" | "demo" | "architecture" | "start" | "workspace";
 
@@ -72,32 +71,30 @@ export function SiteSidebar() {
 
         <div className="sidebar-group">
           <span className="sidebar-label">工作台分区</span>
-          <DesktopOnly>
-            <Link href="/records" className="sidebar-link sidebar-link-sub"
-              aria-current={pathname.startsWith("/records") ? "page" : undefined}>
-              个人记录
-            </Link>
-            <Link href="/week" className="sidebar-link sidebar-link-sub"
-              aria-current={pathname.startsWith("/week") ? "page" : undefined}>
-              每周计划
-            </Link>
-            <Link href="/import" className="sidebar-link sidebar-link-sub"
-              aria-current={pathname.startsWith("/import") ? "page" : undefined}>
-              资料导入
-            </Link>
-            <Link href="/profile" className="sidebar-link sidebar-link-sub"
-              aria-current={pathname.startsWith("/profile") ? "page" : undefined}>
-              个人档案
-            </Link>
-            <Link href="/planning" className="sidebar-link sidebar-link-sub"
-              aria-current={pathname.startsWith("/planning") ? "page" : undefined}>
-              目标与计划
-            </Link>
-            <Link href="/review" className="sidebar-link sidebar-link-sub"
-              aria-current={pathname.startsWith("/review") ? "page" : undefined}>
-              复盘与产物
-            </Link>
-          </DesktopOnly>
+          <Link href="/records" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/records") ? "page" : undefined}>
+            个人记录
+          </Link>
+          <Link href="/week" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/week") ? "page" : undefined}>
+            每周计划
+          </Link>
+          <Link href="/import" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/import") ? "page" : undefined}>
+            资料导入
+          </Link>
+          <Link href="/profile" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/profile") ? "page" : undefined}>
+            个人档案
+          </Link>
+          <Link href="/planning" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/planning") ? "page" : undefined}>
+            目标与计划
+          </Link>
+          <Link href="/review" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/review") ? "page" : undefined}>
+            复盘与产物
+          </Link>
           {workspaceSections.map((section) => (
             <Link
               key={section.href}

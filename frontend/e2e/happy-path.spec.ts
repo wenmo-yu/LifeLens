@@ -179,37 +179,25 @@ test("marketing pages reach the workbench", async ({ page }) => {
   await expect(page).toHaveURL(/\/workspace$/);
 });
 
-test("browser navigation keeps desktop-only personal forms out of the Web workspace", async ({ page }) => {
+test("Web navigation exposes the personal workbench", async ({ page }) => {
   await page.goto("/workspace");
   await expect(page.getByRole("complementary", { name: "站点导航" })).toBeVisible();
-  await expect(page.locator('a[href="/records"], a[href="/week"], a[href="/import"], a[href="/profile"]')).toHaveCount(0);
+  for (const href of ["/records", "/week", "/import", "/profile", "/planning", "/review"]) {
+    await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
+  }
 
-  await page.goto("/records");
-  await expect(page.getByText("请在 LifeLens Windows 客户端使用个人记录。")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "记录正文" })).toHaveCount(0);
-
-  await page.goto("/week");
-  await expect(page.getByText("请在 LifeLens Windows 客户端使用每周计划。")).toBeVisible();
-  await expect(page.getByLabel("选择一周")).toHaveCount(0);
-
-  await page.goto("/import");
-  await expect(page.getByText("请在 LifeLens Windows 客户端导入本地资料。")).toBeVisible();
-  await expect(page.getByRole("button", { name: "保存并生成候选" })).toHaveCount(0);
-
-  await page.goto("/profile");
-  await expect(page.getByText("请在 LifeLens Windows 客户端使用个人档案。")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "时序陈述与待审候选" })).toHaveCount(0);
-
-  await page.goto("/planning");
-  await expect(page.getByText("多目标计划使用私有本机数据，请在 LifeLens Windows 客户端操作。")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "多目标计划" })).toHaveCount(0);
-
-  await page.goto("/review");
-  await expect(page.getByText("复盘、产物和迁移使用私有本机数据，请在 LifeLens Windows 客户端操作。")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "产物中心" })).toHaveCount(0);
-
-  await page.getByRole("link", { name: "返回 Web 工作台" }).click();
-  await expect(page).toHaveURL(/\/workspace\/?$/);
+  const headings: Array<[string, string]> = [
+    ["/records", "个人记录"],
+    ["/week", "每周计划"],
+    ["/import", "资料导入"],
+    ["/profile", "个人档案与说明书"],
+    ["/planning", "目标与计划"],
+    ["/review", "复盘与产物"],
+  ];
+  for (const [href, heading] of headings) {
+    await page.goto(href);
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+  }
 });
 
 test("unknown routes render the 404 page instead of a blank screen", async ({ page }) => {

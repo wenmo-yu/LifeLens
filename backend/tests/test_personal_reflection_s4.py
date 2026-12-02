@@ -290,3 +290,84 @@ async def test_migration_preview_commit_and_idempotency(client, private_desktop)
         "request_key": key(), "schema_version": "9.9", "payload": payload,
     })
     assert bad.status_code == 409
+
+
+async def test_year_review_includes_all_week_windows(client, private_desktop):
+    owner = await register(client, "reflection-owner")
+    late_week = date(2026, 4, 6)
+    week = await client.put(
+        f"/api/v1/personal/weeks/{late_week}/capacity", headers=owner,
+        json={"revision": 0, "time_zone": "Asia/Shanghai",
+              "capacity_minutes": 480, "goal": "年度复盘覆盖后段周窗口"},
+    )
+    assert week.status_code == 200, week.text
+    goal = await client.post("/api/v1/personal/goals", headers=owner, json={
+        "request_key": key(), "title": "年度后段目标", "domain": "personal",
+        "priority": 1, "success_criteria": "被年复盘统计", "status": "active",
+    })
+    assert goal.status_code == 201
+    goal = goal.json()
+    plan = await client.post("/api/v1/personal/plans", headers=owner, json={
+        "request_key": key(), "week_start": late_week.isoformat(),
+        "goal_ids": [goal["id"]],
+        "actions": [{"title": "后段实践", "goal_ids": [goal["id"]],
+                     "planned_minutes": 120, "depends_on": [], "origin": "manual"}],
+        "revisions": {"capacity_revision": week.json()["revision"], "ledger_revision": 0,
+                      "goal_revisions": {goal["id"]: goal["revision"]}},
+    })
+    assert plan.status_code == 201, plan.text
+
+    review = await client.post(REVIEWS, headers=owner, json={
+        "request_key": key(), "period_type": "year", "period_start": "2026-01-01",
+        "findings": "年度窗口覆盖完整", "next_adjustment": "继续", "status": "confirmed",
+    })
+    assert review.status_code == 201, review.text
+    summary = review.json()["summary"]
+    assert summary["plan_count"] == 1
+    assert summary["week_capacity_minutes"] >= 480
+
+
+async def test_review_schedule_trigger_is_idempotent(session_factory):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import func, select
+
+    from app.models.personal_reflection import PersonalReview, PersonalReviewSchedule
+    from app.services import personal_reflection as reflection
+
+    schedule_id = str(uuid.uuid4())
+    async with session_factory() as db:
+        db.add(PersonalReviewSchedule(
+            id=schedule_id, user_id="scheduler-owner", period_type="week",
+            period_start=WEEK, status="active",
+            created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+        ))
+        await db.commit()
+
+    async with session_factory() as db:
+        triggered = await reflection.trigger_due_reviews(
+            db, today=WEEK + timedelta(days=7)
+        )
+        await db.commit()
+    assert len(triggered) == 1
+    assert triggered[0].period_start == WEEK + timedelta(days=7)
+
+    async with session_factory() as db:
+        review = await db.scalar(select(PersonalReview).where(
+            PersonalReview.user_id == "scheduler-owner"
+        ))
+        assert review is not None
+        assert review.status == "draft" and "自动生成" in review.findings
+        schedule = await db.get(PersonalReviewSchedule, schedule_id)
+        schedule.period_start = WEEK
+        await db.commit()
+
+    async with session_factory() as db:
+        before = await db.scalar(select(func.count(PersonalReview.id)))
+        assert before == 1
+        await reflection.trigger_due_reviews(db, today=WEEK + timedelta(days=7))
+        await db.commit()
+
+    async with session_factory() as db:
+        count = await db.scalar(select(func.count(PersonalReview.id)))
+        assert count == 1

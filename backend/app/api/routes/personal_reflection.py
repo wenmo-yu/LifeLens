@@ -11,6 +11,7 @@ from app.schemas.personal_reflection import (
     MigrationInput,
     ReviewInput,
     ReviewRevision,
+    ReviewScheduleInput,
 )
 from app.services import personal_reflection as reflection
 
@@ -41,6 +42,23 @@ async def list_reviews(db: Session, authorization: Auth = None):
 async def create_review(payload: ReviewInput, db: Session, authorization: Auth = None):
     return await _save(
         db, reflection.create_review, await personal_owner(db, authorization, "write"), payload,
+    )
+
+
+@router.get("/reviews/schedules")
+async def list_review_schedules(db: Session, authorization: Auth = None):
+    return await reflection.list_review_schedules(
+        db, await personal_owner(db, authorization, "read")
+    )
+
+
+@router.post("/reviews/schedules", status_code=201)
+async def save_review_schedule(
+    payload: ReviewScheduleInput, db: Session, authorization: Auth = None,
+):
+    return await _save(
+        db, reflection.save_review_schedule,
+        await personal_owner(db, authorization, "write"), payload,
     )
 
 

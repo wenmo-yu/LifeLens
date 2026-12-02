@@ -22,7 +22,6 @@ from app.schemas.personal_planning import (
     PlanStatusInput,
 )
 from app.services import personal_planning as planning
-from app.services.personal_week import read_week
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
 
@@ -191,12 +190,4 @@ async def adopt_learning(
 async def read_ledger(week: date, db: Session, authorization: Auth = None):
     _week(week)
     owner = await personal_owner(db, authorization, "read")
-    view = await read_week(db, owner, week)
-    return {
-        "week_start": week,
-        "revision": await planning.ledger_revision(db, owner, week),
-        "capacity_revision": view.revision,
-        "capacity_minutes": view.capacity_minutes,
-        "reserved_minutes": view.reserved_minutes,
-        "spent_minutes": view.spent_minutes,
-    }
+    return await planning.week_ledger_summary(db, owner, week)

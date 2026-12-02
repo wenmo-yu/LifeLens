@@ -56,6 +56,22 @@ class PersonalArtifact(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class PersonalReviewSchedule(Base):
+    __tablename__ = "personal_review_schedules"
+    __table_args__ = (
+        UniqueConstraint("user_id", "period_type", name="uq_personal_review_schedule"),
+        Index("ix_personal_review_schedules_due", "status", "period_start"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    period_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class PersonalMigrationBatch(Base):
     __tablename__ = "personal_migration_batches"
     __table_args__ = (

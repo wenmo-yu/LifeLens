@@ -528,18 +528,22 @@ async function responseError(response: Response) {
 
 async function localPersonalFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const scope = requestScope.signal;
-  const token = await desktopSessionToken();
-  if (!token) throw new ApiError(401, "请在启用了本机身份的 LifeLens 桌面端打开个人工作区。");
+  const localToken = await desktopSessionToken();
   scope.throwIfAborted();
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", "Bearer " + token);
-  if (init.body) headers.set("Content-Type", "application/json");
-  const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
-    ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
-    credentials: "omit", redirect: "error", cache: "no-store",
-  });
-  scope.throwIfAborted();
-  if (response.status === 401) throw new ApiError(401, "本机凭证已失效，请重新打开桌面客户端。");
+  if (localToken) {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", "Bearer " + localToken);
+    if (init.body) headers.set("Content-Type", "application/json");
+    const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
+      ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
+      credentials: "omit", redirect: "error", cache: "no-store",
+    });
+    scope.throwIfAborted();
+    if (response.status === 401) throw new ApiError(401, "本机凭证已失效，请重新打开桌面客户端。");
+    if (!response.ok) throw await responseError(response);
+    return response;
+  }
+  const response = await scopedFetch("/personal" + path, init);
   if (!response.ok) throw await responseError(response);
   return response;
 }
@@ -1897,7 +1901,8 @@ export function readPlan(id: string) {
 export function readLedger(week: string) {
   return request<{
     week_start: string; revision: number; capacity_revision: number; capacity_minutes: number | null;
-    reserved_minutes: number; spent_minutes: number;
+    reserved_minutes: number; spent_minutes: number; available_minutes: number | null;
+    needs_replan: boolean; plan_count: number;
   }>(`/personal/plans/ledger/${week}`);
 }
 export type PlanActionInput = Omit<PlanAction, "id" | "actual_minutes" | "completed"> & {

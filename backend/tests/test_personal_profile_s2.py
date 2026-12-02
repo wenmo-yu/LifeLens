@@ -286,3 +286,60 @@ async def test_safe_zip_and_markdown_sources(client, private_desktop):
     data = markdown.json()
     assert data["format"] == "markdown" and data["user_count"] == 1
     assert [item["role"] for item in data["messages"]] == ["user", "assistant"]
+
+
+async def test_context_budget_and_cursor(client, private_desktop):
+    owner = await register(client, "profile-owner")
+    created_ids = []
+    for index in range(4):
+        created = await client.post(
+            CLAIMS, headers={**owner, "Idempotency-Key": str(uuid4())},
+            json=proposal(
+                subject=f"custom.topic{index}",
+                value={"text": f"第 {index} 项长期约束。" * 12},
+                valid_from="2026-01-01",
+            ),
+        )
+        assert created.status_code == 201, created.text
+        claim_id = created.json()["id"]
+        created_ids.append(claim_id)
+        confirmed = await client.post(
+            f"{CLAIMS}/{claim_id}/decision", headers=owner,
+            json={"revision": 1, "decision": "confirm"},
+        )
+        assert confirmed.status_code == 200, confirmed.text
+
+    params = {"purpose": "planning", "budget_chars": 420}
+    first = (await client.get(
+        "/api/v1/personal/profile/context", headers=owner, params=params
+    )).json()
+    assert first["budget_chars"] == 420
+    assert first["truncated"] is True and first["cursor"]
+    assert first["manifest"]["total_matched"] == 4
+    assert all(item["valid_from"] == "2026-01-01" for item in first["claims"])
+
+    seen = {item["id"] for item in first["claims"]}
+    refs = set(first["manifest"]["source_refs"])
+    pages = [first]
+    cursor = first["cursor"]
+    while cursor:
+        page = (await client.get(
+            "/api/v1/personal/profile/context", headers=owner,
+            params={**params, "cursor": cursor},
+        )).json()
+        pages.append(page)
+        seen.update(item["id"] for item in page["claims"])
+        refs.update(page["manifest"]["source_refs"])
+        cursor = page["cursor"]
+    assert set(created_ids) <= seen
+    assert all(
+        item["privacy_scope"] == "personal"
+        for page in pages for item in page["claims"]
+    )
+    assert "record:test" in refs
+
+    bad_cursor = await client.get(
+        "/api/v1/personal/profile/context", headers=owner,
+        params={**params, "cursor": str(uuid4())},
+    )
+    assert bad_cursor.status_code == 409

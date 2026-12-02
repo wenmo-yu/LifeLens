@@ -26,7 +26,7 @@ pnpm --dir frontend install --frozen-lockfile
 docker compose up --build
 ~~~
 
-LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。当前 Web 工作台提供继承的资料导入、画像和职业功能；个人记录、每周计划、目标与计划、复盘与产物的导航入口在 Windows 客户端提供。桌面与 Web 各自使用部署环境中的数据。默认 Compose 用于本机开发，正式自托管使用生产配置、独立凭证和受控网络边界；本机未取得 Docker 下的端到端通过证据。[部署安全事项](SECURITY.md) · [支持矩阵](docs/release/SUPPORT_MATRIX.md)
+LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。Web 工作台提供继承的职业功能，并通过账号授权提供个人记录、资料导入、档案、每周计划、目标与计划、复盘与产物入口；生产 Compose 的 `PERSONAL_WORKSPACE_ENABLED=true` 控制该入口。桌面与 Web 各自使用部署环境中的数据。默认 Compose 用于本机开发，正式自托管使用生产配置、独立凭证和受控网络边界；本机未取得 Docker 下的端到端通过证据。[部署安全事项](SECURITY.md) · [支持矩阵](docs/release/SUPPORT_MATRIX.md)
 
 ## 继承与许可证
 

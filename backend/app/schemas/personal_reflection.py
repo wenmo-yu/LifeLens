@@ -25,6 +25,19 @@ class ReviewInput(_Strict):
     status: Literal["draft", "confirmed"] = "draft"
 
 
+class ReviewScheduleInput(_Strict):
+    period_type: PeriodType
+    period_start: date
+    status: Literal["active", "paused"] = "active"
+
+
+class ReviewScheduleRead(BaseModel):
+    id: str
+    period_type: str
+    period_start: date
+    status: str
+
+
 class ReviewRevision(_Strict):
     request_key: UUID
     findings: str = Field(max_length=6000)

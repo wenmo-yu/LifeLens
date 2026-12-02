@@ -35,7 +35,7 @@ Get-FileHash -Algorithm SHA256 -Path '.\<实际安装包文件名>'
 docker compose -f docker-compose.yml -f docker-compose.production.yml up --build -d
 ~~~
 
-Web 使用部署环境自己的 PostgreSQL、Qdrant 与账号数据；默认 `docker-compose.yml` 只用于本机开发。生产配置必须使用独立凭证和受控网络边界。本机无 Docker 引擎，此路径在 S5 候选中保持待验证。
+Web 使用部署环境自己的 PostgreSQL、Qdrant 与账号数据；默认 `docker-compose.yml` 只用于本机开发。生产配置必须使用独立凭证和受控网络边界。`PERSONAL_WORKSPACE_ENABLED=true`（生产 Compose 默认值）会向已登录账号开放个人记录、资料导入、档案、目标计划、复盘与导出；设为 `false` 可关闭 Web 个人工作区。本机无 Docker 引擎，此路径在 S5 候选中保持待验证。
 
 ## 升级与迁移
 

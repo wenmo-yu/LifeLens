@@ -112,9 +112,13 @@ async def read_context(
     purpose: Annotated[str, Query(pattern="^(self|planning|export)$")] = "self",
     valid_at: date | None = None,
     known_at: datetime | None = None,
+    budget_chars: Annotated[int | None, Query(ge=200, le=20_000)] = None,
+    cursor: str | None = None,
 ) -> ContextRead:
     owner = await personal_owner(db, authorization, "read")
     try:
-        return await profile.context_view(db, owner, purpose, valid_at, known_at)
+        return await profile.context_view(
+            db, owner, purpose, valid_at, known_at, budget_chars, cursor
+        )
     except profile.ClaimError as exc:
         raise _error(exc) from exc

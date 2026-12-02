@@ -85,4 +85,7 @@ class ContextRead(BaseModel):
     policy_version: str
     claims: list[ClaimRead]
     excluded_count: int
+    budget_chars: int | None = None
+    cursor: str | None = None
+    truncated: bool = False
     manifest: dict[str, object]

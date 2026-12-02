@@ -398,9 +398,13 @@ async def context_view(
     purpose: str,
     valid_at: date | None,
     known_at: datetime | None,
+    budget_chars: int | None = None,
+    cursor: str | None = None,
 ) -> ContextRead:
     if purpose not in PURPOSE_SCOPES:
         raise ClaimError("未知的用途，无法生成受控上下文")
+    if budget_chars is not None and not 200 <= budget_chars <= 20_000:
+        raise ClaimError("上下文预算需在 200 到 20000 字符之间")
     selected_date = valid_at or date.today()
     selected_time = _utc(known_at) if known_at else datetime.now(UTC)
     allowed = PURPOSE_SCOPES[purpose]
@@ -417,19 +421,57 @@ async def context_view(
             continue
         claims.append(_view(row, version))
     claims.sort(key=lambda item: (item.subject_key, item.id))
+    start = 0
+    if cursor:
+        ids = [item.id for item in claims]
+        if cursor not in ids:
+            raise ClaimError("上下文游标与当前用途不匹配")
+        start = ids.index(cursor) + 1
+    page = claims[start:]
+    truncated = False
+    next_cursor = None
+    if budget_chars is not None:
+        selected: list[ClaimRead] = []
+        used = 0
+        for item in page:
+            cost = len(item.excerpt) + len(str(item.value)) + 160
+            if selected and used + cost > budget_chars:
+                break
+            selected.append(item)
+            used += cost
+        if not selected and page:
+            selected = [page[0]]
+        page = selected
+        truncated = start + len(selected) < len(claims)
+        next_cursor = selected[-1].id if truncated else None
+
+    # Same subject keys keep their latest confirmed version; dropped versions
+    # stay visible in the manifest so references and history are not lost.
+    latest: dict[str, ClaimRead] = {}
+    for item in page:
+        current = latest.get(item.subject_key)
+        if current is None or item.known_from > current.known_from:
+            latest[item.subject_key] = item
+    visible = [item for item in page if latest[item.subject_key] is item]
+    compressed_ids = [item.id for item in page if latest[item.subject_key] is not item]
     return ContextRead(
         purpose=purpose,
         valid_at=selected_date,
         known_at=selected_time,
         policy_version=POLICY_VERSION,
-        claims=claims,
+        claims=visible,
         excluded_count=excluded,
+        budget_chars=budget_chars,
+        cursor=next_cursor,
+        truncated=truncated,
         manifest={
             "policy_version": POLICY_VERSION,
             "purpose": purpose,
-            "claim_ids": [item.id for item in claims],
-            "source_refs": sorted({ref for item in claims for ref in item.source_refs}),
-            "privacy_scopes": sorted({item.privacy_scope for item in claims}),
+            "claim_ids": [item.id for item in visible],
+            "compressed_claim_ids": compressed_ids,
+            "source_refs": sorted({ref for item in page for ref in item.source_refs}),
+            "privacy_scopes": sorted({item.privacy_scope for item in visible}),
+            "total_matched": len(claims),
         },
     )
 

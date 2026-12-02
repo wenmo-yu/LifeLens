@@ -1,8 +1,6 @@
 "use client";
 
 import { SiteHeader } from "@/components/site-chrome";
-import { DesktopOnly } from "@/components/desktop-only";
-import Link from "next/link";
 import {
   activatePlan, changePlanStatus, chooseDecision, createDecision, createGoal,
   listDecisions, listGoals, listPlans, logPlanProgress, readLedger, savePlanDraft,
@@ -39,12 +37,7 @@ export function PlanningWorkspace() {
     <SiteHeader active="planning" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>目标与计划</h1></header>
-      <DesktopOnly fallback={<>
-        <p>多目标计划使用私有本机数据，请在 LifeLens Windows 客户端操作。</p>
-        <Link href="/workspace">返回 Web 工作台</Link>
-      </>}>
-        <PlanningBody />
-      </DesktopOnly>
+      <PlanningBody />
     </div>
   </main>;
 }

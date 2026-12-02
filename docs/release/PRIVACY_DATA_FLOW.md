@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Windows 桌面 | `%LOCALAPPDATA%\LifeLens\Desktop\lifelens.sqlite3` | 本机身份，API 只监听 `127.0.0.1:8223`；日志在同目录 `logs` |
 | 演示模式 | 本机 LifeLens\Demo 隔离目录 | 使用 `-Demo`，与正式数据目录分离 |
-| 自托管 Web | 部署环境指定的 PostgreSQL 与 Qdrant | 账号和数据由部署者管理，不与桌面共享 |
+| 自托管 Web | 部署环境指定的 PostgreSQL 与 Qdrant | 账号和数据由部署者管理，不与桌面共享；`PERSONAL_WORKSPACE_ENABLED` 控制个人入口 |
 
 资料导入源保存在用户选择的本地位置。用户另存的导出和应用外备份由用户自行管理，应用不会静默删除。
 

@@ -20,8 +20,9 @@ from app.models.personal_reflection import (
     PersonalArtifact,
     PersonalMigrationBatch,
     PersonalReview,
+    PersonalReviewSchedule,
 )
-from app.runtime.store import check_write_scope
+from app.runtime.store import check_write_scope, scope
 from app.schemas.personal_record import RecordInput
 from app.schemas.personal_reflection import (
     ArtifactEdit,
@@ -32,6 +33,8 @@ from app.schemas.personal_reflection import (
     ReviewInput,
     ReviewRead,
     ReviewRevision,
+    ReviewScheduleInput,
+    ReviewScheduleRead,
 )
 from app.services import personal_planning as planning
 from app.services import personal_week as weeks
@@ -76,7 +79,7 @@ def _week_starts(start: date, end: date) -> list[date]:
     while current <= end:
         result.append(current)
         current += timedelta(days=7)
-    return result[:12]
+    return result
 
 
 async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> dict:
@@ -677,6 +680,16 @@ async def export_reflection_data(db: AsyncSession, user_id: str) -> list[dict]:
             {column.name: getattr(row, column.name) for column in model.__table__.columns}
             for row in rows
         ]
+    schedules = await db.scalars(select(PersonalReviewSchedule).where(
+        PersonalReviewSchedule.user_id == user_id
+    ))
+    result[PersonalReviewSchedule.__tablename__] = [
+        {
+            column.name: getattr(row, column.name)
+            for column in PersonalReviewSchedule.__table__.columns
+        }
+        for row in schedules
+    ]
     return [result]
 
 
@@ -709,5 +722,105 @@ async def withdraw_claim_projections(db: AsyncSession, user_id: str, claim_ids: 
 
 
 async def purge_reflection(db: AsyncSession, user_id: str) -> None:
-    for model in (PersonalArtifact, PersonalReview, PersonalMigrationBatch):
+    for model in (
+        PersonalArtifact, PersonalReview, PersonalMigrationBatch, PersonalReviewSchedule,
+    ):
         await db.execute(delete(model).where(model.user_id == user_id))
+
+
+def _next_period_start(period_type: str, start: date) -> date:
+    if period_type == "week":
+        return start + timedelta(days=7)
+    if period_type == "month":
+        return date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    return date(start.year + 1, 1, 1)
+
+
+def _schedule_view(row: PersonalReviewSchedule) -> ReviewScheduleRead:
+    return ReviewScheduleRead(
+        id=row.id, period_type=row.period_type,
+        period_start=row.period_start, status=row.status,
+    )
+
+
+async def save_review_schedule(
+    db: AsyncSession, user_id: str, data: ReviewScheduleInput
+) -> ReviewScheduleRead:
+    await check_write_scope(db, user_id)
+    try:
+        _period_end(data.period_type, data.period_start)
+    except ValueError as exc:
+        raise ReflectionConflict(str(exc)) from exc
+    row = await db.scalar(select(PersonalReviewSchedule).where(
+        PersonalReviewSchedule.user_id == user_id,
+        PersonalReviewSchedule.period_type == data.period_type,
+    ))
+    now = _now()
+    if row is None:
+        row = PersonalReviewSchedule(
+            id=str(uuid4()), user_id=user_id, period_type=data.period_type,
+            period_start=data.period_start, status=data.status,
+            created_at=now, updated_at=now,
+        )
+        db.add(row)
+    else:
+        row.period_start = data.period_start
+        row.status = data.status
+        row.updated_at = now
+    await db.flush()
+    return _schedule_view(row)
+
+
+async def list_review_schedules(db: AsyncSession, user_id: str) -> list[ReviewScheduleRead]:
+    rows = await db.scalars(select(PersonalReviewSchedule).where(
+        PersonalReviewSchedule.user_id == user_id
+    ).order_by(PersonalReviewSchedule.period_type))
+    return [_schedule_view(row) for row in rows]
+
+
+async def trigger_due_reviews(
+    db: AsyncSession, *, today: date | None = None, limit: int = 20
+) -> list[ReviewScheduleRead]:
+    """Scheduler entry point: create one draft review per completed period."""
+    moment = today or date.today()
+    rows = await db.scalars(select(PersonalReviewSchedule).where(
+        PersonalReviewSchedule.status == "active",
+        PersonalReviewSchedule.period_start <= moment,
+    ).order_by(PersonalReviewSchedule.period_start, PersonalReviewSchedule.id).limit(limit))
+    triggered: list[ReviewScheduleRead] = []
+    for candidate in rows:
+        try:
+            end = _period_end(candidate.period_type, candidate.period_start)
+        except ValueError:
+            continue
+        if end > moment:
+            continue
+        async with db.begin_nested():
+            await scope(db, candidate.user_id)
+            row = await db.get(
+                PersonalReviewSchedule, candidate.id, with_for_update=True, populate_existing=True
+            )
+            if (
+                row is None or row.status != "active"
+                or row.period_start != candidate.period_start
+            ):
+                continue
+            request_key = uuid5(
+                NAMESPACE_URL,
+                f"lifelens:review-schedule:{row.user_id}:{row.period_type}:{row.period_start}",
+            )
+            try:
+                await create_review(db, row.user_id, ReviewInput(
+                    request_key=request_key,
+                    period_type=row.period_type,  # type: ignore[arg-type]
+                    period_start=row.period_start,
+                    findings="按周期计划自动生成的汇总，待用户确认",
+                    status="draft",
+                ))
+            except ReflectionConflict as exc:
+                if "该周期已有复盘" not in str(exc):
+                    continue
+            row.period_start = _next_period_start(row.period_type, row.period_start)
+            row.updated_at = _now()
+            triggered.append(_schedule_view(row))
+    return triggered

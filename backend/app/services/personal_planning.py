@@ -176,6 +176,45 @@ async def ledger_revision(db: AsyncSession, user_id: str, week: date) -> int:
     return row.revision if row else 0
 
 
+async def week_ledger_summary(db: AsyncSession, user_id: str, week: date) -> dict:
+    """按与激活校验相同的口径汇总周容量；周计划本身仍是权威输入。"""
+    view = await weeks.read_week(db, user_id, week)
+    active = list(
+        await db.scalars(
+            select(PersonalPlan).where(
+                PersonalPlan.user_id == user_id,
+                PersonalPlan.week_start == week,
+                PersonalPlan.status == "active",
+                PersonalPlan.deleted_at.is_(None),
+            )
+        )
+    )
+    logs = await _logs(db, user_id, [item.id for item in active])
+    actions: list[PlanActionRead] = []
+    for plan in active:
+        actions.extend(
+            action
+            for action in _plan_action_view(plan.actions, logs)
+            if action.week_start == week
+        )
+    spent = view.spent_minutes + sum(action.actual_minutes for action in actions)
+    reserved = view.reserved_minutes + _reserved(actions)
+    capacity = view.capacity_minutes
+    available = capacity - spent - reserved if capacity is not None else None
+    ledger = await db.get(PersonalPlanLedger, (user_id, week))
+    return {
+        "week_start": week,
+        "revision": ledger.revision if ledger else 0,
+        "capacity_revision": view.revision,
+        "capacity_minutes": capacity,
+        "reserved_minutes": reserved,
+        "spent_minutes": spent,
+        "available_minutes": available,
+        "needs_replan": available is not None and available < 0,
+        "plan_count": len(active),
+    }
+
+
 async def list_plans(
     db: AsyncSession, user_id: str, *, week: date | None = None, limit: int = 50
 ) -> list[PlanRead]:

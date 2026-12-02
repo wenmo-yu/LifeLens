@@ -212,6 +212,46 @@ async def test_shared_weekly_ledger_conflict_and_history(client, private_desktop
     assert {item["status"] for item in history} >= {"active", "draft"}
 
 
+async def test_ledger_summary_includes_active_plans(client, private_desktop):
+    owner = await register(client, "planning-owner")
+    week = await capacity(client, owner, 100)
+    cap_rev = week["revision"]
+    goal = await new_goal(client, owner, "共享账本摘要")
+    first = await draft(client, owner, [goal], [
+        action("第一份计划", 60, [goal["id"]]),
+    ], 0, cap_rev)
+    assert (await activate(client, owner, first, 0, cap_rev)).status_code == 200
+    second = await draft(client, owner, [goal], [
+        action("第二份计划", 60, [goal["id"]]),
+    ], 1, cap_rev)
+    assert (await activate(client, owner, second, 1, cap_rev)).status_code == 409
+
+    summary = (await client.get(
+        f"{PLANS}/ledger/{WEEK.isoformat()}", headers=owner
+    )).json()
+    assert summary["plan_count"] == 1
+    assert summary["reserved_minutes"] == 60
+    assert summary["spent_minutes"] == 0
+    assert summary["available_minutes"] == 40
+    assert summary["needs_replan"] is False
+
+    progress = await client.post(f"{PLANS}/{first['id']}/progress", headers=owner, json={
+        "plan_id": first["id"], "revision": first["revision"],
+        "request_key": key(), "action_id": first["actions"][0]["id"],
+        "occurred_on": WEEK.isoformat(), "actual_minutes": 30,
+        "outcome": "完成一半", "completed": False,
+        "revisions": {"capacity_revision": cap_rev, "ledger_revision": 1, "goal_revisions": {}},
+    })
+    assert progress.status_code == 200, progress.text
+    updated = (await client.get(
+        f"{PLANS}/ledger/{WEEK.isoformat()}", headers=owner
+    )).json()
+    assert updated["reserved_minutes"] == 30
+    assert updated["spent_minutes"] == 30
+    assert updated["available_minutes"] == 40
+    assert updated["revision"] == 2
+
+
 async def test_stale_versions_and_cycle_rejected(client, private_desktop):
     owner = await register(client, "planning-owner")
     week = await capacity(client, owner, 480)

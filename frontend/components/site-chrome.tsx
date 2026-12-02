@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { DesktopOnly } from "@/components/desktop-only";
 
 type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review";
 
@@ -28,12 +27,12 @@ const crumbs: Record<Page, string> = {
   review: "复盘与产物",
 };
 const productLinks = [
-  { href: "/records", label: "个人记录", page: "records", desktopOnly: true },
-  { href: "/week", label: "每周计划", page: "week", desktopOnly: true },
-  { href: "/import", label: "资料导入", page: "import", desktopOnly: true },
-  { href: "/profile", label: "个人档案", page: "profile", desktopOnly: true },
-  { href: "/planning", label: "目标与计划", page: "planning", desktopOnly: true },
-  { href: "/review", label: "复盘与产物", page: "review", desktopOnly: true },
+  { href: "/records", label: "个人记录", page: "records" },
+  { href: "/week", label: "每周计划", page: "week" },
+  { href: "/import", label: "资料导入", page: "import" },
+  { href: "/profile", label: "个人档案", page: "profile" },
+  { href: "/planning", label: "目标与计划", page: "planning" },
+  { href: "/review", label: "复盘与产物", page: "review" },
   { href: "/agent", label: "职业 Agent", page: "agent" },
   { href: "/workspace", label: "资料与结果", page: "workspace" },
   { href: "/settings", label: "设置", page: "settings" },
@@ -42,12 +41,11 @@ const productLinks = [
 export function SiteHeader({ active }: { active: Page }) {
   const inProduct = productLinks.some((link) => link.page === active);
   const navigation = inProduct ? productLinks : links;
-  const entries = navigation.map((link) => {
-    const entry = <Link key={link.href} href={link.href} aria-current={active === link.page ? "page" : undefined}>
+  const entries = navigation.map((link) => (
+    <Link key={link.href} href={link.href} aria-current={active === link.page ? "page" : undefined}>
       {link.label}
-    </Link>;
-    return "desktopOnly" in link ? <DesktopOnly key={link.href}>{entry}</DesktopOnly> : entry;
-  });
+    </Link>
+  ));
   return (
     <header className="site-header">
       <span className="site-crumb">LifeLens <b>/ {crumbs[active]}</b></span>

@@ -1,8 +1,6 @@
 "use client";
 
 import { SiteHeader } from "@/components/site-chrome";
-import { DesktopOnly } from "@/components/desktop-only";
-import Link from "next/link";
 import {
   commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
   generateArtifact, listArtifacts, listMigrations, listReviews, previewMigration,
@@ -33,12 +31,7 @@ export function ReviewWorkspace() {
     <SiteHeader active="review" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>复盘与产物</h1></header>
-      <DesktopOnly fallback={<>
-        <p>复盘、产物和迁移使用私有本机数据，请在 LifeLens Windows 客户端操作。</p>
-        <Link href="/workspace">返回 Web 工作台</Link>
-      </>}>
-        <ReviewBody />
-      </DesktopOnly>
+      <ReviewBody />
     </div>
   </main>;
 }
