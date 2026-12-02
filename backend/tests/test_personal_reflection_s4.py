@@ -263,9 +263,19 @@ async def test_migration_preview_commit_and_idempotency(client, private_desktop)
     records = (await client.get("/api/v1/personal/records", headers=owner)).json()
     assert len(records) == 3
     assert all("迁移自 CareerLens" in item["body"] for item in records)
+    assert any("虚构数据看板" in item["body"] for item in records)
+    assert any(payload["evidence"][0]["content"] in item["body"] for item in records)
+    assert any("历史工时 6 小时" in item["body"] for item in records)
     again = await client.post(f"{MIGRATIONS}/{batch['id']}/commit", headers=owner)
     assert again.status_code == 200 and again.json()["summary"]["committed_count"] == 3
+    assert again.json()["mapping"] == committed.json()["mapping"]
+    assert all("target_id" in item for entries in again.json()["mapping"].values() for item in entries)
     assert len((await client.get("/api/v1/personal/records", headers=owner)).json()) == 3
+
+    replay = await client.post(f"{MIGRATIONS}/preview", headers=owner, json={
+        "request_key": request_key, "schema_version": payload["schema_version"], "payload": payload,
+    })
+    assert replay.status_code == 201 and replay.json() == again.json()
 
     bad = await client.post(f"{MIGRATIONS}/preview", headers=owner, json={
         "request_key": key(), "schema_version": "9.9", "payload": payload,

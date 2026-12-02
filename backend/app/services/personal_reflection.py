@@ -10,6 +10,7 @@ from calendar import monthrange
 from datetime import UTC, date, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +22,7 @@ from app.models.personal_reflection import (
     PersonalReview,
 )
 from app.runtime.store import check_write_scope
+from app.schemas.personal_record import RecordInput
 from app.schemas.personal_reflection import (
     ArtifactEdit,
     ArtifactGenerate,
@@ -493,7 +495,11 @@ def _migration_view(row: PersonalMigrationBatch) -> MigrationRead:
         source_schema_version=row.source_schema_version,
         source_hash=row.source_hash,
         summary=dict(row.summary),
-        mapping=dict(row.mapping),
+        mapping={
+            kind: [{key: value for key, value in entry.items() if key != "record_body"}
+                   for entry in entries]
+            for kind, entries in row.mapping.items()
+        },
         created_at=row.created_at.astimezone(UTC),
     )
 
@@ -529,20 +535,23 @@ def _analyze_migration(payload: dict, requested_version: str) -> tuple[dict, dic
             if item_type == "learning_progress" and not item.get("skill"):
                 invalid += 1
                 continue
-            valid.append(item)
+            try:
+                body = RecordInput(body=_migration_body(item_type, item)).body
+            except ValidationError:
+                invalid += 1
+                continue
+            valid.append({
+                "source_id": str(item["id"]),
+                "target_key": str(uuid5(
+                    NAMESPACE_URL, f"lifelens:migration:{item_type}:{item['id']}"
+                )),
+                "target_type": "personal_record",
+                "record_body": body,
+            })
         summary["supported"][item_type] = len(valid)
         if invalid:
             summary["missing_fields"].append(f"{item_type}: {invalid}")
-        mapping[item_type] = [
-            {
-                "source_id": str(item["id"]),
-                "target_key": str(
-                    uuid5(NAMESPACE_URL, f"lifelens:migration:{item_type}:{item['id']}")
-                ),
-                "target_type": "personal_record",
-            }
-            for item in valid
-        ]
+        mapping[item_type] = valid
     for key in payload:
         if key in UNSUPPORTED_MIGRATION_TYPES or (
             key not in SUPPORTED_MIGRATION_TYPES and key != "schema_version"
@@ -565,8 +574,10 @@ async def preview_migration(db: AsyncSession, user_id: str, data: MigrationInput
             PersonalMigrationBatch.request_key == str(data.request_key),
         )
     )
-    if existing and existing.status == "committed" and existing.source_hash != digest:
-        raise ReflectionConflict("已提交的迁移请求不能用于不同内容")
+    if existing and existing.status == "committed":
+        if existing.source_hash != digest:
+            raise ReflectionConflict("已提交的迁移请求不能用于不同内容")
+        return _migration_view(existing)
     if existing:
         existing.summary = summary
         existing.mapping = mapping
@@ -593,18 +604,19 @@ async def preview_migration(db: AsyncSession, user_id: str, data: MigrationInput
 
 def _migration_body(item_type: str, item: dict) -> str:
     if item_type == "profile":
-        return f"迁移自 CareerLens 档案：{item.get('category', '未分类')} / {item.get('name')}"
+        return f"迁移自 CareerLens 档案：{item.get('category') or '未分类'} / {item['name']}"
     if item_type == "evidence":
-        source = item.get("source_name", "未命名来源")
-        return f"迁移自 CareerLens 资料：{source}\n\n{item.get('content')}"
+        source = item.get("source_name") or "未命名来源"
+        return f"迁移自 CareerLens 资料：{source}\n\n{item['content']}"
+    hours = item.get("actual_hours")
+    history = "历史工时未填写" if hours is None else f"历史工时 {hours} 小时"
     return (
         f"迁移自 CareerLens 学习进度：{item.get('skill')}（{item.get('status', '状态未知')}）；"
-        "历史整小时仅作展示，未计入周容量"
+        f"{history}，仅作展示，未计入周容量"
     )
 
 
 async def commit_migration(db: AsyncSession, user_id: str, batch_id: str):
-    from app.schemas.personal_record import RecordInput
     from app.services import personal_record as records
 
     await check_write_scope(db, user_id)
@@ -614,9 +626,13 @@ async def commit_migration(db: AsyncSession, user_id: str, batch_id: str):
     if row.status == "committed":
         return _migration_view(row)
     created = 0
+    committed_mapping: dict[str, list[dict]] = {}
     for item_type, entries in row.mapping.items():
+        committed_mapping[item_type] = []
         for entry in entries:
-            payload = RecordInput(body=_migration_body(item_type, entry), event_date=None)
+            if "record_body" not in entry:
+                raise ReflectionConflict("请用原导出文件重新生成迁移预览")
+            payload = RecordInput(body=entry["record_body"], event_date=None)
             existing = await db.scalar(
                 select(PersonalRecord).where(
                     PersonalRecord.user_id == user_id,
@@ -626,7 +642,10 @@ async def commit_migration(db: AsyncSession, user_id: str, batch_id: str):
             result = await records.create_record(db, user_id, entry["target_key"], payload)
             if existing is None:
                 created += 1
-            entry["target_id"] = result.id
+            target_entry = {key: value for key, value in entry.items() if key != "record_body"}
+            target_entry["target_id"] = str(result.id)
+            committed_mapping[item_type].append(target_entry)
+    row.mapping = committed_mapping
     row.status = "committed"
     row.summary = {**row.summary, "committed_count": created}
     await db.flush()
