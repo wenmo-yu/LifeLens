@@ -244,7 +244,18 @@ async def save_plan(db: AsyncSession, owner: str, week: date, data: WeekPlan) ->
         for entry in planned
         if not entry.completed
     )
-    excess = previous.spent_minutes + reserved - snapshot.capacity_minutes
+    # B03：普通周计划必须考虑同一窗口内多目标计划的真实投入与剩余预留，
+    # 否则会绕过全域资源准入。延迟导入避免 personal_planning ↔ personal_week 循环。
+    from app.services import personal_planning as planning
+
+    cross = await planning.cross_entry_usage(db, owner, week)
+    excess = (
+        previous.spent_minutes
+        + reserved
+        + cross["spent"]
+        + cross["reserved"]
+        - snapshot.capacity_minutes
+    )
     if excess > 0:
         raise RecordConflict(f"超过本周容量 {excess} 分钟，请降低剩余预留")
     await _save_snapshot(

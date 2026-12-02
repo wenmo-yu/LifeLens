@@ -15,7 +15,7 @@
 - `PersonalArtifact` 逻辑 `id` 跨版本稳定，`version_id` 是每行主键；编辑保存新版本，不覆盖原事实。
 - 支持类型：`review_report`、`personal_manual`、`life_plan`、`decision_memo`、`context_pack`。
 - 生成与导出共用同一快照；Markdown 与 JSON 均从 `content` 渲染。
-- 上下文包只纳 confirmed 且 `privacy_scope=personal` 的陈述，以及用户选择的目标、决策和复盘摘要；排除原始聊天、敏感记录、密钥、凭证和内部日志。
+- 上下文包由用户选择当前已确认的一般陈述、目标、决策或已确认复盘。预览接口 `POST /personal/artifacts/context-preview` 返回正文和确认指纹，生成时按同一选择重验来源与版本。输入清单保留参与生成的 ID 与版本。自由文本是否适合分享以用户核对的实际预览为准。
 - 产物编辑不会反写档案事实；需要从编辑内容更新事实必须走独立的提案/确认链路（后续阶段开放）。
 
 ## 选择性迁移（合成样例限定子集）

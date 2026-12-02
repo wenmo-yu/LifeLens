@@ -83,7 +83,7 @@ async def forget_goal(
     revision: Annotated[int, Query(ge=1)] = 1,
 ):
     await _save(
-        db, planning.forget_goal, await personal_owner(db, authorization, "write"),
+        db, planning.forget_goal, await personal_owner(db, authorization, "delete"),
         goal_id, revision,
     )
 

@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review" | "interview";
+type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review" | "interview" | "timeline";
 
 const links: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
@@ -26,9 +26,11 @@ const crumbs: Record<Page, string> = {
   planning: "目标与计划",
   review: "复盘与产物",
   interview: "可恢复访谈",
+  timeline: "人生时间线",
 };
 const productLinks = [
   { href: "/records", label: "个人记录", page: "records" },
+  { href: "/timeline", label: "人生时间线", page: "timeline" },
   { href: "/week", label: "每周计划", page: "week" },
   { href: "/import", label: "资料导入", page: "import" },
   { href: "/profile", label: "个人档案", page: "profile" },
@@ -72,7 +74,7 @@ export function SiteHeader({ active }: { active: Page }) {
 export function SiteFooter() {
   return (
     <footer className="site-footer">
-      <div><strong>LifeLens<span>·</span></strong><p>把经历转为证据，把证据转为更清晰的职业判断。</p></div>
+      <div><strong>LifeLens<span>·</span></strong><p>个人记录、目标规划与周期复盘。</p></div>
       <div className="site-footer-links">
         <Link href="/demo">案例体验</Link>
         <Link href="/architecture">系统设计</Link>

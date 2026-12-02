@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.llm.provider import DemoProvider
 from app.models.learning import LearningProgress
 from app.schemas.personal_planning import PlanRevisions
 from app.services import personal_planning as planning
@@ -331,7 +332,7 @@ async def test_career_learning_adoption_keeps_history_display_only(session_facto
         assert Decimal(str(learning.actual_hours)) == Decimal(8)
 
 
-class _CandidateProvider:
+class _CandidateProvider(DemoProvider):
     diagnostics = {"provider": "fixture", "model": "decision-v1"}
 
     def __init__(self, selected: str):
@@ -381,7 +382,6 @@ async def test_model_candidate_is_not_saved_without_explicit_choice(
 
 
 async def test_model_candidate_falls_back_without_writing(client, private_desktop, monkeypatch):
-    from app.llm.provider import DemoProvider
 
     owner = await register(client, "planning-owner")
     created = await client.post(DECISIONS, headers=owner, json={
@@ -397,7 +397,8 @@ async def test_model_candidate_falls_back_without_writing(client, private_deskto
     )
     assert proposal.status_code == 200, proposal.text
     candidate = proposal.json()
-    assert candidate["selected_option"] == "作品集"
+    # B35/R43：模型不可用时不得把列表第一项包装成可靠推荐。
+    assert candidate["selected_option"] is None
     assert candidate["fallback"] is True
     assert candidate["provider"] == "demo"
     assert (await client.get(DECISIONS, headers=owner)).json()[0]["selected_option"] is None

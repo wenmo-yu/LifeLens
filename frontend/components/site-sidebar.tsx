@@ -29,6 +29,7 @@ function currentPage(pathname: string): Page {
     pathname.startsWith("/agent") ||
     pathname.startsWith("/settings") ||
     pathname.startsWith("/records") ||
+    pathname.startsWith("/timeline") ||
     pathname.startsWith("/week") ||
     pathname.startsWith("/import") ||
     pathname.startsWith("/profile") ||
@@ -75,6 +76,10 @@ export function SiteSidebar() {
           <Link href="/records" className="sidebar-link sidebar-link-sub"
             aria-current={pathname.startsWith("/records") ? "page" : undefined}>
             个人记录
+          </Link>
+          <Link href="/timeline" className="sidebar-link sidebar-link-sub"
+            aria-current={pathname.startsWith("/timeline") ? "page" : undefined}>
+            人生时间线
           </Link>
           <Link href="/week" className="sidebar-link sidebar-link-sub"
             aria-current={pathname.startsWith("/week") ? "page" : undefined}>

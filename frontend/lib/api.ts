@@ -528,12 +528,12 @@ async function responseError(response: Response) {
 
 async function localPersonalFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const scope = requestScope.signal;
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const localToken = await desktopSessionToken();
   scope.throwIfAborted();
   if (localToken) {
-    const headers = new Headers(init.headers);
     headers.set("Authorization", "Bearer " + localToken);
-    if (init.body) headers.set("Content-Type", "application/json");
     const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
       ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
       credentials: "omit", redirect: "error", cache: "no-store",
@@ -543,7 +543,7 @@ async function localPersonalFetch(path: string, init: RequestInit = {}): Promise
     if (!response.ok) throw await responseError(response);
     return response;
   }
-  const response = await scopedFetch("/personal" + path, init);
+  const response = await scopedFetch("/personal" + path, { ...init, headers });
   if (!response.ok) throw await responseError(response);
   return response;
 }
@@ -1837,7 +1837,7 @@ export type PersonalDecision = {
 };
 export type DecisionCandidate = {
   decision_id: string; revision: number; question: string; options: string[];
-  criteria: string[]; selected_option: string; rationale: string;
+  criteria: string[]; selected_option: string | null; rationale: string;
   provider: string; model: string; fallback: boolean; fallback_reason: string | null;
 };
 export type PlanAction = {
@@ -2051,9 +2051,25 @@ export function reviseReview(id: string, input: {
 export function listArtifacts() {
   return request<PersonalArtifact[]>("/personal/artifacts");
 }
+export type PersonalTimelineKind = "record" | "claim" | "target" | "progress" | "review";
+export type PersonalTimelineItem = { id: string; kind: PersonalTimelineKind; day: string | null; text: string };
+export function listPersonalTimeline(query: URLSearchParams, signal?: AbortSignal) {
+  return request<{ items: PersonalTimelineItem[]; next_cursor: string | null }>(
+    `/personal/timeline?${query}`, { signal },
+  );
+}
+export type ContextSelection = {
+  claim_ids: string[]; goal_ids: string[]; decision_ids: string[]; review_id: string | null;
+};
+export function previewContextPack(selection: ContextSelection) {
+  return request<{ markdown: string; preview_hash: string }>("/personal/artifacts/context-preview", {
+    method: "POST", body: JSON.stringify(selection),
+  });
+}
 export function generateArtifact(input: {
   request_key: string; artifact_type: string; title: string;
   review_id?: string | null; privacy_scope?: string;
+  context_selection?: ContextSelection; preview_hash?: string;
 }) {
   return request<PersonalArtifact>("/personal/artifacts", {
     method: "POST", body: JSON.stringify(input),

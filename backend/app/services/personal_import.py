@@ -414,11 +414,16 @@ async def commit_source(
             raise ImportError("该导入批次已撤回")
         if existing.source_hash != parsed.source_hash:
             raise ImportError("本次导入请求已用于其他资料")
-        messages = (await session.execute(
-            select(PersonalImportMessage).where(PersonalImportMessage.batch_id == existing.id)
-        )).scalars().all()
-        proposals = [row.id for row in messages if row.role in {"user", "human", "我"}]
-        return batch_view(existing), 0, len(messages), proposals
+        create_proposals = existing.summary.get("create_proposals", draft.create_proposals)
+        if create_proposals != draft.create_proposals:
+            raise ImportError("本次导入请求已用于其他候选设置")
+        from app.services.personal_profile import import_proposal_ids
+
+        proposals = await import_proposal_ids(
+            session, user_id, existing.id, existing.summary.get("proposal_ids"),
+        )
+        stored = existing.summary.get("message_count", len(parsed.messages))
+        return batch_view(existing), 0, stored, proposals
 
     from uuid import uuid4
 
@@ -429,6 +434,7 @@ async def commit_source(
         source_hash=parsed.source_hash, filename=draft.filename,
         source_format=parsed.source_format,
         summary={
+            "create_proposals": draft.create_proposals,
             "conversation_count": parsed.conversations,
             "message_count": len(parsed.messages),
             "user_count": sum(
@@ -467,6 +473,7 @@ async def commit_source(
         session.add(row)
         saved += 1
         if draft.create_proposals and item.role in {"user", "human", "我"} and item.primary_branch:
+            await session.flush()
             claim = await create_claim(session, user_id, {
                 "subject_key": "self_report.import",
                 "kind": "self_report",
@@ -476,6 +483,7 @@ async def commit_source(
                 "source_refs": [f"import:{batch.id}:{item.identity}"],
             }, approved=False)
             proposal_ids.append(claim.id)
+    batch.summary = {**batch.summary, "proposal_ids": proposal_ids}
     return batch_view(batch), saved, duplicates, proposal_ids
 
 
@@ -490,7 +498,7 @@ async def purge_batches(session: AsyncSession, user_id: str) -> None:
 
 
 async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> None:
-    from app.services.personal_reflection import withdraw_claim_projections
+    from app.services.personal_profile import withdraw_source_claims
 
     await check_write_scope(session, user_id)
     batch = await session.scalar(
@@ -502,31 +510,7 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
     )
     if batch is None:
         raise LookupError("找不到该导入批次")
-    from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
-
-    messages = (await session.execute(
-        select(PersonalImportMessage).where(PersonalImportMessage.batch_id == batch_id)
-    )).scalars().all()
-    refs = {f"import:{batch_id}:{row.identity}" for row in messages}
-    withdrawn = set()
-    if refs:
-        claims = (await session.execute(
-            select(PersonalClaim).where(
-                PersonalClaim.user_id == user_id,
-                PersonalClaim.deleted_at.is_(None),
-            )
-        )).scalars().all()
-        for claim in claims:
-            versions = (await session.execute(
-                select(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim.id)
-            )).scalars().all()
-            if any(any(ref in refs for ref in version.source_refs) for version in versions):
-                withdrawn.add(claim.id)
-                await session.execute(
-                    delete(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim.id)
-                )
-                await session.execute(delete(PersonalClaim).where(PersonalClaim.id == claim.id))
-    await withdraw_claim_projections(session, user_id, withdrawn)
+    await withdraw_source_claims(session, user_id, f"import:{batch_id}")
     await session.execute(
         delete(PersonalImportMessage).where(PersonalImportMessage.batch_id == batch_id)
     )

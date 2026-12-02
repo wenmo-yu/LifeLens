@@ -89,7 +89,7 @@ class DecisionCandidateRead(BaseModel):
     question: str
     options: list[str]
     criteria: list[str]
-    selected_option: str
+    selected_option: str | None = None
     rationale: str
     provider: str
     model: str

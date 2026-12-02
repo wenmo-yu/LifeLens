@@ -1,10 +1,23 @@
 # LifeLens
 
-LifeLens 是本地优先的个人成长工作台，帮助你把个人记录和可用时间变成一周行动，并根据实际投入调整计划。
+LifeLens 是本地优先的开源个人成长工作台。整理经历和个人档案，按实际可用时间安排目标与行动，再根据投入复盘。
 
-私有桌面支持个人记录、历史版本、选定记录导出、每周计划、实际投入和周复盘。资料、画像、岗位、学习、职业产物及受控运行时继承自 CareerLens。
+## 输入、行动与产出
 
-当前源码为 S5 发布候选 `0.1.0-rc.2-candidate`，已按授权合并到 `main`（合并提交 `406a2fe`，源码头 `b66bc4a`）。构建快照 `c6bdc7a` 的 Windows x64 安装包已在新装、重装、卸载和 `rc.1` 原地升级中通过；后续源码修复尚未重新打包。自托管 Web 端到端与正式发布仍未取得通过证据，也没有 GitHub Release。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
+| 任务 | 当前入口与产出 |
+| --- | --- |
+| 保存经历 | 手写记录，可选事件日期，保留版本。时间线可按来源与日期筛选，支持选定记录导出 |
+| 整理资料 | 预览 ChatGPT 聊天导出 JSON 或受支持的 ZIP，以及 Markdown。主分支用户发言可生成逐条审核的候选 |
+| 管理档案 | 确认、拒绝或撤回陈述，查看当前个人说明书和受控用途的上下文 |
+| 安排计划 | 设置周容量和目标，激活经资源校验的多目标计划，记录实际用时 |
+| 复盘和导出 | 周、月、年复盘及版本化 Markdown / JSON 产物。选择性上下文包逐项选择，保存前预览正文 |
+| 职业发展 | 履历、岗位分析、学习路径、职业报告和受控运行时沿用 CareerLens 的入口 |
+
+可以从一条日常记录开始，在每周计划设置可用分钟，安排一个目标并记录一次实际投入，最后到复盘与产物查看统计和导出。个人复盘和产物使用确定性汇总与模板。真实模型语义提取、动态访谈和自动生成多路径计划仍待集成验收。[合成资料演示](docs/release/SYNTHETIC_DEMO.md)
+
+## Windows 桌面和自托管 Web
+
+桌面和 Web 使用同一套业务服务，分别使用部署环境中的数据。历史 Windows x64 发布候选完成过新装、重装、卸载和原地升级验证，最新源码仍需重新打包。生产 Web 自托管与正式发布待验收。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
 
 ## 本地运行
 
@@ -26,7 +39,7 @@ pnpm --dir frontend install --frozen-lockfile
 docker compose up --build
 ~~~
 
-LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。Web 工作台提供继承的职业功能，并通过账号授权提供个人记录、资料导入、档案、每周计划、目标与计划、复盘与产物入口；生产 Compose 的 `PERSONAL_WORKSPACE_ENABLED=true` 控制该入口。桌面与 Web 各自使用部署环境中的数据。默认 Compose 用于本机开发，正式自托管使用生产配置、独立凭证和受控网络边界；本机未取得 Docker 下的端到端通过证据。[部署安全事项](SECURITY.md) · [支持矩阵](docs/release/SUPPORT_MATRIX.md)
+LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。通过账号授权进入个人工作区，生产 Compose 的 `PERSONAL_WORKSPACE_ENABLED=true` 控制该入口。默认 Compose 用于本机开发，正式自托管使用生产配置、独立凭证和受控网络边界。[部署安全事项](SECURITY.md) · [支持矩阵](docs/release/SUPPORT_MATRIX.md)
 
 ## 继承与许可证
 
@@ -34,4 +47,4 @@ LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。Web �
 
 ## 发布候选状态
 
-候选版本与 91 项场景逐项结果见[场景矩阵](docs/release/SCENARIO_MATRIX.md)。安装与升级、隐私数据流、版本记录和合成演示分别见[发布文档](docs/release/README.md)。当前本机有已验证的 `0.1.0-rc.2` 安装包，但它不包含最新源码修复；自托管 Web 端到端与正式发布门禁仍未完成，也没有创建 GitHub Release。不要把源码候选当成正式发布。
+候选版本、安装与升级、隐私数据流和逐项验收结果见发布文档。[发布候选文档](docs/release/README.md) · [场景矩阵](docs/release/SCENARIO_MATRIX.md)

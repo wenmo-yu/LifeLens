@@ -1,0 +1,78 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { expect, test } from "@playwright/test";
+
+const registrationSecret = process.env.E2E_PERSONAL_REGISTRATION_SECRET;
+
+test("signed-in personal workbench saves, plans, reviews and exports real data", async ({ page }) => {
+  test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
+  const stamp = randomUUID().slice(0, 8);
+  const user = `personal-e2e-${stamp}`;
+  const source = `合成自述 ${stamp}，我在练习分配学习时间。`;
+  const goal = `完成学习练习 ${stamp}`;
+  const action = `完成第一段练习 ${stamp}`;
+
+  await page.goto("/workspace");
+  await page.getByText("创建 Owner Token", { exact: true }).click();
+  await page.getByLabel("账号标识").fill(user);
+  await page.getByLabel("注册密钥").fill(registrationSecret!);
+  await page.getByRole("button", { name: "创建并连接" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/import");
+  await page.getByLabel("文件名").fill("synthetic.md");
+  await page.getByLabel("文件内容").fill(source);
+  await page.getByRole("button", { name: "预览", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "预览：synthetic.md" })).toBeVisible();
+  await expect(page.getByRole("paragraph").filter({ hasText: source })).toBeVisible();
+  await page.getByRole("button", { name: "保存并生成候选" }).click();
+  await expect(page.getByText("资料已保存到本机。")).toBeVisible();
+
+  await page.goto("/profile");
+  await expect(page.getByText(source, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.getByText("已确认陈述。")).toBeVisible();
+
+  await page.goto("/week");
+  await page.getByLabel("周可用分钟").fill("180");
+  await page.getByLabel("本周目标", { exact: true }).fill("合成周目标");
+  await page.getByRole("button", { name: "保存容量和目标" }).click();
+  await expect(page.getByText("已保存本周容量和目标。")).toBeVisible();
+
+  await page.goto("/planning");
+  await expect(page.getByText(/周容量 180 分钟/)).toBeVisible();
+  await page.getByLabel("目标名称").fill(goal);
+  await page.getByRole("button", { name: "保存目标", exact: true }).click();
+  await page.getByRole("checkbox", { name: goal }).check();
+  await page.getByRole("button", { name: "添加行动" }).click();
+  await page.getByLabel("名称", { exact: true }).fill(action);
+  await page.getByLabel("预计分钟", { exact: true }).fill("90");
+  await page.getByRole("button", { name: "校验并保存草稿" }).click();
+  await page.getByRole("button", { name: "激活", exact: true }).click();
+  await expect(page.getByText(/已使用 0 \/ 预留 90 分钟/)).toBeVisible();
+  await page.getByLabel("实际分钟（留空表示未知）").fill("30");
+  await page.getByLabel("结果备注").fill("合成的实际投入");
+  await page.getByRole("button", { name: "保存投入" }).click();
+  await expect(page.getByText(/已使用 30 \/ 预留 60 分钟/)).toBeVisible();
+
+  await page.goto("/timeline");
+  await expect(page.getByText("合成的实际投入", { exact: true })).toBeVisible();
+  await page.goto("/review");
+  await page.getByLabel("观察与依据").fill("本周完成 30 分钟的合成练习。");
+  await page.getByRole("button", { name: "生成复盘", exact: true }).click();
+  await expect(page.getByText(/已知投入 30 分钟/)).toBeVisible();
+
+  await page.getByRole("button", { name: "选择上下文包内容" }).click();
+  await page.getByRole("checkbox", { name: goal }).check();
+  await page.getByRole("button", { name: "预览实际正文" }).click();
+  await expect(page.getByLabel("核对上下文包正文")).toHaveValue(new RegExp(goal));
+  await expect(page.getByLabel("核对上下文包正文")).not.toHaveValue(new RegExp(source));
+  await page.getByRole("button", { name: "确认并保存" }).click();
+  const downloadEvent = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下载 Markdown" }).click();
+  const file = await (await downloadEvent).path();
+  expect(file).toBeTruthy();
+  const rendered = await readFile(file!, "utf8");
+  expect(rendered).toContain(goal);
+  expect(rendered).not.toContain(source);
+});

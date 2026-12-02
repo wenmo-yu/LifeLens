@@ -190,9 +190,13 @@ jobs:
       - name: Start API, worker and web, then run the browser suite
         run: |
           set -euo pipefail
-          (cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8100 > /tmp/api.log 2>&1 &)
-          (cd backend && python -m app.runtime.worker > /tmp/worker.log 2>&1 &)
-          (cd frontend && pnpm start > /tmp/web.log 2>&1 &)
+          (cd backend && exec python -m uvicorn app.main:app --host 127.0.0.1 --port 8100) > /tmp/api.log 2>&1 &
+          api_pid=$!
+          (cd backend && exec python -m app.runtime.worker) > /tmp/worker.log 2>&1 &
+          worker_pid=$!
+          (cd frontend && exec node node_modules/next/dist/bin/next start --port 3100) > /tmp/web.log 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$worker_pid" "$web_pid" 2>/dev/null || true; wait || true' EXIT
           for _ in $(seq 1 90); do
             if curl -sf http://127.0.0.1:8100/health/live > /dev/null \
               && curl -sf http://127.0.0.1:3100/ > /dev/null; then
@@ -202,13 +206,41 @@ jobs:
           done
           curl -sf http://127.0.0.1:8100/health/live > /dev/null
           curl -sf http://127.0.0.1:3100/ > /dev/null
-          (cd frontend && pnpm exec playwright test)
+          (cd frontend && pnpm exec playwright test --grep-invert 'signed-in personal workbench')
+      - name: Verify the signed-in personal workbench in the browser
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///./e2e-personal.db
+          AUTH_MODE: required
+          AUTH_REGISTRATION_ENABLED: "true"
+          AUTH_REGISTRATION_SECRET: synthetic-e2e-registration
+          AUTH_TOKEN_PEPPER: synthetic-e2e-pepper-32-characters
+          PERSONAL_WORKSPACE_ENABLED: "true"
+          E2E_PERSONAL_REGISTRATION_SECRET: synthetic-e2e-registration
+        run: |
+          set -euo pipefail
+          (cd backend && exec python -m uvicorn app.main:app --host 127.0.0.1 --port 8100) > /tmp/personal-api.log 2>&1 &
+          api_pid=$!
+          (cd frontend && exec node node_modules/next/dist/bin/next start --port 3100) > /tmp/personal-web.log 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true; wait || true' EXIT
+          for _ in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:8100/health/ready > /dev/null \
+              && curl -sf http://127.0.0.1:3100/ > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:8100/health/ready > /dev/null
+          curl -sf http://127.0.0.1:3100/ > /dev/null
+          (cd frontend && pnpm exec playwright test e2e/personal-workbench.spec.ts)
       - name: Show service logs on failure
         if: failure()
         run: |
           echo "=== api ===" && tail -200 /tmp/api.log || true
           echo "=== worker ===" && tail -200 /tmp/worker.log || true
           echo "=== web ===" && tail -200 /tmp/web.log || true
+          echo "=== personal API ===" && tail -200 /tmp/personal-api.log || true
+          echo "=== personal web ===" && tail -200 /tmp/personal-web.log || true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
