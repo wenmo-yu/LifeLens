@@ -8,6 +8,7 @@ from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, 
 from app.schemas.personal_reflection import (
     ArtifactEdit,
     ArtifactGenerate,
+    ContextSelection,
     MigrationInput,
     ReviewInput,
     ReviewRevision,
@@ -85,6 +86,15 @@ async def generate_artifact(
         db, reflection.generate_artifact, await personal_owner(db, authorization, "write"),
         payload,
     )
+
+
+@router.post("/artifacts/context-preview")
+async def preview_context_pack(payload: ContextSelection, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await reflection.preview_context_pack(db, owner, payload)
+    except (reflection.ReflectionConflict, LookupError) as exc:
+        raise _error(exc) from exc
 
 
 @router.get("/artifacts/{artifact_id}")

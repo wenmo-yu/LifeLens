@@ -60,12 +60,21 @@ class ReviewRead(BaseModel):
     created_at: datetime
 
 
+class ContextSelection(_Strict):
+    claim_ids: list[str] = Field(default_factory=list, max_length=50)
+    goal_ids: list[str] = Field(default_factory=list, max_length=50)
+    decision_ids: list[str] = Field(default_factory=list, max_length=50)
+    review_id: str | None = None
+
+
 class ArtifactGenerate(_Strict):
     request_key: UUID
     artifact_type: ArtifactType
     title: str = Field(min_length=1, max_length=300)
     review_id: str | None = None
     privacy_scope: Literal["personal", "sensitive"] = "personal"
+    context_selection: ContextSelection | None = None
+    preview_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class ArtifactEdit(_Strict):

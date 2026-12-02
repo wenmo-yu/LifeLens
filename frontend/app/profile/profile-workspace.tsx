@@ -16,6 +16,16 @@ const subjects = [
   "reflection.note",
   "custom.custom_note",
 ];
+const subjectTitles: Record<string, string> = {
+  "self_report.current_focus": "当前关注",
+  "self_report.import": "导入的自述",
+  "preferences.learning_method": "学习偏好",
+  "reflection.note": "反思",
+  "custom.custom_note": "其他自述",
+};
+const categoryTitles: Record<string, string> = {
+  self_report: "个人经历与自述", preferences: "兴趣与偏好", reflection: "反思",
+};
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 
 function message(error: unknown) {
@@ -34,6 +44,7 @@ export function ProfileWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [category, setCategory] = useState("");
 
   async function load() {
     const [nextClaims, nextSpec, nextContext] = await Promise.all([
@@ -82,7 +93,8 @@ export function ProfileWorkspace() {
     }
     const draft = {
       subject_key: subject,
-      kind: subject === "preferences.learning_method" ? "preference" : "self_report",
+      kind: subject === "preferences.learning_method" ? "preference"
+        : subject === "reflection.note" ? "reflection" : "self_report",
       value: { text: text.trim() },
       valid_from: validFrom || null,
       date_precision: validFrom ? "day" : "unknown",
@@ -95,6 +107,7 @@ export function ProfileWorkspace() {
   }
 
   const groups = groupClaims(claims);
+  const categories = [...new Set(groups.map((group) => group.key.split(".")[0]))];
 
   return (
     <main className="site-page">
@@ -112,9 +125,9 @@ export function ProfileWorkspace() {
             <h2>添加陈述候选</h2>
             <form className={styles.form} onSubmit={propose}>
               <label>
-                主体键
+                内容类别
                 <select className={styles.select} value={subject} onChange={(event) => setSubject(event.target.value)}>
-                  {subjects.map((item) => <option key={item} value={item}>{item}</option>)}
+                  {subjects.map((item) => <option key={item} value={item}>{subjectTitles[item]}</option>)}
                 </select>
               </label>
               <label>
@@ -155,21 +168,33 @@ export function ProfileWorkspace() {
 
         <section className={styles.card}>
           <h2>时序陈述与待审候选</h2>
+          <label>筛选档案类别
+            <select className={styles.select} value={category}
+              onChange={(event) => setCategory(event.target.value)}>
+              <option value="">全部</option>
+              {categories.map((item) => <option key={item} value={item}>
+                {categoryTitles[item] ?? "其他档案"}
+              </option>)}
+            </select>
+          </label>
           {groups.length === 0 && <p className={styles.muted}>还没有陈述。导入资料或手动添加一条候选。</p>}
-          {groups.map((group) => (
+          {groups.filter((group) => !category || group.key.split(".")[0] === category).map((group) => (
             <div className={styles.group} key={group.key}>
-              <h3>{group.key}</h3>
+              <h3>{subjectTitles[group.key] ?? categoryTitles[group.key.split(".")[0]] ?? "其他陈述"}</h3>
               {group.items.map((claim) => (
                 <div className={styles.item} key={`${claim.id}-${claim.revision}`}>
                   <p className={styles.itemText}>{claimText(claim)}</p>
                   <div className={styles.meta}>
                     <span>{claimStatus(claim)}</span>
-                    <span>版本 {claim.revision}</span>
                     <span>生效 {claim.valid_from ?? "起始未知"}</span>
                     <span>{claim.privacy_scope === "sensitive" ? "敏感" : "一般"}</span>
-                    <span>{timestamp.format(new Date(claim.known_from))}</span>
-                    {claim.source_refs.map((ref) => <span key={ref}>{ref}</span>)}
                   </div>
+                  <details>
+                    <summary>版本与来源</summary>
+                    <p>{group.key} · 版本 {claim.revision} · 记录于 {timestamp.format(new Date(claim.known_from))}</p>
+                    {claim.valid_to && <p>有效至 {claim.valid_to}</p>}
+                    {claim.source_refs.map((ref) => <p key={ref}>{ref}</p>)}
+                  </details>
                   <div className={styles.actions}>
                     {claim.approval_status === "proposed" && <>
                       <button className={styles.button} disabled={busy}

@@ -146,7 +146,7 @@ async def test_context_pack_excludes_sensitive(client, private_desktop):
     claim = await client.post(CLAIMS, headers={**owner, "Idempotency-Key": key()}, json={
         "subject_key": "self_report.current_focus", "kind": "self_report",
         "value": {"text": "目前专注个人规划"}, "privacy_scope": "personal",
-        "source_refs": ["record:test"],
+        "source_refs": ["manual:profile"],
     })
     assert claim.status_code == 201, claim.text
     claim_id = claim.json()["id"]
@@ -156,13 +156,26 @@ async def test_context_pack_excludes_sensitive(client, private_desktop):
     sensitive = await client.post(CLAIMS, headers={**owner, "Idempotency-Key": key()}, json={
         "subject_key": "reflection.note", "kind": "reflection",
         "value": {"text": "私密日记内容"}, "privacy_scope": "sensitive",
-        "source_refs": ["record:test"],
+        "source_refs": ["manual:profile"],
     })
     await client.post(f"{CLAIMS}/{sensitive.json()['id']}/decision", headers=owner,
         json={"revision": sensitive.json()["revision"], "decision": "confirm"})
 
+    default_pack = await client.post(ARTIFACTS, headers=owner, json={
+        "request_key": key(), "artifact_type": "context_pack", "title": "默认上下文包",
+    })
+    assert default_pack.status_code == 201, default_pack.text
+    assert "目前专注个人规划" not in default_pack.json()["content"]["markdown"]
+    refused = await client.post(ARTIFACTS + "/context-preview", headers=owner, json={
+        "claim_ids": [sensitive.json()["id"]],
+    })
+    assert refused.status_code == 409
+    selection = {"claim_ids": [claim_id]}
+    preview = await client.post(ARTIFACTS + "/context-preview", headers=owner, json=selection)
+    assert preview.status_code == 200, preview.text
     pack = await client.post(ARTIFACTS, headers=owner, json={
         "request_key": key(), "artifact_type": "context_pack", "title": "我的上下文包",
+        "context_selection": selection, "preview_hash": preview.json()["preview_hash"],
     })
     assert pack.status_code == 201, pack.text
     body = pack.json()["content"]["markdown"]
@@ -210,10 +223,12 @@ async def test_withdrawn_claim_revokes_reviews_and_all_artifact_versions(client,
         "request_key": key(), "period_type": "week", "period_start": WEEK.isoformat(),
     })
     assert review.status_code == 201, review.text
-    review_id = review.json()["id"]
+    selection = {"claim_ids": [claim["id"] for claim in claims]}
+    preview = await client.post(ARTIFACTS + "/context-preview", headers=owner, json=selection)
+    assert preview.status_code == 200, preview.text
     pack = await client.post(ARTIFACTS, headers=owner, json={
         "request_key": key(), "artifact_type": "context_pack", "title": "多来源产物",
-        "review_id": review_id,
+        "context_selection": selection, "preview_hash": preview.json()["preview_hash"],
     })
     assert pack.status_code == 201, pack.text
     artifact_url = f"{ARTIFACTS}/{pack.json()['id']}"

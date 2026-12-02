@@ -1,11 +1,19 @@
 """第一轮整体整改的组合回归：资源账本、行动身份与计划生命周期。"""
 
+import asyncio
+import os
 import uuid
 from datetime import date, timedelta
 
 import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.core.config import get_settings
+from app.core.database import Base, get_session
+from app.main import app
 
 WEEK = date(2026, 12, 7)
 GOALS = "/api/v1/personal/goals"
@@ -37,6 +45,43 @@ async def register(client, user_id):
     )
     assert result.status_code == 200, result.text
     return {"Authorization": "Bearer " + result.json()["token"]}
+
+
+@pytest_asyncio.fixture(params=["sqlite", "postgres"])
+async def concurrent_client(tmp_path, request):
+    admin = None
+    if request.param == "postgres":
+        url = os.environ.get("LIFELENS_AGENT_TEST_POSTGRES_URL")
+        if not url:
+            pytest.skip("PostgreSQL service URL required for the ledger race")
+        schema = f"lifelens_ledger_{uuid.uuid4().hex}"
+        admin = create_async_engine(url)
+        engine = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+    else:
+        database = (tmp_path / "concurrent.sqlite").as_posix()
+        engine = create_async_engine(f"sqlite+aiosqlite:///{database}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def session():
+        async with sessions() as db:
+            yield db
+
+    try:
+        if admin is not None:
+            async with admin.begin() as connection:
+                await connection.execute(CreateSchema(schema))
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        app.dependency_overrides[get_session] = session
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            yield http
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+        await engine.dispose()
+        if admin is not None:
+            async with admin.begin() as connection:
+                await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+            await admin.dispose()
 
 
 async def new_goal(client, headers, title):
@@ -118,6 +163,99 @@ def activate_body(plan, ledger_revision):
         },
         "replaces": [],
     }
+
+
+async def test_concurrent_plans_cannot_both_spend_same_week_capacity(
+    concurrent_client, private_desktop,
+):
+    client = concurrent_client
+    owner = await register(client, "remediation-owner")
+    await capacity(client, owner, 600)
+    goal = await new_goal(client, owner, "共享容量目标")
+    drafts = [await draft(client, owner, goal, minutes=400) for _ in range(2)]
+    responses = await asyncio.gather(*[
+        client.post(f"{PLANS}/{plan['id']}/activate", headers=owner, json=activate_body(plan, 0))
+        for plan in drafts
+    ])
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    ledger = await client.get(f"{PLANS}/ledger/{WEEK}", headers=owner)
+    assert ledger.json()["revision"] == 1
+    assert ledger.json()["reserved_minutes"] == 400
+
+
+async def test_goal_archival_preserves_shared_reservation_and_actuals(client, private_desktop):
+    owner = await register(client, "remediation-owner")
+    await capacity(client, owner, 600)
+    abandoned = await new_goal(client, owner, "应清理的私密目标")
+    continuing = await new_goal(client, owner, "仍在进行的目标")
+    both = [abandoned["id"], continuing["id"]]
+    draft_response = await client.post(PLANS, headers=owner, json={
+        "request_key": key(), "week_start": WEEK.isoformat(), "goal_ids": both,
+        "actions": [
+            {"title": "共同任务", "goal_ids": both, "planned_minutes": 240},
+            {"title": "独占任务", "goal_ids": [abandoned["id"]], "planned_minutes": 180},
+        ],
+        "revisions": {"capacity_revision": 1, "ledger_revision": 0,
+                      "goal_revisions": {goal_id: 1 for goal_id in both}},
+    })
+    assert draft_response.status_code == 201, draft_response.text
+    plan = draft_response.json()
+    activated = await client.post(
+        f"{PLANS}/{plan['id']}/activate", headers=owner, json=activate_body(plan, 0),
+    )
+    assert activated.status_code == 200, activated.text
+    await progress(client, owner, activated.json(), plan["actions"][1]["id"], 50)
+    report = await client.post("/api/v1/personal/artifacts", headers=owner, json={
+        "request_key": key(), "artifact_type": "life_plan", "title": "测试报告",
+    })
+    assert report.status_code == 201
+    goal_path = f"{GOALS}/{abandoned['id']}"
+    archive = await client.patch(
+        goal_path, headers=owner, json={"revision": 1, "status": "cancelled"},
+    )
+    assert archive.status_code == 200, archive.text
+    current = (await client.get(f"{PLANS}/{plan['id']}", headers=owner)).json()
+    assert current["status"] == "active"
+    assert current["goal_ids"] == [continuing["id"]]
+    assert current["reserved_minutes"] == 240
+    assert current["spent_minutes"] == 50
+    assert (await client.get(goal_path, headers=owner)).status_code == 200
+    deleted = await client.delete(goal_path, headers=owner, params={"revision": 2})
+    assert deleted.status_code == 204, deleted.text
+    artifact = f"/api/v1/personal/artifacts/{report.json()['id']}"
+    assert (await client.get(artifact + "/export", headers=owner)).status_code == 404
+    account = await client.get("/api/v1/privacy/remediation-owner/export", headers=owner)
+    assert account.status_code == 200 and abandoned["title"] not in account.text
+
+
+async def test_superseded_draft_and_unrelated_replacements_cannot_activate(client, private_desktop):
+    owner = await register(client, "remediation-owner")
+    await capacity(client, owner, 600)
+    goal = await new_goal(client, owner, "计划版本目标")
+    old = await draft(client, owner, goal, minutes=400)
+    other = await draft(client, owner, goal, minutes=400)
+    updated = await client.patch(PLANS + "/draft", headers=owner, json={
+        "plan_id": old["id"], "revision": old["revision"], "goal_ids": old["goal_ids"],
+        "actions": [{"title": "调整后的任务", "planned_minutes": 400}],
+        "revisions": old["input_revision_set"],
+    })
+    assert updated.status_code == 200, updated.text
+    reply = await client.post(
+        f"{PLANS}/{old['id']}/activate", headers=owner, json=activate_body(old, 0),
+    )
+    assert reply.status_code == 409
+    existing = updated.json()
+    active = await client.post(
+        f"{PLANS}/{existing['id']}/activate", headers=owner, json=activate_body(existing, 0),
+    )
+    assert active.status_code == 200, active.text
+    request = activate_body(other, 1)
+    request["replaces"] = [existing["actions"][0]["id"]]
+    illegal = await client.post(f"{PLANS}/{other['id']}/activate", headers=owner, json=request)
+    assert illegal.status_code == 409
+    ledger = await client.get(f"{PLANS}/ledger/{WEEK}", headers=owner)
+    assert ledger.json()["reserved_minutes"] == 400
+    assert ledger.json()["revision"] == 1
 
 
 async def progress(

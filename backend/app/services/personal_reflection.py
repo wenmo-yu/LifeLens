@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.personal_planning import PersonalPlan
+from app.models.personal_planning import PersonalPlan, PersonalPlanLog
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.models.personal_record import PersonalRecord
 from app.models.personal_reflection import (
@@ -29,6 +29,7 @@ from app.schemas.personal_reflection import (
     ArtifactEdit,
     ArtifactGenerate,
     ArtifactRead,
+    ContextSelection,
     MigrationInput,
     MigrationRead,
     ReviewInput,
@@ -38,6 +39,7 @@ from app.schemas.personal_reflection import (
     ReviewScheduleRead,
 )
 from app.services import personal_planning as planning
+from app.services import personal_profile as profile
 from app.services import personal_week as weeks
 
 SCHEMA_VERSION = "lifelens-context-1"
@@ -84,11 +86,16 @@ def _week_starts(start: date, end: date) -> list[date]:
 
 
 async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> dict:
-    goals = await planning.list_goals(db, user_id)
-    decisions = await planning.list_decisions(db, user_id)
+    goals = [
+        item for item in await planning.list_goals(db, user_id) if item.created_at.date() <= end
+    ]
+    decisions = [
+        item for item in await planning.list_decisions(db, user_id) if item.created_at.date() <= end
+    ]
+    first_week = start - timedelta(days=start.weekday())
     # B15：先按窗口在数据库过滤并分页读取，不能取最近 50 条再过滤，
     # 否则跨年复盘会丢失更早的计划与真实投入。
-    in_period: list = []
+    in_period: list[PersonalPlan] = []
     offset = 0
     while True:
         batch = list(await db.scalars(
@@ -96,7 +103,7 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
             .where(
                 PersonalPlan.user_id == user_id,
                 PersonalPlan.deleted_at.is_(None),
-                PersonalPlan.week_start >= start,
+                PersonalPlan.week_start >= first_week,
                 PersonalPlan.week_start <= end,
             )
             .order_by(PersonalPlan.week_start, PersonalPlan.id)
@@ -107,8 +114,6 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         if len(batch) < 500:
             break
         offset += 500
-    plans = [await planning._plan_view(db, user_id, plan) for plan in in_period]
-    in_period = plans
     week_views = [await weeks.read_week(db, user_id, week) for week in _week_starts(start, end)]
     claim_rows = await db.execute(
         select(PersonalClaim, PersonalClaimVersion).join(
@@ -131,28 +136,36 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         }
         for row, version in claim_rows
     ]
-    # B15/R47：实际投入必须包含普通周日志与多目标行动日志。
-    # 两类 action id 属于不同域，用来源前缀区分，避免同 id 被误合并或重复计数。
-    actions: list[dict] = [
-        {
-            "key": f"plan:{plan.id}:{action.id}",
-            "actual_minutes": action.actual_minutes,
-            "completed": action.completed,
-        }
-        for plan in in_period for action in plan.actions
-    ]
-    seen_week_logs: set[tuple] = set()
+    logs = await db.scalars(select(PersonalPlanLog).join(
+        PersonalPlan, PersonalPlan.id == PersonalPlanLog.plan_id,
+    ).where(
+        PersonalPlan.user_id == user_id,
+        PersonalPlan.deleted_at.is_(None),
+        PersonalPlanLog.user_id == user_id,
+        PersonalPlanLog.occurred_on.between(start, end),
+    ))
+    action_ids = {
+        ("plan", action["id"]) for plan in in_period for action in plan.actions
+    }
+    completed_ids = set()
+    known_minutes = unknown_entries = 0
+    for log in logs:
+        identity = ("plan", log.action_id)
+        action_ids.add(identity)
+        if log.completed:
+            completed_ids.add(identity)
+        known_minutes += log.actual_minutes or 0
+        unknown_entries += log.actual_minutes is None
     for week_view in week_views:
         for log in week_view.logs:
-            identity = (str(log.action_id), log.occurred_on, log.actual_minutes)
-            if identity in seen_week_logs:
+            if not start <= log.occurred_on <= end:
                 continue
-            seen_week_logs.add(identity)
-            actions.append({
-                "key": f"week:{identity}",
-                "actual_minutes": log.actual_minutes,
-                "completed": log.completed,
-            })
+            identity = ("week", str(log.action_id))
+            action_ids.add(identity)
+            if log.completed:
+                completed_ids.add(identity)
+            known_minutes += log.actual_minutes or 0
+            unknown_entries += log.actual_minutes is None
     summary = {
         "insufficient_data": not (goals or decisions or in_period or claims or any(
             week.revision > 0 for week in week_views
@@ -162,10 +175,10 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         "decided_count": sum(1 for item in decisions if item.selected_option),
         "plan_count": len(in_period),
         "active_plan_count": sum(1 for plan in in_period if plan.status == "active"),
-        "action_count": len(actions),
-        "completed_action_count": sum(1 for action in actions if action["completed"]),
-        "known_actual_minutes": sum(action["actual_minutes"] or 0 for action in actions),
-        "unknown_actual_entries": sum(1 for action in actions if action["actual_minutes"] is None),
+        "action_count": len(action_ids),
+        "completed_action_count": len(completed_ids),
+        "known_actual_minutes": known_minutes,
+        "unknown_actual_entries": unknown_entries,
         "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
         "needs_replan_weeks": sum(1 for item in week_views if item.needs_replan),
         "claim_count": len(claims),
@@ -395,30 +408,60 @@ async def _generate_content(
         if summary.get("insufficient_data"):
             lines.extend(["", "本周期暂无可汇总的记录，资料不足。"])
         source_refs = [item.id for item in plans]
-    else:
-        lines.extend([
-            "## 选择性上下文包",
-            "只包含用户确认的个人陈述、目标、决策与复盘摘要；不含原始聊天、密钥和私密内容。",
-            "",
-            "### 当前陈述",
-        ])
-        lines.extend(f"- {item['subject_key']}：{item['excerpt']}" for item in claims)
-        lines.extend(["", "### 目标"])
-        lines.extend(f"- {item.title}（{item.status}）" for item in goals)
-        lines.extend(["", "### 决策"])
-        lines.extend(
-            f"- {item.question} → {item.selected_option or '尚未决定'}"
-            for item in decisions
-        )
-        if review:
-            lines.extend(["", "### 周期复盘", review.findings])
-        source_refs = (
-            [item["id"] for item in claims]
-            + [item.id for item in goals]
-            + [item.id for item in decisions]
-        )
     manifest["source_ref_count"] = len(source_refs)
     return {"markdown": "\n".join(lines), "sections": artifact_type}, manifest, source_refs
+
+
+async def preview_context_pack(
+    db: AsyncSession, user_id: str, selection: ContextSelection,
+) -> dict:
+    lines = ["# LifeLens 选择性上下文包", ""]
+    inputs = []
+    if selection.claim_ids:
+        spec = await profile.spec_view(db, user_id)
+        claims = {
+            item.id: item for item in [*spec.confirmed, *spec.unknown_start]
+            if item.privacy_scope == "personal"
+        }
+        for claim_id in dict.fromkeys(selection.claim_ids):
+            item = claims.get(claim_id)
+            if item is None:
+                raise ReflectionConflict("所选陈述已不可用于上下文包")
+            lines.extend(["## 个人陈述", item.excerpt, ""])
+            inputs.append({"type": "claim", "id": item.id, "revision": item.revision})
+    for goal_id in dict.fromkeys(selection.goal_ids):
+        goal = await planning.read_goal(db, user_id, goal_id)
+        lines.extend(["## 目标", f"{goal.title}（{goal.status}）", ""])
+        inputs.append({"type": "goal", "id": goal.id, "revision": goal.revision})
+    if selection.decision_ids:
+        decisions = {item.id: item for item in await planning.list_decisions(db, user_id)}
+        for decision_id in dict.fromkeys(selection.decision_ids):
+            item = decisions.get(decision_id)
+            if item is None:
+                raise ReflectionConflict("所选决策已不可用于上下文包")
+            lines.extend(["## 决策", f"{item.question} → {item.selected_option or '尚未决定'}", ""])
+            inputs.append({"type": "decision", "id": item.id, "revision": item.revision})
+    if selection.review_id:
+        review = await read_review(db, user_id, selection.review_id)
+        if review.status != "confirmed":
+            raise ReflectionConflict("请选择已确认的复盘")
+        lines.extend(["## 复盘观察", review.findings, ""])
+        inputs.append({"type": "review", "id": review.id, "revision": review.revision})
+    if not inputs:
+        lines.append("未选择任何内容。")
+    markdown = "\n".join(lines)
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "artifact_type": "context_pack",
+        "inputs": inputs,
+        "source_ref_count": len(inputs),
+        "excluded_categories": ["unselected", "sensitive_claims", "raw_chat", "credentials"],
+    }
+    serialized = json.dumps([markdown, manifest], ensure_ascii=False, sort_keys=True)
+    return {
+        "markdown": markdown, "input_manifest": manifest,
+        "preview_hash": hashlib.sha256(serialized.encode()).hexdigest(),
+    }
 
 
 async def generate_artifact(db: AsyncSession, user_id: str, data: ArtifactGenerate):
@@ -433,12 +476,22 @@ async def generate_artifact(db: AsyncSession, user_id: str, data: ArtifactGenera
     )
     if existing is not None:
         raise ReflectionConflict("该产物已存在，请通过编辑创建新版本")
-    review = None
-    if data.review_id:
-        review = await read_review(db, user_id, data.review_id)
-    content, manifest, refs = await _generate_content(
-        db, user_id, data.artifact_type, review, data.privacy_scope
-    )
+    if data.artifact_type == "context_pack":
+        if data.review_id:
+            raise ReflectionConflict("请在选择性上下文包的预览中明确选择复盘")
+        selection = data.context_selection or ContextSelection()
+        preview = await preview_context_pack(db, user_id, selection)
+        manifest = preview["input_manifest"]
+        if manifest["inputs"] and data.preview_hash != preview["preview_hash"]:
+            raise ReflectionConflict("所选内容已变化，请重新预览并确认")
+        content = {"markdown": preview["markdown"], "sections": "context_pack"}
+        refs = [item["id"] for item in manifest["inputs"]]
+        manifest["review_id"] = selection.review_id
+    else:
+        review = await read_review(db, user_id, data.review_id) if data.review_id else None
+        content, manifest, refs = await _generate_content(
+            db, user_id, data.artifact_type, review, data.privacy_scope
+        )
     row = PersonalArtifact(
         version_id=str(uuid4()),
         id=str(data.request_key),
@@ -624,18 +677,28 @@ async def preview_migration(db: AsyncSession, user_id: str, data: MigrationInput
             PersonalMigrationBatch.request_key == str(data.request_key),
         )
     )
-    if existing and existing.status == "committed":
-        if existing.source_hash != digest:
-            raise ReflectionConflict("已提交的迁移请求不能用于不同内容")
-        return _migration_view(existing)
     if existing:
-        existing.summary = summary
-        existing.mapping = mapping
-        existing.source_hash = digest
-        existing.source_schema_version = data.schema_version
-        existing.status = "preview"
-        await db.flush()
+        if existing.source_hash != digest or existing.source_schema_version != data.schema_version:
+            raise ReflectionConflict("同一次迁移请求不能用于不同内容")
+        if existing.status == "preview" and any(
+            "record_body" not in entry and not entry.get("withdrawn")
+            for entries in existing.mapping.values() for entry in entries
+        ):
+            tombstones = {
+                entry["target_key"]: entry for entries in existing.mapping.values()
+                for entry in entries if entry.get("withdrawn")
+            }
+            existing.mapping = {
+                kind: [tombstones.get(entry["target_key"], entry) for entry in entries]
+                for kind, entries in mapping.items()
+            }
+            await db.flush()
         return _migration_view(existing)
+    deleted = set(await db.scalars(select(PersonalRecord.request_key).where(
+        PersonalRecord.user_id == user_id, PersonalRecord.deleted_at.is_not(None),
+    )))
+    if any(entry["target_key"] in deleted for entries in mapping.values() for entry in entries):
+        raise ReflectionConflict("导出含已撤回记录，请先从待迁移资料中排除")
     row = PersonalMigrationBatch(
         id=str(uuid4()),
         user_id=user_id,
@@ -680,6 +743,9 @@ async def commit_migration(db: AsyncSession, user_id: str, batch_id: str):
     for item_type, entries in row.mapping.items():
         committed_mapping[item_type] = []
         for entry in entries:
+            if entry.get("withdrawn"):
+                committed_mapping[item_type].append(entry)
+                continue
             if "record_body" not in entry:
                 raise ReflectionConflict("请用原导出文件重新生成迁移预览")
             payload = RecordInput(body=entry["record_body"], event_date=None)
@@ -712,6 +778,27 @@ async def list_migrations(db: AsyncSession, user_id: str) -> list:
     return [_migration_view(row) for row in rows]
 
 
+async def withdraw_migration_record(
+    db: AsyncSession, user_id: str, record_id: str, request_key: str,
+) -> None:
+    batches = await db.scalars(select(PersonalMigrationBatch).where(
+        PersonalMigrationBatch.user_id == user_id, PersonalMigrationBatch.deleted_at.is_(None),
+    ))
+    for batch in batches:
+        mapping = {
+            kind: [
+                {"source_id": entry["source_id"], "target_key": entry["target_key"],
+                 "withdrawn": True}
+                if entry.get("target_id") == record_id or entry.get("target_key") == request_key
+                else entry
+                for entry in entries
+            ]
+            for kind, entries in batch.mapping.items()
+        }
+        if mapping != batch.mapping:
+            batch.mapping = mapping
+
+
 async def export_reflection_data(db: AsyncSession, user_id: str) -> list[dict]:
     models = (PersonalReview, PersonalArtifact, PersonalMigrationBatch)
     result = {}
@@ -736,21 +823,25 @@ async def export_reflection_data(db: AsyncSession, user_id: str) -> list[dict]:
     return [result]
 
 
-async def withdraw_claim_projections(db: AsyncSession, user_id: str, claim_ids: set[str]) -> None:
+async def withdraw_projections(db: AsyncSession, user_id: str, source_ids: set[str]) -> None:
     """Remove saved projections under the caller's account write lock."""
-    if not claim_ids:
+    if not source_ids:
         return
     reviews = await db.scalars(select(PersonalReview).where(PersonalReview.user_id == user_id))
     review_ids = {
         row.id for row in reviews
-        if any(item.get("id") in claim_ids for item in row.input_snapshot.get("claims", []))
+        if any(
+            item.get("id") in source_ids
+            for field in ("claims", "goals", "decisions")
+            for item in row.input_snapshot.get(field, [])
+        )
     }
     artifacts = await db.scalars(
         select(PersonalArtifact).where(PersonalArtifact.user_id == user_id)
     )
     artifact_ids = {
         row.id for row in artifacts
-        if claim_ids.intersection(row.source_refs)
+        if source_ids.intersection(row.source_refs)
         or row.input_manifest.get("review_id") in review_ids
     }
     now = _now()

@@ -11,7 +11,13 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.llm.provider import LLMProvider, ModelUnavailable, get_llm_provider, model_fallback
+from app.llm.provider import (
+    DemoProvider,
+    LLMProvider,
+    ModelUnavailable,
+    get_llm_provider,
+    model_fallback,
+)
 from app.models.learning import LearningProgress
 from app.models.personal_planning import (
     PersonalDecision,
@@ -137,28 +143,19 @@ async def _all_plan_logs_for_week(
     日志归属由行动的稳定 ID 与其所属周决定，不随 plan_id 版本切换或计划暂停/
     取消而消失。行动 ID 相同但在其他周的日志不会混入。
     """
-    plans = list(
-        await db.scalars(
-            select(PersonalPlan).where(
-                PersonalPlan.user_id == user_id,
-                PersonalPlan.week_start == week,
-                PersonalPlan.deleted_at.is_(None),
-            )
-        )
+    plan_ids = select(PersonalPlan.id).where(
+        PersonalPlan.user_id == user_id,
+        PersonalPlan.week_start == week,
+        PersonalPlan.deleted_at.is_(None),
     )
-    action_ids: set[str] = set()
-    for plan in plans:
-        for action in plan.actions:
-            if (action.get("week_start") or week.isoformat()) == week.isoformat():
-                action_ids.add(action["id"])
-    if not action_ids:
-        return []
     return list(
         await db.scalars(
             select(PersonalPlanLog)
             .where(
                 PersonalPlanLog.user_id == user_id,
-                PersonalPlanLog.action_id.in_(action_ids),
+                PersonalPlanLog.plan_id.in_(plan_ids),
+                PersonalPlanLog.occurred_on >= week,
+                PersonalPlanLog.occurred_on < week + timedelta(days=7),
             )
             .order_by(PersonalPlanLog.created_at, PersonalPlanLog.id)
         )
@@ -382,6 +379,7 @@ async def _validate(
     replaces: list[str],
     *,
     exclude_id: str | None = None,
+    replacing_lineage: str | None = None,
 ) -> tuple[str, list[str], int | None]:
     conflicts: list[str] = []
     current = await weeks.read_week(db, user_id, week)
@@ -415,13 +413,19 @@ async def _validate(
     active = [plan for plan in totals["active"] if plan.id != exclude_id]
     # B04：replaces 明确按稳定 action id 排除，不再以 plan_id 混用。
     replaced = set(replaces)
+    if replaced - {
+        action["id"] for plan in active if plan.logical_key == replacing_lineage
+        for action in plan.actions
+    }:
+        raise PlanConflict("只能替换同一计划的活动行动")
     other_actions: list[PlanActionRead] = []
     for plan in active:
         lineage = await _lineage_logs(db, user_id, plan.logical_key)
         other_actions.extend(
             action
             for action in _plan_action_view(plan.actions, lineage)
-            if action.week_start == week and action.id not in replaced
+            if action.week_start == week
+            and (plan.logical_key != replacing_lineage or action.id not in replaced)
         )
     by_action: dict[str, PlanActionRead] = {}
     for action in other_actions:
@@ -434,8 +438,12 @@ async def _validate(
         if action.week_start == week
     ]
     # 实际投入已经是全域事实，不因替换而退出；候选只增加剩余预留。
+    for action in candidate:
+        if action.id in by_action:
+            conflicts.append(f"行动 {action.title} 已在另一个活动计划中")
     used = (
         totals["spent"]
+        + current.reserved_minutes
         + _reserved(list(by_action.values()))
         + _reserved(candidate)
     )
@@ -554,10 +562,13 @@ async def update_goal(db: AsyncSession, user_id: str, goal_id: str, data: GoalUp
     if goal.revision != data.revision:
         raise PlanConflict("目标已更新，请重新读取后再提交")
     changes = data.model_dump(exclude={"revision"}, exclude_unset=True)
+    if any(value is None for field, value in changes.items() if field != "target_date"):
+        raise PlanConflict("目标字段不能为空")
     for field, value in changes.items():
         setattr(goal, field, value)
     if changes:
         goal.revision += 1
+        await _reconcile_goal_plans(db, user_id, goal, forget=False)
     await db.flush()
     return _goal_view(goal)
 
@@ -570,7 +581,62 @@ async def forget_goal(db: AsyncSession, user_id: str, goal_id: str, revision: in
     if goal.revision != revision:
         raise PlanConflict("目标已更新，请重新读取后再提交")
     goal.deleted_at = _now()
+    await _reconcile_goal_plans(db, user_id, goal, forget=True)
+    from app.services.personal_reflection import withdraw_projections
+
+    await withdraw_projections(db, user_id, {goal_id})
+    goal.title = ""
+    goal.domain = ""
+    goal.success_criteria = ""
+    goal.target_date = None
     await db.flush()
+
+
+async def _reconcile_goal_plans(
+    db: AsyncSession, user_id: str, goal: PersonalGoal, *, forget: bool,
+) -> None:
+    plans = await db.scalars(select(PersonalPlan).where(
+        PersonalPlan.user_id == user_id,
+        PersonalPlan.deleted_at.is_(None),
+    ))
+    changed_weeks: set[date] = set()
+    for plan in plans:
+        if goal.id not in plan.goal_ids and all(
+            goal.id not in action.get("goal_ids", []) for action in plan.actions
+        ):
+            continue
+        current = plan.status in {"active", "paused", "draft"}
+        if current:
+            plan.feasibility = "needs_input"
+            changed_weeks.add(plan.week_start)
+        if not forget and (not current or goal.status in ACTIVE_GOAL_STATUSES):
+            continue
+        actions = []
+        removed = set()
+        for action in plan.actions:
+            linked = action.get("goal_ids") or []
+            remaining = [goal_id for goal_id in linked if goal_id != goal.id]
+            if current and goal.id in linked and not remaining:
+                removed.add(action["id"])
+            else:
+                actions.append({**action, "goal_ids": remaining})
+        plan.goal_ids = [goal_id for goal_id in plan.goal_ids if goal_id != goal.id]
+        plan.actions = actions
+        if current and (not actions or any(
+            removed.intersection(action.get("depends_on") or []) for action in actions
+        )):
+            plan.status = "cancelled" if not actions else "paused"
+        if forget:
+            revisions = dict(plan.input_revision_set)
+            revisions["goal_revisions"] = {
+                key: value for key, value in revisions.get("goal_revisions", {}).items()
+                if key != goal.id
+            }
+            plan.input_revision_set = revisions
+    for week in changed_weeks:
+        ledger = await _ledger(db, user_id, week)
+        ledger.revision += 1
+        ledger.updated_at = _now()
 
 
 async def create_decision(db: AsyncSession, user_id: str, data: DecisionInput) -> DecisionRead:
@@ -675,6 +741,8 @@ async def decision_candidate(
         raise PlanConflict("该决策已确认；请新建决策后再生成候选")
 
     selected_provider = provider or get_llm_provider("analysis")
+    if not isinstance(selected_provider, DemoProvider):
+        raise PlanConflict("当前决策生成尚未开放模型发送授权，可继续手动比较和选择")
     schema = {
         "type": "object",
         "properties": {
@@ -789,8 +857,9 @@ async def update_draft(db: AsyncSession, user_id: str, data: PlanDraftUpdate) ->
         raise LookupError("找不到该计划版本")
     if current.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
-    if current.status == "active":
-        raise PlanConflict("已激活的计划请通过暂停或取消处理")
+    await _require_current_version(db, current)
+    if current.status not in {"draft", "paused"}:
+        raise PlanConflict("请编辑当前草稿或暂停后的计划")
     actions = await _normalize_actions(data.actions, current.week_start, data.goal_ids)
     feasibility, conflicts, _ = await _validate(
         db, user_id, current.week_start, actions, data.goal_ids,
@@ -818,6 +887,50 @@ async def update_draft(db: AsyncSession, user_id: str, data: PlanDraftUpdate) ->
     return result
 
 
+async def _require_current_version(db: AsyncSession, row: PersonalPlan) -> None:
+    newer_id = await db.scalar(select(PersonalPlan.id).where(
+        PersonalPlan.user_id == row.user_id,
+        PersonalPlan.logical_key == row.logical_key,
+        PersonalPlan.revision > row.revision,
+    ).limit(1))
+    if newer_id is not None:
+        raise PlanConflict("已有更新的计划版本，请重新读取")
+
+
+async def _activation_replacements(
+    db: AsyncSession, row: PersonalPlan, requested: list[str],
+) -> list[str]:
+    await _require_current_version(db, row)
+    if row.status != "draft":
+        raise PlanConflict("只有当前草稿可以激活")
+    active = await db.scalars(select(PersonalPlan).where(
+        PersonalPlan.user_id == row.user_id,
+        PersonalPlan.logical_key == row.logical_key,
+        PersonalPlan.week_start == row.week_start,
+        PersonalPlan.status == "active",
+        PersonalPlan.deleted_at.is_(None),
+    ))
+    ids = {action["id"] for plan in active for action in plan.actions}
+    if set(requested) - ids:
+        raise PlanConflict("只能替换同一计划的活动行动")
+    return sorted(ids)
+
+
+async def _commit_activation(db: AsyncSession, row: PersonalPlan, revisions: PlanRevisions) -> None:
+    await db.execute(update(PersonalPlan).where(
+        PersonalPlan.user_id == row.user_id,
+        PersonalPlan.logical_key == row.logical_key,
+        PersonalPlan.status == "active",
+    ).values(status="superseded"))
+    ledger = await _ledger(db, row.user_id, row.week_start)
+    ledger.revision += 1
+    ledger.updated_at = _now()
+    row.status = "active"
+    row.feasibility = "feasible"
+    row.input_revision_set = revisions.model_dump()
+    await db.flush()
+
+
 async def activate(db: AsyncSession, user_id: str, data: PlanActivate) -> PlanRead:
     await check_write_scope(db, user_id)
     row = await db.get(PersonalPlan, data.plan_id)
@@ -825,28 +938,14 @@ async def activate(db: AsyncSession, user_id: str, data: PlanActivate) -> PlanRe
         raise LookupError("找不到该计划版本")
     if row.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
+    replaces = await _activation_replacements(db, row, data.replaces)
     feasibility, conflicts, _ = await _validate(
         db, user_id, row.week_start, row.actions, row.goal_ids,
-        data.revisions, data.replaces, exclude_id=row.id,
+        data.revisions, replaces, exclude_id=row.id, replacing_lineage=row.logical_key,
     )
     if feasibility != "feasible":
         raise PlanConflict("；".join(conflicts) or "计划暂不可激活")
-    await db.execute(
-        update(PersonalPlan)
-        .where(
-            PersonalPlan.user_id == user_id,
-            PersonalPlan.logical_key == row.logical_key,
-            PersonalPlan.status == "active",
-        )
-        .values(status="superseded")
-    )
-    ledger = await _ledger(db, user_id, row.week_start)
-    ledger.revision += 1
-    ledger.updated_at = _now()
-    row.status = "active"
-    row.feasibility = "feasible"
-    row.input_revision_set = data.revisions.model_dump()
-    await db.flush()
+    await _commit_activation(db, row, data.revisions)
     return await _plan_view(db, user_id, row)
 
 
@@ -857,6 +956,7 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
         raise LookupError("找不到该计划版本")
     if row.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
+    await _require_current_version(db, row)
     if data.status == "active":
         if row.status != "paused":
             raise PlanConflict("只有暂停的计划可以恢复")
@@ -866,7 +966,7 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
         )
         if feasibility != "feasible":
             raise PlanConflict("；".join(conflicts) or "恢复前请重新调整计划")
-    elif row.status != "active":
+    elif row.status != "active" and not (row.status == "paused" and data.status == "cancelled"):
         raise PlanConflict("只有已激活的计划可以暂停或取消")
     ledger = await _ledger(db, user_id, row.week_start)
     ledger.revision += 1
@@ -1069,7 +1169,6 @@ async def activate_career_learning(
         goal_ids = list(dict.fromkeys([*plan.goal_ids, data.goal_id]))
         actions = [dict(action) for action in plan.actions]
         logical_key = plan.logical_key
-        replaces = [item.id for item in active if item.logical_key == logical_key]
     else:
         existing = await db.scalar(
             select(PersonalPlan).where(
@@ -1084,14 +1183,13 @@ async def activate_career_learning(
             goal_ids = list(dict.fromkeys([*existing.goal_ids, data.goal_id]))
             actions = [dict(action) for action in existing.actions]
             logical_key = existing.logical_key
-            replaces = [item.id for item in active if item.logical_key == logical_key]
         else:
             plan = None
             goal_ids = [data.goal_id]
             actions = []
             logical_key = str(uuid4())
-            replaces = []
 
+    replaces = await _activation_replacements(db, plan, []) if plan is not None else []
     if any(action.get("id") == action_id for action in actions):
         raise PlanConflict("该学习步骤已纳入当前计划")
     actions.append({
@@ -1107,17 +1205,11 @@ async def activate_career_learning(
 
     feasibility, conflicts, _ = await _validate(
         db, user_id, data.week_start, actions, goal_ids,
-        data.revisions, replaces,
+        data.revisions, replaces, replacing_lineage=logical_key,
     )
     if feasibility != "feasible":
         raise PlanConflict("；".join(conflicts) or "该学习步骤暂不能激活")
 
-    for item in active:
-        if item.id in replaces:
-            item.status = "superseded"
-    ledger = await _ledger(db, user_id, data.week_start)
-    ledger.revision += 1
-    ledger.updated_at = _now()
     if plan is None:
         plan = PersonalPlan(
             id=str(uuid4()),
@@ -1136,10 +1228,7 @@ async def activate_career_learning(
         db.add(plan)
     plan.goal_ids = goal_ids
     plan.actions = actions
-    plan.status = "active"
-    plan.feasibility = "feasible"
-    plan.input_revision_set = data.revisions.model_dump()
-    await db.flush()
+    await _commit_activation(db, plan, data.revisions)
     return await _plan_view(db, user_id, plan)
 
 
@@ -1147,7 +1236,10 @@ async def export_planning_data(db: AsyncSession, user_id: str) -> list[dict]:
     models = (PersonalGoal, PersonalDecision, PersonalPlan, PersonalPlanLog, PersonalPlanLedger)
     result = {}
     for model in models:
-        rows = await db.scalars(select(model).where(model.user_id == user_id))
+        query = select(model).where(model.user_id == user_id)
+        if model in (PersonalGoal, PersonalDecision, PersonalPlan):
+            query = query.where(model.deleted_at.is_(None))
+        rows = await db.scalars(query)
         result[model.__tablename__] = [
             {column.name: getattr(row, column.name) for column in model.__table__.columns}
             for row in rows

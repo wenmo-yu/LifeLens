@@ -167,9 +167,30 @@ async def forget_record(
     record_id: str,
     revision: int,
 ) -> None:
+    from app.services.personal_profile import withdraw_source_claims
+    from app.services.personal_reflection import withdraw_migration_record
+
     row = await _current_for_write(session, user_id, record_id, revision)
     row.deleted_at = datetime.now(UTC)
     row.request_hash = None
+    related = await session.execute(select(
+        PersonalWeekVersion, PersonalRecordVersion.body,
+    ).join(PersonalRecordVersion, (
+        PersonalWeekVersion.source_record_id == PersonalRecordVersion.record_id
+    ) & (
+        PersonalWeekVersion.source_record_revision == PersonalRecordVersion.revision
+    )).where(
+        PersonalWeekVersion.user_id == user_id,
+        PersonalWeekVersion.source_record_id == record_id,
+    ))
+    for week_version, body in related:
+        if week_version.goal and week_version.goal in body:
+            week_version.goal = ""
+        week_version.actions = [
+            {**action, "title": "已撤回来源的行动"}
+            if action.get("title") and action["title"] in body else action
+            for action in week_version.actions
+        ]
     await session.execute(update(PersonalWeekVersion).where(
         PersonalWeekVersion.user_id == user_id,
         PersonalWeekVersion.source_record_id == record_id,
@@ -179,6 +200,8 @@ async def forget_record(
             PersonalRecordVersion.record_id == record_id,
         )
     )
+    await withdraw_source_claims(session, user_id, f"record:{record_id}")
+    await withdraw_migration_record(session, user_id, record_id, row.request_key)
     await scope(session, user_id, PERSONAL_RECORD_DELETION, bump=True)
 
 

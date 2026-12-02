@@ -42,7 +42,7 @@ def proposal(subject="self_report.current_focus", value=None, valid_from=None, p
         "kind": "self_report",
         "value": value or {"text": "目前专注于时序档案"},
         "privacy_scope": privacy,
-        "source_refs": ["record:test"],
+        "source_refs": ["manual:profile"],
     }
     if valid_from:
         payload["valid_from"] = valid_from
@@ -336,7 +336,7 @@ async def test_context_budget_and_cursor(client, private_desktop):
         item["privacy_scope"] == "personal"
         for page in pages for item in page["claims"]
     )
-    assert "record:test" in refs
+    assert "manual:profile" in refs
 
     bad_cursor = await client.get(
         "/api/v1/personal/profile/context", headers=owner,

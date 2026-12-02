@@ -7,7 +7,12 @@ from uuid import uuid4
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+from app.models.personal_profile import (
+    PersonalClaim,
+    PersonalClaimVersion,
+    PersonalImportBatch,
+    PersonalImportMessage,
+)
 from app.runtime.store import check_write_scope, scope
 from app.schemas.personal_profile import ClaimRead, ContextRead, SpecRead
 
@@ -79,6 +84,42 @@ def _as_dict(payload: object) -> dict[str, object]:
     raise ClaimError("陈述内容格式无效")
 
 
+async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> None:
+    from app.services.personal_record import read_record
+
+    for ref in refs:
+        if ref == "manual:profile":
+            continue
+        if not isinstance(ref, str):
+            raise ClaimError("来源引用格式无效")
+        kind, _, key = ref.partition(":")
+        source_id, _, version = key.partition(":")
+        if kind == "record" and source_id and (
+            not version or (version.isascii() and version.isdecimal() and len(version) <= 9)
+        ):
+            try:
+                await read_record(session, user_id, source_id, int(version) if version else None)
+            except LookupError:
+                pass
+            else:
+                continue
+        if kind == "import" and source_id and version:
+            exists = await session.scalar(select(PersonalImportMessage.id).join(
+                PersonalImportBatch, PersonalImportMessage.batch_id == PersonalImportBatch.id,
+            ).where(
+                PersonalImportBatch.user_id == user_id,
+                PersonalImportBatch.deleted_at.is_(None),
+                PersonalImportMessage.user_id == user_id,
+                PersonalImportMessage.batch_id == source_id,
+                PersonalImportMessage.identity == version,
+                PersonalImportMessage.primary_branch.is_(True),
+                PersonalImportMessage.role.in_(("user", "human", "我")),
+            ).limit(1))
+            if exists is not None:
+                continue
+        raise ClaimError("来源不存在、已撤回或无法用于此陈述")
+
+
 async def create_claim(
     session: AsyncSession,
     user_id: str,
@@ -87,6 +128,7 @@ async def create_claim(
     approved: bool = False,
     request_key: str | None = None,
 ) -> ClaimRead:
+    await check_write_scope(session, user_id)
     data = _as_dict(payload)
     if request_key:
         existing = await session.scalar(
@@ -137,6 +179,7 @@ async def create_claim(
     refs = data.get("source_refs") or []
     if not isinstance(refs, list) or len(refs) > 50:
         raise ClaimError("来源引用过多")
+    await _validate_sources(session, user_id, refs)
     now = datetime.now(UTC)
     valid_from = data.get("valid_from")
     valid_to = data.get("valid_to")
@@ -382,8 +425,6 @@ async def decide_claim(
 
 
 async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revision: int) -> None:
-    from app.services.personal_reflection import withdraw_claim_projections
-
     await check_write_scope(session, user_id)
     row = await session.scalar(
         select(PersonalClaim).where(
@@ -396,11 +437,61 @@ async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revis
         raise LookupError("找不到这条陈述")
     if row.revision != revision:
         raise ClaimError("陈述版本已变化，请重新读取")
-    row.deleted_at = datetime.now(UTC)
+    await _withdraw_claims(session, user_id, [row])
+
+
+async def withdraw_source_claims(session: AsyncSession, user_id: str, source: str) -> None:
+    rows = await _versions(session, user_id)
+    affected = {
+        claim.id: claim for claim, version in rows
+        if any(
+            isinstance(ref, str) and (ref == source or ref.startswith(source + ":"))
+            for ref in version.source_refs
+        )
+    }
+    await _withdraw_claims(session, user_id, list(affected.values()))
+
+
+async def import_proposal_ids(
+    session: AsyncSession, user_id: str, batch_id: str, saved_ids: list[str] | None,
+) -> list[str]:
+    if saved_ids is not None:
+        live = set(await session.scalars(select(PersonalClaim.id).where(
+            PersonalClaim.user_id == user_id,
+            PersonalClaim.deleted_at.is_(None),
+            PersonalClaim.id.in_(saved_ids),
+        )))
+        return [claim_id for claim_id in saved_ids if claim_id in live]
+    rows = await session.execute(select(PersonalClaim.id, PersonalClaimVersion.source_refs).join(
+        PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id,
+    ).where(
+        PersonalClaim.user_id == user_id, PersonalClaim.deleted_at.is_(None),
+        PersonalClaim.subject_key == "self_report.import", PersonalClaimVersion.revision == 1,
+    ).order_by(PersonalClaim.created_at, PersonalClaim.id))
+    prefix = f"import:{batch_id}:"
+    return [
+        claim_id for claim_id, refs in rows
+        if any(isinstance(ref, str) and ref.startswith(prefix) for ref in refs)
+    ]
+
+
+async def _withdraw_claims(
+    session: AsyncSession, user_id: str, claims: list[PersonalClaim],
+) -> None:
+    from app.services.personal_reflection import withdraw_projections
+
+    if not claims:
+        return
+    ids = {claim.id for claim in claims}
+    deleted_at = datetime.now(UTC)
+    for claim in claims:
+        claim.deleted_at = deleted_at
     await session.execute(
-        delete(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim_id)
+        delete(PersonalClaimVersion).where(
+            PersonalClaimVersion.user_id == user_id, PersonalClaimVersion.claim_id.in_(ids),
+        )
     )
-    await withdraw_claim_projections(session, user_id, {claim_id})
+    await withdraw_projections(session, user_id, ids)
     await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
     await scope(session, user_id, bump=True)
 

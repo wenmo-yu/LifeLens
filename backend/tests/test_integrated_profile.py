@@ -38,7 +38,7 @@ def proposal(subject, text, *, valid_from=None, valid_to=None):
         "kind": "self_report",
         "value": {"text": text},
         "privacy_scope": "personal",
-        "source_refs": ["record:test"],
+        "source_refs": ["manual:profile"],
     }
     if valid_from:
         payload["valid_from"] = valid_from

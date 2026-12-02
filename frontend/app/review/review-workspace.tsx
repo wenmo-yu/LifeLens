@@ -3,8 +3,9 @@
 import { SiteHeader } from "@/components/site-chrome";
 import {
   commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
-  generateArtifact, listArtifacts, listMigrations, listReviews, previewMigration,
-  reviseReview, type MigrationBatch, type PeriodicReview, type PersonalArtifact,
+  generateArtifact, listArtifacts, listDecisions, listGoals, listMigrations, listReviews,
+  previewContextPack, previewMigration, readPersonalSpec, reviseReview,
+  type ContextSelection, type MigrationBatch, type PeriodicReview, type PersonalArtifact,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
@@ -43,6 +44,7 @@ function ReviewBody() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [reportReviewId, setReportReviewId] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -157,19 +159,27 @@ function ReviewBody() {
 
       <section className={styles.panel} aria-label="产物中心">
         <h2>产物中心</h2>
+        <label className={styles.form}>复盘报告使用的周期
+          <select value={reportReviewId} onChange={(event) => setReportReviewId(event.target.value)}>
+            <option value="">使用近期统计</option>
+            {reviews.map((review) => <option key={review.id} value={review.id}>
+              {review.period_start} 至 {review.period_end}
+            </option>)}
+          </select>
+        </label>
         <div className={styles.actions}>
           {([
             ["review_report", "复盘报告"], ["personal_manual", "个人说明书"],
             ["life_plan", "规划报告"], ["decision_memo", "决策备忘录"],
-            ["context_pack", "选择性上下文包"],
           ] as const).map(([type, label]) => <button key={type} type="button"
             className="secondary" onClick={() => {
               void run(() => generateArtifact({
                 request_key: crypto.randomUUID(), artifact_type: type, title: label,
-                review_id: reviews[0]?.id ?? null,
+                review_id: type === "review_report" ? reportReviewId || null : null,
               }), `${label}草稿已生成，可编辑后再导出。`);
             }}>生成{label}</button>)}
         </div>
+        <ContextPackForm reviews={reviews} onSaved={() => setRefresh((value) => value + 1)} />
         <ul className={styles.list}>{artifacts.map((artifact) => <ArtifactCard key={`${artifact.id}-${artifact.version}`}
           artifact={artifact} onRun={run} onDownload={download} />)}</ul>
       </section>
@@ -192,6 +202,114 @@ function ReviewBody() {
       </section>
     </div>
   </>;
+}
+
+function ContextPackForm({ reviews, onSaved }: {
+  reviews: PeriodicReview[];
+  onSaved: () => void;
+}) {
+  const [inputs, setInputs] = useState<Array<{ field: string; id: string; label: string }>>([]);
+  const [opened, setOpened] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [preview, setPreview] = useState<{
+    selection: ContextSelection; markdown: string; preview_hash: string;
+  } | null>(null);
+
+  async function open() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const [spec, goals, decisions] = await Promise.all([
+        readPersonalSpec(), listGoals(), listDecisions(),
+      ]);
+      setInputs([
+        ...[...spec.confirmed, ...spec.unknown_start]
+          .filter((claim) => claim.privacy_scope === "personal")
+          .map((claim) => ({ field: "claim_ids", id: claim.id, label: claim.excerpt })),
+        ...goals.map((goal) => ({ field: "goal_ids", id: goal.id, label: goal.title })),
+        ...decisions.map((decision) => ({
+          field: "decision_ids", id: decision.id, label: decision.question,
+        })),
+      ]);
+      setOpened(true);
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function renderPreview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const selection = {
+      claim_ids: data.getAll("claim_ids").map(String),
+      goal_ids: data.getAll("goal_ids").map(String),
+      decision_ids: data.getAll("decision_ids").map(String),
+      review_id: String(data.get("review_id") ?? "") || null,
+    };
+    setBusy(true);
+    setMessage("");
+    setPreview(null);
+    try {
+      setPreview({ selection, ...await previewContextPack(selection) });
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!preview) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await generateArtifact({
+        request_key: crypto.randomUUID(), artifact_type: "context_pack", title: "选择性上下文包",
+        context_selection: preview.selection, preview_hash: preview.preview_hash,
+      });
+      setPreview(null);
+      setOpened(false);
+      setMessage("上下文包已保存，可在产物列表下载。");
+      onSaved();
+    } catch (error) {
+      setPreview(null);
+      setMessage(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className={styles.form}>
+    {message && <p role="status">{message}</p>}
+    {opened ? <>
+      <form className={styles.form} onSubmit={(event) => { void renderPreview(event); }}
+        onChange={() => setPreview(null)}>
+        <fieldset disabled={busy}>
+          <legend>选择要放入上下文包的内容</legend>
+          {inputs.map((item) => <label key={item.id}>
+            <input type="checkbox" name={item.field} value={item.id} /> {item.label}
+          </label>)}
+          <label>复盘观察
+            <select name="review_id">
+              <option value="">不包含</option>
+              {reviews.filter((review) => review.status === "confirmed").map((review) =>
+                <option key={review.id} value={review.id}>{review.period_start} 至 {review.period_end}</option>,
+              )}
+            </select>
+          </label>
+        </fieldset>
+        <button type="submit" className="secondary" disabled={busy}>预览实际正文</button>
+      </form>
+      {preview && <>
+        <label>核对上下文包正文<textarea value={preview.markdown} rows={8} readOnly /></label>
+        <button type="button" disabled={busy} onClick={() => { void save(); }}>确认并保存</button>
+      </>}
+    </> : <button type="button" className="secondary" disabled={busy}
+      onClick={() => { void open(); }}>选择上下文包内容</button>}
+  </div>;
 }
 
 function ArtifactCard({ artifact, onRun, onDownload }: {
