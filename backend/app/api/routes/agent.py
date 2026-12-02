@@ -263,6 +263,20 @@ async def preview_approval(
                 *changes,
             ]),
         )
+    if approval.tool == "activate_career_learning":
+        revisions = args.get("revisions") or {}
+        return ApprovalPreview(
+            tool=approval.tool,
+            target=str(args.get("title") or "激活职业学习步骤"),
+            content="\n".join([
+                f"学习记录 {args.get('learning_id')}",
+                f"目标 {args.get('goal_id')}",
+                f"周窗口 {args.get('week_start')}",
+                f"预留 {args.get('planned_minutes')} 分钟",
+                f"容量版本 {revisions.get('capacity_revision')} · "
+                f"账本版本 {revisions.get('ledger_revision')}",
+            ]),
+        )
     if sources := career_tools.DRAFT_SOURCES.get(approval.tool):
         needs_fact_confirmation = False
         try:

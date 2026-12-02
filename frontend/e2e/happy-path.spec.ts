@@ -182,7 +182,7 @@ test("marketing pages reach the workbench", async ({ page }) => {
 test("Web navigation exposes the personal workbench", async ({ page }) => {
   await page.goto("/workspace");
   await expect(page.getByRole("complementary", { name: "站点导航" })).toBeVisible();
-  for (const href of ["/records", "/week", "/import", "/profile", "/planning", "/review"]) {
+  for (const href of ["/records", "/week", "/import", "/profile", "/planning", "/review", "/interview"]) {
     await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
   }
 
@@ -193,6 +193,7 @@ test("Web navigation exposes the personal workbench", async ({ page }) => {
     ["/profile", "个人档案与说明书"],
     ["/planning", "目标与计划"],
     ["/review", "复盘与产物"],
+    ["/interview", "可恢复访谈"],
   ];
   for (const [href, heading] of headings) {
     await page.goto(href);

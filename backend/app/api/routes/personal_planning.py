@@ -7,7 +7,9 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_owner
 from app.schemas.personal_planning import (
+    CareerActivation,
     CareerAdoption,
+    DecisionCandidateRead,
     DecisionChoice,
     DecisionInput,
     DecisionRead,
@@ -98,6 +100,20 @@ async def create_decision(payload: DecisionInput, db: Session, authorization: Au
     )
 
 
+@router.post(
+    "/decisions/{decision_id}/candidate",
+    response_model=DecisionCandidateRead,
+)
+async def propose_decision_candidate(
+    decision_id: str, db: Session, authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await planning.decision_candidate(db, owner, decision_id)
+    except (planning.PlanConflict, LookupError) as exc:
+        raise _error(exc) from exc
+
+
 @router.post("/decisions/{decision_id}/choice", response_model=DecisionRead)
 async def choose_decision(
     decision_id: str, payload: DecisionChoice, db: Session, authorization: Auth = None,
@@ -138,6 +154,17 @@ async def save_plan_draft(payload: PlanInput, db: Session, authorization: Auth =
 async def update_plan_draft(payload: PlanDraftUpdate, db: Session, authorization: Auth = None):
     return await _save(
         db, planning.update_draft, await personal_owner(db, authorization, "write"), payload,
+    )
+
+
+@router.post("/plans/career-learning/activate", response_model=PlanRead)
+async def activate_career_learning(
+    payload: CareerActivation, db: Session, authorization: Auth = None,
+):
+    _week(payload.week_start)
+    return await _save(
+        db, planning.activate_career_learning,
+        await personal_owner(db, authorization, "write"), payload,
     )
 
 

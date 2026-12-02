@@ -81,6 +81,22 @@ class DecisionRead(BaseModel):
     created_at: datetime
 
 
+class DecisionCandidateRead(BaseModel):
+    """A model proposal that is never persisted as the user's decision."""
+
+    decision_id: str
+    revision: int
+    question: str
+    options: list[str]
+    criteria: list[str]
+    selected_option: str
+    rationale: str
+    provider: str
+    model: str
+    fallback: bool = False
+    fallback_reason: str | None = None
+
+
 class PlanRevisions(_Strict):
     capacity_revision: int = Field(ge=0)
     ledger_revision: int = Field(ge=0)
@@ -192,3 +208,17 @@ class CareerAdoption(_Strict):
     planned_minutes: int = Field(ge=1, le=10_080)
     week_start: date
     revisions: PlanRevisions
+
+
+class CareerActivation(_Strict):
+    """One approved career-learning step activated through the shared ledger."""
+
+    request_key: UUID
+    learning_id: str = Field(min_length=1, max_length=36)
+    goal_id: str = Field(min_length=1, max_length=36)
+    title: str = Field(min_length=1, max_length=500)
+    planned_minutes: int = Field(ge=1, le=10_080)
+    week_start: date
+    revisions: PlanRevisions
+    plan_id: str | None = None
+    plan_revision: int | None = Field(default=None, ge=1)

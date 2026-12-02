@@ -41,6 +41,7 @@ async def owned_plan(session: AsyncSession, user_id: str, plan_id: str) -> JobAn
 
 def progress_item(row: LearningProgress) -> dict:
     return {
+        "id": row.id,
         "skill": row.skill, "stage": row.stage, "status": row.status, "revision": row.revision,
         "actual_hours": row.actual_hours, "evidence_ids": row.evidence_ids, "note": row.note,
     }

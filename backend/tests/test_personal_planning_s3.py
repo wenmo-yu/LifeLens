@@ -329,3 +329,160 @@ async def test_career_learning_adoption_keeps_history_display_only(session_facto
         assert adopted.actions[0].planned_minutes == 120
         assert adopted.actions[0].actual_minutes == 0
         assert Decimal(str(learning.actual_hours)) == Decimal(8)
+
+
+class _CandidateProvider:
+    diagnostics = {"provider": "fixture", "model": "decision-v1"}
+
+    def __init__(self, selected: str):
+        self.selected = selected
+
+    async def generate_json(self, *, system_prompt, user_prompt, schema, operation="generation"):
+        assert operation == "personal.decision_candidate"
+        assert "不要" in system_prompt
+        return {"selected_option": self.selected, "rationale": "按你给出的标准更合适"}
+
+
+async def test_model_candidate_is_not_saved_without_explicit_choice(
+    client, private_desktop, monkeypatch,
+):
+    owner = await register(client, "planning-owner")
+    created = await client.post(DECISIONS, headers=owner, json={
+        "request_key": key(), "question": "先做哪一项？",
+        "options": ["作品集", "认证考试"], "criteria": ["截止日期"],
+        "assumptions": "每周 12 小时",
+    })
+    assert created.status_code == 201
+    decision = created.json()
+    monkeypatch.setattr(planning, "get_llm_provider", lambda role: _CandidateProvider("认证考试"))
+
+    proposal = await client.post(
+        f"{DECISIONS}/{decision['id']}/candidate", headers=owner,
+    )
+    assert proposal.status_code == 200, proposal.text
+    candidate = proposal.json()
+    assert candidate["selected_option"] == "认证考试"
+    assert candidate["provider"] == "fixture"
+    assert candidate["fallback"] is False
+
+    stored = (await client.get(DECISIONS, headers=owner)).json()
+    assert stored[0]["selected_option"] is None
+    assert stored[0]["revision"] == decision["revision"]
+
+    chosen = await client.post(f"{DECISIONS}/{decision['id']}/choice", headers=owner, json={
+        "revision": decision["revision"], "selected_option": candidate["selected_option"],
+        "rationale": candidate["rationale"],
+    })
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["decided_at"]
+
+    after = await client.post(f"{DECISIONS}/{decision['id']}/candidate", headers=owner)
+    assert after.status_code == 409
+
+
+async def test_model_candidate_falls_back_without_writing(client, private_desktop, monkeypatch):
+    from app.llm.provider import DemoProvider
+
+    owner = await register(client, "planning-owner")
+    created = await client.post(DECISIONS, headers=owner, json={
+        "request_key": key(), "question": "先做哪一项？",
+        "options": ["作品集", "认证考试"], "criteria": [], "assumptions": "",
+    })
+    assert created.status_code == 201
+    decision = created.json()
+    monkeypatch.setattr(planning, "get_llm_provider", lambda role: DemoProvider())
+
+    proposal = await client.post(
+        f"{DECISIONS}/{decision['id']}/candidate", headers=owner,
+    )
+    assert proposal.status_code == 200, proposal.text
+    candidate = proposal.json()
+    assert candidate["selected_option"] == "作品集"
+    assert candidate["fallback"] is True
+    assert candidate["provider"] == "demo"
+    assert (await client.get(DECISIONS, headers=owner)).json()[0]["selected_option"] is None
+
+
+async def test_career_learning_activation_uses_one_shared_ledger(session_factory):
+    from app.schemas.personal_week import WeekCapacity
+    from app.services import personal_week as weeks
+
+    owner = "planning-owner"
+    async with session_factory() as db:
+        week = await weeks.set_capacity(db, owner, WEEK, WeekCapacity(
+            revision=0, time_zone="Asia/Shanghai", capacity_minutes=480,
+            goal="本周学习 Python",
+        ))
+        goal = await planning.create_goal(db, owner, type("Data", (), {
+            "request_key": uuid.uuid4(), "title": "学习 Python", "domain": "career",
+            "priority": 1, "success_criteria": "完成项目", "target_date": None,
+            "status": "active",
+        })())
+        learning = LearningProgress(
+            user_id=owner, plan_id="analysis-1", skill="Python", stage=1,
+        )
+        db.add(learning)
+        await db.flush()
+        await db.commit()
+
+        revisions = PlanRevisions(
+            capacity_revision=week.revision, ledger_revision=0,
+            goal_revisions={goal.id: goal.revision},
+        )
+        first = await planning.activate_career_learning(db, owner, type("Data", (), {
+            "request_key": uuid.uuid4(), "learning_id": learning.id, "goal_id": goal.id,
+            "title": "Python 实践", "planned_minutes": 120, "week_start": WEEK,
+            "revisions": revisions, "plan_id": None, "plan_revision": None,
+        })())
+        assert first.status == "active"
+        assert first.actions[0].origin == "career_learning"
+        assert first.ledger_revision == 1
+        assert first.reserved_minutes == 120
+
+        second = await planning.activate_career_learning(db, owner, type("Data", (), {
+            "request_key": uuid.uuid4(), "learning_id": learning.id, "goal_id": goal.id,
+            "title": "Python 实践", "planned_minutes": 120, "week_start": WEEK,
+            "revisions": PlanRevisions(
+                capacity_revision=week.revision, ledger_revision=1,
+                goal_revisions={goal.id: goal.revision},
+            ),
+            "plan_id": None, "plan_revision": None,
+        })())
+        assert second.id == first.id
+        assert second.ledger_revision == 1
+        await db.commit()
+
+        with pytest.raises(planning.PlanConflict):
+            await planning.activate_career_learning(db, owner, type("Data", (), {
+                "request_key": uuid.uuid4(), "learning_id": learning.id, "goal_id": goal.id,
+                "title": "Python 进阶", "planned_minutes": 180, "week_start": WEEK,
+                "revisions": PlanRevisions(
+                    capacity_revision=week.revision, ledger_revision=1,
+                    goal_revisions={goal.id: goal.revision},
+                ),
+                "plan_id": None, "plan_revision": None,
+            })())
+        summary = await planning.week_ledger_summary(db, owner, WEEK)
+        assert summary["revision"] == 1
+        assert summary["plan_count"] == 1
+        assert summary["reserved_minutes"] == 120
+
+
+async def test_agent_activation_is_gated_by_approval(session_factory):
+    from app.runtime.agent import tools
+
+    args = {
+        "learning_id": "learning-1", "goal_id": "goal-1", "title": "Python 实践",
+        "planned_minutes": 120, "week_start": WEEK.isoformat(),
+        "revisions": {
+            "capacity_revision": 0, "ledger_revision": 0, "goal_revisions": {"goal-1": 1},
+        },
+    }
+    assert "activate_career_learning" in tools.write_tools()
+    async with session_factory() as db:
+        with pytest.raises(tools.ToolRejected) as exc:
+            await tools.invoke(
+                db, user_id="planning-owner", name="activate_career_learning",
+                args=args, run_id="run-1", invocation_id="call-1",
+            )
+    assert exc.value.code == "approval_required"

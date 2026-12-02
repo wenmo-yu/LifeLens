@@ -1891,6 +1891,40 @@ export function chooseDecision(id: string, input: {
     method: "POST", body: JSON.stringify(input),
   });
 }
+export type InterviewQuestion = {
+  id: string; prompt: string; answer: string | null; skipped: boolean;
+  answered_at: string | null;
+};
+export type PersonalInterview = {
+  id: string; topic: string; status: string; revision: number;
+  questions: InterviewQuestion[]; answered_count: number; skipped_count: number;
+  remaining_count: number; created_at: string; updated_at: string;
+};
+export function listInterviews(signal?: AbortSignal) {
+  return request<PersonalInterview[]>("/personal/interviews", { signal });
+}
+export function createInterview(input: {
+  request_key: string; topic: string; questions: string[];
+}) {
+  return request<PersonalInterview>("/personal/interviews", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function answerInterview(
+  id: string,
+  input: { request_key: string; revision: number; question_id: string; answer?: string; skipped?: boolean },
+) {
+  return request<PersonalInterview>(`/personal/interviews/${id}/answer`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function changeInterviewStatus(
+  id: string, input: { revision: number; status: "active" | "paused" | "completed" },
+) {
+  return request<PersonalInterview>(`/personal/interviews/${id}/status`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
 export function listPlans(week?: string, signal?: AbortSignal) {
   const query = week ? `?week=${encodeURIComponent(week)}` : "";
   return request<PersonalPlan[]>(`/personal/plans${query}`, { signal });

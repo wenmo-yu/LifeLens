@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review";
+type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review" | "interview";
 
 const links: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
@@ -25,6 +25,7 @@ const crumbs: Record<Page, string> = {
   import: "资料导入",
   planning: "目标与计划",
   review: "复盘与产物",
+  interview: "可恢复访谈",
 };
 const productLinks = [
   { href: "/records", label: "个人记录", page: "records" },
@@ -33,6 +34,7 @@ const productLinks = [
   { href: "/profile", label: "个人档案", page: "profile" },
   { href: "/planning", label: "目标与计划", page: "planning" },
   { href: "/review", label: "复盘与产物", page: "review" },
+  { href: "/interview", label: "可恢复访谈", page: "interview" },
   { href: "/agent", label: "职业 Agent", page: "agent" },
   { href: "/workspace", label: "资料与结果", page: "workspace" },
   { href: "/settings", label: "设置", page: "settings" },

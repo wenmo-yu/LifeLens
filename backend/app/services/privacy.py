@@ -34,6 +34,7 @@ from app.security import Principal
 from app.security.auth import DELETED_ACCOUNT
 from app.services.audit import add_audit_event
 from app.services.personal_import import purge_batches
+from app.services.personal_interview import export_interview_data, purge_interviews
 from app.services.personal_planning import export_planning_data, purge_planning
 from app.services.personal_profile import export_profile_data, purge_claims
 from app.services.personal_record import export_record_history, purge_records
@@ -177,6 +178,7 @@ async def export_user_data(
     personal_weeks = await export_week_data(session, user_id)
     personal_profile = await export_profile_data(session, user_id)
     personal_planning_data = await export_planning_data(session, user_id)
+    personal_interview_data = await export_interview_data(session, user_id)
     personal_reflection_data = await export_reflection_data(session, user_id)
     runs = list(await session.scalars(select(AgentRun).where(AgentRun.user_id == user_id)))
     steps = list(await session.scalars(select(RunStep).where(RunStep.user_id == user_id)))
@@ -273,6 +275,7 @@ async def export_user_data(
         "personal_weeks": personal_weeks,
         "personal_profile": personal_profile,
         "personal_planning": personal_planning_data,
+        "personal_interviews": personal_interview_data,
         "personal_reflection": personal_reflection_data,
         "user_id": user_id,
         "exported_at": datetime.now(UTC).isoformat(),
@@ -799,6 +802,7 @@ async def delete_user_account(
     await purge_claims(session, user_id)
     await purge_batches(session, user_id)
     await purge_planning(session, user_id)
+    await purge_interviews(session, user_id)
     await purge_reflection(session, user_id)
 
     pending_ids = set(await session.scalars(
