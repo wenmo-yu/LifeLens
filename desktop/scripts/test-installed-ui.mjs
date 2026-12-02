@@ -34,6 +34,15 @@ try {
   await page.reload();
   await expect(page.getByRole("button", { name: /Windows 安装验收的合成记录/ })).toBeVisible();
 
+  let remoteRequests = 0;
+  await page.route("https://installed-smoke.invalid/**", async (route) => {
+    remoteRequests += 1;
+    await route.abort();
+  });
+  await page.evaluate(() => {
+    sessionStorage.setItem("lifelens_desktop_server", "https://installed-smoke.invalid/api/v1");
+  });
+
   await page.goto(new URL("/import/", url).href);
   await page.getByLabel("文件名").fill("installed-sample.md");
   await page.getByLabel("文件内容（ZIP 使用 Base64）").fill("# Windows 安装验收\n今天完成了合成测试笔记。");
@@ -76,6 +85,7 @@ try {
   expect(await readFile(await (await downloaded).path(), "utf8")).toContain("已知实际投入 30 分钟");
   await page.getByRole("region", { name: "产物中心" }).getByRole("button", { name: "删除" }).click();
   await expect(page.getByLabel("复盘报告正文")).toHaveCount(0);
+  expect(remoteRequests).toBe(0);
 } finally {
   await browser.close();
 }

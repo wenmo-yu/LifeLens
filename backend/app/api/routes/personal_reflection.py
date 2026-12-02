@@ -113,7 +113,7 @@ async def export_artifact(
 @router.delete("/artifacts/{artifact_id}", status_code=204)
 async def forget_artifact(artifact_id: str, db: Session, authorization: Auth = None):
     await _save(
-        db, reflection.forget_artifact, await personal_owner(db, authorization, "write"),
+        db, reflection.forget_artifact, await personal_owner(db, authorization, "delete"),
         artifact_id,
     )
 

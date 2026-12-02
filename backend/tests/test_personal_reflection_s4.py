@@ -129,8 +129,16 @@ async def test_review_versions_and_artifacts(client, private_desktop):
     assert as_json.status_code == 200 and as_json.json()["version"] == 2
     assert (await client.get(f"{ARTIFACTS}/{saved['id']}", headers=other)).status_code == 404
 
+    token = await client.post("/api/v1/auth/tokens", headers=owner, json={
+        "user_id": "reflection-owner", "name": "只能写入", "scopes": ["write"],
+    })
+    assert token.status_code == 200, token.text
+    writer = {"Authorization": "Bearer " + token.json()["token"]}
+    assert (await client.delete(f"{ARTIFACTS}/{saved['id']}", headers=writer)).status_code == 403
     assert (await client.delete(f"{ARTIFACTS}/{saved['id']}", headers=owner)).status_code == 204
     assert (await client.get(f"{ARTIFACTS}/{saved['id']}", headers=owner)).status_code == 404
+    archive = await client.get("/api/v1/privacy/reflection-owner/export", headers=owner)
+    assert archive.status_code == 200 and "用户确认版" not in archive.text
 
 
 async def test_context_pack_excludes_sensitive(client, private_desktop):
@@ -268,8 +276,9 @@ async def test_migration_preview_commit_and_idempotency(client, private_desktop)
     assert any("历史工时 6 小时" in item["body"] for item in records)
     again = await client.post(f"{MIGRATIONS}/{batch['id']}/commit", headers=owner)
     assert again.status_code == 200 and again.json()["summary"]["committed_count"] == 3
-    assert again.json()["mapping"] == committed.json()["mapping"]
-    assert all("target_id" in item for entries in again.json()["mapping"].values() for item in entries)
+    mapping = again.json()["mapping"]
+    assert mapping == committed.json()["mapping"]
+    assert all("target_id" in item for entries in mapping.values() for item in entries)
     assert len((await client.get("/api/v1/personal/records", headers=owner)).json()) == 3
 
     replay = await client.post(f"{MIGRATIONS}/preview", headers=owner, json={

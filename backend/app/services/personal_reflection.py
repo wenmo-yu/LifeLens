@@ -486,6 +486,10 @@ async def forget_artifact(db: AsyncSession, user_id: str, artifact_id: str) -> N
         raise LookupError("找不到该产物")
     for row in rows:
         row.deleted_at = _now()
+        row.title = ""
+        row.content = {}
+        row.input_manifest = {}
+        row.source_refs = []
 
 
 def _migration_view(row: PersonalMigrationBatch) -> MigrationRead:

@@ -768,12 +768,18 @@ export function saveWeekAdjustment(week: string, revision: number, goal: string)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await scopedFetch(path, {
+  const response = await workspaceFetch(path, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
   if (!response.ok) throw await responseError(response);
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+function workspaceFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (path.startsWith("/personal/")) return localPersonalFetch(path.slice("/personal".length), init);
+  return scopedFetch(path, init);
 }
 
 async function upload<T>(path: string, form: FormData, headers?: Record<string, string>): Promise<T> {
@@ -787,7 +793,7 @@ async function upload<T>(path: string, form: FormData, headers?: Record<string, 
 }
 
 async function requestText(path: string): Promise<string> {
-  const response = await scopedFetch(path);
+  const response = await workspaceFetch(path);
   if (!response.ok) throw await responseError(response);
   return response.text();
 }
