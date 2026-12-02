@@ -1837,7 +1837,7 @@ export type PersonalDecision = {
 };
 export type DecisionCandidate = {
   decision_id: string; revision: number; question: string; options: string[];
-  criteria: string[]; selected_option: string; rationale: string;
+  criteria: string[]; selected_option: string | null; rationale: string;
   provider: string; model: string; fallback: boolean; fallback_reason: string | null;
 };
 export type PlanAction = {

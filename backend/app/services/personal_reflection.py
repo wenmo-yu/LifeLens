@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.personal_planning import PersonalPlan
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.models.personal_record import PersonalRecord
 from app.models.personal_reflection import (
@@ -85,8 +86,29 @@ def _week_starts(start: date, end: date) -> list[date]:
 async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> dict:
     goals = await planning.list_goals(db, user_id)
     decisions = await planning.list_decisions(db, user_id)
-    plans = await planning.list_plans(db, user_id, limit=50)
-    in_period = [plan for plan in plans if start <= plan.week_start <= end]
+    # B15：先按窗口在数据库过滤并分页读取，不能取最近 50 条再过滤，
+    # 否则跨年复盘会丢失更早的计划与真实投入。
+    in_period: list = []
+    offset = 0
+    while True:
+        batch = list(await db.scalars(
+            select(PersonalPlan)
+            .where(
+                PersonalPlan.user_id == user_id,
+                PersonalPlan.deleted_at.is_(None),
+                PersonalPlan.week_start >= start,
+                PersonalPlan.week_start <= end,
+            )
+            .order_by(PersonalPlan.week_start, PersonalPlan.id)
+            .limit(500)
+            .offset(offset)
+        ))
+        in_period.extend(batch)
+        if len(batch) < 500:
+            break
+        offset += 500
+    plans = [await planning._plan_view(db, user_id, plan) for plan in in_period]
+    in_period = plans
     week_views = [await weeks.read_week(db, user_id, week) for week in _week_starts(start, end)]
     claim_rows = await db.execute(
         select(PersonalClaim, PersonalClaimVersion).join(
@@ -109,7 +131,28 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         }
         for row, version in claim_rows
     ]
-    actions = [action for plan in in_period for action in plan.actions]
+    # B15/R47：实际投入必须包含普通周日志与多目标行动日志。
+    # 两类 action id 属于不同域，用来源前缀区分，避免同 id 被误合并或重复计数。
+    actions: list[dict] = [
+        {
+            "key": f"plan:{plan.id}:{action.id}",
+            "actual_minutes": action.actual_minutes,
+            "completed": action.completed,
+        }
+        for plan in in_period for action in plan.actions
+    ]
+    seen_week_logs: set[tuple] = set()
+    for week_view in week_views:
+        for log in week_view.logs:
+            identity = (str(log.action_id), log.occurred_on, log.actual_minutes)
+            if identity in seen_week_logs:
+                continue
+            seen_week_logs.add(identity)
+            actions.append({
+                "key": f"week:{identity}",
+                "actual_minutes": log.actual_minutes,
+                "completed": log.completed,
+            })
     summary = {
         "insufficient_data": not (goals or decisions or in_period or claims or any(
             week.revision > 0 for week in week_views
@@ -120,9 +163,9 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         "plan_count": len(in_period),
         "active_plan_count": sum(1 for plan in in_period if plan.status == "active"),
         "action_count": len(actions),
-        "completed_action_count": sum(1 for action in actions if action.completed),
-        "known_actual_minutes": sum(action.actual_minutes for action in actions),
-        "unknown_actual_entries": sum(1 for action in actions if action.actual_minutes is None),
+        "completed_action_count": sum(1 for action in actions if action["completed"]),
+        "known_actual_minutes": sum(action["actual_minutes"] or 0 for action in actions),
+        "unknown_actual_entries": sum(1 for action in actions if action["actual_minutes"] is None),
         "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
         "needs_replan_weeks": sum(1 for item in week_views if item.needs_replan),
         "claim_count": len(claims),

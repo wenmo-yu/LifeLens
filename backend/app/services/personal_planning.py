@@ -106,6 +106,65 @@ async def _logs(db: AsyncSession, user_id: str, plan_ids: list[str]) -> list[Per
     )
 
 
+async def _lineage_ids(db: AsyncSession, user_id: str, logical_key: str) -> list[str]:
+    """同一逻辑计划的所有版本 ID；实际投入按稳定行动身份跨版本保留。"""
+    rows = await db.scalars(
+        select(PersonalPlan.id).where(
+            PersonalPlan.user_id == user_id,
+            PersonalPlan.logical_key == logical_key,
+            PersonalPlan.deleted_at.is_(None),
+        )
+    )
+    return list(rows)
+
+
+def _action_logs(logs: list[PersonalPlanLog], action_id: str) -> list[PersonalPlanLog]:
+    """匹配稳定行动身份；旧日志没有 action_id 时退回兼容旧 plan_id 的调用方。"""
+    return [item for item in logs if item.action_id == action_id]
+
+
+async def _lineage_logs(
+    db: AsyncSession, user_id: str, logical_key: str
+) -> list[PersonalPlanLog]:
+    return await _logs(db, user_id, await _lineage_ids(db, user_id, logical_key))
+
+
+async def _all_plan_logs_for_week(
+    db: AsyncSession, user_id: str, week: date
+) -> list[PersonalPlanLog]:
+    """该用户该周的全部有效实际日志，仅以真实日志为事实来源，不依赖计划状态。
+
+    日志归属由行动的稳定 ID 与其所属周决定，不随 plan_id 版本切换或计划暂停/
+    取消而消失。行动 ID 相同但在其他周的日志不会混入。
+    """
+    plans = list(
+        await db.scalars(
+            select(PersonalPlan).where(
+                PersonalPlan.user_id == user_id,
+                PersonalPlan.week_start == week,
+                PersonalPlan.deleted_at.is_(None),
+            )
+        )
+    )
+    action_ids: set[str] = set()
+    for plan in plans:
+        for action in plan.actions:
+            if (action.get("week_start") or week.isoformat()) == week.isoformat():
+                action_ids.add(action["id"])
+    if not action_ids:
+        return []
+    return list(
+        await db.scalars(
+            select(PersonalPlanLog)
+            .where(
+                PersonalPlanLog.user_id == user_id,
+                PersonalPlanLog.action_id.in_(action_ids),
+            )
+            .order_by(PersonalPlanLog.created_at, PersonalPlanLog.id)
+        )
+    )
+
+
 async def _goal_by_id(db: AsyncSession, user_id: str, goal_id: str) -> PersonalGoal | None:
     return await db.scalar(
         select(PersonalGoal).where(
@@ -119,38 +178,32 @@ async def _goal_by_id(db: AsyncSession, user_id: str, goal_id: str) -> PersonalG
 async def _plan_view(db: AsyncSession, user_id: str, row: PersonalPlan) -> PlanRead:
     ledger = await db.get(PersonalPlanLedger, (user_id, row.week_start))
     week = await weeks.read_week(db, user_id, row.week_start)
-    logs = await _logs(db, user_id, [row.id])
+    # B02：同一逻辑计划的所有版本日志按稳定行动身份展示，换版本不丢历史投入。
+    logs = await _lineage_logs(db, user_id, row.logical_key)
     actions = _plan_action_view(row.actions, logs)
-    own_actions = [action for action in actions if action.week_start == row.week_start]
-    active = list(
-        await db.scalars(
-            select(PersonalPlan).where(
-                PersonalPlan.user_id == user_id,
-                PersonalPlan.week_start == row.week_start,
-                PersonalPlan.status == "active",
-                PersonalPlan.deleted_at.is_(None),
+    # B01：实际投入来自全域真实日志，即使计划已暂停/取消也不退出账本；
+    # 预留只统计仍 active 的计划，暂停/取消立即释放未执行部分。
+    totals = await _week_totals(db, user_id, row.week_start)
+    spent = totals["spent"]
+    # 草稿未被激活，其假设占用只作展示、不进入已占用；已激活计划用全域统一口径。
+    if row.status in {"active", "paused", "cancelled", "completed", "superseded"}:
+        reserved = totals["reserved"]
+    else:
+        other_actions: list[PlanActionRead] = []
+        for plan in totals["active"]:
+            if plan.id == row.id:
+                continue
+            lineage = await _lineage_logs(db, user_id, plan.logical_key)
+            other_actions.extend(
+                action
+                for action in _plan_action_view(plan.actions, lineage)
+                if action.week_start == row.week_start
             )
-        )
-    )
-    other_ids = [item.id for item in active if item.id != row.id]
-    other_logs = await _logs(db, user_id, other_ids)
-    other_actions: list[PlanActionRead] = []
-    for plan in active:
-        if plan.id == row.id:
-            continue
-        other_actions.extend(
-            action
-            for action in _plan_action_view(plan.actions, other_logs)
-            if action.week_start == row.week_start
-        )
-    spent = (
-        week.spent_minutes
-        + sum(action.actual_minutes for action in own_actions)
-        + sum(action.actual_minutes for action in other_actions)
-    )
-    reserved = (
-        week.reserved_minutes + _reserved(own_actions) + _reserved(other_actions)
-    )
+        reserved = week.reserved_minutes + _reserved(other_actions)
+        # 草稿列表的 available 是“若激活本草稿”的预估，而非全域已占用；
+        # 全域权威余量由 week_ledger_summary 提供。
+        own_actions = [action for action in actions if action.week_start == row.week_start]
+        reserved += _reserved(own_actions)
     capacity = week.capacity_minutes
     available = capacity - spent - reserved if capacity is not None else None
     return PlanRead(
@@ -179,9 +232,15 @@ async def ledger_revision(db: AsyncSession, user_id: str, week: date) -> int:
     return row.revision if row else 0
 
 
-async def week_ledger_summary(db: AsyncSession, user_id: str, week: date) -> dict:
-    """按与激活校验相同的口径汇总周容量；周计划本身仍是权威输入。"""
+async def _week_totals(db: AsyncSession, user_id: str, week: date) -> dict:
+    """B01/B02 统一口径：实际投入按全域真实日志，预留只算 active 计划。
+
+    - spent：周计划自身投入 + 该周所有计划的真实日志（含暂停/取消/历史版本），
+      按稳定 action id 去重，不重复计时。
+    - reserved：周计划自身预留 + 仅 active 计划中未完成行动的剩余预留。
+    """
     view = await weeks.read_week(db, user_id, week)
+    all_logs = await _all_plan_logs_for_week(db, user_id, week)
     active = list(
         await db.scalars(
             select(PersonalPlan).where(
@@ -192,16 +251,58 @@ async def week_ledger_summary(db: AsyncSession, user_id: str, week: date) -> dic
             )
         )
     )
-    logs = await _logs(db, user_id, [item.id for item in active])
-    actions: list[PlanActionRead] = []
+    reserved_actions: list[PlanActionRead] = []
     for plan in active:
-        actions.extend(
+        lineage = await _lineage_logs(db, user_id, plan.logical_key)
+        reserved_actions.extend(
             action
-            for action in _plan_action_view(plan.actions, logs)
+            for action in _plan_action_view(plan.actions, lineage)
             if action.week_start == week
         )
-    spent = view.spent_minutes + sum(action.actual_minutes for action in actions)
-    reserved = view.reserved_minutes + _reserved(actions)
+    # 同一稳定行动 ID 若被多个 active 计划引用，预留不重复计算。
+    by_action: dict[str, PlanActionRead] = {}
+    for action in reserved_actions:
+        by_action.setdefault(action.id, action)
+    spent = view.spent_minutes + sum(item.actual_minutes or 0 for item in all_logs)
+    reserved = view.reserved_minutes + _reserved(list(by_action.values()))
+    return {"view": view, "active": active, "spent": spent, "reserved": reserved}
+
+
+async def cross_entry_usage(db: AsyncSession, user_id: str, week: date) -> dict:
+    """多目标计划在同一周窗口的资源占用，供普通周计划做统一准入。"""
+    view = await weeks.read_week(db, user_id, week)
+    all_logs = await _all_plan_logs_for_week(db, user_id, week)
+    active = list(
+        await db.scalars(
+            select(PersonalPlan).where(
+                PersonalPlan.user_id == user_id,
+                PersonalPlan.week_start == week,
+                PersonalPlan.status == "active",
+                PersonalPlan.deleted_at.is_(None),
+            )
+        )
+    )
+    by_action: dict[str, PlanActionRead] = {}
+    for plan in active:
+        lineage = await _lineage_logs(db, user_id, plan.logical_key)
+        for action in _plan_action_view(plan.actions, lineage):
+            if action.week_start == week:
+                by_action.setdefault(action.id, action)
+    return {
+        "spent": sum(item.actual_minutes or 0 for item in all_logs),
+        "reserved": _reserved(list(by_action.values())),
+        "plan_count": len(active),
+        "capacity_revision": view.revision,
+    }
+
+
+async def week_ledger_summary(db: AsyncSession, user_id: str, week: date) -> dict:
+    """按与激活校验相同的口径汇总周容量；周计划本身仍是权威输入。"""
+    totals = await _week_totals(db, user_id, week)
+    view = totals["view"]
+    active = totals["active"]
+    spent = totals["spent"]
+    reserved = totals["reserved"]
     capacity = view.capacity_minutes
     available = capacity - spent - reserved if capacity is not None else None
     ledger = await db.get(PersonalPlanLedger, (user_id, week))
@@ -310,33 +411,32 @@ async def _validate(
         if action.get("due_date") and date.fromisoformat(action["due_date"]) < week:
             conflicts.append(f"行动 {action['title']} 的截止日期早于本周")
 
-    active = list(
-        await db.scalars(
-            select(PersonalPlan).where(
-                PersonalPlan.user_id == user_id,
-                PersonalPlan.week_start == week,
-                PersonalPlan.status == "active",
-                PersonalPlan.deleted_at.is_(None),
-            )
-        )
-    )
-    active = [plan for plan in active if plan.id != exclude_id]
-    plan_ids = [plan.id for plan in active]
-    logs = await _logs(db, user_id, plan_ids)
+    totals = await _week_totals(db, user_id, week)
+    active = [plan for plan in totals["active"] if plan.id != exclude_id]
+    # B04：replaces 明确按稳定 action id 排除，不再以 plan_id 混用。
     replaced = set(replaces)
     other_actions: list[PlanActionRead] = []
     for plan in active:
+        lineage = await _lineage_logs(db, user_id, plan.logical_key)
         other_actions.extend(
             action
-            for action in _plan_action_view(plan.actions, logs)
+            for action in _plan_action_view(plan.actions, lineage)
             if action.week_start == week and action.id not in replaced
         )
-    candidate = [action for action in _plan_action_view(actions, []) if action.week_start == week]
+    by_action: dict[str, PlanActionRead] = {}
+    for action in other_actions:
+        by_action.setdefault(action.id, action)
+    # 候选行动的剩余预留要扣除该稳定行动已有的真实投入（包含本计划历史版本），
+    # 否则恢复/重排会把已完成的投入重复计入预留。
+    candidate = [
+        action
+        for action in _plan_action_view(actions, await _all_plan_logs_for_week(db, user_id, week))
+        if action.week_start == week
+    ]
+    # 实际投入已经是全域事实，不因替换而退出；候选只增加剩余预留。
     used = (
-        current.spent_minutes
-        + current.reserved_minutes
-        + sum(action.actual_minutes for action in other_actions)
-        + _reserved(other_actions)
+        totals["spent"]
+        + _reserved(list(by_action.values()))
         + _reserved(candidate)
     )
     if used > current.capacity_minutes:
@@ -347,12 +447,18 @@ async def _validate(
 
 
 async def _normalize_actions(
-    actions, week: date, goal_ids: list[str]
+    actions, week: date, goal_ids: list[str], request_key: str | None = None
 ) -> list[dict]:
+    """规范化行动；无客户端 ID 时按请求键与序号稳定生成，保证重试幂等。"""
     result = []
     seen: set[str] = set()
-    for item in actions:
-        action_id = str(item.id) if item.id else str(uuid4())
+    for index, item in enumerate(actions):
+        if item.id:
+            action_id = str(item.id)
+        elif request_key:
+            action_id = str(uuid5(NAMESPACE_URL, f"lifelens:plan:{request_key}:{index}"))
+        else:
+            action_id = str(uuid4())
         if action_id in seen:
             raise PlanConflict("行动 ID 重复")
         seen.add(action_id)
@@ -609,8 +715,9 @@ async def decision_candidate(
         fallback = model_fallback(
             selected_provider, exc, "personal.decision_candidate",
         )
-        selected = row.options[0]
-        rationale = "模型没有给出可用候选；先保留第一项供你审阅，不会自动保存。"
+        # B35：不得把列表第一项包装成可靠推荐；无可靠候选时不给出选择。
+        selected = None
+        rationale = "模型没有给出可用候选；请自行比较选项，本建议不会自动保存。"
     diagnostics = selected_provider.diagnostics
     return DecisionCandidateRead(
         decision_id=row.id,
@@ -636,10 +743,8 @@ async def save_draft(db: AsyncSession, user_id: str, data: PlanInput) -> PlanRea
             PersonalPlan.user_id == user_id, PersonalPlan.request_key == str(data.request_key)
         )
     )
-    actions = await _normalize_actions(data.actions, data.week_start, data.goal_ids)
-    feasibility, conflicts, _ = await _validate(
-        db, user_id, data.week_start, actions, data.goal_ids,
-        data.revisions, data.replaces,
+    actions = await _normalize_actions(
+        data.actions, data.week_start, data.goal_ids, str(data.request_key)
     )
     if existing is not None:
         if existing.deleted_at is not None:
@@ -650,7 +755,12 @@ async def save_draft(db: AsyncSession, user_id: str, data: PlanInput) -> PlanRea
             or existing.goal_ids != list(dict.fromkeys(data.goal_ids))
         ):
             raise PlanConflict("本次保存请求已用于其他计划")
+        # B28：成功结果重试不再重跑版本校验，避免版本变化把同 payload 变成冲突。
         return await _plan_view(db, user_id, existing)
+    feasibility, conflicts, _ = await _validate(
+        db, user_id, data.week_start, actions, data.goal_ids,
+        data.revisions, data.replaces,
+    )
     row = PersonalPlan(
         id=str(uuid4()),
         user_id=user_id,
@@ -770,9 +880,31 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
 
 async def log_progress(db: AsyncSession, user_id: str, data: PlanProgress) -> PlanRead:
     await check_write_scope(db, user_id)
+    # B29：幂等检测必须先于版本/状态校验，响应丢失后重试不能被过期版本拒绝。
+    previous = await db.scalar(
+        select(PersonalPlanLog).where(
+            PersonalPlanLog.user_id == user_id,
+            PersonalPlanLog.request_key == str(data.request_key),
+        )
+    )
     row = await db.get(PersonalPlan, data.plan_id)
     if row is None or row.user_id != user_id or row.deleted_at is not None:
-        raise LookupError("找不到该计划版本")
+        if previous is None:
+            raise LookupError("找不到该计划版本")
+        row = await db.get(PersonalPlan, previous.plan_id)
+        if row is None or row.user_id != user_id:
+            raise LookupError("找不到该计划版本")
+    if previous is not None:
+        if (
+            previous.plan_id != data.plan_id
+            or previous.action_id != str(data.action_id)
+            or previous.occurred_on != data.occurred_on
+            or previous.actual_minutes != data.actual_minutes
+            or previous.outcome != data.outcome
+            or previous.completed != data.completed
+        ):
+            raise PlanConflict("本次保存请求已用于其他投入记录")
+        return await _plan_view(db, user_id, row)
     if row.status != "active":
         raise PlanConflict("只有已激活的计划可以记录实际投入")
     if row.revision != data.revision:
@@ -789,23 +921,6 @@ async def log_progress(db: AsyncSession, user_id: str, data: PlanProgress) -> Pl
     action_week = date.fromisoformat(action["week_start"])
     if not action_week <= data.occurred_on < action_week + timedelta(days=7):
         raise PlanConflict("投入日期须在行动所属周内")
-    previous = await db.scalar(
-        select(PersonalPlanLog).where(
-            PersonalPlanLog.user_id == user_id,
-            PersonalPlanLog.request_key == str(data.request_key),
-        )
-    )
-    if previous is not None:
-        if (
-            previous.plan_id != row.id
-            or previous.action_id != str(data.action_id)
-            or previous.occurred_on != data.occurred_on
-            or previous.actual_minutes != data.actual_minutes
-            or previous.outcome != data.outcome
-            or previous.completed != data.completed
-        ):
-            raise PlanConflict("本次保存请求已用于其他投入记录")
-        return await _plan_view(db, user_id, row)
     db.add(
         PersonalPlanLog(
             id=str(uuid4()),

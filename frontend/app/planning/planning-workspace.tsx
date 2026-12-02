@@ -117,9 +117,14 @@ function PlanningBody() {
       setError("决策已更新，请重新生成候选。");
       return;
     }
+    const selected = candidate.selected_option;
+    if (!selected) {
+      setError("模型未给出可靠候选，请自行比较选项后手工决定。");
+      return;
+    }
     await run(() => chooseDecision(decision.id, {
       revision: decision.revision,
-      selected_option: candidate.selected_option,
+      selected_option: selected,
       rationale: candidate.rationale,
     }), "已采用候选并保存为你确认的决定。");
   }
@@ -228,14 +233,14 @@ function PlanningBody() {
               <button type="button" className="secondary"
                 onClick={() => void loadCandidate(decision.id)}>生成候选建议</button>
               {candidates[decision.id] && <div className={styles.extra}>
-                <strong>候选：{candidates[decision.id].selected_option}</strong>
+                <strong>候选：{candidates[decision.id].selected_option ?? "无可靠候选"}</strong>
                 <p>{candidates[decision.id].rationale}</p>
                 <small>来源：{candidates[decision.id].provider} · {candidates[decision.id].model}
                   {candidates[decision.id].fallback ? " · 模型不可用，已降级" : ""}</small>
-                <button type="button" className="secondary"
+                {candidates[decision.id].selected_option && <button type="button" className="secondary"
                   onClick={() => void adoptCandidate(decision, candidates[decision.id])}>
                   采用候选并保存决定
-                </button>
+                </button>}
               </div>}
             </form>}
         </li>)}</ul>

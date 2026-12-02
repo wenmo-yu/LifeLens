@@ -397,7 +397,8 @@ async def test_model_candidate_falls_back_without_writing(client, private_deskto
     )
     assert proposal.status_code == 200, proposal.text
     candidate = proposal.json()
-    assert candidate["selected_option"] == "作品集"
+    # B35/R43：模型不可用时不得把列表第一项包装成可靠推荐。
+    assert candidate["selected_option"] is None
     assert candidate["fallback"] is True
     assert candidate["provider"] == "demo"
     assert (await client.get(DECISIONS, headers=owner)).json()[0]["selected_option"] is None

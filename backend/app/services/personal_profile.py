@@ -1,5 +1,6 @@
 """Temporal personal claims, personal specification and controlled context."""
 
+import base64
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
@@ -103,7 +104,29 @@ async def create_claim(
                 ).order_by(PersonalClaimVersion.revision.desc()).limit(1)
             )).scalars().all()
             if versions:
-                return _view(existing, versions[0])
+                # B31：同一幂等键必须对应同一 payload；不能静默返回不同内容的结果。
+                first = versions[0]
+                expected = {
+                    "subject_key": existing.subject_key,
+                    "kind": existing.kind,
+                    "value": first.value,
+                    "valid_from": first.valid_from.isoformat() if first.valid_from else None,
+                    "valid_to": first.valid_to.isoformat() if first.valid_to else None,
+                    "privacy_scope": existing.privacy_scope,
+                    "source_refs": sorted(first.source_refs or []),
+                }
+                supplied = {
+                    "subject_key": str(data.get("subject_key") or ""),
+                    "kind": str(data.get("kind") or "self_report"),
+                    "value": data.get("value") or {},
+                    "valid_from": str(data.get("valid_from")) if data.get("valid_from") else None,
+                    "valid_to": str(data.get("valid_to")) if data.get("valid_to") else None,
+                    "privacy_scope": str(data.get("privacy_scope") or "personal"),
+                    "source_refs": sorted(data.get("source_refs") or []),
+                }
+                if supplied != expected:
+                    raise ClaimError("本次保存请求已用于其他陈述")
+                return _view(existing, first)
     subject_key = str(data.get("subject_key") or "")
     if not subject_key or len(subject_key) > 120:
         raise ClaimError("主体键无效")
@@ -170,6 +193,12 @@ async def _supersede(
         )
     )
     for claim, version in result.all():
+        # B10：已结束的区间与新值不重叠，既不能被延长，也不应关闭其知识可见性，
+        # 否则“当时实际”的历史查询会丢失已发生的事实。
+        if version.valid_to is not None and (
+            new_valid_from is None or version.valid_to <= new_valid_from
+        ):
+            continue
         version.known_to = now
         if not (new_valid_from and version.valid_from and version.valid_from < new_valid_from):
             continue
@@ -377,10 +406,14 @@ async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revis
 
 
 async def spec_view(session: AsyncSession, user_id: str) -> SpecRead:
+    today = date.today()
     items = _latest(await _versions(session, user_id))
+    # B06：有限期但当前仍有效的值应进入说明书；未来开始的值不应提前进入。
     confirmed = [
         _view(row, version) for row, version in items
-        if version.approval_status == "confirmed" and version.valid_to is None
+        if version.approval_status == "confirmed"
+        and (version.valid_from is None or version.valid_from <= today)
+        and (version.valid_to is None or version.valid_to > today)
     ]
     unknown = [item for item in confirmed if item.valid_from is None]
     refs = {ref for item in confirmed for ref in item.source_refs}
@@ -416,44 +449,94 @@ async def context_view(
         if version.approval_status != "confirmed" or row.privacy_scope not in allowed:
             excluded += 1
             continue
-        if version.valid_to is not None:
-            excluded += 1
-            continue
+        # B07：_matching 已按 (valid_at, known_at) 正确筛选有限期记录，
+        # 不再二次排除所有带 valid_to 的值，否则历史时点查询会丢失有效事实。
         claims.append(_view(row, version))
     claims.sort(key=lambda item: (item.subject_key, item.id))
+    # B09：游标绑定 owner/用途/显式时间截点/策略版本，避免跨权限或跨查询复用。
+    # 未显式指定时间时使用 "latest" 标记，保证同一默认查询的分页可延续。
+    valid_marker = valid_at.isoformat() if valid_at else "latest"
+    known_marker = (
+        _utc(known_at).isoformat() if known_at else "latest"
+    )
+    fingerprint = (
+        f"{user_id}|{purpose}|{valid_marker}|{known_marker}|{POLICY_VERSION}"
+    )
+
+    def _encode_cursor(claim_id: str) -> str:
+        return base64.urlsafe_b64encode(
+            f"{fingerprint}|{claim_id}".encode()
+        ).decode("ascii")
+
     start = 0
     if cursor:
-        ids = [item.id for item in claims]
-        if cursor not in ids:
+        try:
+            decoded = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ClaimError("上下文游标与当前用途不匹配") from exc
+        prefix, separator, claim_id = decoded.rpartition("|")
+        if not separator or prefix != fingerprint:
             raise ClaimError("上下文游标与当前用途不匹配")
-        start = ids.index(cursor) + 1
+        ids = [item.id for item in claims]
+        if claim_id not in ids:
+            raise ClaimError("上下文游标与当前用途不匹配")
+        start = ids.index(claim_id) + 1
     page = claims[start:]
     truncated = False
     next_cursor = None
+    partial_ids: list[str] = []
     if budget_chars is not None:
         selected: list[ClaimRead] = []
         used = 0
         for item in page:
             cost = len(item.excerpt) + len(str(item.value)) + 160
+            if not selected and cost > budget_chars:
+                # B09：首条记录本身超限，转为带来源的安全摘要。
+                allowance = max(20, budget_chars - 200)
+                summary = item.excerpt[:allowance]
+                selected.append(item.model_copy(update={
+                    "value": {},
+                    "excerpt": f"内容超出预算，仅显示摘要：{summary}",
+                }))
+                partial_ids.append(item.id)
+                used = len(selected[-1].excerpt) + 2 + 160
+                continue
             if selected and used + cost > budget_chars:
                 break
             selected.append(item)
             used += cost
         if not selected and page:
-            selected = [page[0]]
+            # B09：首条记录本身超过预算时不能整条塞入，改为仅返回带来源的
+            # 安全摘要；原值不进入低预算上下文，需用户授权局部读取。
+            first = page[0]
+            allowance = max(40, budget_chars - 160)
+            summary = first.excerpt[:allowance]
+            selected = [first.model_copy(update={
+                "value": {},
+                "excerpt": f"内容超出上下文预算，仅显示摘要：{summary}",
+            })]
+            partial_ids.append(first.id)
         page = selected
-        truncated = start + len(selected) < len(claims)
-        next_cursor = selected[-1].id if truncated else None
+        truncated = start + len(selected) < len(claims) or bool(partial_ids)
+        next_cursor = (
+            _encode_cursor(selected[-1].id)
+            if start + len(selected) < len(claims) else None
+        )
 
-    # Same subject keys keep their latest confirmed version; dropped versions
-    # stay visible in the manifest so references and history are not lost.
+    # B08：只有单值主体键按 subject_key 保留最新确认版本；多值键的全部条目
+    # 都要保留。被压缩的旧版本仍记入 manifest，引用与历史不丢失。
     latest: dict[str, ClaimRead] = {}
     for item in page:
+        if _cardinality(item.subject_key) != "single":
+            continue
         current = latest.get(item.subject_key)
         if current is None or item.known_from > current.known_from:
             latest[item.subject_key] = item
-    visible = [item for item in page if latest[item.subject_key] is item]
-    compressed_ids = [item.id for item in page if latest[item.subject_key] is not item]
+    visible = [
+        item for item in page
+        if _cardinality(item.subject_key) != "single" or latest[item.subject_key] is item
+    ]
+    compressed_ids = [item.id for item in page if item not in visible]
     return ContextRead(
         purpose=purpose,
         valid_at=selected_date,
@@ -469,6 +552,7 @@ async def context_view(
             "purpose": purpose,
             "claim_ids": [item.id for item in visible],
             "compressed_claim_ids": compressed_ids,
+            "partial_claim_ids": partial_ids,
             "source_refs": sorted({ref for item in page for ref in item.source_refs}),
             "privacy_scopes": sorted({item.privacy_scope for item in visible}),
             "total_matched": len(claims),
