@@ -189,6 +189,25 @@ async def test_context_pack_excludes_sensitive(client, private_desktop):
     assert rejected.status_code == 409
 
 
+async def test_review_revision_retry_and_history_are_distinct(client, private_desktop):
+    owner = await register(client, "reflection-owner")
+    initial = await client.post(REVIEWS, headers=owner, json={
+        "request_key": key(), "period_type": "week", "period_start": WEEK.isoformat(),
+        "findings": "第一版观察",
+    })
+    assert initial.status_code == 201, initial.text
+    path = f"{REVIEWS}/{initial.json()['id']}/revision"
+    revision = {"request_key": key(), "findings": "修订观察", "status": "confirmed"}
+    latest = await client.post(path, headers=owner, json=revision)
+    assert latest.status_code == 200, latest.text
+    replay = await client.post(path, headers=owner, json=revision)
+    assert replay.json()["id"] == latest.json()["id"]
+    changed = await client.post(path, headers=owner, json={**revision, "status": "draft"})
+    assert changed.status_code == 409
+    stale = await client.post(path, headers=owner, json={**revision, "request_key": key()})
+    assert stale.status_code == 409
+
+
 async def test_empty_review_reports_insufficient_data(client, private_desktop):
     owner = await register(client, "reflection-owner")
     created = await client.post(REVIEWS, headers=owner, json={

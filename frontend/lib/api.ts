@@ -1843,14 +1843,14 @@ export type DecisionCandidate = {
 export type PlanAction = {
   id: string; title: string; goal_ids: string[]; planned_minutes: number;
   week_start: string; depends_on: string[]; due_date: string | null;
-  origin: string; actual_minutes: number; completed: boolean;
+  origin: string; actual_minutes: number; unknown_entries: number; completed: boolean;
 };
 export type PlanRevisions = {
   capacity_revision: number; ledger_revision: number; goal_revisions: Record<string, number>;
 };
 export type PersonalPlan = {
   id: string; logical_key: string; week_start: string; revision: number; status: string;
-  feasibility: string; goal_ids: string[]; actions: PlanAction[];
+  feasibility: string; goal_ids: string[]; actions: PlanAction[]; can_record_history: boolean;
   capacity_minutes: number | null; spent_minutes: number; reserved_minutes: number;
   available_minutes: number | null; ledger_revision: number; capacity_revision: number;
   input_revision_set: PlanRevisions; conflicts: string[]; needs_replan: boolean;
@@ -1881,6 +1881,9 @@ export function deleteGoal(id: string, revision: number) {
 }
 export function listDecisions(signal?: AbortSignal) {
   return request<PersonalDecision[]>("/personal/decisions", { signal });
+}
+export function readDecisionCandidateCapability(signal?: AbortSignal) {
+  return request<{ offline_demo: boolean }>("/personal/decisions/candidate-capability", { signal });
 }
 export function createDecision(input: {
   request_key: string; question: string; options: string[];
@@ -1957,7 +1960,7 @@ export function readLedger(week: string) {
     needs_replan: boolean; plan_count: number;
   }>(`/personal/plans/ledger/${week}`);
 }
-export type PlanActionInput = Omit<PlanAction, "id" | "actual_minutes" | "completed"> & {
+export type PlanActionInput = Omit<PlanAction, "id" | "actual_minutes" | "unknown_entries" | "completed"> & {
   id?: string | null;
 };
 export function savePlanDraft(input: {
@@ -1996,10 +1999,27 @@ export function changePlanStatus(id: string, input: {
 export function logPlanProgress(id: string, input: {
   plan_id: string; revision: number; request_key: string; action_id: string;
   occurred_on: string; actual_minutes: number | null; outcome: string;
-  completed: boolean; revisions: PlanRevisions;
+  completed: boolean; revisions: PlanRevisions; historical?: boolean;
 }) {
   return request<PersonalPlan>(`/personal/plans/${id}/progress`, {
     method: "POST", body: JSON.stringify(input),
+  });
+}
+export type PlanProgressFields = {
+  occurred_on: string; actual_minutes: number | null; outcome: string; completed: boolean;
+};
+export type PlanProgressEntry = PlanProgressFields & {
+  id: string; plan_id: string; action_id: string; action_title: string;
+  revision: number; withdrawn: boolean;
+};
+export function listPlanProgress(planId: string, offset = 0, signal?: AbortSignal) {
+  return request<PlanProgressEntry[]>(`/personal/plans/${planId}/progress?limit=31&offset=${offset}`, { signal });
+}
+export function amendPlanProgress(planId: string, logId: string, input: {
+  request_key: string; revision: number; ledger_revision: number; entry: PlanProgressFields | null;
+}) {
+  return request<PlanProgressEntry>(`/personal/plans/${planId}/progress/${logId}`, {
+    method: "PATCH", body: JSON.stringify(input),
   });
 }
 export function adoptLearning(id: string, input: {
@@ -2051,8 +2071,11 @@ export function reviseReview(id: string, input: {
 export function listArtifacts() {
   return request<PersonalArtifact[]>("/personal/artifacts");
 }
-export type PersonalTimelineKind = "record" | "claim" | "target" | "progress" | "review";
-export type PersonalTimelineItem = { id: string; kind: PersonalTimelineKind; day: string | null; text: string };
+export type PersonalTimelineKind = "record" | "claim" | "target" | "decision" | "progress" | "week_progress" | "review";
+export type PersonalTimelineItem = {
+  id: string; kind: PersonalTimelineKind; day: string | null; text: string;
+  source_id: string; week: string | null;
+};
 export function listPersonalTimeline(query: URLSearchParams, signal?: AbortSignal) {
   return request<{ items: PersonalTimelineItem[]; next_cursor: string | null }>(
     `/personal/timeline?${query}`, { signal },

@@ -1,14 +1,18 @@
 "use client";
 
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  activatePlan, changePlanStatus, chooseDecision, createDecision, createGoal, deleteGoal,
-  listDecisions, listGoals, listPlans, logPlanProgress, proposeDecisionCandidate,
-  readLedger, savePlanDraft, updateGoal, updatePlanDraft,
-  type DecisionCandidate, type PersonalGoal, type PersonalPlan, type PlanActionInput, type PlanRevisions,
+  activatePlan, amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal,
+  deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress, proposeDecisionCandidate,
+  readDecisionCandidateCapability, readLedger, readPlan, savePlanDraft, updateGoal, updatePlanDraft,
+  type DecisionCandidate, type PersonalGoal, type PersonalPlan, type PlanActionInput,
+  type PlanProgressEntry, type PlanProgressFields, type PlanRevisions,
 } from "@/lib/api";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
+import layout from "./planning.module.css";
 
 function localDay() {
   const now = new Date();
@@ -34,13 +38,17 @@ function errorMessage(error: unknown) {
 type DraftRow = {
   key: string; title: string; minutes: number; goalIds: string[]; previous?: PlanActionInput;
 };
+const statusLabels: Record<string, string> = {
+  draft: "草稿", active: "执行中", paused: "已暂停",
+  superseded: "历史版本", cancelled: "已取消", completed: "已完成",
+};
 
 export function PlanningWorkspace() {
   return <main className="site-page">
     <SiteHeader active="planning" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>目标与计划</h1></header>
-      <PlanningBody />
+      <Suspense fallback={<p role="status">正在读取计划…</p>}><PlanningRoute /></Suspense>
     </div>
   </main>;
 }
@@ -55,40 +63,63 @@ function revisions(plan: PersonalPlan | null, goals: PersonalGoal[], ledger: {
   };
 }
 
-function PlanningBody() {
-  const [week, setWeek] = useState(() => mondayOf(localDay()));
+function PlanningRoute() {
+  const params = useSearchParams();
+  const fromWeek = params.get("week") ?? "";
+  const date = new Date(`${fromWeek}T12:00:00Z`);
+  const week = /^\d{4}-\d{2}-\d{2}$/.test(fromWeek) && Number.isFinite(date.getTime())
+    ? mondayOf(fromWeek) : mondayOf(localDay());
+  const linkedPlan = params.get("plan");
+  return <PlanningBody key={`${week}:${linkedPlan}`} initialWeek={week} linkedPlan={linkedPlan} />;
+}
+
+function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linkedPlan: string | null }) {
+  const [week, setWeek] = useState(initialWeek);
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [decisions, setDecisions] = useState<Awaited<ReturnType<typeof listDecisions>>>([]);
   const [plans, setPlans] = useState<PersonalPlan[]>([]);
   const [ledger, setLedger] = useState<Awaited<ReturnType<typeof readLedger>> | null>(null);
   const [candidates, setCandidates] = useState<Record<string, DecisionCandidate>>({});
+  const [hasDemoCandidate, setHasDemoCandidate] = useState(false);
+  const [draftIssues, setDraftIssues] = useState<Record<string, string[]>>({});
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [editingPlan, setEditingPlan] = useState<PersonalPlan | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([
       listGoals(controller.signal), listDecisions(controller.signal),
       listPlans(week, controller.signal), readLedger(week),
-    ]).then(([goalList, decisionList, planList, ledgerView]) => {
+      readDecisionCandidateCapability(controller.signal).catch(() => ({ offline_demo: false })),
+    ]).then(async ([goalList, decisionList, planList, ledgerView, capability]) => {
+      if (linkedPlan && initialWeek === week && !planList.some((plan) => plan.id === linkedPlan)) {
+        const source = await readPlan(linkedPlan).catch(() => null);
+        if (source?.week_start === week) planList.push(source);
+      }
       if (controller.signal.aborted) return;
       setGoals(goalList);
       setDecisions(decisionList);
       setPlans(planList);
       setLedger(ledgerView);
+      setHasDemoCandidate(capability.offline_demo);
       setCandidates({});
       setError("");
     }, (failure) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [week, refresh]);
+  }, [week, refresh, initialWeek, linkedPlan]);
 
   async function run(action: () => Promise<unknown>, message: string) {
+    if (running.current) return false;
+    running.current = true;
+    setBusy(true);
     setError("");
     setNotice("");
     try {
@@ -99,6 +130,9 @@ function PlanningBody() {
     } catch (failure) {
       setError(errorMessage(failure));
       return false;
+    } finally {
+      running.current = false;
+      setBusy(false);
     }
   }
 
@@ -155,13 +189,13 @@ function PlanningBody() {
     const form = event.currentTarget;
     const values = new FormData(form);
     const options = String(values.get("options")).split(/[,，]/).map((item) => item.trim()).filter(Boolean);
-    await run(() => createDecision({
+    const saved = await run(() => createDecision({
       request_key: crypto.randomUUID(),
       question: String(values.get("question")),
       options,
       criteria: [],
     }), "决策问题已保存，请选择你自己的决定。");
-    form.reset();
+    if (saved) form.reset();
   }
 
   async function submitPlan(event: FormEvent<HTMLFormElement>) {
@@ -175,10 +209,12 @@ function PlanningBody() {
       })),
       revisions: revisions(null, goals, ledger),
     };
-    const saved = await run(() => editingPlan
-      ? updatePlanDraft({ ...input, plan_id: editingPlan.id, revision: editingPlan.revision })
-      : savePlanDraft({ ...input, request_key: crypto.randomUUID(), week_start: week }),
-    "计划草稿已校验并保存。");
+    const saved = await run(async () => {
+      const draft = editingPlan
+        ? await updatePlanDraft({ ...input, plan_id: editingPlan.id, revision: editingPlan.revision })
+        : await savePlanDraft({ ...input, request_key: crypto.randomUUID(), week_start: week });
+      setDraftIssues((current) => ({ ...current, [draft.id]: draft.conflicts }));
+    }, "已保存草稿，请核对校验结果。");
     if (saved) clearPlanEditor();
   }
 
@@ -191,9 +227,10 @@ function PlanningBody() {
   function editPlan(plan: PersonalPlan) {
     setEditingPlan(plan);
     setSelected(plan.goal_ids);
-    setRows(plan.actions.map(({ actual_minutes, completed, ...action }) => {
+    setRows(plan.actions.map(({ actual_minutes, unknown_entries, completed, ...action }) => {
       // The input retains stable action identity and its existing dependency fields.
       void actual_minutes;
+      void unknown_entries;
       void completed;
       return {
         key: action.id, title: action.title, minutes: action.planned_minutes,
@@ -203,25 +240,44 @@ function PlanningBody() {
   }
 
   const schedulable = goals.filter((goal) => goal.status === "active" || goal.status === "draft");
-  const activePlans = plans.filter((plan) => plan.status === "active");
 
   return <>
-    <label>规划周 <input type="date" value={week} onChange={(event) => {
-      if (event.target.value) {
-        setWeek(mondayOf(event.target.value));
-        clearPlanEditor();
-      }
-    }} /></label>
-    <p>从 {week} 至 {shiftDay(week, 6)} · 周容量 {ledger?.capacity_minutes ?? "未设置"} 分钟</p>
-    <p>请在每周计划页先保存周容量；共享余量由周计划与已激活计划共同计算。</p>
-    {error && <p role="alert" className={styles.error}>{error}</p>}
+    <section className={layout.budget} aria-label="本周资源账本">
+      <div className={layout.budgetTop}>
+        <div>
+          <label>规划周 <input type="date" value={week} disabled={busy} onChange={(event) => {
+            if (event.target.value) {
+              setWeek(mondayOf(event.target.value));
+              setLedger(null);
+              setPlans([]);
+              setNotice("");
+              clearPlanEditor();
+            }
+          }} /></label>
+          <p>{week} 至 {shiftDay(week, 6)}</p>
+        </div>
+        <Link href={`/week?week=${week}`}>设置本周容量与目标 ↗</Link>
+      </div>
+      {ledger && <>
+        <dl className={layout.metrics}>
+          <div><dt>周容量</dt><dd>{ledger.capacity_minutes === null ? "未设置" : `${ledger.capacity_minutes} 分钟`}</dd></div>
+          <div><dt>已知实际</dt><dd>{ledger.spent_minutes} 分钟</dd></div>
+          <div><dt>当前预留</dt><dd>{ledger.reserved_minutes} 分钟</dd></div>
+          <div><dt>可用余量</dt><dd>{ledger.available_minutes === null ? "待设置" : `${ledger.available_minutes} 分钟`}</dd></div>
+        </dl>
+        {ledger.needs_replan && <p role="status" className={layout.overbooked}>已超出容量，请调整未执行的行动。</p>}
+      </>}
+    </section>
+    {error && <p role="alert" className={styles.error}>{error}{" "}
+      <button type="button" className="secondary" disabled={busy}
+        onClick={() => setRefresh((count) => count + 1)}>重新读取</button></p>}
     {notice && <p role="status">{notice}</p>}
 
-    <div className={styles.columns}>
+    <div className={`${styles.columns} ${layout.columns}`}>
       <section className={styles.panel} aria-label="目标">
         <h2>我的目标</h2>
         <ul className={styles.list}>{goals.map((goal) => <li key={goal.id} id={`goal-${goal.id}`}>
-          {goal.title} · 优先级 {goal.priority} · {goal.status} · 版本 {goal.revision}
+          <strong>{goal.title}</strong> · 优先级 {goal.priority} · {statusLabels[goal.status] ?? goal.status}
           <details key={goal.revision}>
             <summary>编辑目标</summary>
             <form className={styles.form} onSubmit={(event) => {
@@ -269,7 +325,8 @@ function PlanningBody() {
 
       <section className={styles.panel} aria-label="决策记录">
         <h2>决策记录</h2>
-        <ul className={styles.list}>{decisions.map((decision) => <li key={decision.id}>
+        <ul className={styles.list}>{decisions.map((decision) => <li key={decision.id}
+          id={`decision-${decision.id}`}>
           <strong>{decision.question}</strong>
           <div>{decision.options.join(" / ")}</div>
           {decision.selected_option
@@ -287,8 +344,10 @@ function PlanningBody() {
                 <option key={option} value={option}>{option}</option>)}</select></label>
               <label>理由<textarea name="rationale" rows={2} maxLength={2000} /></label>
               <button type="submit">保存决定</button>
-              <button type="button" className="secondary"
-                onClick={() => void loadCandidate(decision.id)}>生成候选建议</button>
+              {hasDemoCandidate
+                ? <button type="button" className="secondary"
+                  onClick={() => void loadCandidate(decision.id)}>查看离线演示候选</button>
+                : <p>当前可手动比较选项和记录决定。</p>}
               {candidates[decision.id] && <div className={styles.extra}>
                 <strong>候选：{candidates[decision.id].selected_option ?? "无可靠候选"}</strong>
                 <p>{candidates[decision.id].rationale}</p>
@@ -309,10 +368,8 @@ function PlanningBody() {
         </form>
       </section>
 
-      <section className={styles.panel} aria-label="多目标计划">
+      <section className={`${styles.panel} ${layout.mainPanel}`} aria-label="多目标计划">
         <h2>多目标计划</h2>
-        <p>共享余量 {ledger?.capacity_minutes === null || !ledger ? "未设置" :
-          ledger.available_minutes} 分钟</p>
         {editingPlan && <p>正在为版本 {editingPlan.revision} 保存调整。</p>}
         <form className={styles.form} onSubmit={(event) => { void submitPlan(event); }}>
           <fieldset className={styles.extra}>
@@ -354,39 +411,50 @@ function PlanningBody() {
             {editingPlan && <button type="button" className="secondary" onClick={clearPlanEditor}>退出编辑</button>}
           </div>
         </form>
-        <ul className={styles.list}>{plans.map((plan) => <li key={plan.id}>
-          {plan.week_start} · {plan.status} · {plan.actions.length} 项行动 · 版本 {plan.revision}
-          {plan.conflicts.length > 0 && <p role="alert">{plan.conflicts.join("；")}</p>}
-          {plan.status === "draft" && <button type="button" className="secondary"
+        <ul className={`${styles.list} ${layout.plans}`}>{plans.map((plan) => <li key={plan.id}
+          className={layout.plan} id={`plan-${plan.id}`}>
+          <div className={layout.planTitle}>
+            <strong>{statusLabels[plan.status] ?? plan.status}</strong>
+            <span>{plan.actions.length} 项行动 · 版本 {plan.revision}</span>
+          </div>
+          {plan.status === "draft" && plan.feasibility !== "feasible" && <p role="status">
+            {draftIssues[plan.id]?.join("；") || "此草稿尚未通过校验，请核对容量或编辑行动。"}
+          </p>}
+          <div className={layout.commands}>
+          {plan.status === "draft" && <button type="button" className="secondary" disabled={busy}
             onClick={() => { void run(() => activatePlan(plan.id, {
               plan_id: plan.id, revision: plan.revision,
               revisions: revisions(plan, goals, ledger),
-            }), "计划已激活。"); }}>激活</button>}
-          {plan.status === "active" && <span> · 已使用 {plan.spent_minutes} / 预留 {plan.reserved_minutes} 分钟</span>}
-          {plan.status === "active" && <button type="button" className="secondary"
+            }), "计划已激活。"); }}>{plan.feasibility === "feasible" ? "激活" : "重新校验并激活"}</button>}
+          {plan.status === "active" && <button type="button" className="secondary" disabled={busy}
             onClick={() => { void run(() => changePlanStatus(plan.id, {
               plan_id: plan.id, revision: plan.revision, status: "paused",
               revisions: revisions(plan, goals, ledger),
             }), "计划已暂停，未执行预留已释放。"); }}>暂停</button>}
-          {plan.status === "paused" && <button type="button" className="secondary"
+          {plan.status === "paused" && <button type="button" className="secondary" disabled={busy}
             onClick={() => { void run(() => changePlanStatus(plan.id, {
               plan_id: plan.id, revision: plan.revision, status: "active",
               revisions: revisions(plan, goals, ledger),
             }), "计划已重新校验并恢复。"); }}>恢复</button>}
-          {["draft", "paused"].includes(plan.status) && <button type="button" className="secondary"
+          {["draft", "paused"].includes(plan.status) && <button type="button" className="secondary" disabled={busy}
             onClick={() => editPlan(plan)}>编辑此版本</button>}
-          {["active", "paused"].includes(plan.status) && <button type="button" className="secondary"
-            onClick={() => { void run(() => changePlanStatus(plan.id, {
+          {["active", "paused"].includes(plan.status) && <button type="button" className="secondary" disabled={busy}
+            onClick={() => { if (window.confirm("取消这个计划？尚未执行的预留会释放。")) void run(() => changePlanStatus(plan.id, {
               plan_id: plan.id, revision: plan.revision, status: "cancelled",
               revisions: revisions(plan, goals, ledger),
             }), "计划已取消，实际投入已保留。"); }}>取消计划</button>}
+          </div>
           <ul>{plan.actions.map((action) => <li key={action.id}>
-            {action.title} · 预计 {action.planned_minutes} 分钟 · 已投入 {action.actual_minutes} 分钟
+            {action.title} · 预计 {action.planned_minutes} 分钟 · 已知 {action.actual_minutes} 分钟
+            {action.unknown_entries ? ` · ${action.unknown_entries} 条未填分钟` : ""}
           </li>)}</ul>
+          {(plan.status === "active" || plan.can_record_history) &&
+            <ProgressForm key={plan.status} plan={plan} goals={goals} ledger={ledger} onRun={run} />}
+          {plan.status !== "draft" && <ProgressHistory
+            plan={plan} opened={linkedPlan === plan.id} onRun={run} refresh={refresh} />}
         </li>)}</ul>
       </section>
 
-      {activePlans.map((plan) => <ProgressForm key={plan.id} plan={plan} goals={goals} ledger={ledger} onRun={run} />)}
     </div>
   </>;
 }
@@ -396,35 +464,135 @@ function ProgressForm({ plan, goals, ledger, onRun }: {
   ledger: Awaited<ReturnType<typeof readLedger>> | null;
   onRun: (action: () => Promise<unknown>, message: string) => Promise<boolean>;
 }) {
-  const keyRef = useRef<string | null>(null);
-  return <section className={styles.panel} aria-label="实际行动">
-    <h2>记录实际投入</h2>
-    <p>真实投入不会被拒绝；超支会标记需要重新规划，历史记录保留。</p>
+  const keyRef = useRef<{ payload: string; key: string } | null>(null);
+  const [pending, setPending] = useState(false);
+  const historical = plan.status !== "active";
+  const lastDay = shiftDay(plan.week_start, 6);
+  const defaultDate = localDay() >= plan.week_start && localDay() <= lastDay
+    ? localDay() : plan.week_start;
+  return <details className={styles.extra}>
+    <summary>{historical ? "补记历史投入" : "记录实际投入"}</summary>
+    {historical && <p>补记会更新这一周的实际投入。计划保留当前状态。</p>}
     <form className={styles.form} onSubmit={(event) => {
       event.preventDefault();
-      const values = new FormData(event.currentTarget);
-      keyRef.current ??= crypto.randomUUID();
-      const requestKey = keyRef.current;
+      const form = event.currentTarget;
+      const values = new FormData(form);
+      const actionId = String(values.get("action"));
+      const fields = progressFields(values);
+      const fingerprint = JSON.stringify([actionId, fields]);
+      if (keyRef.current?.payload !== fingerprint) {
+        keyRef.current = { payload: fingerprint, key: crypto.randomUUID() };
+      }
+      const requestKey = keyRef.current.key;
+      setPending(true);
       void onRun(() => logPlanProgress(plan.id, {
         plan_id: plan.id, revision: plan.revision, request_key: requestKey,
-        action_id: String(values.get("action")),
-        occurred_on: String(values.get("date")),
-        actual_minutes: String(values.get("minutes")) === ""
-          ? null : Number(values.get("minutes")),
-        outcome: String(values.get("outcome") ?? ""),
-        completed: values.get("completed") === "on",
+        action_id: actionId,
+        ...fields,
+        historical,
         revisions: revisions(plan, goals, ledger),
-      }).then(() => {
-        keyRef.current = null;
-      }), "实际投入已保存。");
+      }), "实际投入已保存。").then((saved) => {
+        if (saved) {
+          keyRef.current = null;
+          form.reset();
+        }
+        setPending(false);
+      });
     }}>
       <label>行动<select name="action" required>{plan.actions.map((action) =>
         <option key={action.id} value={action.id}>{action.title}</option>)}</select></label>
-      <label>日期<input name="date" type="date" required defaultValue={localDay()} /></label>
+      <label>日期<input name="date" type="date" required min={plan.week_start} max={lastDay} defaultValue={defaultDate} /></label>
       <label>实际分钟（留空表示未知）<input name="minutes" type="number" min={0} max={60000} /></label>
       <label>结果备注<textarea name="outcome" rows={2} maxLength={2000} /></label>
       <label><input name="completed" type="checkbox" /> 标记完成</label>
-      <button type="submit">保存投入</button>
+      <button type="submit" disabled={pending || !plan.actions.length}>保存投入</button>
     </form>
-  </section>;
+  </details>;
+}
+
+function progressFields(values: FormData): PlanProgressFields {
+  return {
+    occurred_on: String(values.get("date")),
+    actual_minutes: String(values.get("minutes")) ? Number(values.get("minutes")) : null,
+    outcome: String(values.get("outcome") ?? ""),
+    completed: values.get("completed") === "on",
+  };
+}
+
+function ProgressHistory({ plan, opened, onRun, refresh }: {
+  plan: PersonalPlan;
+  opened: boolean;
+  onRun: (action: () => Promise<unknown>, message: string) => Promise<boolean>;
+  refresh: number;
+}) {
+  const [expanded, setExpanded] = useState(opened);
+  const [loads, setLoads] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [result, setResult] = useState<{ items: PlanProgressEntry[]; error: string } | null>(null);
+  const [pending, setPending] = useState(false);
+  const lastEdit = useRef<{ payload: string; key: string } | null>(null);
+  useEffect(() => {
+    if (!expanded) return;
+    const controller = new AbortController();
+    void listPlanProgress(plan.id, offset, controller.signal).then((items) => {
+      if (!controller.signal.aborted) setResult({ items, error: "" });
+    }, (error) => {
+      if (!controller.signal.aborted) setResult({ items: [], error: errorMessage(error) });
+    });
+    return () => controller.abort();
+  }, [expanded, plan.id, offset, refresh, loads]);
+
+  async function amend(log: PlanProgressEntry, entry: PlanProgressFields | null) {
+    const keyContent = JSON.stringify([log.id, log.revision, entry]);
+    if (lastEdit.current?.payload !== keyContent) {
+      lastEdit.current = { payload: keyContent, key: crypto.randomUUID() };
+    }
+    const requestKey = lastEdit.current.key;
+    setPending(true);
+    const saved = await onRun(() => amendPlanProgress(log.plan_id, log.id, {
+      request_key: requestKey, revision: log.revision, ledger_revision: plan.ledger_revision, entry,
+    }), entry ? "投入已更正，账本已重新计算。" : "投入已撤回，保留更正记录。");
+    if (saved) lastEdit.current = null;
+    setPending(false);
+  }
+
+  return <details className={styles.extra} open={expanded} onToggle={(event) => {
+    setExpanded(event.currentTarget.open);
+  }}>
+    <summary>投入明细与更正</summary>
+    {!result && <p role="status">正在读取投入明细…</p>}
+    {result?.error && <p role="alert">{result.error}{" "}
+      <button type="button" className="secondary" onClick={() => setLoads((count) => count + 1)}>重试</button>
+    </p>}
+    {result && !result.error && !result.items.length && <p>这一页没有投入记录。</p>}
+    <ul className={styles.list}>{result?.items.slice(0, 30).map((log) => <li key={log.id}>
+      <strong>{log.action_title}</strong> · {log.occurred_on} · {log.actual_minutes === null ? "分钟未知" : `${log.actual_minutes} 分钟`}
+      {log.completed && " · 已完成"}{log.withdrawn && " · 已撤回"}
+      {log.outcome && <p className={styles.content}>{log.outcome}</p>}
+      {!log.withdrawn && <details key={log.revision}>
+        <summary>更正这条投入</summary>
+        <form className={styles.form} onSubmit={(event) => {
+          event.preventDefault();
+          void amend(log, progressFields(new FormData(event.currentTarget)));
+        }}>
+          <label>投入日期<input name="date" type="date" required
+            min={plan.week_start} max={shiftDay(plan.week_start, 6)} defaultValue={log.occurred_on} /></label>
+          <label>实际分钟<input name="minutes" type="number" min={0} max={60000} defaultValue={log.actual_minutes ?? ""} /></label>
+          <label>结果备注<textarea name="outcome" maxLength={2000} defaultValue={log.outcome} /></label>
+          <label><input name="completed" type="checkbox" defaultChecked={log.completed} /> 标记完成</label>
+          <div className={styles.actions}>
+            <button type="submit" disabled={pending}>保存更正</button>
+            <button type="button" className="secondary" disabled={pending} onClick={() => {
+              if (window.confirm("撤回这条投入？账本会重新计算。")) void amend(log, null);
+            }}>撤回这条投入</button>
+          </div>
+        </form>
+      </details>}
+    </li>)}</ul>
+    <div className={styles.actions}>
+      {offset > 0 && <button type="button" className="secondary" onClick={() => setOffset(offset - 30)}>上一页</button>}
+      {result && result.items.length > 30 && <button type="button" className="secondary"
+        onClick={() => setOffset(offset + 30)}>下一页</button>}
+    </div>
+  </details>;
 }

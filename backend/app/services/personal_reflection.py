@@ -142,6 +142,7 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         PersonalPlan.user_id == user_id,
         PersonalPlan.deleted_at.is_(None),
         PersonalPlanLog.user_id == user_id,
+        PersonalPlanLog.withdrawn.is_(False),
         PersonalPlanLog.occurred_on.between(start, end),
     ))
     action_ids = {
@@ -289,7 +290,26 @@ async def revise_review(db: AsyncSession, user_id: str, review_id: str, data: Re
     )
     if current is None:
         raise LookupError("找不到该周期复盘")
+    existing = await db.scalar(select(PersonalReview).where(
+        PersonalReview.user_id == user_id,
+        PersonalReview.request_key == str(data.request_key),
+    ))
+    if existing is not None:
+        if (
+            existing.deleted_at is not None
+            or existing.period_type != current.period_type
+            or existing.period_start != current.period_start
+            or existing.revision != current.revision + 1
+            or existing.findings != data.findings
+            or existing.next_adjustment != data.next_adjustment
+            or existing.input_snapshot.get("submitted_status", existing.status) != data.status
+        ):
+            raise ReflectionConflict("本次修订请求已用于其他复盘内容")
+        return _review_view(existing)
+    if current.status == "superseded":
+        raise ReflectionConflict("已有更新的复盘版本，请从最新版本继续编辑")
     snapshot = await _snapshot(db, user_id, current.period_start, current.period_end)
+    snapshot["submitted_status"] = data.status
     current.status = "superseded"
     row = PersonalReview(
         id=str(uuid4()),

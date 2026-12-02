@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   commitPersonalImport, deletePersonalImport, listPersonalImports,
@@ -55,6 +56,7 @@ export function ImportWorkspace() {
     if (!file) return;
     setError("");
     setNotice("");
+    setBusy(true);
     try {
       const input = await readFile(file);
       setFilename(file.name);
@@ -63,17 +65,19 @@ export function ImportWorkspace() {
       setPreview(null);
     } catch (failure) {
       setError(message(failure));
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function run(action: () => Promise<void>, ok: string) {
+  async function run(action: () => Promise<void | string>, ok: string) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await action();
+      const detail = await action();
       await loadBatches();
-      setNotice(ok);
+      setNotice(detail ?? ok);
     } catch (failure) {
       setError(message(failure));
     } finally {
@@ -87,23 +91,29 @@ export function ImportWorkspace() {
       <div className={styles.workspace}>
         <div className={styles.heading}>
           <h1>资料导入</h1>
-          <span className={styles.muted}>本地解析 · 不调用外部模型 · 原文可撤回</span>
+          <span className={styles.muted}>在当前工作区解析 · 原文可撤回</span>
         </div>
-        {error && <p className={styles.error}>{error}</p>}
-        {notice && <p className={styles.notice}>{notice}</p>}
+        {error && <p role="alert" className={styles.error}>{error}</p>}
+        {notice && <p role="status" className={styles.notice}>{notice}</p>}
 
         <section className={styles.card}>
           <h2>选择资料</h2>
           <div className={styles.form}>
-            <input type="file" accept=".json,.md,.markdown,.zip,text/plain"
+            <input type="file" disabled={busy} accept=".json,.md,.markdown,.zip,text/plain"
               onChange={(event) => void chooseFile(event.target.files?.[0])} />
             <label>
               文件名
-              <input className={styles.input} value={filename} onChange={(event) => setFilename(event.target.value)} />
+              <input className={styles.input} value={filename} disabled={busy} onChange={(event) => {
+                setFilename(event.target.value);
+                setPreview(null);
+              }} />
             </label>
             <label>
               文件内容（ZIP 使用 Base64）
-              <textarea className={styles.textarea} value={content} onChange={(event) => setContent(event.target.value)} />
+              <textarea className={styles.textarea} value={content} disabled={busy} onChange={(event) => {
+                setContent(event.target.value);
+                setPreview(null);
+              }} />
             </label>
             <div className={styles.actions}>
               <button className={styles.button} disabled={busy || !filename || !content}
@@ -112,16 +122,18 @@ export function ImportWorkspace() {
                 }, "预览已生成。")}>
                 预览
               </button>
-              <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy || !filename || !content}
+              <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy || !preview}
                 onClick={() => void run(async () => {
                   const result = await commitPersonalImport(
                     { filename, content, encoding }, crypto.randomUUID(),
                   );
-                  setNotice(`已保存 ${result.saved_messages} 条消息，生成 ${result.proposals_created} 条候选。`);
-                }, "资料已保存到本机。")}>
+                  setPreview(null);
+                  return `资料已保存。新增 ${result.saved_messages} 条消息，生成 ${result.proposals_created} 条候选。`;
+                }, "资料已保存。")}>
                 保存并生成候选
               </button>
             </div>
+            <Link href="/profile">去个人档案审核候选 ↗</Link>
           </div>
         </section>
 

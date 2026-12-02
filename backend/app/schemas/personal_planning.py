@@ -131,6 +131,7 @@ class PlanActionRead(BaseModel):
     due_date: date | None
     origin: str
     actual_minutes: int = 0
+    unknown_entries: int = 0
     completed: bool = False
 
 
@@ -165,16 +166,36 @@ class PlanStatusInput(_Strict):
     revisions: PlanRevisions
 
 
-class PlanProgress(_Strict):
-    plan_id: str
-    revision: int = Field(ge=1)
-    request_key: UUID
-    action_id: UUID
+class PlanProgressFields(_Strict):
     occurred_on: date
     actual_minutes: int | None = Field(default=None, ge=0, le=60_000)
     outcome: str = Field(default="", max_length=2000)
     completed: bool = False
+
+
+class PlanProgress(PlanProgressFields):
+    plan_id: str
+    revision: int = Field(ge=1)
+    request_key: UUID
+    action_id: UUID
+    historical: bool = False
     revisions: PlanRevisions
+
+
+class PlanProgressUpdate(_Strict):
+    request_key: UUID
+    revision: int = Field(ge=1)
+    ledger_revision: int = Field(ge=0)
+    entry: PlanProgressFields | None
+
+
+class PlanProgressRead(PlanProgressFields):
+    id: str
+    plan_id: str
+    action_id: str
+    action_title: str
+    revision: int
+    withdrawn: bool
 
 
 class PlanRead(BaseModel):
@@ -186,6 +207,7 @@ class PlanRead(BaseModel):
     feasibility: str
     goal_ids: list[str]
     actions: list[PlanActionRead]
+    can_record_history: bool = False
     capacity_minutes: int | None
     spent_minutes: int
     reserved_minutes: int

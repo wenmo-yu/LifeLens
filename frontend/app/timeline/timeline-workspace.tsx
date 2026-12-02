@@ -9,10 +9,34 @@ import styles from "../records/records.module.css";
 const sources = {
   record: { name: "个人记录", href: "/records" },
   claim: { name: "档案生效", href: "/profile" },
-  target: { name: "计划日期", href: "/planning" },
+  target: { name: "目标日期", href: "/planning" },
+  decision: { name: "已确认决策", href: "/planning" },
   progress: { name: "实际投入", href: "/planning" },
+  week_progress: { name: "每周行动投入", href: "/week" },
   review: { name: "周期复盘", href: "/review" },
 };
+
+function sourceHref(item: PersonalTimelineItem) {
+  const id = encodeURIComponent(item.source_id);
+  switch (item.kind) {
+    case "record": return `/records?record=${id}`;
+    case "claim": return `/profile#claim-${id}`;
+    case "target": return `/planning#goal-${id}`;
+    case "decision": return `/planning#decision-${id}`;
+    case "review": return `/review#review-${id}`;
+    case "progress": return `/planning?week=${item.week}&plan=${id}#plan-${id}`;
+    case "week_progress": return `/week?week=${item.week}#week-log-${id}`;
+  }
+}
+
+function TimelineEntry({ item }: { item: PersonalTimelineItem }) {
+  const source = sources[item.kind];
+  return <li className={styles.extra}>
+    <strong>{item.day && <time dateTime={item.day}>{item.day} · </time>}{source.name}</strong>
+    <p className={styles.content}>{item.text || source.name}</p>
+    <Link href={sourceHref(item)}>打开{source.name}来源</Link>
+  </li>;
+}
 
 export function TimelineWorkspace() {
   const [filters, setFilters] = useState(() => new URLSearchParams());
@@ -74,14 +98,14 @@ export function TimelineWorkspace() {
         {error && <p role="alert">{error}</p>}
         {busy && <p role="status">读取时间线…</p>}
         {!busy && !error && items.length === 0 && <p>这个范围还没有事件。</p>}
-        <ul className={styles.list}>{items.map((item) => {
-          const source = sources[item.kind];
-          return <li key={`${item.kind}:${item.id}`}>
-            <strong>{item.day ?? "日期未知"} · {source.name}</strong>
-            <p className={styles.content}>{item.text || source.name}</p>
-            <Link href={source.href}>查看来源模块</Link>
-          </li>;
-        })}</ul>
+        {items.some((item) => item.day) && <ul className={styles.list}>{items
+          .filter((item) => item.day).map((item) =>
+            <TimelineEntry key={`${item.kind}:${item.id}`} item={item} />)}</ul>}
+        {items.some((item) => !item.day) && <section aria-labelledby="unknown-timeline-dates">
+          <h2 id="unknown-timeline-dates">日期未填写</h2>
+          <ul className={styles.list}>{items.filter((item) => !item.day).map((item) =>
+            <TimelineEntry key={`${item.kind}:${item.id}`} item={item} />)}</ul>
+        </section>}
         {cursor && <button type="button" className="secondary" disabled={busy} onClick={() => {
           setError("");
           setBusy(true);

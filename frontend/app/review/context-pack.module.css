@@ -1,0 +1,22 @@
+.choices {
+  display: grid;
+  gap: .85rem;
+  min-inline-size: 0;
+}
+
+.choices fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.choices legend { font-weight: 600; }
+.choices .choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: .5rem;
+  padding-block: .35rem;
+}
+.choice span { overflow-wrap: anywhere; }

@@ -2,16 +2,22 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import String, and_, cast, func, literal, or_, select, union_all
+from sqlalchemy import Date, String, and_, cast, func, literal, or_, select, union_all
 
 from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_owner
-from app.models.personal_planning import PersonalGoal, PersonalPlan, PersonalPlanLog
+from app.models.personal_planning import (
+    PersonalDecision,
+    PersonalGoal,
+    PersonalPlan,
+    PersonalPlanLog,
+)
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
 from app.models.personal_reflection import PersonalReview
+from app.models.personal_week import PersonalWeekLog
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
-EventType = Literal["record", "claim", "target", "progress", "review"]
+EventType = Literal["record", "claim", "target", "decision", "progress", "week_progress", "review"]
 
 
 @router.get("/timeline")
@@ -32,6 +38,8 @@ async def list_timeline(
             literal("record").label("kind"), PersonalRecord.id.label("id"),
             PersonalRecordVersion.event_date.label("day"),
             func.substr(PersonalRecordVersion.body, 1, 240).label("text"),
+            PersonalRecord.id.label("source_id"),
+            literal(None, type_=Date()).label("week"),
         ).join(PersonalRecordVersion, and_(
             PersonalRecordVersion.record_id == PersonalRecord.id,
             PersonalRecordVersion.revision == PersonalRecord.revision,
@@ -39,6 +47,7 @@ async def list_timeline(
         select(
             literal("claim"), PersonalClaim.id, PersonalClaimVersion.valid_from,
             func.substr(PersonalClaimVersion.context_excerpt, 1, 240),
+            PersonalClaim.id, literal(None, type_=Date()),
         ).join(PersonalClaimVersion, and_(
             PersonalClaimVersion.claim_id == PersonalClaim.id,
             PersonalClaimVersion.revision == PersonalClaim.revision,
@@ -51,20 +60,37 @@ async def list_timeline(
         select(
             literal("target"), PersonalGoal.id, PersonalGoal.target_date,
             func.substr(PersonalGoal.title, 1, 240),
+            PersonalGoal.id, literal(None, type_=Date()),
         ).where(
             PersonalGoal.user_id == owner, PersonalGoal.deleted_at.is_(None),
             PersonalGoal.status.in_(("draft", "active", "paused")),
         ),
         select(
+            literal("decision"), PersonalDecision.id, func.date(PersonalDecision.decided_at),
+            func.substr(PersonalDecision.question, 1, 240),
+            PersonalDecision.id, literal(None, type_=Date()),
+        ).where(
+            PersonalDecision.user_id == owner, PersonalDecision.deleted_at.is_(None),
+            PersonalDecision.selected_option.is_not(None), PersonalDecision.decided_at.is_not(None),
+        ),
+        select(
             literal("progress"), PersonalPlanLog.id, PersonalPlanLog.occurred_on,
             func.substr(PersonalPlanLog.outcome, 1, 240),
+            PersonalPlan.id, PersonalPlan.week_start,
         ).join(PersonalPlan, PersonalPlan.id == PersonalPlanLog.plan_id).where(
             PersonalPlanLog.user_id == owner, PersonalPlan.user_id == owner,
             PersonalPlan.deleted_at.is_(None),
+            PersonalPlanLog.withdrawn.is_(False),
         ),
+        select(
+            literal("week_progress"), PersonalWeekLog.request_key, PersonalWeekLog.occurred_on,
+            func.substr(PersonalWeekLog.outcome, 1, 240),
+            cast(PersonalWeekLog.revision, String), PersonalWeekLog.week_start,
+        ).where(PersonalWeekLog.user_id == owner),
         select(
             literal("review"), PersonalReview.id, PersonalReview.period_end,
             func.substr(PersonalReview.findings, 1, 240),
+            PersonalReview.id, literal(None, type_=Date()),
         ).where(
             PersonalReview.user_id == owner, PersonalReview.deleted_at.is_(None),
             PersonalReview.status == "confirmed",

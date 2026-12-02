@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.llm.provider import (
     DemoProvider,
     LLMProvider,
@@ -42,6 +43,8 @@ from app.schemas.personal_planning import (
     PlanDraftUpdate,
     PlanInput,
     PlanProgress,
+    PlanProgressRead,
+    PlanProgressUpdate,
     PlanRead,
     PlanRevisions,
     PlanStatusInput,
@@ -49,6 +52,8 @@ from app.schemas.personal_planning import (
 from app.services import personal_week as weeks
 
 ACTIVE_GOAL_STATUSES = {"draft", "active"}
+HISTORICAL_PLAN_STATUSES = {"paused", "cancelled", "superseded", "completed"}
+DECISION_OUTBOUND_UNAVAILABLE = "当前仅支持离线演示候选。你仍可手动记录决定。"
 PLAN_LOG_LIMIT = 500
 
 
@@ -77,6 +82,7 @@ def _plan_action_view(actions: list[dict], logs: list[PersonalPlanLog]) -> list[
                 ),
                 origin=action.get("origin", "manual"),
                 actual_minutes=sum(item.actual_minutes or 0 for item in entries),
+                unknown_entries=sum(item.actual_minutes is None for item in entries),
                 completed=any(item.completed for item in entries),
             )
         )
@@ -106,7 +112,11 @@ async def _logs(db: AsyncSession, user_id: str, plan_ids: list[str]) -> list[Per
     return list(
         await db.scalars(
             select(PersonalPlanLog)
-            .where(PersonalPlanLog.user_id == user_id, PersonalPlanLog.plan_id.in_(plan_ids))
+            .where(
+                PersonalPlanLog.user_id == user_id,
+                PersonalPlanLog.plan_id.in_(plan_ids),
+                PersonalPlanLog.withdrawn.is_(False),
+            )
             .order_by(PersonalPlanLog.created_at, PersonalPlanLog.id)
         )
     )
@@ -154,6 +164,7 @@ async def _all_plan_logs_for_week(
             .where(
                 PersonalPlanLog.user_id == user_id,
                 PersonalPlanLog.plan_id.in_(plan_ids),
+                PersonalPlanLog.withdrawn.is_(False),
                 PersonalPlanLog.occurred_on >= week,
                 PersonalPlanLog.occurred_on < week + timedelta(days=7),
             )
@@ -212,6 +223,7 @@ async def _plan_view(db: AsyncSession, user_id: str, row: PersonalPlan) -> PlanR
         feasibility=row.feasibility,
         goal_ids=list(row.goal_ids),
         actions=actions,
+        can_record_history=_can_record_history(row, logs),
         capacity_minutes=capacity,
         spent_minutes=spent,
         reserved_minutes=reserved,
@@ -221,6 +233,12 @@ async def _plan_view(db: AsyncSession, user_id: str, row: PersonalPlan) -> PlanR
         input_revision_set=dict(row.input_revision_set),
         needs_replan=available is not None and available < 0,
         created_at=row.created_at.astimezone(UTC),
+    )
+
+
+def _can_record_history(row: PersonalPlan, logs: list[PersonalPlanLog]) -> bool:
+    return row.status in HISTORICAL_PLAN_STATUSES and (
+        row.was_activated or any(log.plan_id == row.id for log in logs)
     )
 
 
@@ -740,9 +758,11 @@ async def decision_candidate(
     if row.selected_option is not None:
         raise PlanConflict("该决策已确认；请新建决策后再生成候选")
 
+    if not decision_demo_available():
+        raise PlanConflict(DECISION_OUTBOUND_UNAVAILABLE)
     selected_provider = provider or get_llm_provider("analysis")
     if not isinstance(selected_provider, DemoProvider):
-        raise PlanConflict("当前决策生成尚未开放模型发送授权，可继续手动比较和选择")
+        raise PlanConflict(DECISION_OUTBOUND_UNAVAILABLE)
     schema = {
         "type": "object",
         "properties": {
@@ -802,6 +822,10 @@ async def decision_candidate(
             str(fallback["fallback_reason"]) if fallback.get("fallback_reason") else None
         ),
     )
+
+
+def decision_demo_available() -> bool:
+    return get_settings().ai_provider.strip().lower() == "demo"
 
 
 async def save_draft(db: AsyncSession, user_id: str, data: PlanInput) -> PlanRead:
@@ -926,6 +950,7 @@ async def _commit_activation(db: AsyncSession, row: PersonalPlan, revisions: Pla
     ledger.revision += 1
     ledger.updated_at = _now()
     row.status = "active"
+    row.was_activated = True
     row.feasibility = "feasible"
     row.input_revision_set = revisions.model_dump()
     await db.flush()
@@ -972,6 +997,8 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
     ledger.revision += 1
     ledger.updated_at = _now()
     row.status = data.status
+    if data.status == "active":
+        row.was_activated = True
     row.revision += 1
     row.feasibility = "feasible" if data.status == "active" else row.feasibility
     await db.flush()
@@ -995,18 +1022,19 @@ async def log_progress(db: AsyncSession, user_id: str, data: PlanProgress) -> Pl
         if row is None or row.user_id != user_id:
             raise LookupError("找不到该计划版本")
     if previous is not None:
+        original = previous.edits[0]["before"] if previous.edits else _progress_fields(previous)
         if (
             previous.plan_id != data.plan_id
             or previous.action_id != str(data.action_id)
-            or previous.occurred_on != data.occurred_on
-            or previous.actual_minutes != data.actual_minutes
-            or previous.outcome != data.outcome
-            or previous.completed != data.completed
+            or original != _progress_fields(data)
         ):
             raise PlanConflict("本次保存请求已用于其他投入记录")
         return await _plan_view(db, user_id, row)
     if row.status != "active":
-        raise PlanConflict("只有已激活的计划可以记录实际投入")
+        if not data.historical or not _can_record_history(
+            row, await _logs(db, user_id, [row.id]),
+        ):
+            raise PlanConflict("请选择已激活的计划，或明确补记历史投入")
     if row.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
     ledger = await _ledger(db, user_id, row.week_start)
@@ -1035,11 +1063,92 @@ async def log_progress(db: AsyncSession, user_id: str, data: PlanProgress) -> Pl
             created_at=_now(),
         )
     )
-    row.revision += 1
+    if row.status == "active":
+        row.revision += 1
     ledger.revision += 1
     ledger.updated_at = _now()
     await db.flush()
     return await _plan_view(db, user_id, row)
+
+
+def _progress_fields(entry) -> dict:
+    return {
+        "occurred_on": entry.occurred_on.isoformat(),
+        "actual_minutes": entry.actual_minutes,
+        "outcome": entry.outcome,
+        "completed": entry.completed,
+    }
+
+
+def _progress_view(log: PersonalPlanLog, actions: list[dict]) -> PlanProgressRead:
+    title = next((item["title"] for item in actions if item["id"] == log.action_id), "历史行动")
+    return PlanProgressRead(
+        id=log.id, plan_id=log.plan_id, action_id=log.action_id,
+        action_title=title, revision=log.revision, withdrawn=log.withdrawn, **_progress_fields(log),
+    )
+
+
+async def list_progress(
+    db: AsyncSession, user_id: str, plan_id: str, *, limit: int, offset: int,
+) -> list[PlanProgressRead]:
+    plan = await db.get(PersonalPlan, plan_id)
+    if plan is None or plan.user_id != user_id or plan.deleted_at is not None:
+        raise LookupError("找不到该计划版本")
+    rows = await db.execute(select(PersonalPlanLog, PersonalPlan.actions).join(
+        PersonalPlan, PersonalPlan.id == PersonalPlanLog.plan_id,
+    ).where(
+        PersonalPlanLog.user_id == user_id,
+        PersonalPlan.user_id == user_id,
+        PersonalPlan.logical_key == plan.logical_key,
+        PersonalPlan.deleted_at.is_(None),
+    ).order_by(
+        PersonalPlanLog.occurred_on.desc(), PersonalPlanLog.created_at.desc(), PersonalPlanLog.id,
+    ).offset(offset).limit(limit))
+    return [_progress_view(log, actions) for log, actions in rows]
+
+
+async def amend_progress(
+    db: AsyncSession, user_id: str, plan_id: str, log_id: str, data: PlanProgressUpdate,
+) -> PlanProgressRead:
+    await check_write_scope(db, user_id)
+    plan = await db.get(PersonalPlan, plan_id)
+    log = await db.get(PersonalPlanLog, log_id)
+    if (
+        plan is None or plan.user_id != user_id or plan.deleted_at is not None
+        or log is None or log.user_id != user_id or log.plan_id != plan.id
+    ):
+        raise LookupError("找不到该计划的实际投入")
+    request_key = str(data.request_key)
+    replacement = data.entry.model_dump(mode="json") if data.entry is not None else None
+    previous = next((edit for edit in log.edits if edit["request_key"] == request_key), None)
+    if previous is not None:
+        if previous["after"] != replacement:
+            raise PlanConflict("本次更正请求已用于其他内容")
+        return _progress_view(log, plan.actions)
+    if log.withdrawn or log.revision != data.revision:
+        raise PlanConflict("这条投入已更新或撤回，请重新读取")
+    ledger = await _ledger(db, user_id, plan.week_start)
+    if ledger.revision != data.ledger_revision:
+        raise PlanConflict("资源账本已变化，请重新读取余量后再提交")
+    if data.entry and not (
+        plan.week_start <= data.entry.occurred_on < plan.week_start + timedelta(days=7)
+    ):
+        raise PlanConflict("投入日期须在行动所属周内")
+    now = _now()
+    log.edits = [*log.edits, {
+        "request_key": request_key, "edited_at": now.isoformat(),
+        "before": _progress_fields(log), "after": replacement,
+    }]
+    if data.entry is None:
+        log.withdrawn = True
+    else:
+        for field, value in data.entry.model_dump().items():
+            setattr(log, field, value)
+    log.revision += 1
+    ledger.revision += 1
+    ledger.updated_at = now
+    await db.flush()
+    return _progress_view(log, plan.actions)
 
 
 async def adopt_career_learning(

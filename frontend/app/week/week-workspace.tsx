@@ -1,11 +1,12 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   listPersonalRecords, readPersonalRecord, readPersonalWeek, saveWeekActual, saveWeekAdjustment,
   saveWeekCapacity, saveWeekPlan, type PersonalRecord, type WeekPlan,
 } from "@/lib/api";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 
 type DraftAction = { key: string; id: string | null; title: string; minutes: number; locked: boolean };
@@ -40,13 +41,21 @@ export function WeekWorkspace() {
     <SiteHeader active="week" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>每周计划</h1></header>
-      <WeekNavigation />
+      <Suspense fallback={<p role="status">正在读取每周计划…</p>}><WeekRoute /></Suspense>
     </div>
   </main>;
 }
 
-function WeekNavigation() {
-  const [monday, setMonday] = useState(() => mondayOf(localDay()));
+function WeekRoute() {
+  const fromWeek = useSearchParams().get("week") ?? "";
+  const date = new Date(`${fromWeek}T12:00:00Z`);
+  const monday = /^\d{4}-\d{2}-\d{2}$/.test(fromWeek) && Number.isFinite(date.getTime())
+    ? mondayOf(fromWeek) : mondayOf(localDay());
+  return <WeekNavigation key={monday} initialWeek={monday} />;
+}
+
+function WeekNavigation({ initialWeek }: { initialWeek: string }) {
+  const [monday, setMonday] = useState(initialWeek);
   return <>
     <label>选择一周 <input type="date" value={monday} onChange={(event) => {
       if (event.target.value) setMonday(mondayOf(event.target.value));
@@ -257,7 +266,8 @@ function WeekForms({ week, sources, onSaved, onNotice, onOpenNext, onRefresh }: 
             <button type="button" className="secondary" onClick={() => { void loadSource(); }}>查看容量依据</button>
             {source && <p className={styles.content}>{source.body}</p>}
           </div>}
-          <ul className={styles.list}>{week.logs.map((log) => <li key={log.revision}>
+          <ul className={styles.list}>{week.logs.map((log) => <li key={log.revision}
+            id={`week-log-${log.revision}`}>
             {log.occurred_on} · {week.actions.find((item) => item.id === log.action_id)?.title}
             {" · "}{log.actual_minutes === null ? "时长未知" : log.actual_minutes + " 分钟"}
             {log.outcome && <p className={styles.content}>{log.outcome}</p>}
