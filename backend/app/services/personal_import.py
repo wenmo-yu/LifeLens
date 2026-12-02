@@ -490,6 +490,8 @@ async def purge_batches(session: AsyncSession, user_id: str) -> None:
 
 
 async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> None:
+    from app.services.personal_reflection import withdraw_claim_projections
+
     await check_write_scope(session, user_id)
     batch = await session.scalar(
         select(PersonalImportBatch).where(
@@ -506,6 +508,7 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
         select(PersonalImportMessage).where(PersonalImportMessage.batch_id == batch_id)
     )).scalars().all()
     refs = {f"import:{batch_id}:{row.identity}" for row in messages}
+    withdrawn = set()
     if refs:
         claims = (await session.execute(
             select(PersonalClaim).where(
@@ -518,10 +521,12 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
                 select(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim.id)
             )).scalars().all()
             if any(any(ref in refs for ref in version.source_refs) for version in versions):
+                withdrawn.add(claim.id)
                 await session.execute(
                     delete(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim.id)
                 )
                 await session.execute(delete(PersonalClaim).where(PersonalClaim.id == claim.id))
+    await withdraw_claim_projections(session, user_id, withdrawn)
     await session.execute(
         delete(PersonalImportMessage).where(PersonalImportMessage.batch_id == batch_id)
     )

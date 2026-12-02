@@ -168,6 +168,73 @@ async def test_context_pack_excludes_sensitive(client, private_desktop):
     assert rejected.status_code == 409
 
 
+async def test_empty_review_reports_insufficient_data(client, private_desktop):
+    owner = await register(client, "reflection-owner")
+    created = await client.post(REVIEWS, headers=owner, json={
+        "request_key": key(), "period_type": "week", "period_start": WEEK.isoformat(),
+    })
+    assert created.status_code == 201, created.text
+    assert created.json()["summary"]["insufficient_data"] is True
+    artifact = await client.post(ARTIFACTS, headers=owner, json={
+        "request_key": key(), "artifact_type": "review_report", "title": "空周期",
+        "review_id": created.json()["id"],
+    })
+    assert artifact.status_code == 201, artifact.text
+    assert "资料不足" in artifact.json()["content"]["markdown"]
+
+
+async def test_withdrawn_claim_revokes_reviews_and_all_artifact_versions(client, private_desktop):
+    owner = await register(client, "reflection-owner")
+    claims = []
+    for text in ("请撤回的合成陈述", "仍可使用的合成陈述"):
+        response = await client.post(CLAIMS, headers={**owner, "Idempotency-Key": key()}, json={
+            "subject_key": "reflection.note", "kind": "reflection",
+            "value": {"text": text}, "privacy_scope": "personal",
+        })
+        assert response.status_code == 201, response.text
+        claim = response.json()
+        confirmed = await client.post(f"{CLAIMS}/{claim['id']}/decision", headers=owner,
+            json={"revision": claim["revision"], "decision": "confirm"})
+        assert confirmed.status_code == 200, confirmed.text
+        claims.append(confirmed.json())
+
+    review = await client.post(REVIEWS, headers=owner, json={
+        "request_key": key(), "period_type": "week", "period_start": WEEK.isoformat(),
+    })
+    assert review.status_code == 201, review.text
+    review_id = review.json()["id"]
+    pack = await client.post(ARTIFACTS, headers=owner, json={
+        "request_key": key(), "artifact_type": "context_pack", "title": "多来源产物",
+        "review_id": review_id,
+    })
+    assert pack.status_code == 201, pack.text
+    artifact_url = f"{ARTIFACTS}/{pack.json()['id']}"
+    assert len(pack.json()["source_refs"]) == 2
+    edited = await client.patch(artifact_url, headers=owner, json={
+        "content": {"markdown": "请撤回的合成陈述 · 独立修订"},
+    })
+    assert edited.status_code == 200
+
+    claim = claims[0]
+    removed = await client.delete(f"{CLAIMS}/{claim['id']}", headers=owner,
+                                  params={"revision": claim["revision"]})
+    assert removed.status_code == 204, removed.text
+    assert (await client.get(REVIEWS, headers=owner)).json() == []
+    assert (await client.get(ARTIFACTS, headers=owner)).json() == []
+    assert (await client.get(artifact_url, headers=owner, params={"version": 1})).status_code == 404
+    assert (await client.get(artifact_url + "/export", headers=owner)).status_code == 404
+    archive = await client.get("/api/v1/privacy/reflection-owner/export", headers=owner)
+    assert archive.status_code == 200 and "请撤回的合成陈述" not in archive.text
+    assert (await client.get(f"{CLAIMS}/{claims[1]['id']}", headers=owner)).status_code == 200
+    replacement = await client.post(REVIEWS, headers=owner, json={
+        "request_key": key(), "period_type": "week", "period_start": WEEK.isoformat(),
+    })
+    assert replacement.status_code == 201, replacement.text
+    assert replacement.json()["revision"] == 2
+    saved_claims = replacement.json()["input_snapshot"]["claims"]
+    assert [item["id"] for item in saved_claims] == [claims[1]["id"]]
+
+
 async def test_migration_preview_commit_and_idempotency(client, private_desktop):
     owner = await register(client, "reflection-owner")
     payload = json.loads(FIXTURE.read_text(encoding="utf-8"))

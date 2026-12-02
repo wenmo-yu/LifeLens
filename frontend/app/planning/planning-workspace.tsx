@@ -103,7 +103,8 @@ function PlanningBody() {
 
   async function submitGoal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const values = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const values = new FormData(form);
     await run(() => createGoal({
       request_key: crypto.randomUUID(),
       title: String(values.get("title")),
@@ -112,12 +113,13 @@ function PlanningBody() {
       success_criteria: String(values.get("criteria") ?? ""),
       status: "active",
     }), "目标已保存。");
-    event.currentTarget.reset();
+    form.reset();
   }
 
   async function submitDecision(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const values = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const values = new FormData(form);
     const options = String(values.get("options")).split(/[,，]/).map((item) => item.trim()).filter(Boolean);
     await run(() => createDecision({
       request_key: crypto.randomUUID(),
@@ -125,7 +127,7 @@ function PlanningBody() {
       options,
       criteria: [],
     }), "决策问题已保存，请选择你自己的决定。");
-    event.currentTarget.reset();
+    form.reset();
   }
 
   async function submitPlan(event: FormEvent<HTMLFormElement>) {

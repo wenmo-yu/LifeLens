@@ -1953,7 +1953,7 @@ export function adoptLearning(id: string, input: {
 export type PeriodicReview = {
   id: string; revision: number; period_type: string; period_start: string;
   period_end: string; time_zone: string; input_snapshot: Record<string, unknown>;
-  summary: Record<string, number>; findings: string; next_adjustment: string;
+  summary: Record<string, number | boolean>; findings: string; next_adjustment: string;
   status: string; created_at: string;
 };
 export type PersonalArtifact = {

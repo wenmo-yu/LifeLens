@@ -81,7 +81,8 @@ function ReviewBody() {
 
   async function submitReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const values = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const values = new FormData(form);
     const type = String(values.get("period"));
     const start = String(values.get("start"));
     const aligned = type === "week" ? mondayOf(start)
@@ -95,7 +96,7 @@ function ReviewBody() {
       next_adjustment: String(values.get("adjustment") ?? ""),
       status: "confirmed",
     }), "周期复盘已生成，数字来自权威记录。");
-    event.currentTarget.reset();
+    form.reset();
   }
 
   async function submitMigration(event: FormEvent<HTMLFormElement>) {
@@ -143,6 +144,7 @@ function ReviewBody() {
           {review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
           <p>计划 {review.summary.plan_count ?? 0} 份 · 行动 {review.summary.action_count ?? 0} 项
             {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟</p>
+          {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <p className={styles.content}>{review.findings}</p>
           <form className={styles.form} onSubmit={(event) => {
             event.preventDefault();

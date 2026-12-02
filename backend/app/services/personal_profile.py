@@ -353,6 +353,8 @@ async def decide_claim(
 
 
 async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revision: int) -> None:
+    from app.services.personal_reflection import withdraw_claim_projections
+
     await check_write_scope(session, user_id)
     row = await session.scalar(
         select(PersonalClaim).where(
@@ -369,6 +371,7 @@ async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revis
     await session.execute(
         delete(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim_id)
     )
+    await withdraw_claim_projections(session, user_id, {claim_id})
     await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
     await scope(session, user_id, bump=True)
 

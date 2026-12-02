@@ -1,6 +1,6 @@
 # 安装与升级
 
-本页描述 S5 候选的实际安装入口。候选源码可用，Windows 安装包与自托管 Web 端到端在本机**尚未取得通过证据**，不要把这些步骤写成已验证结果。
+本页描述 S5 候选的安装入口。安装和部署是否通过验收，以该候选的实际构建记录和场景结果为准。
 
 ## 从源码运行（Windows 本地工作台）
 
@@ -19,7 +19,7 @@ Invoke-RestMethod http://127.0.0.1:8223/health/ready
 
 ## Windows 安装包
 
-安装包需要完整的 Rust MSVC 与 Windows SDK 环境，并使用桌面静态导出产物。本机没有 Rust/MSVC，`pnpm build:desktop` 还受安全策略的批量删除保护拦截，因此 S5 候选**没有**与当前源码快照对应的已验证安装包；S1 的 `LifeLens_0.1.0-rc.1_x64-setup.exe` 属于旧快照，不能用于证明本候选通过安装门禁。
+安装包使用 Rust MSVC、Windows SDK 和桌面静态导出产物。每次静态导出使用独立构建目录，成功后更新 `frontend/out`，上一次静态产物留在忽略的构建目录。S5 候选安装器使用版本 `0.1.0-rc.2`。
 
 在有构建工具的环境中，按桌面脚本生成资产后，用带版本标签的资产清单核对 SHA256：
 
@@ -32,7 +32,7 @@ Get-FileHash -Algorithm SHA256 -Path '.\<实际安装包文件名>'
 ## 自托管 Web
 
 ~~~powershell
-docker compose -f docker-compose.production.yml up --build -d
+docker compose -f docker-compose.yml -f docker-compose.production.yml up --build -d
 ~~~
 
 Web 使用部署环境自己的 PostgreSQL、Qdrant 与账号数据；默认 `docker-compose.yml` 只用于本机开发。生产配置必须使用独立凭证和受控网络边界。本机无 Docker 引擎，此路径在 S5 候选中保持待验证。

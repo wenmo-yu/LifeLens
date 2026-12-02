@@ -10,7 +10,7 @@ from calendar import monthrange
 from datetime import UTC, date, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
@@ -106,6 +106,9 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
     ]
     actions = [action for plan in in_period for action in plan.actions]
     summary = {
+        "insufficient_data": not (goals or decisions or in_period or claims or any(
+            week.revision > 0 for week in week_views
+        )),
         "goal_count": len(goals),
         "decision_count": len(decisions),
         "decided_count": sum(1 for item in decisions if item.selected_option),
@@ -181,6 +184,13 @@ async def create_review(db: AsyncSession, user_id: str, data: ReviewInput):
         ):
             raise ReflectionConflict("本次保存请求已用于其他周期")
         return _review_view(existing)
+    latest = await db.scalar(select(PersonalReview).where(
+        PersonalReview.user_id == user_id,
+        PersonalReview.period_type == data.period_type,
+        PersonalReview.period_start == data.period_start,
+    ).order_by(PersonalReview.revision.desc()).limit(1))
+    if latest is not None and latest.deleted_at is None:
+        raise ReflectionConflict("该周期已有复盘，请编辑现有复盘")
     snapshot = await _snapshot(db, user_id, data.period_start, end)
     first_week = await weeks.read_week(
         db, user_id, data.period_start - timedelta(days=data.period_start.weekday())
@@ -194,7 +204,7 @@ async def create_review(db: AsyncSession, user_id: str, data: ReviewInput):
         period_start=data.period_start,
         period_end=end,
         time_zone=time_zone,
-        revision=1,
+        revision=latest.revision + 1 if latest is not None else 1,
         input_snapshot=snapshot,
         summary=snapshot["summary"],
         findings=data.findings,
@@ -334,6 +344,8 @@ async def _generate_content(
             "",
             review.next_adjustment if review else "尚未填写下一步调整。",
         ])
+        if summary.get("insufficient_data"):
+            lines.extend(["", "本周期暂无可汇总的记录，资料不足。"])
         source_refs = [item.id for item in plans]
     else:
         lines.extend([
@@ -635,12 +647,42 @@ async def export_reflection_data(db: AsyncSession, user_id: str) -> list[dict]:
     models = (PersonalReview, PersonalArtifact, PersonalMigrationBatch)
     result = {}
     for model in models:
-        rows = await db.scalars(select(model).where(model.user_id == user_id))
+        rows = await db.scalars(select(model).where(
+            model.user_id == user_id, model.deleted_at.is_(None),
+        ))
         result[model.__tablename__] = [
             {column.name: getattr(row, column.name) for column in model.__table__.columns}
             for row in rows
         ]
     return [result]
+
+
+async def withdraw_claim_projections(db: AsyncSession, user_id: str, claim_ids: set[str]) -> None:
+    """Remove saved projections under the caller's account write lock."""
+    if not claim_ids:
+        return
+    reviews = await db.scalars(select(PersonalReview).where(PersonalReview.user_id == user_id))
+    review_ids = {
+        row.id for row in reviews
+        if any(item.get("id") in claim_ids for item in row.input_snapshot.get("claims", []))
+    }
+    artifacts = await db.scalars(
+        select(PersonalArtifact).where(PersonalArtifact.user_id == user_id)
+    )
+    artifact_ids = {
+        row.id for row in artifacts
+        if claim_ids.intersection(row.source_refs)
+        or row.input_manifest.get("review_id") in review_ids
+    }
+    now = _now()
+    if review_ids:
+        await db.execute(update(PersonalReview).where(
+            PersonalReview.user_id == user_id, PersonalReview.id.in_(review_ids),
+        ).values(deleted_at=now, input_snapshot={}, summary={}, findings="", next_adjustment=""))
+    if artifact_ids:
+        await db.execute(update(PersonalArtifact).where(
+            PersonalArtifact.user_id == user_id, PersonalArtifact.id.in_(artifact_ids),
+        ).values(deleted_at=now, title="", content={}, input_manifest={}, source_refs=[]))
 
 
 async def purge_reflection(db: AsyncSession, user_id: str) -> None:
