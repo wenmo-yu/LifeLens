@@ -179,6 +179,22 @@ test("marketing pages reach the workbench", async ({ page }) => {
   await expect(page).toHaveURL(/\/workspace$/);
 });
 
+test("browser navigation keeps desktop-only personal forms out of the Web workspace", async ({ page }) => {
+  await page.goto("/workspace");
+  await expect(page.getByRole("complementary", { name: "站点导航" })).toBeVisible();
+  await expect(page.locator('a[href="/records"], a[href="/week"]')).toHaveCount(0);
+
+  await page.goto("/records");
+  await expect(page.getByText("请在 LifeLens Windows 客户端使用个人记录。")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "记录正文" })).toHaveCount(0);
+
+  await page.goto("/week");
+  await expect(page.getByText("请在 LifeLens Windows 客户端使用每周计划。")).toBeVisible();
+  await expect(page.getByLabel("选择一周")).toHaveCount(0);
+  await page.getByRole("link", { name: "返回 Web 工作台" }).click();
+  await expect(page).toHaveURL(/\/workspace\/?$/);
+});
+
 test("unknown routes render the 404 page instead of a blank screen", async ({ page }) => {
   const response = await page.goto("/this-route-does-not-exist");
   expect(response?.status()).toBe(404);

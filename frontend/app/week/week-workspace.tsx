@@ -1,11 +1,13 @@
 "use client";
 
 import { SiteHeader } from "@/components/site-chrome";
+import { DesktopOnly } from "@/components/desktop-only";
+import Link from "next/link";
 import {
   listPersonalRecords, readPersonalRecord, readPersonalWeek, saveWeekActual, saveWeekAdjustment,
   saveWeekCapacity, saveWeekPlan, type PersonalRecord, type WeekPlan,
 } from "@/lib/api";
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 
 type DraftAction = { key: string; id: string | null; title: string; minutes: number; locked: boolean };
@@ -35,15 +37,17 @@ function minutes(value: FormDataEntryValue | null) {
   return value === null || value === "" ? null : Number(value);
 }
 
-const noSubscription = () => () => undefined;
-
 export function WeekWorkspace() {
-  const mounted = useSyncExternalStore(noSubscription, () => true, () => false);
   return <main className="site-page">
     <SiteHeader active="week" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>每周计划</h1></header>
-      {mounted && <WeekNavigation />}
+      <DesktopOnly fallback={<>
+        <p>请在 LifeLens Windows 客户端使用每周计划。</p>
+        <Link href="/workspace">返回 Web 工作台</Link>
+      </>}>
+        <WeekNavigation />
+      </DesktopOnly>
     </div>
   </main>;
 }
