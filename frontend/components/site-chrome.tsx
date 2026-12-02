@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { DesktopOnly } from "@/components/desktop-only";
 
-type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week";
+type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import";
 
 const links: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
@@ -22,10 +22,14 @@ const crumbs: Record<Page, string> = {
   settings: "设置",
   records: "个人记录",
   week: "每周计划",
+  profile: "个人档案",
+  import: "资料导入",
 };
 const productLinks = [
   { href: "/records", label: "个人记录", page: "records", desktopOnly: true },
   { href: "/week", label: "每周计划", page: "week", desktopOnly: true },
+  { href: "/import", label: "资料导入", page: "import", desktopOnly: true },
+  { href: "/profile", label: "个人档案", page: "profile", desktopOnly: true },
   { href: "/agent", label: "职业 Agent", page: "agent" },
   { href: "/workspace", label: "资料与结果", page: "workspace" },
   { href: "/settings", label: "设置", page: "settings" },

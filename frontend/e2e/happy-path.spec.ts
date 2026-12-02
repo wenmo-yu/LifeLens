@@ -182,7 +182,7 @@ test("marketing pages reach the workbench", async ({ page }) => {
 test("browser navigation keeps desktop-only personal forms out of the Web workspace", async ({ page }) => {
   await page.goto("/workspace");
   await expect(page.getByRole("complementary", { name: "站点导航" })).toBeVisible();
-  await expect(page.locator('a[href="/records"], a[href="/week"]')).toHaveCount(0);
+  await expect(page.locator('a[href="/records"], a[href="/week"], a[href="/import"], a[href="/profile"]')).toHaveCount(0);
 
   await page.goto("/records");
   await expect(page.getByText("请在 LifeLens Windows 客户端使用个人记录。")).toBeVisible();
@@ -191,6 +191,15 @@ test("browser navigation keeps desktop-only personal forms out of the Web worksp
   await page.goto("/week");
   await expect(page.getByText("请在 LifeLens Windows 客户端使用每周计划。")).toBeVisible();
   await expect(page.getByLabel("选择一周")).toHaveCount(0);
+
+  await page.goto("/import");
+  await expect(page.getByText("请在 LifeLens Windows 客户端导入本地资料。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存并生成候选" })).toHaveCount(0);
+
+  await page.goto("/profile");
+  await expect(page.getByText("请在 LifeLens Windows 客户端使用个人档案。")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "时序陈述与待审候选" })).toHaveCount(0);
+
   await page.getByRole("link", { name: "返回 Web 工作台" }).click();
   await expect(page).toHaveURL(/\/workspace\/?$/);
 });
