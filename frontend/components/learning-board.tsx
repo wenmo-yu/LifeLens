@@ -80,11 +80,12 @@ function ProgressEditor({ value, busy, onSave }: {
   );
 }
 
-export function LearningBoard({ steps, items, busy, onProgress }: {
+export function LearningBoard({ steps, items, busy, onProgress, onActivate }: {
   steps: LearningPlanStep[];
   items: LearningProgressEntry[] | null;
   busy: boolean;
   onProgress: (step: LearningPlanStep, changes: ProgressChanges, revision: number) => void;
+  onActivate: (step: LearningPlanStep, item: LearningProgressEntry | undefined) => void;
 }) {
   if (!steps.length) return <p className="insight-empty">完成岗位分析后可生成按周排布的学习计划。</p>;
   return (
@@ -108,6 +109,10 @@ export function LearningBoard({ steps, items, busy, onProgress }: {
               {items === null ? <small>正在读取已保存的学习进度。</small> : <ProgressEditor
                 key={value?.revision ?? 0} value={value} busy={busy}
                 onSave={(changes, revision) => onProgress(step, changes, revision)} />}
+              <button type="button" className="secondary" disabled={!value || busy}
+                onClick={() => onActivate(step, value)}>
+                {value ? "纳入周计划" : "先保存进度再纳入"}
+              </button>
             </div>
           </article>
         );

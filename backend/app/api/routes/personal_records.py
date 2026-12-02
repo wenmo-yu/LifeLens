@@ -27,8 +27,10 @@ Auth = Annotated[str | None, Header()]
 
 async def personal_owner(db: AsyncSession, authorization: str | None, scope: str) -> str:
     settings = get_settings()
-    if settings.auth_mode != "required" or not settings.desktop_user_id:
-        raise HTTPException(404, "个人记录在私有桌面工作区中使用")
+    if settings.auth_mode != "required" or not (
+        settings.personal_workspace_enabled or settings.desktop_user_id
+    ):
+        raise HTTPException(404, "个人工作区需要启用账号授权")
     principal = await authorize_user(
         db, user_id=None, authorization=authorization, required_scope=scope
     )

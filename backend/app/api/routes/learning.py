@@ -6,7 +6,9 @@ Evidence IDs; it never creates a new capability fact.
 
 import hashlib
 import json
+from datetime import date
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -17,7 +19,13 @@ from app.core.database import get_session
 from app.models.job_analysis import JobAnalysis
 from app.models.learning import SavedJob
 from app.runtime.store import check_write_scope
+from app.schemas.personal_planning import (
+    CareerActivation,
+    PlanRead,
+    PlanRevisions,
+)
 from app.security import authorize_user
+from app.services import personal_planning as planning
 from app.services.jobs import job_analysis_is_current, job_comparison_fields, job_inputs
 from app.services.learning_progress import (
     LearningPlanNotFound,
@@ -243,6 +251,49 @@ async def compare_saved_jobs(
             "规则分需对每份 JD 分别运行岗位分析，勿把重复要求算两次。"
         ),
     }
+
+
+class CareerLearningActivation(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+    request_key: UUID
+    goal_id: str = Field(min_length=1, max_length=36)
+    title: str = Field(min_length=1, max_length=500)
+    planned_minutes: int = Field(ge=1, le=10_080)
+    week_start: date
+    revisions: PlanRevisions
+
+
+@router.post("/learning/plans/{plan_id}/activate-to-week", response_model=PlanRead)
+async def activate_learning_to_week(
+    plan_id: str,
+    payload: CareerLearningActivation,
+    session: Session,
+    authorization: Annotated[str | None, Header()] = None,
+) -> PlanRead:
+    """Original career page entry; shares the personal weekly ledger with the Agent."""
+
+    await authorize_user(
+        session, user_id=payload.user_id, authorization=authorization, required_scope="write",
+    )
+    if payload.week_start.weekday() != 0:
+        raise HTTPException(422, "请选择这一周的星期一")
+    command = CareerActivation(
+        request_key=payload.request_key,
+        learning_id=plan_id,
+        goal_id=payload.goal_id,
+        title=payload.title,
+        planned_minutes=payload.planned_minutes,
+        week_start=payload.week_start,
+        revisions=payload.revisions,
+    )
+    try:
+        result = await planning.activate_career_learning(session, payload.user_id, command)
+    except planning.PlanConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    await session.commit()
+    return result
 
 
 @router.get("/learning/plans/{plan_id}")

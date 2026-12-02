@@ -13,14 +13,22 @@ import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
-  SESSION_CHANGE, clearAccessToken, getEvaluationRuns, getObservabilitySummary,
-  getWorkspaceSession, listAssessmentResults, registerOwner, resetWorkspaceRequests, runBenchmarkRegression, setAccessToken,
-  workspaceRequestSignal,
-  type AssessmentResult, type EvaluationRun, type KnowledgeMode, type LearningPlanStep, type ObservabilitySummary,
-  type JobSelfAssessment, type SavedJob, type WorkspaceSession,
+  SESSION_CHANGE, activateCareerLearningToWeek, clearAccessToken, getEvaluationRuns, getObservabilitySummary,
+  getWorkspaceSession, listAssessmentResults, listGoals, readLedger, registerOwner,
+  resetWorkspaceRequests, runBenchmarkRegression, setAccessToken, workspaceRequestSignal,
+  type AssessmentResult, type EvaluationRun, type KnowledgeMode, type LearningPlanStep,
+  type ObservabilitySummary, type JobSelfAssessment, type LearningProgressEntry,
+  type PersonalGoal, type SavedJob, type WorkspaceSession,
 } from "@/lib/api";
 import { useWorkspace } from "@/lib/use-workspace";
 import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
+
+function currentMonday() {
+  const now = new Date();
+  const day = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
+}
 
 export default function Home() {
   const demoUser = useLocalWorkspaceUser();
@@ -137,10 +145,59 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
   const [savedEdit, setSavedEdit] = useState<SavedJob | null>(null);
   const [assessmentChoices, setAssessmentChoices] = useState<AssessmentResult[] | null>(null);
   const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<string[]>([]);
+  const [learningGoals, setLearningGoals] = useState<PersonalGoal[]>([]);
+  const [learningGoalId, setLearningGoalId] = useState("");
+  const [learningWeek, setLearningWeek] = useState(currentMonday);
   const {
     evidenceText, setEvidenceText, profile, overview, evidenceList, jobTitle, setJobTitle, jdText, setJdText, weeklyHours, setWeeklyHours, education, setEducation, confirmedGaps, setConfirmedGaps, analysis, analysisChanged, roleSuggestions, courses, savedJobs, savedJobTitle, setSavedJobTitle, report, chatInput, setChatInput, chat, knowledgeMode, setKnowledgeMode, wikiSources, wikiSelection, setWikiSelection, wikiTitle, setWikiTitle, confirmWiki, setConfirmWiki, openedWiki, memoryInput, setMemoryInput, proposal, evaluation, telemetry, deleteEvidenceId, setDeleteEvidenceId, accountDeletionConfirm, setAccountDeletionConfirm, auditEvents, busy, notice, setNotice, resourceStatus, retryResources, browserDraft, setBrowserDraft, selectedCaptureItems, setSelectedCaptureItems, latestRun, importResult, setImportResult, tasksVersion, openRunResult, handleBuildProfile, handleJob, handleSaveJob, handleCompareJobs, handleOpenJob, jobComparison, savedFilter, setSavedFilter, handleEditSavedJob, handleDeleteSavedJob, jobHistory, loadJobHistory, handleRecommendRoles, planProgress, handleProgress, handleChat, loadWikiSources, handleWikiCompile, openWiki, handleReport, handleReportRevision, handleReportDownload, handleProposal, handleDecision, handleBilibili, handleWeibo, handleBrowserCapture, handleConfirmBrowserCapture, handleMedia, handleDocument, handleEvaluation, handleExport, handleLoadAudit, handleDeleteEvidence, handleDeleteAccount, skills,
   } = useWorkspace(userId, canOperate, onDeleted);
   const currentAnalysis = analysisChanged ? null : analysis;
+
+  useEffect(() => {
+    let active = true;
+    void listGoals().then((rows) => {
+      if (!active) return;
+      setLearningGoals(rows);
+      setLearningGoalId((current) => current || rows[0]?.id || "");
+    }, () => {
+      if (active) setLearningGoals([]);
+    });
+    return () => { active = false; };
+  }, [userId]);
+
+  async function activateLearningStep(step: LearningPlanStep, item?: LearningProgressEntry) {
+    if (!item) return;
+    const goal = learningGoals.find((row) => row.id === learningGoalId);
+    if (!goal) {
+      setNotice({ kind: "error", text: "请先在目标与计划页创建一个可用目标。" });
+      return;
+    }
+    try {
+      const ledger = await readLedger(learningWeek);
+      const minutes = Math.max(30, Math.min(10_080, Math.round((step.estimated_hours || 1) * 60)));
+      await activateCareerLearningToWeek({
+        user_id: userId,
+        request_key: crypto.randomUUID(),
+        learning_id: item.id,
+        goal_id: goal.id,
+        title: `${step.skill} · ${step.goal}`,
+        planned_minutes: minutes,
+        week_start: learningWeek,
+        revisions: {
+          capacity_revision: ledger.capacity_revision,
+          ledger_revision: ledger.revision,
+          goal_revisions: { [goal.id]: goal.revision },
+        },
+      });
+      setNotice({ kind: "ok", text: "学习步骤已通过统一周账本纳入计划。" });
+      retryResources();
+    } catch (error) {
+      setNotice({
+        kind: "error",
+        text: error instanceof Error ? error.message : "纳入周计划失败，请重试。",
+      });
+    }
+  }
 
   return (
     <>
@@ -420,8 +477,26 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           </div>
           <div className="path-card"><h3>学习与练习</h3><p className="path-disclaimer">为已确认的缺口和部分满足的要求安排练习。</p>{currentAnalysis.learning_path.length ? currentAnalysis.learning_path.map((step) => <article key={step.skill}><b>0{step.stage}</b><div><strong>{step.skill}</strong><p>{step.goal}</p><small>{step.start_week ? `第 ${step.start_week} 周起 · ` : ""}预计 {step.weeks} 周{step.estimated_hours ? ` / ${step.estimated_hours} 小时` : ""}</small></div></article>) : <Empty text="先核实证据，或确认需要学习的技能。" />}</div>
         </div>}
-        {analysis && <LearningBoard key={analysis.id} steps={analysis.learning_path as LearningPlanStep[]}
-          items={planProgress} busy={busy !== null} onProgress={handleProgress} />}
+        {analysis && <>
+          <div className="learning-activation">
+            <label>纳入周计划的周一
+              <input type="date" value={learningWeek}
+                onChange={(event) => setLearningWeek(event.target.value)} />
+            </label>
+            <label>关联目标
+              <select value={learningGoalId}
+                onChange={(event) => setLearningGoalId(event.target.value)}>
+                {learningGoals.map((goal) => (
+                  <option key={goal.id} value={goal.id}>{goal.title}</option>
+                ))}
+              </select>
+            </label>
+            {!learningGoals.length && <small>先在目标与计划页创建目标，再纳入周计划。</small>}
+          </div>
+          <LearningBoard key={analysis.id} steps={analysis.learning_path as LearningPlanStep[]}
+            items={planProgress} busy={busy !== null} onProgress={handleProgress}
+            onActivate={(step, item) => void activateLearningStep(step, item)} />
+        </>}
         {!!analysis?.report.unplanned_gaps?.length && <p className="insight-note">
           本轮尚未排入学习计划的技能 · {analysis.report.unplanned_gaps.join("、")}
         </p>}

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from datetime import date
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import String, select
@@ -18,6 +19,8 @@ from app.runtime.agent.context import MAX_TOOL_RESULT_BYTES, result_size
 from app.runtime.store import DELETION, read_scope
 from app.schemas.career_documents import DocumentInput, DocumentWrite
 from app.schemas.job import JobAnalysisInput, JobSelfAssessment
+from app.schemas.personal_planning import CareerActivation, PlanRevisions
+from app.services import personal_planning
 from app.services.career_documents import dossier_view, draft_document, save_document
 from app.services.job_requirements import extract_requirements_with_fallback
 from app.services.jobs import (
@@ -330,6 +333,45 @@ async def update_learning_progress(session, user_id, args, _context):
     return {"plan_id": plan_id, **progress_item(row)}
 
 
+async def activate_career_learning(session, user_id, args, context):
+    """Agent entry for the same activation service used by the career page."""
+
+    learning_id = text_arg(args, "learning_id", 36)
+    goal_id = text_arg(args, "goal_id", 36)
+    title = text_arg(args, "title", 500)
+    minutes = args.get("planned_minutes")
+    if type(minutes) is not int or not 1 <= minutes <= 10_080:
+        raise ValueError("planned_minutes must be between 1 and 10080")
+    week = date.fromisoformat(text_arg(args, "week_start", 10))
+    if week.weekday() != 0:
+        raise ValueError("week_start must be a Monday")
+    revisions = PlanRevisions.model_validate(args.get("revisions"))
+    request_key = uuid5(
+        NAMESPACE_URL, f"lifelens:agent-activation:{user_id}:{context.invocation_id}",
+    )
+    command = CareerActivation(
+        request_key=request_key,
+        learning_id=learning_id,
+        goal_id=goal_id,
+        title=title,
+        planned_minutes=minutes,
+        week_start=week,
+        revisions=revisions,
+    )
+    try:
+        result = await personal_planning.activate_career_learning(session, user_id, command)
+    except (personal_planning.PlanConflict, LookupError) as exc:
+        raise ValueError(str(exc)) from exc
+    return {
+        "plan_id": result.id,
+        "learning_id": learning_id,
+        "week_start": result.week_start.isoformat(),
+        "reserved_minutes": result.reserved_minutes,
+        "available_minutes": result.available_minutes,
+        "ledger_revision": result.ledger_revision,
+    }
+
+
 async def _list_page(session, statement, args, column, *, offset_key="offset", size=5):
     offset = args.get(offset_key, 0)
     if type(offset) is not int or not 0 <= offset <= 1_000_000_000:
@@ -516,6 +558,19 @@ async def save_report_draft(session, user_id, args, context):
 _ID = {"type": "string", "minLength": 1, "maxLength": 36}
 _OFFSET = {"type": "integer", "minimum": 0, "maximum": 1_000_000_000}
 _DISCOVER = {"query": {"type": "string", "minLength": 1, "maxLength": 100}, "offset": _OFFSET}
+_REVISIONS = {
+    "type": "object",
+    "properties": {
+        "capacity_revision": {"type": "integer", "minimum": 0},
+        "ledger_revision": {"type": "integer", "minimum": 0},
+        "goal_revisions": {
+            "type": "object",
+            "additionalProperties": {"type": "integer", "minimum": 1},
+        },
+    },
+    "required": ["capacity_revision", "ledger_revision", "goal_revisions"],
+    "additionalProperties": False,
+}
 _JD = {
     key: value for key, value in JobAnalysisInput.model_json_schema()["properties"].items()
     if key != "self_assessment"
@@ -585,6 +640,14 @@ WRITE_SPECS = (
     (update_learning_progress, "Update a saved plan stage after user approval.",
      {"plan_id": _ID, **ProgressCreate.model_json_schema()["properties"]},
      ["plan_id", "skill", "stage", "expected_revision"]),
+    (activate_career_learning, "Activate one career-learning step through the shared weekly "
+     "resource ledger after user approval.", {
+        "learning_id": _ID, "goal_id": _ID,
+        "title": {"type": "string", "minLength": 1, "maxLength": 500},
+        "planned_minutes": {"type": "integer", "minimum": 1, "maximum": 10_080},
+        "week_start": {"type": "string", "minLength": 10, "maxLength": 10},
+        "revisions": _REVISIONS,
+    }, ["learning_id", "goal_id", "title", "planned_minutes", "week_start", "revisions"]),
 )
 WRITES = frozenset({"save_career_report", *(handler.__name__ for handler, *_ in WRITE_SPECS)})
 MODEL_TOOLS = frozenset({

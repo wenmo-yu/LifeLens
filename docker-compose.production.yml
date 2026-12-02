@@ -8,6 +8,7 @@ services:
       APP_ENV: production
       DATABASE_URL: postgresql+asyncpg://lifelens:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/lifelens
       AUTH_MODE: required
+      PERSONAL_WORKSPACE_ENABLED: ${PERSONAL_WORKSPACE_ENABLED:-true}
       AUTH_TOKEN_PEPPER: ${AUTH_TOKEN_PEPPER:?Set AUTH_TOKEN_PEPPER in .env}
       AUTH_REGISTRATION_ENABLED: ${AUTH_REGISTRATION_ENABLED:-false}
       AUTH_REGISTRATION_SECRET: ${AUTH_REGISTRATION_SECRET:-}
@@ -19,6 +20,7 @@ services:
       APP_ENV: production
       DATABASE_URL: postgresql+asyncpg://lifelens:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/lifelens
       AUTH_MODE: required
+      PERSONAL_WORKSPACE_ENABLED: ${PERSONAL_WORKSPACE_ENABLED:-true}
       AUTH_TOKEN_PEPPER: ${AUTH_TOKEN_PEPPER:?Set AUTH_TOKEN_PEPPER in .env}
       QDRANT_API_KEY: ${QDRANT_API_KEY:?Set QDRANT_API_KEY in .env}
 

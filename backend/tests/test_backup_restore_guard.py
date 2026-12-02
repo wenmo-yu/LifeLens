@@ -1,0 +1,95 @@
+"""用户发起的恢复必须先预览被删除资料和凭证。"""
+
+import sqlite3
+
+from app.runtime.backup import backup, main, preview_restore
+
+
+def make_database(path):
+    connection = sqlite3.connect(path)
+    connection.execute("create table alembic_version (version_num text)")
+    connection.execute("insert into alembic_version values ('9b2c3d4e5f6a')")
+    connection.execute("create table personal_records (id text, deleted_at text, body text)")
+    connection.execute("insert into personal_records values ('r1', null, 'private body')")
+    connection.execute("create table access_tokens (id text)")
+    connection.execute("insert into access_tokens values ('token-1')")
+    connection.commit()
+    connection.close()
+
+
+def make_blank_database(path):
+    connection = sqlite3.connect(path)
+    connection.execute("create table alembic_version (version_num text)")
+    connection.execute("insert into alembic_version values ('9b2c3d4e5f6a')")
+    connection.commit()
+    connection.close()
+
+
+def test_preview_blocks_deleted_facts_and_credentials(tmp_path):
+    database = tmp_path / "workspace.db"
+    make_database(database)
+    snapshot = backup(
+        f"sqlite+aiosqlite:///{database.as_posix()}", tmp_path / "backups"
+    )
+
+    connection = sqlite3.connect(database)
+    connection.execute("update personal_records set deleted_at = '2026-12-02' where id = 'r1'")
+    connection.commit()
+    connection.close()
+
+    report = preview_restore(snapshot, database)
+    assert report["ok"] is False
+    assert report["deleted_rows"]["personal_records"] == 1
+    assert report["sensitive"]["access_tokens"] == 1
+
+    url = f"sqlite+aiosqlite:///{database.as_posix()}"
+    assert main(["--database-url", url, "--restore", str(snapshot)]) == 2
+    connection = sqlite3.connect(database)
+    assert connection.execute(
+        "select deleted_at from personal_records where id = 'r1'"
+    ).fetchone()[0] == "2026-12-02"
+    connection.close()
+
+    assert main([
+        "--database-url", url, "--restore", str(snapshot), "--allow-deleted",
+    ]) == 0
+    connection = sqlite3.connect(database)
+    assert connection.execute(
+        "select deleted_at from personal_records where id = 'r1'"
+    ).fetchone()[0] is None
+    connection.close()
+
+
+def test_blank_space_restore_drill_requires_explicit_confirmation(tmp_path):
+    source = tmp_path / "source.db"
+    make_database(source)
+    snapshot = backup(
+        f"sqlite+aiosqlite:///{source.as_posix()}", tmp_path / "backups"
+    )
+    blank = tmp_path / "blank.db"
+    make_blank_database(blank)
+    url = f"sqlite+aiosqlite:///{blank.as_posix()}"
+
+    report = preview_restore(snapshot, blank)
+    assert report["ok"] is False
+    assert report["deleted_rows"]["personal_records"] == 1
+    assert report["sensitive"]["access_tokens"] == 1
+    assert main(["--database-url", url, "--restore", str(snapshot)]) == 2
+
+    connection = sqlite3.connect(blank)
+    assert "personal_records" not in {
+        row[0] for row in connection.execute("select name from sqlite_master where type='table'")
+    }
+    connection.close()
+
+    assert main([
+        "--database-url", url, "--restore", str(snapshot), "--allow-deleted",
+    ]) == 0
+    connection = sqlite3.connect(blank)
+    assert connection.execute(
+        "select body from personal_records where id = 'r1'"
+    ).fetchone()[0] == "private body"
+    assert connection.execute("select version_num from alembic_version").fetchone() == (
+        "9b2c3d4e5f6a",
+    )
+    connection.close()

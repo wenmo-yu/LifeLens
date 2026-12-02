@@ -76,6 +76,7 @@ class ApprovalPreview(BaseModel):
     tool: Literal[
         "save_career_note", "write_workspace_file", "save_career_report", "save_career_document",
         "save_job_analysis", "save_profile_proposal", "update_learning_progress",
+        "activate_career_learning",
     ]
     target: str
     content: str

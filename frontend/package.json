@@ -9,7 +9,7 @@
     "build:desktop": "node ../desktop/scripts/build-frontend.mjs",
     "start": "next start --port 3100",
     "lint": "eslint app lib components",
-    "test": "node --experimental-strip-types --test lib/assessment-format.test.mjs lib/browser-capture.test.mjs lib/profile-views.test.mjs lib/run-events.test.mjs",
+    "test": "node --experimental-strip-types --test lib/assessment-format.test.mjs lib/browser-capture.test.mjs lib/profile-s2.test.mjs lib/profile-views.test.mjs lib/run-events.test.mjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {

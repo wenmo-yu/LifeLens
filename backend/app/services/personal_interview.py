@@ -1,0 +1,207 @@
+"""Resumable personal interview sessions.
+
+The interview is a draft workspace: skipping is explicit, answers survive pause
+and resume, and nothing here creates a claim, record or career fact.
+"""
+
+from datetime import UTC, datetime
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.personal_interview import PersonalInterview
+from app.runtime.store import check_write_scope
+from app.schemas.personal_interview import (
+    InterviewAnswerInput,
+    InterviewInput,
+    InterviewQuestionRead,
+    InterviewRead,
+    InterviewStatusInput,
+)
+
+_ALLOWED = {
+    "active": {"paused", "completed"},
+    "paused": {"active", "completed"},
+}
+
+
+class InterviewConflict(ValueError):
+    """The interview changed, or the requested transition is not allowed."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _question_id(request_key: str, index: int) -> str:
+    return str(uuid5(NAMESPACE_URL, f"lifelens:interview:{request_key}:{index}"))
+
+
+def _view(row: PersonalInterview) -> InterviewRead:
+    answers = row.answers or {}
+    questions = [
+        InterviewQuestionRead(
+            id=item["id"],
+            prompt=item["prompt"],
+            answer=(answers.get(item["id"]) or {}).get("answer"),
+            skipped=bool((answers.get(item["id"]) or {}).get("skipped", False)),
+            answered_at=(
+                datetime.fromisoformat((answers.get(item["id"]) or {})["answered_at"])
+                if answers.get(item["id"], {}).get("answered_at") else None
+            ),
+        )
+        for item in row.questions
+    ]
+    answered = sum(1 for item in questions if item.answer)
+    skipped = sum(1 for item in questions if item.skipped)
+    return InterviewRead(
+        id=row.id,
+        topic=row.topic,
+        status=row.status,
+        revision=row.revision,
+        questions=questions,
+        answered_count=answered,
+        skipped_count=skipped,
+        remaining_count=len(questions) - answered - skipped,
+        created_at=row.created_at.astimezone(UTC),
+        updated_at=row.updated_at.astimezone(UTC),
+    )
+
+
+async def _owned(db: AsyncSession, user_id: str, interview_id: str) -> PersonalInterview:
+    row = await db.get(PersonalInterview, interview_id)
+    if row is None or row.user_id != user_id or row.deleted_at is not None:
+        raise LookupError("找不到该访谈")
+    return row
+
+
+async def create_interview(
+    db: AsyncSession, user_id: str, data: InterviewInput,
+) -> InterviewRead:
+    await check_write_scope(db, user_id)
+    key = str(data.request_key)
+    existing = await db.scalar(
+        select(PersonalInterview).where(
+            PersonalInterview.user_id == user_id,
+            PersonalInterview.request_key == key,
+        )
+    )
+    if existing is not None:
+        if existing.deleted_at is not None:
+            raise InterviewConflict("该访谈已删除")
+        if (
+            existing.topic != data.topic
+            or [item["prompt"] for item in existing.questions] != data.questions
+        ):
+            raise InterviewConflict("本次创建请求已用于其他访谈")
+        return _view(existing)
+    moment = _now()
+    row = PersonalInterview(
+        id=str(uuid4()),
+        user_id=user_id,
+        request_key=key,
+        topic=data.topic,
+        status="active",
+        questions=[
+            {"id": _question_id(key, index), "prompt": prompt}
+            for index, prompt in enumerate(data.questions)
+        ],
+        answers={},
+        revision=1,
+        created_at=moment,
+        updated_at=moment,
+    )
+    db.add(row)
+    await db.flush()
+    return _view(row)
+
+
+async def list_interviews(db: AsyncSession, user_id: str) -> list[InterviewRead]:
+    rows = await db.scalars(
+        select(PersonalInterview).where(
+            PersonalInterview.user_id == user_id,
+            PersonalInterview.deleted_at.is_(None),
+        ).order_by(PersonalInterview.updated_at.desc(), PersonalInterview.id.desc())
+    )
+    return [_view(row) for row in rows]
+
+
+async def read_interview(db: AsyncSession, user_id: str, interview_id: str) -> InterviewRead:
+    return _view(await _owned(db, user_id, interview_id))
+
+
+async def answer_question(
+    db: AsyncSession,
+    user_id: str,
+    interview_id: str,
+    data: InterviewAnswerInput,
+) -> InterviewRead:
+    await check_write_scope(db, user_id)
+    row = await _owned(db, user_id, interview_id)
+    if row.status == "completed":
+        raise InterviewConflict("已完成的访谈不能继续修改")
+    if row.revision != data.revision:
+        raise InterviewConflict("访谈已更新，请重新读取后再提交")
+    if not any(item["id"] == data.question_id for item in row.questions):
+        raise InterviewConflict("访谈中没有这个问题")
+    if not data.skipped and not data.answer:
+        raise InterviewConflict("请填写答案，或明确选择跳过")
+
+    answers = dict(row.answers or {})
+    key = str(data.request_key)
+    previous = answers.get(data.question_id) or {}
+    if previous.get("request_key") == key:
+        if previous.get("answer") == data.answer and previous.get("skipped") == data.skipped:
+            return _view(row)
+        raise InterviewConflict("本次保存请求已用于其他答案")
+    answers[data.question_id] = {
+        "answer": "" if data.skipped else data.answer,
+        "skipped": data.skipped,
+        "request_key": key,
+        "answered_at": _now().isoformat(),
+    }
+    row.answers = answers
+    row.revision += 1
+    row.updated_at = _now()
+    await db.flush()
+    return _view(row)
+
+
+async def set_status(
+    db: AsyncSession,
+    user_id: str,
+    interview_id: str,
+    data: InterviewStatusInput,
+) -> InterviewRead:
+    await check_write_scope(db, user_id)
+    row = await _owned(db, user_id, interview_id)
+    if row.revision != data.revision:
+        raise InterviewConflict("访谈已更新，请重新读取后再提交")
+    if data.status not in _ALLOWED.get(row.status, set()):
+        raise InterviewConflict(f"不能从 {row.status} 切换到 {data.status}")
+    row.status = data.status
+    row.revision += 1
+    row.updated_at = _now()
+    await db.flush()
+    return _view(row)
+
+
+async def export_interview_data(db: AsyncSession, user_id: str) -> list[dict]:
+    rows = await db.scalars(
+        select(PersonalInterview).where(PersonalInterview.user_id == user_id)
+    )
+    return [
+        {
+            column.name: (
+                value.isoformat() if isinstance(value, datetime) else value
+            )
+            for column in PersonalInterview.__table__.columns
+            for value in [getattr(row, column.name)]
+        }
+        for row in rows
+    ]
+
+
+async def purge_interviews(db: AsyncSession, user_id: str) -> None:
+    await db.execute(delete(PersonalInterview).where(PersonalInterview.user_id == user_id))

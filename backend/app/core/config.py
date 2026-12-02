@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     desktop_frontend_dir: str = ""
     desktop_model_settings_file: str = ""
     desktop_user_id: str = ""
+    # Web self-hosted deployments expose the personal workspace to authenticated
+    # users; desktop sessions keep using DESKTOP_USER_ID as their local gate.
+    personal_workspace_enabled: bool = False
     # Long-running local processes (worker, scheduler) write rotating files here.
     # Empty means stdout only, which is what CI and tests want.
     log_dir: str = "logs"

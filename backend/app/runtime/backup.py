@@ -117,11 +117,96 @@ def restore_snapshot(database: Path, snapshot: Path) -> None:
         raise BackupError("Restored SQLite database did not pass verification")
 
 
+SENSITIVE_HINTS = ("token", "credential", "lease", "slot", "schedule", "session", "approval")
+
+
+def _table_names(connection: sqlite3.Connection) -> set[str]:
+    return {
+        row[0]
+        for row in connection.execute("select name from sqlite_master where type='table'")
+        if not row[0].startswith("sqlite_")
+    }
+
+
+def preview_restore(snapshot: Path, target: Path | None = None) -> dict:
+    """Report what a user-initiated restore would reintroduce.
+
+    Deleted personal facts and active credentials or leases are never restored
+    implicitly. The caller must present an explicit confirmation to proceed.
+    """
+    report = verify(snapshot)
+    if not report["ok"]:
+        return {"ok": False, "detail": report["detail"], "deleted_rows": {}, "sensitive": {}}
+
+    def connect(path: Path, *, read_only: bool = True) -> sqlite3.Connection:
+        if read_only:
+            return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        return sqlite3.connect(path)
+
+    deleted_rows: dict[str, int] = {}
+    sensitive: dict[str, int] = {}
+    with closing(connect(snapshot)) as source:
+        snapshot_tables = _table_names(source)
+        for table in sorted(snapshot_tables):
+            columns = {
+                row[1] for row in source.execute(f'pragma table_info("{table}")')
+            }
+            if any(hint in table.lower() for hint in SENSITIVE_HINTS):
+                count = source.execute(f'select count(*) from "{table}"').fetchone()[0]
+                if count:
+                    sensitive[table] = count
+            if "deleted_at" not in columns or "id" not in columns:
+                continue
+            live_ids = {
+                row[0]
+                for row in source.execute(
+                    f'select id from "{table}" where deleted_at is null'
+                )
+            }
+            if not live_ids:
+                continue
+            if target is None or not target.exists():
+                deleted_rows[table] = len(live_ids)
+                continue
+            with closing(connect(target)) as destination:
+                if table not in _table_names(destination):
+                    deleted_rows[table] = len(live_ids)
+                    continue
+                placeholders = ",".join("?" for _ in live_ids)
+                revived = destination.execute(
+                    f'select count(*) from "{table}" where deleted_at is not null '
+                    f'and id in ({placeholders})',
+                    tuple(live_ids),
+                ).fetchone()[0]
+            if revived:
+                deleted_rows[table] = revived
+
+    reasons = []
+    if deleted_rows:
+        reasons.append("快照包含目标空间已删除的个人资料")
+    if sensitive:
+        reasons.append("快照包含凭证、会话、租约或调度状态")
+    return {
+        "ok": not reasons,
+        "detail": "preview ok" if not reasons else "；".join(reasons),
+        "snapshot": str(snapshot),
+        "target": str(target) if target else None,
+        "deleted_rows": deleted_rows,
+        "sensitive": sensitive,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Back up and verify the local database.")
     parser.add_argument("--database-url", default=None, help="SQLAlchemy URL (sqlite only)")
     parser.add_argument("--out", default="backups", help="directory for the snapshot")
     parser.add_argument("--verify", default=None, help="verify an existing backup and exit")
+    parser.add_argument("--preview", default=None, help="preview a snapshot before restore")
+    parser.add_argument(
+        "--restore", default=None, help="restore a snapshot into the target database"
+    )
+    parser.add_argument("--allow-deleted", action="store_true",
+                        help="explicitly confirm reintroduction of deleted facts and credentials")
     args = parser.parse_args(argv)
 
     if args.verify:
@@ -131,6 +216,25 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.database_url:
         parser.error("--database-url is required unless --verify is used")
+    try:
+        target_path = sqlite_path(args.database_url)
+    except BackupError as exc:
+        print(f"backup refused: {exc}", file=sys.stderr)
+        return 2
+    if args.preview or args.restore:
+        snapshot = Path(args.preview or args.restore)
+        report = preview_restore(snapshot, target_path)
+        print(json.dumps(report, ensure_ascii=False))
+        if not report["ok"] and not args.allow_deleted:
+            return 2
+        if args.restore:
+            try:
+                restore_snapshot(target_path, snapshot)
+            except BackupError as exc:
+                print(f"restore refused: {exc}", file=sys.stderr)
+                return 2
+            print(json.dumps(verify(target_path), ensure_ascii=False))
+        return 0
     try:
         target = backup(args.database_url, Path(args.out))
     except BackupError as exc:

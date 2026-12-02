@@ -31,6 +31,7 @@ from app.models.mcp_connector import AgentMcpConnector
 from app.models.multi import AgentTask, AgentTaskBudgetUse, AgentTeamMessage
 from app.models.notification import AgentNotificationRead
 from app.models.parsed_block import ParsedBlock
+from app.models.personal_interview import PersonalInterview
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
 from app.models.personal_week import PersonalWeek, PersonalWeekLog, PersonalWeekVersion
 from app.models.profile import ProfileBuildState, ProfileItem
@@ -83,6 +84,7 @@ __all__ = [
     "AgentRole",
     "AgentWakeReport",
     "ParsedBlock",
+    "PersonalInterview",
     "PersonalRecord",
     "PersonalRecordVersion",
     "PersonalWeek",

@@ -48,6 +48,7 @@ from app.runtime.store import (
     read_scope,
     scope,
 )
+from app.services import personal_reflection
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -280,6 +281,11 @@ class AgentScheduler:
                 await schedule_service.trigger_due(session)
         except SQLAlchemyError:
             LOG.exception("Schedule polling failed")
+        try:
+            async with self.factory.begin() as session:
+                await personal_reflection.trigger_due_reviews(session)
+        except SQLAlchemyError:
+            LOG.exception("Personal review schedule polling failed")
         try:
             async with self.factory.begin() as session:
                 await multi.reconcile_finished_children(session)

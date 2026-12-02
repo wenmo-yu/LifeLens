@@ -179,6 +179,28 @@ test("marketing pages reach the workbench", async ({ page }) => {
   await expect(page).toHaveURL(/\/workspace$/);
 });
 
+test("Web navigation exposes the personal workbench", async ({ page }) => {
+  await page.goto("/workspace");
+  await expect(page.getByRole("complementary", { name: "站点导航" })).toBeVisible();
+  for (const href of ["/records", "/week", "/import", "/profile", "/planning", "/review", "/interview"]) {
+    await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
+  }
+
+  const headings: Array<[string, string]> = [
+    ["/records", "个人记录"],
+    ["/week", "每周计划"],
+    ["/import", "资料导入"],
+    ["/profile", "个人档案与说明书"],
+    ["/planning", "目标与计划"],
+    ["/review", "复盘与产物"],
+    ["/interview", "可恢复访谈"],
+  ];
+  for (const [href, heading] of headings) {
+    await page.goto(href);
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+  }
+});
+
 test("unknown routes render the 404 page instead of a blank screen", async ({ page }) => {
   const response = await page.goto("/this-route-does-not-exist");
   expect(response?.status()).toBe(404);

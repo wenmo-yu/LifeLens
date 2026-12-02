@@ -1400,3 +1400,19 @@ button.linklike {
 }
 button.linklike:hover strong { color: var(--brand); }
 button.linklike:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.learning-activation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+}
+.learning-activation label { display: grid; gap: 4px; font-size: var(--t-xs); }
+.learning-activation input,
+.learning-activation select { min-width: 12rem; }
+.learning-activation small { color: var(--muted); }

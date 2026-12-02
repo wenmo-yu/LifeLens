@@ -528,18 +528,22 @@ async function responseError(response: Response) {
 
 async function localPersonalFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const scope = requestScope.signal;
-  const token = await desktopSessionToken();
-  if (!token) throw new ApiError(401, "请在启用了本机身份的 LifeLens 桌面端打开个人工作区。");
+  const localToken = await desktopSessionToken();
   scope.throwIfAborted();
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", "Bearer " + token);
-  if (init.body) headers.set("Content-Type", "application/json");
-  const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
-    ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
-    credentials: "omit", redirect: "error", cache: "no-store",
-  });
-  scope.throwIfAborted();
-  if (response.status === 401) throw new ApiError(401, "本机凭证已失效，请重新打开桌面客户端。");
+  if (localToken) {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", "Bearer " + localToken);
+    if (init.body) headers.set("Content-Type", "application/json");
+    const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
+      ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
+      credentials: "omit", redirect: "error", cache: "no-store",
+    });
+    scope.throwIfAborted();
+    if (response.status === 401) throw new ApiError(401, "本机凭证已失效，请重新打开桌面客户端。");
+    if (!response.ok) throw await responseError(response);
+    return response;
+  }
+  const response = await scopedFetch("/personal" + path, init);
   if (!response.ok) throw await responseError(response);
   return response;
 }
@@ -577,6 +581,142 @@ export async function deletePersonalRecord(id: string, revision: number) {
 
 export async function downloadPersonalRecords(items: PersonalRecordSelection[], format: "json" | "md") {
   return (await localPersonalFetch("/records/export", { method: "POST", body: JSON.stringify({ items, format }) })).blob();
+}
+
+export type ProfileClaim = {
+  id: string;
+  revision: number;
+  subject_key: string;
+  kind: string;
+  value: Record<string, unknown>;
+  valid_from: string | null;
+  valid_to: string | null;
+  date_precision: string;
+  known_from: string;
+  known_to: string | null;
+  approval_status: string;
+  privacy_scope: string;
+  source_refs: string[];
+  excerpt: string;
+};
+
+export type ProfileDraft = {
+  subject_key: string;
+  kind: string;
+  value: Record<string, unknown>;
+  valid_from?: string | null;
+  valid_to?: string | null;
+  date_precision?: string;
+  privacy_scope?: string;
+  source_refs?: string[];
+};
+
+export type PersonalSpec = {
+  generated_at: string;
+  confirmed: ProfileClaim[];
+  unknown_start: ProfileClaim[];
+  source_count: number;
+};
+
+export type ControlledContext = {
+  purpose: string;
+  valid_at: string;
+  known_at: string;
+  policy_version: string;
+  claims: ProfileClaim[];
+  excluded_count: number;
+  manifest: Record<string, unknown>;
+};
+
+export type ImportPreview = {
+  filename: string;
+  format: string;
+  source_hash: string;
+  conversation_count: number;
+  message_count: number;
+  user_count: number;
+  first_at: string | null;
+  last_at: string | null;
+  roles: string[];
+  branches: string[];
+  unsupported: string[];
+  messages: Array<{
+    message_id: string | null; parent_id: string | null; role: string;
+    branch: string; occurred_at: string | null; excerpt: string; primary_branch: boolean;
+  }>;
+};
+
+export type ImportBatch = {
+  id: string;
+  filename: string;
+  source_format: string;
+  source_hash: string;
+  summary: Record<string, unknown>;
+  created_at: string;
+  deleted_at: string | null;
+};
+
+export type ImportResult = {
+  batch: ImportBatch;
+  saved_messages: number;
+  duplicate_messages: number;
+  proposals_created: number;
+  proposal_ids: string[];
+};
+
+export async function listProfileClaims(signal?: AbortSignal) {
+  return (await localPersonalFetch("/profile/claims", { signal })).json() as Promise<ProfileClaim[]>;
+}
+
+export function createProfileClaim(input: ProfileDraft, key: string) {
+  return localPersonalFetch("/profile/claims", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  }).then((response) => response.json() as Promise<ProfileClaim>);
+}
+
+export function decideProfileClaim(id: string, revision: number, decision: "confirm" | "reject") {
+  return localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}/decision`, {
+    method: "POST", body: JSON.stringify({ revision, decision }),
+  }).then((response) => response.json() as Promise<ProfileClaim>);
+}
+
+export async function deleteProfileClaim(id: string, revision: number) {
+  await localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}?revision=${revision}`, {
+    method: "DELETE",
+  });
+}
+
+export function readPersonalSpec() {
+  return localPersonalFetch("/profile/spec").then((response) => response.json() as Promise<PersonalSpec>);
+}
+
+export function readControlledContext(purpose: string) {
+  return localPersonalFetch(`/profile/context?purpose=${encodeURIComponent(purpose)}`)
+    .then((response) => response.json() as Promise<ControlledContext>);
+}
+
+export function previewPersonalImport(input: {
+  filename: string; content: string; encoding?: "text" | "base64";
+}) {
+  return localPersonalFetch("/imports/preview", {
+    method: "POST", body: JSON.stringify(input),
+  }).then((response) => response.json() as Promise<ImportPreview>);
+}
+
+export function commitPersonalImport(input: {
+  filename: string; content: string; encoding?: "text" | "base64"; create_proposals?: boolean;
+}, key: string) {
+  return localPersonalFetch("/imports", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  }).then((response) => response.json() as Promise<ImportResult>);
+}
+
+export function listPersonalImports() {
+  return localPersonalFetch("/imports").then((response) => response.json() as Promise<ImportBatch[]>);
+}
+
+export async function deletePersonalImport(id: string) {
+  await localPersonalFetch(`/imports/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export type WeekAction = {
@@ -632,12 +772,18 @@ export function saveWeekAdjustment(week: string, revision: number, goal: string)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await scopedFetch(path, {
+  const response = await workspaceFetch(path, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
   if (!response.ok) throw await responseError(response);
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+function workspaceFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (path.startsWith("/personal/")) return localPersonalFetch(path.slice("/personal".length), init);
+  return scopedFetch(path, init);
 }
 
 async function upload<T>(path: string, form: FormData, headers?: Record<string, string>): Promise<T> {
@@ -651,7 +797,7 @@ async function upload<T>(path: string, form: FormData, headers?: Record<string, 
 }
 
 async function requestText(path: string): Promise<string> {
-  const response = await scopedFetch(path);
+  const response = await workspaceFetch(path);
   if (!response.ok) throw await responseError(response);
   return response.text();
 }
@@ -931,6 +1077,7 @@ export function compareSavedJobs(userId: string, ids: string[] = []) {
   return request<{ count: number; jobs: SavedJobComparison[]; note: string }>(`/saved-jobs/compare?${query}`);
 }
 export type LearningProgressEntry = {
+  id: string;
   skill: string;
   stage: number;
   status: string;
@@ -1675,4 +1822,264 @@ export function retryAgentTask(userId: string, taskId: string) {
     `/agent/tasks/${encodeURIComponent(taskId)}/retry`,
     { method: "POST", body: JSON.stringify({ user_id: userId }) },
   );
+}
+
+// S3 目标、决策与共享资源账本
+export type PersonalGoal = {
+  id: string; revision: number; title: string; domain: string; priority: number;
+  success_criteria: string; target_date: string | null; status: string;
+  created_at: string;
+};
+export type PersonalDecision = {
+  id: string; revision: number; question: string; options: string[]; criteria: string[];
+  assumptions: string; selected_option: string | null; rationale: string;
+  decided_at: string | null; created_at: string;
+};
+export type DecisionCandidate = {
+  decision_id: string; revision: number; question: string; options: string[];
+  criteria: string[]; selected_option: string; rationale: string;
+  provider: string; model: string; fallback: boolean; fallback_reason: string | null;
+};
+export type PlanAction = {
+  id: string; title: string; goal_ids: string[]; planned_minutes: number;
+  week_start: string; depends_on: string[]; due_date: string | null;
+  origin: string; actual_minutes: number; completed: boolean;
+};
+export type PlanRevisions = {
+  capacity_revision: number; ledger_revision: number; goal_revisions: Record<string, number>;
+};
+export type PersonalPlan = {
+  id: string; logical_key: string; week_start: string; revision: number; status: string;
+  feasibility: string; goal_ids: string[]; actions: PlanAction[];
+  capacity_minutes: number | null; spent_minutes: number; reserved_minutes: number;
+  available_minutes: number | null; ledger_revision: number; capacity_revision: number;
+  input_revision_set: PlanRevisions; conflicts: string[]; needs_replan: boolean;
+  created_at: string;
+};
+
+export function listGoals(signal?: AbortSignal) {
+  return request<PersonalGoal[]>("/personal/goals", { signal });
+}
+export function createGoal(input: {
+  request_key: string; title: string; domain: string; priority: number;
+  success_criteria?: string; target_date?: string | null; status?: string;
+}) {
+  return request<PersonalGoal>("/personal/goals", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function updateGoal(id: string, input: {
+  revision: number; title?: string; domain?: string; priority?: number;
+  success_criteria?: string; target_date?: string | null; status?: string;
+}) {
+  return request<PersonalGoal>(`/personal/goals/${id}`, {
+    method: "PATCH", body: JSON.stringify(input),
+  });
+}
+export function deleteGoal(id: string, revision: number) {
+  return request<void>(`/personal/goals/${id}?revision=${revision}`, { method: "DELETE" });
+}
+export function listDecisions(signal?: AbortSignal) {
+  return request<PersonalDecision[]>("/personal/decisions", { signal });
+}
+export function createDecision(input: {
+  request_key: string; question: string; options: string[];
+  criteria?: string[]; assumptions?: string;
+}) {
+  return request<PersonalDecision>("/personal/decisions", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function chooseDecision(id: string, input: {
+  revision: number; selected_option: string; rationale?: string;
+}) {
+  return request<PersonalDecision>(`/personal/decisions/${id}/choice`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function proposeDecisionCandidate(id: string) {
+  return request<DecisionCandidate>(`/personal/decisions/${id}/candidate`, { method: "POST" });
+}
+export function activateCareerLearningToWeek(input: {
+  user_id: string; request_key: string; learning_id: string; goal_id: string;
+  title: string; planned_minutes: number; week_start: string; revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(
+    `/learning/plans/${encodeURIComponent(input.learning_id)}/activate-to-week`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+export type InterviewQuestion = {
+  id: string; prompt: string; answer: string | null; skipped: boolean;
+  answered_at: string | null;
+};
+export type PersonalInterview = {
+  id: string; topic: string; status: string; revision: number;
+  questions: InterviewQuestion[]; answered_count: number; skipped_count: number;
+  remaining_count: number; created_at: string; updated_at: string;
+};
+export function listInterviews(signal?: AbortSignal) {
+  return request<PersonalInterview[]>("/personal/interviews", { signal });
+}
+export function createInterview(input: {
+  request_key: string; topic: string; questions: string[];
+}) {
+  return request<PersonalInterview>("/personal/interviews", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function answerInterview(
+  id: string,
+  input: { request_key: string; revision: number; question_id: string; answer?: string; skipped?: boolean },
+) {
+  return request<PersonalInterview>(`/personal/interviews/${id}/answer`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function changeInterviewStatus(
+  id: string, input: { revision: number; status: "active" | "paused" | "completed" },
+) {
+  return request<PersonalInterview>(`/personal/interviews/${id}/status`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function listPlans(week?: string, signal?: AbortSignal) {
+  const query = week ? `?week=${encodeURIComponent(week)}` : "";
+  return request<PersonalPlan[]>(`/personal/plans${query}`, { signal });
+}
+export function readPlan(id: string) {
+  return request<PersonalPlan>(`/personal/plans/${id}`);
+}
+export function readLedger(week: string) {
+  return request<{
+    week_start: string; revision: number; capacity_revision: number; capacity_minutes: number | null;
+    reserved_minutes: number; spent_minutes: number; available_minutes: number | null;
+    needs_replan: boolean; plan_count: number;
+  }>(`/personal/plans/ledger/${week}`);
+}
+export type PlanActionInput = Omit<PlanAction, "id" | "actual_minutes" | "completed"> & {
+  id?: string | null;
+};
+export function savePlanDraft(input: {
+  request_key: string; week_start: string; goal_ids: string[];
+  actions: PlanActionInput[];
+  revisions: PlanRevisions; replaces?: string[];
+}) {
+  return request<PersonalPlan>("/personal/plans", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function updatePlanDraft(input: {
+  plan_id: string; revision: number; goal_ids: string[];
+  actions: PlanActionInput[];
+  revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>("/personal/plans/draft", {
+    method: "PATCH", body: JSON.stringify(input),
+  });
+}
+export function activatePlan(id: string, input: {
+  plan_id: string; revision: number; revisions: PlanRevisions; replaces?: string[];
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/activate`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function changePlanStatus(id: string, input: {
+  plan_id: string; revision: number; status: "paused" | "active" | "cancelled";
+  revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/status`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function logPlanProgress(id: string, input: {
+  plan_id: string; revision: number; request_key: string; action_id: string;
+  occurred_on: string; actual_minutes: number | null; outcome: string;
+  completed: boolean; revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/progress`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function adoptLearning(id: string, input: {
+  request_key: string; plan_id: string; revision: number; learning_id: string;
+  goal_id: string; title: string; planned_minutes: number; week_start: string;
+  revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/adopt-learning`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+
+// S4 复盘、产物与迁移
+export type PeriodicReview = {
+  id: string; revision: number; period_type: string; period_start: string;
+  period_end: string; time_zone: string; input_snapshot: Record<string, unknown>;
+  summary: Record<string, number | boolean>; findings: string; next_adjustment: string;
+  status: string; created_at: string;
+};
+export type PersonalArtifact = {
+  id: string; artifact_type: string; title: string; version: number;
+  content: { markdown?: string; sections?: string };
+  input_manifest: Record<string, unknown>; source_refs: string[];
+  privacy_scope: string; status: string; created_at: string;
+};
+export type MigrationBatch = {
+  id: string; status: string; source_schema_version: string; source_hash: string;
+  summary: Record<string, unknown>; mapping: Record<string, unknown>; created_at: string;
+};
+
+export function listReviews() {
+  return request<PeriodicReview[]>("/personal/reviews");
+}
+export function createReview(input: {
+  request_key: string; period_type: "week" | "month" | "year"; period_start: string;
+  findings: string; next_adjustment?: string; status?: string;
+}) {
+  return request<PeriodicReview>("/personal/reviews", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function reviseReview(id: string, input: {
+  request_key: string; findings: string; next_adjustment?: string; status?: string;
+}) {
+  return request<PeriodicReview>(`/personal/reviews/${id}/revision`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function listArtifacts() {
+  return request<PersonalArtifact[]>("/personal/artifacts");
+}
+export function generateArtifact(input: {
+  request_key: string; artifact_type: string; title: string;
+  review_id?: string | null; privacy_scope?: string;
+}) {
+  return request<PersonalArtifact>("/personal/artifacts", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function editArtifact(id: string, input: { content: { markdown: string }; title?: string }) {
+  return request<PersonalArtifact>(`/personal/artifacts/${id}`, {
+    method: "PATCH", body: JSON.stringify(input),
+  });
+}
+export function exportArtifactText(id: string, format: "md" | "json" = "md") {
+  return requestText(`/personal/artifacts/${id}/export?format=${format}`);
+}
+export function deleteArtifact(id: string) {
+  return request<void>(`/personal/artifacts/${id}`, { method: "DELETE" });
+}
+export function previewMigration(input: {
+  request_key: string; schema_version: string; payload: Record<string, unknown>;
+}) {
+  return request<MigrationBatch>("/personal/migrations/preview", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function listMigrations() {
+  return request<MigrationBatch[]>("/personal/migrations");
+}
+export function commitMigration(id: string) {
+  return request<MigrationBatch>(`/personal/migrations/${id}/commit`, { method: "POST" });
 }

@@ -1077,8 +1077,8 @@ async def test_approval_dto_capabilities_and_idempotent_decision(agent_api):
     )
     payload = response.json()
     assert payload["write_tools"] == [
-        "save_career_document", "save_career_note", "save_career_report", "save_job_analysis",
-        "save_profile_proposal",
+        "activate_career_learning", "save_career_document", "save_career_note",
+        "save_career_report", "save_job_analysis", "save_profile_proposal",
         "update_learning_progress", "write_workspace_file",
     ]
     assert payload["tool_ledger"] is True
