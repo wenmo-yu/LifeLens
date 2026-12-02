@@ -44,7 +44,17 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await expect(ledger.getByText("180 分钟").first()).toBeVisible();
   await page.getByLabel("目标名称").fill(goal);
   await page.getByRole("button", { name: "保存目标", exact: true }).click();
-  await page.getByRole("checkbox", { name: goal }).check();
+  const goalChoice = page.getByRole("checkbox", { name: goal });
+  await expect(goalChoice).toBeVisible();
+  const aligned = await goalChoice.evaluate((input) => {
+    const text = input.parentElement?.querySelector("span");
+    if (!text) return false;
+    const control = input.getBoundingClientRect();
+    const label = text.getBoundingClientRect();
+    return control.right <= label.left && Math.abs(control.top - label.top) < 8;
+  });
+  expect(aligned).toBeTruthy();
+  await goalChoice.check();
   await page.getByRole("button", { name: "添加行动" }).click();
   await page.getByLabel("名称", { exact: true }).fill(action);
   await page.getByLabel("预计分钟", { exact: true }).fill("90");

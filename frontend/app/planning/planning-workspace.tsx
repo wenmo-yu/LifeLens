@@ -375,11 +375,11 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
           <fieldset className={styles.extra}>
             <legend>关联目标</legend>
             {schedulable.length === 0 && <p>请先添加可排期的目标。</p>}
-            {schedulable.map((goal) => <label key={goal.id}>
+            {schedulable.map((goal) => <label key={goal.id} className={layout.choice}>
               <input type="checkbox" checked={selected.includes(goal.id)}
                 onChange={() => setSelected((current) => current.includes(goal.id)
                   ? current.filter((id) => id !== goal.id) : [...current, goal.id])} />
-              {goal.title}
+              <span>{goal.title}</span>
             </label>)}
           </fieldset>
           {rows.map((row, index) => <fieldset key={row.key} className={styles.extra}>
@@ -504,7 +504,7 @@ function ProgressForm({ plan, goals, ledger, onRun }: {
       <label>日期<input name="date" type="date" required min={plan.week_start} max={lastDay} defaultValue={defaultDate} /></label>
       <label>实际分钟（留空表示未知）<input name="minutes" type="number" min={0} max={60000} /></label>
       <label>结果备注<textarea name="outcome" rows={2} maxLength={2000} /></label>
-      <label><input name="completed" type="checkbox" /> 标记完成</label>
+      <label className={layout.choice}><input name="completed" type="checkbox" /> <span>标记完成</span></label>
       <button type="submit" disabled={pending || !plan.actions.length}>保存投入</button>
     </form>
   </details>;
@@ -579,7 +579,9 @@ function ProgressHistory({ plan, opened, onRun, refresh }: {
             min={plan.week_start} max={shiftDay(plan.week_start, 6)} defaultValue={log.occurred_on} /></label>
           <label>实际分钟<input name="minutes" type="number" min={0} max={60000} defaultValue={log.actual_minutes ?? ""} /></label>
           <label>结果备注<textarea name="outcome" maxLength={2000} defaultValue={log.outcome} /></label>
-          <label><input name="completed" type="checkbox" defaultChecked={log.completed} /> 标记完成</label>
+          <label className={layout.choice}>
+            <input name="completed" type="checkbox" defaultChecked={log.completed} /> <span>标记完成</span>
+          </label>
           <div className={styles.actions}>
             <button type="submit" disabled={pending}>保存更正</button>
             <button type="button" className="secondary" disabled={pending} onClick={() => {

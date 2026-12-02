@@ -44,6 +44,12 @@
 .planTitle span { font-size: .9rem; }
 .commands { margin-block: .9rem; }
 .plans .commands button { display: inline-block; width: auto; }
+.columns label.choice {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: .55rem;
+}
+.choice span { overflow-wrap: anywhere; }
 
 @media (max-width: 560px) {
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
