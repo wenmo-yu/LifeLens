@@ -32,7 +32,8 @@ function currentPage(pathname: string): Page {
     pathname.startsWith("/records") ||
     pathname.startsWith("/week") ||
     pathname.startsWith("/import") ||
-    pathname.startsWith("/profile")
+    pathname.startsWith("/profile") ||
+    pathname.startsWith("/planning")
   )
     return "workspace";
   if (pathname.startsWith("/demo")) return "demo";
@@ -86,6 +87,10 @@ export function SiteSidebar() {
             <Link href="/profile" className="sidebar-link sidebar-link-sub"
               aria-current={pathname.startsWith("/profile") ? "page" : undefined}>
               个人档案
+            </Link>
+            <Link href="/planning" className="sidebar-link sidebar-link-sub"
+              aria-current={pathname.startsWith("/planning") ? "page" : undefined}>
+              目标与计划
             </Link>
           </DesktopOnly>
           {workspaceSections.map((section) => (

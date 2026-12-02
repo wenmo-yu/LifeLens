@@ -1812,3 +1812,139 @@ export function retryAgentTask(userId: string, taskId: string) {
     { method: "POST", body: JSON.stringify({ user_id: userId }) },
   );
 }
+
+// S3 目标、决策与共享资源账本
+export type PersonalGoal = {
+  id: string; revision: number; title: string; domain: string; priority: number;
+  success_criteria: string; target_date: string | null; status: string;
+  created_at: string;
+};
+export type PersonalDecision = {
+  id: string; revision: number; question: string; options: string[]; criteria: string[];
+  assumptions: string; selected_option: string | null; rationale: string;
+  decided_at: string | null; created_at: string;
+};
+export type PlanAction = {
+  id: string; title: string; goal_ids: string[]; planned_minutes: number;
+  week_start: string; depends_on: string[]; due_date: string | null;
+  origin: string; actual_minutes: number; completed: boolean;
+};
+export type PlanRevisions = {
+  capacity_revision: number; ledger_revision: number; goal_revisions: Record<string, number>;
+};
+export type PersonalPlan = {
+  id: string; logical_key: string; week_start: string; revision: number; status: string;
+  feasibility: string; goal_ids: string[]; actions: PlanAction[];
+  capacity_minutes: number | null; spent_minutes: number; reserved_minutes: number;
+  available_minutes: number | null; ledger_revision: number; capacity_revision: number;
+  input_revision_set: PlanRevisions; conflicts: string[]; needs_replan: boolean;
+  created_at: string;
+};
+
+export function listGoals(signal?: AbortSignal) {
+  return request<PersonalGoal[]>("/personal/goals", { signal });
+}
+export function createGoal(input: {
+  request_key: string; title: string; domain: string; priority: number;
+  success_criteria?: string; target_date?: string | null; status?: string;
+}) {
+  return request<PersonalGoal>("/personal/goals", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function updateGoal(id: string, input: {
+  revision: number; title?: string; domain?: string; priority?: number;
+  success_criteria?: string; target_date?: string | null; status?: string;
+}) {
+  return request<PersonalGoal>(`/personal/goals/${id}`, {
+    method: "PATCH", body: JSON.stringify(input),
+  });
+}
+export function deleteGoal(id: string, revision: number) {
+  return request<void>(`/personal/goals/${id}?revision=${revision}`, { method: "DELETE" });
+}
+export function listDecisions(signal?: AbortSignal) {
+  return request<PersonalDecision[]>("/personal/decisions", { signal });
+}
+export function createDecision(input: {
+  request_key: string; question: string; options: string[];
+  criteria?: string[]; assumptions?: string;
+}) {
+  return request<PersonalDecision>("/personal/decisions", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function chooseDecision(id: string, input: {
+  revision: number; selected_option: string; rationale?: string;
+}) {
+  return request<PersonalDecision>(`/personal/decisions/${id}/choice`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function listPlans(week?: string, signal?: AbortSignal) {
+  const query = week ? `?week=${encodeURIComponent(week)}` : "";
+  return request<PersonalPlan[]>(`/personal/plans${query}`, { signal });
+}
+export function readPlan(id: string) {
+  return request<PersonalPlan>(`/personal/plans/${id}`);
+}
+export function readLedger(week: string) {
+  return request<{
+    week_start: string; revision: number; capacity_revision: number; capacity_minutes: number | null;
+    reserved_minutes: number; spent_minutes: number;
+  }>(`/personal/plans/ledger/${week}`);
+}
+export type PlanActionInput = Omit<PlanAction, "id" | "actual_minutes" | "completed"> & {
+  id?: string | null;
+};
+export function savePlanDraft(input: {
+  request_key: string; week_start: string; goal_ids: string[];
+  actions: PlanActionInput[];
+  revisions: PlanRevisions; replaces?: string[];
+}) {
+  return request<PersonalPlan>("/personal/plans", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function updatePlanDraft(input: {
+  plan_id: string; revision: number; goal_ids: string[];
+  actions: PlanActionInput[];
+  revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>("/personal/plans/draft", {
+    method: "PATCH", body: JSON.stringify(input),
+  });
+}
+export function activatePlan(id: string, input: {
+  plan_id: string; revision: number; revisions: PlanRevisions; replaces?: string[];
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/activate`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function changePlanStatus(id: string, input: {
+  plan_id: string; revision: number; status: "paused" | "active" | "cancelled";
+  revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/status`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function logPlanProgress(id: string, input: {
+  plan_id: string; revision: number; request_key: string; action_id: string;
+  occurred_on: string; actual_minutes: number | null; outcome: string;
+  completed: boolean; revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/progress`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export function adoptLearning(id: string, input: {
+  request_key: string; plan_id: string; revision: number; learning_id: string;
+  goal_id: string; title: string; planned_minutes: number; week_start: string;
+  revisions: PlanRevisions;
+}) {
+  return request<PersonalPlan>(`/personal/plans/${id}/adopt-learning`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}

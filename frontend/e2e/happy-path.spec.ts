@@ -200,6 +200,10 @@ test("browser navigation keeps desktop-only personal forms out of the Web worksp
   await expect(page.getByText("请在 LifeLens Windows 客户端使用个人档案。")).toBeVisible();
   await expect(page.getByRole("heading", { name: "时序陈述与待审候选" })).toHaveCount(0);
 
+  await page.goto("/planning");
+  await expect(page.getByText("多目标计划使用私有本机数据，请在 LifeLens Windows 客户端操作。")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "多目标计划" })).toHaveCount(0);
+
   await page.getByRole("link", { name: "返回 Web 工作台" }).click();
   await expect(page).toHaveURL(/\/workspace\/?$/);
 });
