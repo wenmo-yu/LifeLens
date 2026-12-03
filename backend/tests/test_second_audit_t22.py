@@ -13,6 +13,7 @@ from app.schemas.personal_planning import (
     PlanRevisions,
 )
 from app.services import personal_planning as planning
+from app.services import personal_profile as profile
 from app.services import personal_reflection as reflection
 
 WEEK = date(2026, 12, 7)
@@ -180,3 +181,12 @@ async def test_review_does_not_count_never_activated_draft_actions(session_facto
         )
         assert snapshot["summary"]["action_count"] == 1
         assert snapshot["summary"]["completed_action_count"] == 1
+        assert "当前状态" in snapshot["summary"]["status_basis"]
+
+        current_claims = await profile.list_claims(session, "owner")
+        manual = await reflection.generate_artifact(session, "owner", type("Data", (), {
+            "request_key": uuid4(), "artifact_type": "personal_manual",
+            "title": "个人说明书", "review_id": None, "context_selection": None,
+            "preview_hash": None, "privacy_scope": "personal",
+        })())
+        assert "历史事件" not in manual.content["markdown"] or not current_claims

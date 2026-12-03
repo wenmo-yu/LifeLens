@@ -185,6 +185,7 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         "decision_count": len(decisions),
         "decided_count": sum(1 for item in decisions if item.selected_option),
         "plan_count": len(in_period),
+        "status_basis": "目标与决策状态为当前状态；计划投入按窗口与发生日统计",
         "activated_plan_count": len(activated_plans),
         "draft_plan_count": len(in_period) - len(activated_plans),
         "active_plan_count": sum(1 for plan in activated_plans if plan.status == "active"),
@@ -411,6 +412,12 @@ async def _generate_content(
     )
     claims = [item for item in snapshot.get("claims", []) if item.get("excerpt")]
     source_refs = [item["id"] for item in claims]
+    if artifact_type == "personal_manual":
+        # S13：个人说明书始终使用当前有效陈述，不复用历史复盘快照。
+        spec = await profile.spec_view(db, user_id)
+        claims = [item.model_dump(mode="json") for item in spec.confirmed]
+        claims.extend(item.model_dump(mode="json") for item in spec.unknown_start)
+        source_refs = [item["id"] for item in claims]
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _now().isoformat(),
@@ -423,25 +430,57 @@ async def _generate_content(
     }
     lines = [f"# LifeLens {artifact_type}", ""]
     if artifact_type == "personal_manual":
-        lines.append("## 已确认的当前陈述")
-        lines.extend(f"- {item['subject_key']}：{item['excerpt']}" for item in claims)
-        lines.extend(["", "未确认假设、私密内容和原始聊天未纳入本说明书。"])
-        source_refs = [item["id"] for item in claims]
+        grouped: dict[str, list[dict]] = {}
+        for item in claims:
+            grouped.setdefault(str(item.get("subject_key") or "other"), []).append(item)
+        lines.append("## 我的特点与当前情况")
+        if not grouped:
+            lines.append("- 暂无已确认陈述。可先从导入、访谈或手工陈述开始。")
+        for subject, items in sorted(grouped.items()):
+            lines.append(f"### {subject}")
+            for item in items:
+                kind = str(item.get("kind") or "self_report")
+                start = item.get("valid_from") or "起始时间未知"
+                end = item.get("valid_to") or "当前有效"
+                lines.append(f"- {item['excerpt']}（类型：{kind}；{start} 至 {end}）")
+        lines.extend([
+            "", "## 当前目标与未知项",
+            "- 目标与约束请结合人生规划查看；起始未知的陈述仍需按上面标注理解。",
+            "", "假设、私密内容和原始聊天未纳入本说明书；本文件是用户可读视图，不是事实源。",
+        ])
     elif artifact_type == "life_plan":
-        lines.append("## 目标与计划")
-        lines.extend(f"- {item.title}（{item.status}，优先级 {item.priority}）" for item in goals)
-        lines.append("")
+        lines.append("## 当前目标")
+        if not goals:
+            lines.append("- 暂无已登记目标。")
+        for item in goals:
+            deadline = item.target_date.isoformat() if item.target_date else "无明确期限"
+            lines.append(
+                f"- {item.title}（{item.status}，优先级 {item.priority}，截止：{deadline}）"
+            )
+            if item.success_criteria:
+                lines.append(f"  - 成功标准：{item.success_criteria}")
+        lines.extend(["", "## 路径与里程碑"])
         lines.extend(
-            f"- {item.week_start}：{item.status}，行动 {len(item.actions)} 项" for item in plans
+            f"- {item.week_start}：{item.status}，行动 {len(item.actions)} 项"
+            for item in plans
         )
+        lines.extend([
+            "", "## 资源与风险",
+            "- 容量以本周账本为准；未激活草稿不是实际执行结果。",
+            "- 依赖与期限如未满足，以计划校验的冲突提示为准，不由模型承诺可行性。",
+        ])
         source_refs = [item.id for item in goals] + [item.id for item in plans]
     elif artifact_type == "decision_memo":
-        lines.append("## 决策记录")
-        lines.extend(
-            f"- {item.question} → {item.selected_option or '尚未决定'}"
-            f"（理由：{item.rationale or '未填写'}）"
-            for item in decisions
-        )
+        lines.append("## 决策备忘")
+        if not decisions:
+            lines.append("- 暂无已登记决策。")
+        for item in decisions:
+            lines.append(f"### {item.question}")
+            lines.append(f"- 选项：{'、'.join(item.options) if item.options else '未填写'}")
+            lines.append(f"- 判断标准：{'、'.join(item.criteria) if item.criteria else '未填写'}")
+            lines.append(f"- 选择：{item.selected_option or '尚未决定'}")
+            lines.append(f"- 理由：{item.rationale or '未填写'}")
+            lines.append(f"- 可逆性与依据：{item.assumptions or '未填写'}")
         source_refs = [item.id for item in decisions]
     elif artifact_type == "review_report":
         summary = snapshot.get("summary", {})
