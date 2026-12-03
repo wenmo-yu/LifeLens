@@ -1867,6 +1867,7 @@ export type DecisionCandidate = {
 export type PlanAction = {
   id: string; title: string; goal_ids: string[]; planned_minutes: number;
   week_start: string; depends_on: string[]; due_date: string | null;
+  expected_outcome: string;
   origin: string; actual_minutes: number; unknown_entries: number; completed: boolean;
 };
 export type PlanRevisions = {
@@ -2054,7 +2055,8 @@ export type PlanningOptions = {
   options: {
     title: string; assumptions: string[]; tradeoff: string; feasibility: string;
     conflicts: string[]; total_minutes: number;
-    actions: { title: string; goal_id: string; minutes: number }[];
+    actions: { title: string; goal_id: string; minutes: number;
+      expected_outcome?: string; depends_on?: string[]; due_date?: string | null }[];
   }[];
 };
 

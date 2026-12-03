@@ -146,8 +146,11 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         PersonalPlanLog.withdrawn.is_(False),
         PersonalPlanLog.occurred_on.between(start, end),
     ))
+    # S12/Q14：只有曾激活的计划版本代表真实排期；从未激活的草稿行动不能进入
+    # 执行率和行动数量。真实投入仍以日志为准，不因计划状态改变而消失。
+    activated_plans = [plan for plan in in_period if plan.was_activated]
     action_ids = {
-        ("plan", action["id"]) for plan in in_period for action in plan.actions
+        ("plan", action["id"]) for plan in activated_plans for action in plan.actions
     }
     completed_ids = set()
     known_minutes = unknown_entries = 0
@@ -168,21 +171,30 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
                 completed_ids.add(identity)
             known_minutes += log.actual_minutes or 0
             unknown_entries += log.actual_minutes is None
+    # S14：重排需求使用全域账本，不用普通周计划视图；月/年容量是相交周整周
+    # 容量之和，显式标注口径，避免冒充窗口内精确容量。
+    ledgers = [
+        await planning.week_ledger_summary(db, user_id, week)
+        for week in _week_starts(start, end)
+    ]
     summary = {
-        "insufficient_data": not (goals or decisions or in_period or claims or any(
+        "insufficient_data": not (goals or decisions or activated_plans or claims or any(
             week.revision > 0 for week in week_views
         )),
         "goal_count": len(goals),
         "decision_count": len(decisions),
         "decided_count": sum(1 for item in decisions if item.selected_option),
         "plan_count": len(in_period),
-        "active_plan_count": sum(1 for plan in in_period if plan.status == "active"),
+        "activated_plan_count": len(activated_plans),
+        "draft_plan_count": len(in_period) - len(activated_plans),
+        "active_plan_count": sum(1 for plan in activated_plans if plan.status == "active"),
         "action_count": len(action_ids),
         "completed_action_count": len(completed_ids),
         "known_actual_minutes": known_minutes,
         "unknown_actual_entries": unknown_entries,
         "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
-        "needs_replan_weeks": sum(1 for item in week_views if item.needs_replan),
+        "capacity_basis": "相交周窗口的整周容量之和",
+        "needs_replan_weeks": sum(1 for item in ledgers if item["needs_replan"]),
         "claim_count": len(claims),
     }
     return {

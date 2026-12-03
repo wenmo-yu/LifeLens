@@ -3,7 +3,7 @@
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import select
@@ -420,6 +420,12 @@ async def _plan_result(
         suggested = [
             PlanActionInput(
                 title=item["title"], goal_ids=[item["goal_id"]], planned_minutes=item["minutes"],
+                expected_outcome=item.get("expected_outcome", ""),
+                depends_on=list(item.get("depends_on") or []),
+                due_date=(
+                    date.fromisoformat(item["due_date"])
+                    if isinstance(item.get("due_date"), str) else item.get("due_date")
+                ),
             )
             for item in actions
         ]

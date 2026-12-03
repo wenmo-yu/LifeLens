@@ -39,6 +39,7 @@ from app.schemas.personal_planning import (
     GoalInput,
     GoalRead,
     GoalUpdate,
+    PlanActionInput,
     PlanActionRead,
     PlanActivate,
     PlanDraftUpdate,
@@ -81,6 +82,7 @@ def _plan_action_view(actions: list[dict], logs: list[PersonalPlanLog]) -> list[
                 due_date=(
                     date.fromisoformat(action["due_date"]) if action.get("due_date") else None
                 ),
+                expected_outcome=str(action.get("expected_outcome") or ""),
                 origin=action.get("origin", "manual"),
                 actual_minutes=sum(item.actual_minutes or 0 for item in entries),
                 unknown_entries=sum(item.actual_minutes is None for item in entries),
@@ -413,20 +415,40 @@ async def _validate(
     referenced = [*goal_ids]
     for item in actions:
         referenced.extend(item.get("goal_ids") or [])
+    deadlines: dict[str, date | None] = {}
     for goal_id in dict.fromkeys(referenced):
         goal = await _goal_by_id(db, user_id, goal_id)
         if goal is None or goal.status not in ACTIVE_GOAL_STATUSES:
             conflicts.append(f"目标 {goal_id} 不存在或不可用于排期")
-        elif revisions.goal_revisions.get(goal_id) != goal.revision:
+            continue
+        if revisions.goal_revisions.get(goal_id) != goal.revision:
             conflicts.append(f"目标 {goal_id} 已更新，请重新读取后再提交")
+        deadlines[goal_id] = goal.target_date
 
     conflicts.extend(_validate_dependencies(actions))
+    by_id = {action["id"]: action for action in actions}
     for action in actions:
         field_week = action.get("week_start") or week.isoformat()
         if date.fromisoformat(field_week) != week:
             conflicts.append(f"行动 {action['title']} 属于其他周窗口")
-        if action.get("due_date") and date.fromisoformat(action["due_date"]) < week:
+        due = date.fromisoformat(action["due_date"]) if action.get("due_date") else None
+        if due and due < week:
             conflicts.append(f"行动 {action['title']} 的截止日期早于本周")
+        # S05/Q10：有明确目标截止时，行动截止不得越过目标截止；否则模型不能
+        # 声称该行动可按期完成。
+        for goal_id in action.get("goal_ids") or []:
+            target = deadlines.get(goal_id)
+            if due and target and due > target:
+                conflicts.append(f"行动 {action['title']} 晚于目标 {goal_id} 的截止日期")
+        for predecessor in action.get("depends_on") or []:
+            prior = by_id.get(predecessor)
+            if prior is None:
+                continue
+            prior_due = (
+                date.fromisoformat(prior["due_date"]) if prior.get("due_date") else None
+            )
+            if due and prior_due and prior_due > due:
+                conflicts.append(f"行动 {action['title']} 的依赖截止晚于本行动")
 
     totals = await _week_totals(db, user_id, week)
     active = [plan for plan in totals["active"] if plan.id != exclude_id]
@@ -500,6 +522,7 @@ async def _normalize_actions(
                 "week_start": (item.week_start or week).isoformat(),
                 "depends_on": list(item.depends_on),
                 "due_date": item.due_date.isoformat() if item.due_date else None,
+                "expected_outcome": item.expected_outcome,
                 "origin": item.origin,
             }
         )
@@ -912,7 +935,59 @@ async def update_draft(db: AsyncSession, user_id: str, data: PlanDraftUpdate) ->
     await _require_current_version(db, current)
     if current.status not in {"draft", "paused"}:
         raise PlanConflict("请编辑当前草稿或暂停后的计划")
-    actions = await _normalize_actions(data.actions, current.week_start, data.goal_ids)
+
+    # S06：手工修订与 AI 修订共用稳定行动身份保护。已有实际投入的行动及其
+    # 前置行动不能在普通编辑中被静默移除，也不能借用其他计划的历史 action_id。
+    logs = await _lineage_logs(db, user_id, current.logical_key)
+    retired = set(data.retired_action_ids)
+    keep = {log.action_id for log in logs} - retired
+    existing = {item["id"]: item for item in current.actions}
+    queue = list(keep)
+    while queue:
+        identifier = queue.pop()
+        action = existing.get(identifier)
+        if action is None:
+            continue
+        for predecessor in action.get("depends_on") or []:
+            if predecessor not in keep:
+                keep.add(predecessor)
+                queue.append(predecessor)
+    for identifier, action in existing.items():
+        if identifier in keep and not set(action.get("goal_ids") or []) <= set(data.goal_ids):
+            raise PlanConflict("请保留已有实际投入关联的目标")
+    submitted = {str(item.id) for item in data.actions if item.id is not None}
+    other_plans = await db.scalars(select(PersonalPlan).where(
+        PersonalPlan.user_id == user_id,
+        PersonalPlan.logical_key != current.logical_key,
+        PersonalPlan.week_start == current.week_start,
+        PersonalPlan.deleted_at.is_(None),
+    ))
+    foreign_ids = {
+        action["id"] for plan in other_plans for action in plan.actions
+    }
+    if submitted & foreign_ids:
+        raise PlanConflict("行动 ID 只能从同一计划的合法版本中复用")
+    merged = [item for item in data.actions if str(item.id or "") not in retired]
+    present = {str(item.id) for item in merged if item.id is not None}
+    for identifier in keep:
+        if identifier in present:
+            continue
+        action = existing.get(identifier)
+        if action is None:
+            continue
+        merged.append(PlanActionInput(
+            id=identifier, title=action["title"],
+            goal_ids=list(action.get("goal_ids") or []),
+            planned_minutes=action["planned_minutes"],
+            week_start=current.week_start,
+            depends_on=list(action.get("depends_on") or []),
+            due_date=(
+                date.fromisoformat(action["due_date"]) if action.get("due_date") else None
+            ),
+            expected_outcome=str(action.get("expected_outcome") or ""),
+            origin=action.get("origin", "manual"),
+        ))
+    actions = await _normalize_actions(merged, current.week_start, data.goal_ids)
     feasibility, conflicts, _ = await _validate(
         db, user_id, current.week_start, actions, data.goal_ids,
         data.revisions, [], exclude_id=current.id,

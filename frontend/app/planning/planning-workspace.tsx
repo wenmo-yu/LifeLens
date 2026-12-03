@@ -222,7 +222,9 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
       actions: rows.map((row): PlanActionInput => ({
         ...row.previous, id: row.previous?.id ?? null, title: row.title, goal_ids: row.goalIds,
         planned_minutes: row.minutes, week_start: week, depends_on: row.previous?.depends_on ?? [],
-        due_date: row.previous?.due_date ?? null, origin: row.previous?.origin ?? "manual",
+        due_date: row.previous?.due_date ?? null,
+        expected_outcome: row.previous?.expected_outcome ?? "",
+        origin: row.previous?.origin ?? "manual",
       })),
       revisions: revisions(null, goals, ledger),
     };

@@ -121,6 +121,9 @@ class SuggestedAction(_Strict):
     title: str = Field(min_length=1, max_length=200)
     goal_id: UUID
     minutes: int = Field(strict=True, ge=1, le=10080)
+    expected_outcome: str = Field(default="", max_length=500)
+    depends_on: list[str] = Field(default_factory=list, max_length=20)
+    due_date: date | None = None
 
 
 class PlanOption(_Strict):
