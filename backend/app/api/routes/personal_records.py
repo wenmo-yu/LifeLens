@@ -11,6 +11,7 @@ from app.core.database import get_session
 from app.runtime.store import check_write_scope
 from app.schemas.personal_record import RecordExport, RecordInput, RecordRead, RecordUpdate
 from app.security import authorize_user
+from app.security.auth import Principal
 from app.services import personal_record as records
 
 
@@ -25,16 +26,19 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 Auth = Annotated[str | None, Header()]
 
 
-async def personal_owner(db: AsyncSession, authorization: str | None, scope: str) -> str:
+async def personal_principal(db: AsyncSession, authorization: str | None, scope: str) -> Principal:
     settings = get_settings()
     if settings.auth_mode != "required" or not (
         settings.personal_workspace_enabled or settings.desktop_user_id
     ):
         raise HTTPException(404, "个人工作区需要启用账号授权")
-    principal = await authorize_user(
+    return await authorize_user(
         db, user_id=None, authorization=authorization, required_scope=scope
     )
-    return principal.user_id
+
+
+async def personal_owner(db: AsyncSession, authorization: str | None, scope: str) -> str:
+    return (await personal_principal(db, authorization, scope)).user_id
 
 
 def _record_error(exc: Exception) -> HTTPException:

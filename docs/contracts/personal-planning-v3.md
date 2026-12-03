@@ -34,6 +34,16 @@
 - 历史补记使用 `POST /personal/plans/{id}/progress` 的 `historical: true`。服务验证计划确实经过激活、行动所属周和当前账本版本。补记不改变计划状态。
 - `GET /personal/plans/{id}/progress` 读取计划版本链的投入明细。单条更正使用原计划 ID 和投入 ID 走 `PATCH /personal/plans/{id}/progress/{log_id}`，按独立投入版本和账本版本保存。传入 `entry: null` 撤回投入。原值留在修订历史中，撤回后的日志退出账本、时间线和新复盘。
 
+## 决策模型授权
+
+具备管理权限的账号可以预览发给当前模型的决策问题、选项、标准和条件。目标、周计划、档案和原始聊天无需进入该请求。
+
+- `GET /personal/decisions/{id}/model-preview` 返回数据字段、目标地址、模型和额度。
+- `POST /personal/decisions/{id}/model-tasks` 需要确认预览指纹。授权绑定账号、发起会话、决策版本、模型地址、额度和策略版本，五分钟内可运行一次。
+- `POST /personal/decision-model-tasks/{id}/run` 在发给模型前重新核验。在途响应通过同样的权限与版本检查后才返给页面，用户仍需选择是否采用。
+- `POST /personal/decision-model-tasks/{id}/revoke` 撤销任务。模型服务可能保留已收到的内容。审计保留任务状态和服务报告的用量，候选正文只返回给当前请求。
+- 隐私删除决策时清除授权、正文和通过决策引用生成的本地产物。桌面快照和恢复把仍可执行的任务标为撤回。
+
 ## 验收映射
 
 D01–D10、G09–G12、H06–H10 的本切片可自动验证部分见 `backend/tests/test_personal_planning_s3.py`。

@@ -5,14 +5,16 @@ import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   activatePlan, amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal,
-  deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress, proposeDecisionCandidate,
+  deleteDecision, deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress,
+  proposeDecisionCandidate,
   readDecisionCandidateCapability, readLedger, readPlan, savePlanDraft, updateGoal, updatePlanDraft,
   type DecisionCandidate, type PersonalGoal, type PersonalPlan, type PlanActionInput,
   type PlanProgressEntry, type PlanProgressFields, type PlanRevisions,
 } from "@/lib/api";
-import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 import layout from "./planning.module.css";
+import { DecisionModelConsent } from "./decision-model-consent";
 
 function localDay() {
   const now = new Date();
@@ -81,6 +83,7 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
   const [ledger, setLedger] = useState<Awaited<ReturnType<typeof readLedger>> | null>(null);
   const [candidates, setCandidates] = useState<Record<string, DecisionCandidate>>({});
   const [hasDemoCandidate, setHasDemoCandidate] = useState(false);
+  const [hasModelConsent, setHasModelConsent] = useState(false);
   const [draftIssues, setDraftIssues] = useState<Record<string, string[]>>({});
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [editingPlan, setEditingPlan] = useState<PersonalPlan | null>(null);
@@ -90,13 +93,22 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const receiveModelCandidate = useCallback((id: string, candidate: DecisionCandidate | null) => {
+    setCandidates((current) => {
+      if (candidate) return { ...current, [id]: candidate };
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([
       listGoals(controller.signal), listDecisions(controller.signal),
       listPlans(week, controller.signal), readLedger(week),
-      readDecisionCandidateCapability(controller.signal).catch(() => ({ offline_demo: false })),
+      readDecisionCandidateCapability(controller.signal)
+        .catch(() => ({ offline_demo: false, task_consent: false })),
     ]).then(async ([goalList, decisionList, planList, ledgerView, capability]) => {
       if (linkedPlan && initialWeek === week && !planList.some((plan) => plan.id === linkedPlan)) {
         const source = await readPlan(linkedPlan).catch(() => null);
@@ -108,6 +120,7 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
       setPlans(planList);
       setLedger(ledgerView);
       setHasDemoCandidate(capability.offline_demo);
+      setHasModelConsent(Boolean(capability.task_consent));
       setCandidates({});
       setError("");
     }, (failure) => {
@@ -347,7 +360,10 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
               {hasDemoCandidate
                 ? <button type="button" className="secondary"
                   onClick={() => void loadCandidate(decision.id)}>查看离线演示候选</button>
-                : <p>当前可手动比较选项和记录决定。</p>}
+                : hasModelConsent && <DecisionModelConsent
+                  key={decision.revision} decisionId={decision.id}
+                  onCandidate={receiveModelCandidate}
+                />}
               {candidates[decision.id] && <div className={styles.extra}>
                 <strong>候选：{candidates[decision.id].selected_option ?? "无可靠候选"}</strong>
                 <p>{candidates[decision.id].rationale}</p>
@@ -359,6 +375,11 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
                 </button>}
               </div>}
             </form>}
+          <button type="button" className="secondary" disabled={busy} onClick={() => {
+            if (window.confirm("删除这条决策以及引用它的产物，并撤销相关模型授权？")) {
+              void run(() => deleteDecision(decision.id, decision.revision), "决策与相关授权已删除。");
+            }
+          }}>删除决策</button>
         </li>)}</ul>
         <form className={styles.form} onSubmit={(event) => { void submitDecision(event); }}>
           <label>要决定的问题<input name="question" required maxLength={1000} /></label>

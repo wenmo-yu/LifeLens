@@ -1,8 +1,13 @@
+import asyncio
+import json
+from datetime import timedelta
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from app.core.config import get_settings
+from app.services import personal_decision_model as decision_model
 from app.services import personal_planning as planning
 
 PERSONAL = "/api/v1/personal"
@@ -55,6 +60,206 @@ async def test_decision_private_data_has_no_dispatch_without_task_consent(
     decision = result.json()
     result = await client.post(f"{PERSONAL}/decisions/{decision['id']}/candidate", headers=owner)
     assert result.status_code == 409, result.text
+
+
+@pytest.fixture
+def model_transport(private_desktop, monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("AI_BASE_URL", "https://model.example.test/v1")
+    monkeypatch.setenv("AI_API_KEY", "synthetic-transport-only")
+    monkeypatch.setenv("AI_MODEL", "consent-test")
+    get_settings.cache_clear()
+    original = decision_model._provider
+    calls = []
+    arrived = asyncio.Event()
+    released = asyncio.Event()
+    released.set()
+
+    async def send(request):
+        calls.append((str(request.url), json.loads(request.content)))
+        arrived.set()
+        await released.wait()
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps({
+                "selected_option": "B", "rationale": "合成候选理由",
+            })}}],
+            "usage": {"prompt_tokens": 99, "completion_tokens": 10},
+        })
+
+    def controlled(target):
+        provider = original(target)
+        provider.transport = httpx.MockTransport(send)
+        return provider
+
+    monkeypatch.setattr(decision_model, "_provider", controlled)
+    return calls, arrived, released
+
+
+async def decision_preview(client, owner):
+    created = await client.post(PERSONAL + "/decisions", headers=owner, json={
+        "request_key": key(), "question": "仅供本次测试的问题", "options": ["A", "B"],
+        "criteria": ["时间"], "assumptions": "每周两小时",
+    })
+    assert created.status_code == 201, created.text
+    path = PERSONAL + f"/decisions/{created.json()['id']}"
+    preview = await client.get(path + "/model-preview", headers=owner)
+    assert preview.status_code == 200, preview.text
+    return path, preview.json()
+
+
+async def consent(client, owner, path, preview):
+    payload = {"request_key": key(), "confirmed": True, "fingerprint": preview["fingerprint"]}
+    response = await client.post(path + "/model-tasks", headers=owner, json=payload)
+    assert response.status_code == 200, response.text
+    return PERSONAL + f"/decision-model-tasks/{response.json()['id']}", payload
+
+
+async def test_authorization_limits_dispatch_to_one_owner_task_and_budget(client, model_transport):
+    calls, _, _ = model_transport
+    owner = await register(client, "remediation-owner")
+    other = await register(client, "other-owner")
+    path, preview = await decision_preview(client, owner)
+    assert preview["target"]["endpoint"] == "https://model.example.test/v1/chat/completions"
+    capability = await client.get(PERSONAL + "/decisions/candidate-capability", headers=owner)
+    assert capability.json() == {"offline_demo": False, "task_consent": True}
+    scoped = await client.post("/api/v1/auth/tokens", headers=owner, json={
+        "user_id": "remediation-owner", "name": "Writer", "scopes": ["read", "write"],
+    })
+    writer = {"Authorization": "Bearer " + scoped.json()["token"]}
+    assert (await client.get(path + "/model-preview", headers=writer)).status_code == 403
+    assert (await client.get(path + "/model-preview", headers=other)).status_code == 404
+    assert (await client.post(path + "/candidate", headers=owner)).status_code == 409
+    task, original = await consent(client, owner, path, preview)
+    assert not calls
+    assert (await client.post(task + "/run", headers=other)).status_code == 404
+    assert (await client.post(task + "/run", headers=writer)).status_code == 403
+    response = await client.post(task + "/run", headers=owner)
+    assert response.status_code == 200 and response.json()["selected_option"] == "B"
+    assert (await client.post(task + "/run", headers=owner)).status_code == 409
+    replay = await client.post(path + "/model-tasks", headers=owner, json=original)
+    assert replay.status_code == 200 and replay.json()["status"] == "completed"
+    assert len(calls) == 1
+    endpoint, sent = calls[0]
+    assert endpoint == preview["target"]["endpoint"]
+    disclosed = json.loads(sent["messages"][-1]["content"])
+    assert disclosed == {field: preview[field] for field in (
+        "question", "options", "criteria", "assumptions",
+    )}
+    assert sent["max_tokens"] == preview["target"]["max_output_tokens"] == 512
+    assert len(json.dumps(sent["messages"], ensure_ascii=False).encode()) < 12_000
+    decisions = await client.get(PERSONAL + "/decisions", headers=owner)
+    assert decisions.json()[0]["selected_option"] is None
+    export = await client.get("/api/v1/privacy/remediation-owner/export", headers=owner)
+    assert export.status_code == 200
+    audit = export.json()["personal_planning"][0]["personal_decision_model_tasks"][0]
+    assert audit["usage"] == {"input_tokens": 99, "output_tokens": 10}
+    assert "actor_token_id" not in audit and "fingerprint" not in audit
+    assert "合成候选理由" not in export.text and "synthetic-transport-only" not in export.text
+
+
+async def test_provider_changes_and_expiry_reject_before_dispatch(
+    client, model_transport, monkeypatch,
+):
+    calls, _, _ = model_transport
+    owner = await register(client, "remediation-owner")
+    path, preview = await decision_preview(client, owner)
+    task, payload = await consent(client, owner, path, preview)
+    monkeypatch.setenv("AI_BASE_URL", "https://other-model.example.test/v1")
+    get_settings.cache_clear()
+    assert (await client.post(task + "/run", headers=owner)).status_code == 409
+    stale = await client.post(path + "/model-tasks", headers=owner, json=payload)
+    assert stale.status_code == 409
+    current = (await client.get(path + "/model-preview", headers=owner)).json()
+    monkeypatch.setattr(decision_model, "TASK_TTL", timedelta(seconds=-1))
+    expired, _ = await consent(client, owner, path, current)
+    assert (await client.post(expired + "/run", headers=owner)).status_code == 409
+    assert not calls
+
+
+async def test_inflight_revocation_discards_response_and_prevents_replays(client, model_transport):
+    calls, arrived, released = model_transport
+    owner = await register(client, "remediation-owner")
+    path, preview = await decision_preview(client, owner)
+    task, _ = await consent(client, owner, path, preview)
+    released.clear()
+    running = asyncio.create_task(client.post(task + "/run", headers=owner))
+    try:
+        await asyncio.wait_for(arrived.wait(), timeout=3)
+        duplicate = await client.post(task + "/run", headers=owner)
+        assert duplicate.status_code == 409
+        revoked = await client.post(task + "/revoke", headers=owner)
+        assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
+    finally:
+        released.set()
+        result = await asyncio.wait_for(running, timeout=3)
+    assert result.status_code == 409, result.text
+    assert "合成候选理由" not in result.text
+    assert (await client.post(task + "/run", headers=owner)).status_code == 409
+    assert len(calls) == 1
+
+
+async def test_revocation_during_dispatch_preparation_stops_actual_transport(
+    client, model_transport, monkeypatch,
+):
+    calls, _, _ = model_transport
+    owner = await register(client, "remediation-owner")
+    path, preview = await decision_preview(client, owner)
+    task, _ = await consent(client, owner, path, preview)
+    factory = decision_model._provider
+    prepared = asyncio.Event()
+    released = asyncio.Event()
+
+    def delayed(target):
+        provider = factory(target)
+        generate = provider.generate_json_with_usage
+
+        async def wait_before_client(**kwargs):
+            prepared.set()
+            await released.wait()
+            return await generate(**kwargs)
+
+        provider.generate_json_with_usage = wait_before_client
+        return provider
+
+    monkeypatch.setattr(decision_model, "_provider", delayed)
+    running = asyncio.create_task(client.post(task + "/run", headers=owner))
+    try:
+        await asyncio.wait_for(prepared.wait(), timeout=3)
+        assert (await client.post(task + "/revoke", headers=owner)).status_code == 200
+    finally:
+        released.set()
+        result = await asyncio.wait_for(running, timeout=3)
+    assert result.status_code == 409
+    assert not calls
+
+
+async def test_decision_deletion_revokes_inflight_task_and_dependent_output(
+    client, model_transport,
+):
+    calls, arrived, released = model_transport
+    owner = await register(client, "remediation-owner")
+    path, preview = await decision_preview(client, owner)
+    task, _ = await consent(client, owner, path, preview)
+    report = await client.post(PERSONAL + "/artifacts", headers=owner, json={
+        "request_key": key(), "artifact_type": "decision_memo", "title": "合成备忘录",
+    })
+    assert report.status_code == 201
+    released.clear()
+    running = asyncio.create_task(client.post(task + "/run", headers=owner))
+    try:
+        await asyncio.wait_for(arrived.wait(), timeout=3)
+        removed = await client.delete(path, headers=owner, params={"revision": 1})
+        assert removed.status_code == 204
+    finally:
+        released.set()
+        finished = await asyncio.wait_for(running, timeout=3)
+    assert finished.status_code == 404 and "合成候选理由" not in finished.text
+    artifact_url = PERSONAL + f"/artifacts/{report.json()['id']}/export"
+    assert (await client.get(artifact_url, headers=owner)).status_code == 404
+    export = await client.get("/api/v1/privacy/remediation-owner/export", headers=owner)
+    assert export.status_code == 200 and preview["question"] not in export.text
+    assert export.json()["personal_planning"][0]["personal_decision_model_tasks"] == []
+    assert len(calls) == 1
 
 
 async def test_record_sources_reject_wrong_owner_and_revoke_claims(

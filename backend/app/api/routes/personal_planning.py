@@ -2,16 +2,26 @@
 
 from datetime import date, timedelta
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_owner
+from app.api.routes.personal_records import (
+    Auth,
+    PrivateJSONResponse,
+    Session,
+    personal_owner,
+    personal_principal,
+)
 from app.schemas.personal_planning import (
     CareerActivation,
     CareerAdoption,
     DecisionCandidateRead,
     DecisionChoice,
     DecisionInput,
+    DecisionModelConsent,
+    DecisionModelPreview,
+    DecisionModelTaskRead,
     DecisionRead,
     GoalInput,
     GoalRead,
@@ -25,6 +35,7 @@ from app.schemas.personal_planning import (
     PlanRead,
     PlanStatusInput,
 )
+from app.services import personal_decision_model as decision_model
 from app.services import personal_planning as planning
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
@@ -118,8 +129,49 @@ async def propose_decision_candidate(
 
 @router.get("/decisions/candidate-capability")
 async def decision_candidate_capability(db: Session, authorization: Auth = None):
-    await personal_owner(db, authorization, "read")
-    return {"offline_demo": planning.decision_demo_available()}
+    actor = await personal_principal(db, authorization, "read")
+    return {
+        "offline_demo": planning.decision_demo_available(),
+        "task_consent": "manage" in actor.scopes and decision_model.model_target() is not None,
+    }
+
+
+@router.get("/decisions/{decision_id}/model-preview", response_model=DecisionModelPreview)
+async def preview_decision_model(decision_id: str, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "manage")
+    try:
+        return await decision_model.preview(db, owner, decision_id)
+    except (decision_model.DecisionTaskConflict, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/decisions/{decision_id}/model-tasks", response_model=DecisionModelTaskRead)
+async def authorize_decision_model(
+    decision_id: str, payload: DecisionModelConsent, db: Session, authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        return await decision_model.authorize(db, actor, decision_id, payload)
+    except (decision_model.DecisionTaskConflict, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/decision-model-tasks/{task_id}/run", response_model=DecisionCandidateRead)
+async def execute_decision_model(task_id: UUID, db: Session, authorization: Auth = None):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        return await decision_model.execute(db, actor, str(task_id))
+    except (decision_model.DecisionTaskConflict, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/decision-model-tasks/{task_id}/revoke", response_model=DecisionModelTaskRead)
+async def revoke_decision_model(task_id: UUID, db: Session, authorization: Auth = None):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        return await decision_model.revoke(db, actor, str(task_id))
+    except (decision_model.DecisionTaskConflict, LookupError) as exc:
+        raise _error(exc) from exc
 
 
 @router.post("/decisions/{decision_id}/choice", response_model=DecisionRead)
@@ -130,6 +182,15 @@ async def choose_decision(
         db, planning.decide, await personal_owner(db, authorization, "write"),
         decision_id, payload,
     )
+
+
+@router.delete("/decisions/{decision_id}", status_code=204)
+async def forget_decision(
+    decision_id: str, db: Session, revision: Annotated[int, Query(ge=1)],
+    authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "delete")
+    await _save(db, planning.forget_decision, owner, decision_id, revision)
 
 
 @router.get("/plans", response_model=list[PlanRead])
