@@ -1983,6 +1983,11 @@ export function changeInterviewStatus(
     method: "POST", body: JSON.stringify(input),
   });
 }
+export function deleteInterview(id: string, revision: number) {
+  return request<void>(`/personal/interviews/${encodeURIComponent(id)}?revision=${revision}`, {
+    method: "DELETE",
+  });
+}
 export function listPlans(week?: string, signal?: AbortSignal) {
   const query = week ? `?week=${encodeURIComponent(week)}` : "";
   return request<PersonalPlan[]>(`/personal/plans${query}`, { signal });

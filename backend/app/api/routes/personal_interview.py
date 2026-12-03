@@ -1,6 +1,9 @@
 """Private, resumable personal interview endpoints."""
 
-from fastapi import APIRouter, HTTPException
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_owner
 from app.schemas.personal_interview import (
@@ -80,3 +83,15 @@ async def change_interview_status(
         db, interviews.set_status,
         await personal_owner(db, authorization, "write"), interview_id, payload,
     )
+
+
+@router.delete("/interviews/{interview_id}", status_code=204, response_class=Response)
+async def delete_interview(
+    interview_id: UUID, revision: Annotated[int, Query(ge=1)], db: Session,
+    authorization: Auth = None,
+) -> Response:
+    await _save(
+        db, interviews.forget_interview,
+        await personal_owner(db, authorization, "delete"), str(interview_id), revision,
+    )
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})

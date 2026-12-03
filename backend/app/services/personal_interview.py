@@ -34,6 +34,10 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 def _question_id(request_key: str, index: int) -> str:
     return str(uuid5(NAMESPACE_URL, f"lifelens:interview:{request_key}:{index}"))
 
@@ -64,8 +68,8 @@ def _view(row: PersonalInterview) -> InterviewRead:
         answered_count=answered,
         skipped_count=skipped,
         remaining_count=len(questions) - answered - skipped,
-        created_at=row.created_at.astimezone(UTC),
-        updated_at=row.updated_at.astimezone(UTC),
+        created_at=_utc(row.created_at),
+        updated_at=_utc(row.updated_at),
     )
 
 
@@ -139,6 +143,18 @@ async def answer_question(
 ) -> InterviewRead:
     await check_write_scope(db, user_id)
     row = await _owned(db, user_id, interview_id)
+    answers = dict(row.answers or {})
+    key = str(data.request_key)
+    answer = "" if data.skipped else data.answer
+    for question_id, previous in answers.items():
+        if previous.get("request_key") == key:
+            if (question_id, previous.get("answer"), previous.get("skipped")) == (
+                data.question_id, answer, data.skipped,
+            ):
+                return _view(row)
+            raise InterviewConflict("本次保存请求已用于其他答案")
+    if row.status == "paused":
+        raise InterviewConflict("请先恢复访谈再编辑答案")
     if row.status == "completed":
         raise InterviewConflict("已完成的访谈不能继续修改")
     if row.revision != data.revision:
@@ -148,15 +164,8 @@ async def answer_question(
     if not data.skipped and not data.answer:
         raise InterviewConflict("请填写答案，或明确选择跳过")
 
-    answers = dict(row.answers or {})
-    key = str(data.request_key)
-    previous = answers.get(data.question_id) or {}
-    if previous.get("request_key") == key:
-        if previous.get("answer") == data.answer and previous.get("skipped") == data.skipped:
-            return _view(row)
-        raise InterviewConflict("本次保存请求已用于其他答案")
     answers[data.question_id] = {
-        "answer": "" if data.skipped else data.answer,
+        "answer": answer,
         "skipped": data.skipped,
         "request_key": key,
         "answered_at": _now().isoformat(),
@@ -187,14 +196,29 @@ async def set_status(
     return _view(row)
 
 
+async def forget_interview(
+    db: AsyncSession, user_id: str, interview_id: str, revision: int,
+) -> None:
+    await check_write_scope(db, user_id)
+    row = await _owned(db, user_id, interview_id)
+    if row.revision != revision:
+        raise InterviewConflict("访谈已更新，请重新读取后再删除")
+    row.deleted_at = row.updated_at = _now()
+    row.topic = ""
+    row.questions = []
+    row.answers = {}
+
+
 async def export_interview_data(db: AsyncSession, user_id: str) -> list[dict]:
     rows = await db.scalars(
-        select(PersonalInterview).where(PersonalInterview.user_id == user_id)
+        select(PersonalInterview).where(
+            PersonalInterview.user_id == user_id, PersonalInterview.deleted_at.is_(None),
+        )
     )
     return [
         {
             column.name: (
-                value.isoformat() if isinstance(value, datetime) else value
+                _utc(value).isoformat() if isinstance(value, datetime) else value
             )
             for column in PersonalInterview.__table__.columns
             for value in [getattr(row, column.name)]

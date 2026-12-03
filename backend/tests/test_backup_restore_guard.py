@@ -95,6 +95,31 @@ def test_blank_space_restore_drill_requires_explicit_confirmation(tmp_path):
     )
     connection.close()
 
+
+def test_restore_preview_marks_deleted_interview(tmp_path):
+    database = tmp_path / "interview.db"
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute(
+            "create table personal_interviews (id text, deleted_at text, answers text)"
+        )
+        connection.execute(
+            "insert into personal_interviews values ('i1', null, 'synthetic answer')"
+        )
+        connection.commit()
+    url = f"sqlite+aiosqlite:///{database.as_posix()}"
+    snapshot = backup(url, tmp_path / "interview-backups")
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute(
+            "update personal_interviews set deleted_at = '2026-12-03', answers = '{}'"
+        )
+        connection.commit()
+
+    assert preview_restore(snapshot, database)["deleted_rows"] == {"personal_interviews": 1}
+    assert main(["--database-url", url, "--restore", str(snapshot)]) == 2
+    with closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("select answers from personal_interviews").fetchone() == ("{}",)
+
+
 def test_desktop_snapshots_cannot_restore_ready_model_authorizations(tmp_path):
     source = tmp_path / "source.db"
     make_blank_database(source)

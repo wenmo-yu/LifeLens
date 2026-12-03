@@ -194,7 +194,7 @@ test("Web navigation exposes the personal workbench", async ({ page }) => {
     ["/profile", "个人档案与说明书"],
     ["/planning", "目标与计划"],
     ["/review", "复盘与产物"],
-    ["/interview", "可恢复访谈"],
+    ["/interview", "个人访谈"],
   ];
   for (const [href, heading] of headings) {
     await page.goto(href);
