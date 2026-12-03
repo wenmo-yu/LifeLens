@@ -85,6 +85,7 @@ def _as_dict(payload: object) -> dict[str, object]:
 
 
 async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> None:
+    from app.models.personal_interview import PersonalInterview
     from app.services.personal_record import read_record
 
     for ref in refs:
@@ -103,20 +104,31 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
                 pass
             else:
                 continue
-        if kind == "import" and source_id and version:
-            exists = await session.scalar(select(PersonalImportMessage.id).join(
+        if kind in {"import", "import-item"} and source_id and version:
+            query = select(PersonalImportMessage.id).join(
                 PersonalImportBatch, PersonalImportMessage.batch_id == PersonalImportBatch.id,
             ).where(
                 PersonalImportBatch.user_id == user_id,
                 PersonalImportBatch.deleted_at.is_(None),
                 PersonalImportMessage.user_id == user_id,
                 PersonalImportMessage.batch_id == source_id,
-                PersonalImportMessage.identity == version,
                 PersonalImportMessage.primary_branch.is_(True),
                 PersonalImportMessage.role.in_(("user", "human", "我")),
-            ).limit(1))
+            )
+            column = (
+                PersonalImportMessage.id if kind == "import-item"
+                else PersonalImportMessage.identity
+            )
+            query = query.where(column == version)
+            exists = await session.scalar(query.limit(1))
             if exists is not None:
                 continue
+        if kind == "interview" and source_id and version:
+            row = await session.get(PersonalInterview, source_id, populate_existing=True)
+            if row is not None and row.user_id == user_id and row.deleted_at is None:
+                answer = row.answers.get(version) or {}
+                if answer.get("answer") and not answer.get("skipped"):
+                    continue
         raise ClaimError("来源不存在、已撤回或无法用于此陈述")
 
 

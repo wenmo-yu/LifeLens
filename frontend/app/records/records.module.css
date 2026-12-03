@@ -36,6 +36,9 @@
 .form label, .extra label { display: grid; gap: .35rem; }
 .form textarea { width: 100%; resize: vertical; }
 .form input { max-width: 14rem; }
+.choice { display: flex; align-items: flex-start; gap: .5rem; }
+.choice > input[type="checkbox"] { flex: none; margin: .2rem 0 0; }
+.choice > label { display: block; min-width: 0; overflow-wrap: anywhere; }
 .list { list-style: none; padding: 0; }
 .list button { display: grid; gap: .35rem; width: 100%; text-align: left; }
 .list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

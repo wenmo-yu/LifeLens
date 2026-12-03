@@ -2,19 +2,22 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { PersonalModelTask } from "@/components/personal-model-task";
+import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  activatePlan, amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal,
+  activatePlan, adoptModelPlan, amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal,
   deleteDecision, deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress,
   proposeDecisionCandidate,
   readDecisionCandidateCapability, readLedger, readPlan, savePlanDraft, updateGoal, updatePlanDraft,
   type DecisionCandidate, type PersonalGoal, type PersonalPlan, type PlanActionInput,
-  type PlanProgressEntry, type PlanProgressFields, type PlanRevisions,
+  type PlanningOptions, type PlanProgressEntry, type PlanProgressFields, type PlanRevisions,
 } from "@/lib/api";
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 import layout from "./planning.module.css";
 import { DecisionModelConsent } from "./decision-model-consent";
+import { PlanVersionComparison } from "./plan-version-comparison";
 
 function localDay() {
   const now = new Date();
@@ -46,11 +49,12 @@ const statusLabels: Record<string, string> = {
 };
 
 export function PlanningWorkspace() {
+  const sessionRevision = usePersonalSessionRevision();
   return <main className="site-page">
     <SiteHeader active="planning" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>目标与计划</h1></header>
-      <Suspense fallback={<p role="status">正在读取计划…</p>}><PlanningRoute /></Suspense>
+      <Suspense fallback={<p role="status">正在读取计划…</p>}><PlanningRoute key={sessionRevision} /></Suspense>
     </div>
   </main>;
 }
@@ -281,6 +285,43 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
         {ledger.needs_replan && <p role="status" className={layout.overbooked}>已超出容量，请调整未执行的行动。</p>}
       </>}
     </section>
+    {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
+      <h2>AI 方案比较</h2>
+      <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
+      <PersonalModelTask<PlanningOptions>
+        key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}`}
+        label="预览规划资料"
+        selection={ledger && selected.length >= 1 && selected.length <= 6
+          ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id } : null}
+        render={(task, result, finish) => <>
+          {!!result.pinned_actions.length && <p>保留已有投入的行动及其前置{" "}
+            {result.pinned_actions.map((item) => item.title).join("、")}
+          </p>}
+          <ol className={styles.list}>
+          {result.options.map((option, index) => <li key={index}>
+            <strong>{option.title} · {option.total_minutes} 分钟</strong>
+            {index === 0 && <p>投入最少的候选</p>}
+            <p>{option.tradeoff}</p>
+            {option.assumptions.map((item) => <p key={item}>假设 · {item}</p>)}
+            <ul>{option.actions.map((item, position) => <li key={position}>
+              {item.title} · {item.minutes} 分钟
+            </li>)}</ul>
+            {option.conflicts.map((item) => <p key={item}>{item}</p>)}
+            <button type="button" className="secondary" disabled={busy || option.feasibility !== "feasible"}
+              onClick={() => void run(() => adoptModelPlan(task, result, index),
+                "方案已保存为草稿，可调整后再激活。").then((saved) => {
+                if (saved) {
+                  finish();
+                  clearPlanEditor();
+                }
+              })}>
+              保存为计划草稿
+            </button>
+          </li>)}
+          </ol>
+        </>}
+      />
+    </section>}
     {error && <p role="alert" className={styles.error}>{error}{" "}
       <button type="button" className="secondary" disabled={busy}
         onClick={() => setRefresh((count) => count + 1)}>重新读取</button></p>}
@@ -432,6 +473,7 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
             {editingPlan && <button type="button" className="secondary" onClick={clearPlanEditor}>退出编辑</button>}
           </div>
         </form>
+        <PlanVersionComparison plans={plans} />
         <ul className={`${styles.list} ${layout.plans}`}>{plans.map((plan) => <li key={plan.id}
           className={layout.plan} id={`plan-${plan.id}`}>
           <div className={layout.planTitle}>

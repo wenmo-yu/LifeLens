@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { SiteHeader } from "@/components/site-chrome";
 import { listPersonalTimeline, type PersonalTimelineItem } from "@/lib/api";
+import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import styles from "../records/records.module.css";
 
 const sources = {
@@ -14,6 +15,7 @@ const sources = {
   progress: { name: "实际投入", href: "/planning" },
   week_progress: { name: "每周行动投入", href: "/week" },
   review: { name: "周期复盘", href: "/review" },
+  career: { name: "职业经历", href: "/workspace" },
 };
 
 function sourceHref(item: PersonalTimelineItem) {
@@ -26,19 +28,30 @@ function sourceHref(item: PersonalTimelineItem) {
     case "review": return `/review#review-${id}`;
     case "progress": return `/planning?week=${item.week}&plan=${id}#plan-${id}`;
     case "week_progress": return `/week?week=${item.week}#week-log-${id}`;
+    case "career": return `/workspace#dossier-entry-${id}`;
   }
 }
 
 function TimelineEntry({ item }: { item: PersonalTimelineItem }) {
   const source = sources[item.kind];
   return <li className={styles.extra}>
-    <strong>{item.day && <time dateTime={item.day}>{item.day} · </time>}{source.name}</strong>
+    <strong>{item.day && <time dateTime={item.day}>{item.day} · </time>}{source.name}
+      {item.time_basis === "planned" && " · 计划"}</strong>
     <p className={styles.content}>{item.text || source.name}</p>
+    {item.period_label && item.period_label !== item.day && <p>{item.period_label}</p>}
+    {!!item.source_refs?.length && <details>
+      <summary>{item.source_refs.length} 条支持来源</summary>
+      <ul>{item.source_refs.map((reference) => <li key={reference}>{reference}</li>)}</ul>
+    </details>}
     <Link href={sourceHref(item)}>打开{source.name}来源</Link>
   </li>;
 }
 
 export function TimelineWorkspace() {
+  return <TimelineBody key={usePersonalSessionRevision()} />;
+}
+
+function TimelineBody() {
   const [filters, setFilters] = useState(() => new URLSearchParams());
   const [after, setAfter] = useState("");
   const [attempt, setAttempt] = useState(0);

@@ -66,7 +66,11 @@ def _clean_allowlist(raw: list[str]) -> list[str]:
     if not isinstance(raw, list):
         raise RoleConflict("tool_allowlist must be a list")
     cleaned = list(dict.fromkeys(str(item) for item in raw if item))
-    unknown = [name for name in cleaned if name not in tool_registry.TOOLS]
+    unknown = [
+        name for name in cleaned
+        if name not in tool_registry.TOOLS
+        or tool_registry.TOOLS[name].scope == tool_registry.PERSONAL_READ_SCOPE
+    ]
     if unknown:
         raise RoleConflict(f"unknown_tool: {', '.join(unknown)}")
     return cleaned

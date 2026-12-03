@@ -41,20 +41,18 @@ class DecisionRequest:
     messages: list[dict]
 
 
-def model_target() -> DecisionModelTarget | None:
+def model_target(
+    policy_version: str = POLICY_VERSION, max_output_tokens: int = 512,
+) -> DecisionModelTarget | None:
     settings = get_settings()
     if settings.ai_provider not in {"deepseek", "local", "openai_compatible"}:
         return None
     try:
         settings.validate_generation()
-        url = httpx.URL(settings.ai_base_url)
-    except (RuntimeError, httpx.InvalidURL):
+    except RuntimeError:
         return None
-    loopback = url.host in {"localhost", "127.0.0.1", "::1"}
-    if (
-        not url.host or url.userinfo or url.query or url.fragment
-        or url.scheme != "https" and not (url.scheme == "http" and loopback)
-    ):
+    url = model_base_url(settings.ai_base_url)
+    if url is None:
         return None
     model = settings.model_for_role("analysis")
     if not model.strip() or len(model) > 200:
@@ -62,11 +60,25 @@ def model_target() -> DecisionModelTarget | None:
     return DecisionModelTarget(
         provider=settings.ai_provider,
         model=model,
-        endpoint=str(url).rstrip("/") + "/chat/completions",
-        policy_version=POLICY_VERSION,
+        endpoint=url + "/chat/completions",
+        policy_version=policy_version,
         max_input_bytes=min(settings.ai_max_prompt_chars, 12_000),
-        max_output_tokens=min(settings.ai_max_output_tokens, 512),
+        max_output_tokens=min(settings.ai_max_output_tokens, max_output_tokens),
     )
+
+
+def model_base_url(base_url: str) -> str | None:
+    try:
+        url = httpx.URL(base_url)
+    except httpx.InvalidURL:
+        return None
+    loopback = url.host in {"localhost", "127.0.0.1", "::1"}
+    if (
+        not url.host or url.userinfo or url.query or url.fragment
+        or url.scheme != "https" and not (url.scheme == "http" and loopback)
+    ):
+        return None
+    return str(url).rstrip("/")
 
 
 def _provider(target: DecisionModelTarget) -> OpenAICompatibleProvider:
@@ -165,7 +177,10 @@ async def authorize(
             status="ready", expires_at=now + TASK_TTL, created_at=now,
         )
         db.add(task)
-    elif task.actor_token_id != token_id or task.fingerprint != data.fingerprint:
+    elif (
+        task.operation != "decision" or task.actor_token_id != token_id
+        or task.fingerprint != data.fingerprint
+    ):
         raise DecisionTaskConflict("该授权请求已用于其他窗口或内容")
     result = _view(task)
     await db.commit()
@@ -174,7 +189,7 @@ async def authorize(
 
 async def _task(db: AsyncSession, actor: Principal, task_id: str) -> PersonalDecisionModelTask:
     task = await db.get(PersonalDecisionModelTask, (actor.user_id, task_id), populate_existing=True)
-    if task is None:
+    if task is None or task.operation != "decision":
         raise LookupError("找不到本次模型任务")
     return task
 

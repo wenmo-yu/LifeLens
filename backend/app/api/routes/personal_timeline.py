@@ -3,8 +3,10 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import Date, String, and_, cast, func, literal, or_, select, union_all
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_owner
+from app.models.career_documents import CareerDossier
 from app.models.personal_planning import (
     PersonalDecision,
     PersonalGoal,
@@ -17,7 +19,20 @@ from app.models.personal_reflection import PersonalReview
 from app.models.personal_week import PersonalWeekLog
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
-EventType = Literal["record", "claim", "target", "decision", "progress", "week_progress", "review"]
+EventType = Literal[
+    "record", "claim", "target", "decision", "progress", "week_progress", "review", "career",
+]
+
+
+def _career_day(period: str | None) -> date | None:
+    # The dossier period may be a fuzzy range. Only a complete date is usable for ordering.
+    if not period:
+        return None
+    try:
+        parsed = date.fromisoformat(period)
+    except ValueError:
+        return None
+    return parsed if parsed.isoformat() == period else None
 
 
 @router.get("/timeline")
@@ -31,9 +46,22 @@ async def list_timeline(
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ):
     owner = await personal_owner(db, authorization, "read")
+    return await timeline_page(db, owner, kind=kind, start=start, end=end, after=after, limit=limit)
+
+
+async def timeline_page(
+    db: AsyncSession, owner: str, *, kind: str | None = None, start: date | None = None,
+    end: date | None = None, after: str | None = None, limit: int = 30,
+) -> dict:
     if start and end and start > end:
         raise HTTPException(422, "开始日期须早于或等于结束日期")
-    view = union_all(
+    dossier = await db.get(CareerDossier, owner) if kind in (None, "career") else None
+    career = {
+        item["id"]: item for item in (dossier.entries if dossier else [])
+        if item.get("section") in {"education", "project", "work", "internship", "award",
+                                  "research", "certificate", "volunteering"}
+    }
+    branches = [
         select(
             literal("record").label("kind"), PersonalRecord.id.label("id"),
             PersonalRecordVersion.event_date.label("day"),
@@ -95,7 +123,16 @@ async def list_timeline(
             PersonalReview.user_id == owner, PersonalReview.deleted_at.is_(None),
             PersonalReview.status == "confirmed",
         ),
-    ).subquery()
+    ]
+    branches.extend(
+        select(
+            literal("career"), literal(identifier),
+            literal(_career_day(item.get("period")), Date()),
+            literal(item["title"][:240]), literal(identifier), literal(None, type_=Date()),
+        )
+        for identifier, item in career.items()
+    )
+    view = union_all(*branches).subquery()
     ordering_day = func.coalesce(cast(view.c.day, String), "")
     query = select(view)
     if kind:
@@ -125,4 +162,20 @@ async def list_timeline(
     if len(rows) > limit:
         last = rows[limit - 1]
         cursor = f"{last['day'] or ''},{last['kind']},{last['id']}"
-    return {"items": [dict(row) for row in rows[:limit]], "next_cursor": cursor}
+    items = [dict(row) for row in rows[:limit]]
+    claim_ids = [item["id"] for item in items if item["kind"] == "claim"]
+    claim_refs = dict((await db.execute(select(
+        PersonalClaim.id, PersonalClaimVersion.source_refs,
+    ).join(PersonalClaimVersion, and_(
+        PersonalClaimVersion.claim_id == PersonalClaim.id,
+        PersonalClaimVersion.revision == PersonalClaim.revision,
+    )).where(PersonalClaim.user_id == owner, PersonalClaim.id.in_(claim_ids)))).all())
+    for item in items:
+        entry = career.get(item["id"]) if item["kind"] == "career" else None
+        item["time_basis"] = "planned" if item["kind"] == "target" else "recorded"
+        item["period_label"] = entry.get("period") if entry else None
+        item["source_refs"] = (
+            [f"evidence:{reference}" for reference in entry.get("source_refs", [])]
+            if entry else claim_refs.get(item["id"], []) if item["kind"] == "claim" else []
+        )
+    return {"items": items, "next_cursor": cursor}

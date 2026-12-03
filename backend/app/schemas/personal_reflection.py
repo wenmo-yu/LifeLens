@@ -36,6 +36,7 @@ class ReviewScheduleRead(BaseModel):
     period_type: str
     period_start: date
     status: str
+    model_authorized_until: datetime | None = None
 
 
 class ReviewRevision(_Strict):

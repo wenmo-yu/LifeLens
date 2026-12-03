@@ -1,15 +1,18 @@
 "use client";
 
 import { SiteHeader } from "@/components/site-chrome";
+import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
+import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
-  commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
+  adoptModelReview, commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
   generateArtifact, listArtifacts, listDecisions, listGoals, listMigrations, listReviews,
-  previewContextPack, previewMigration, readPersonalSpec, reviseReview,
-  type ContextSelection, type MigrationBatch, type PeriodicReview, type PersonalArtifact,
+  previewContextPack, previewMigration, readPersonalSpec, readReviewFreshness, reviseReview,
+  type ContextSelection, type MigrationBatch, type ModelReview, type PeriodicReview, type PersonalArtifact,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 import disclosure from "./context-pack.module.css";
+import { ReviewSchedules } from "./review-schedules";
 
 const contextCategories = [
   ["claim_ids", "已确认陈述"],
@@ -34,17 +37,27 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
 }
 
+function reviewAdvice(review: PeriodicReview) {
+  const value = review.input_snapshot.model_advice;
+  if (!value || typeof value !== "object") return [];
+  const suggestion = value as { observations?: unknown[]; next_steps?: unknown[] };
+  return [...(suggestion.observations ?? []), ...(suggestion.next_steps ?? [])]
+    .filter((item): item is string => typeof item === "string");
+}
+
 export function ReviewWorkspace() {
+  const sessionRevision = usePersonalSessionRevision();
   return <main className="site-page">
     <SiteHeader active="review" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>复盘与产物</h1></header>
-      <ReviewBody />
+      <ReviewBody key={sessionRevision} />
     </div>
   </main>;
 }
 
 function ReviewBody() {
+  const modelAvailable = usePersonalModelCapability();
   const [reviews, setReviews] = useState<PeriodicReview[]>([]);
   const [artifacts, setArtifacts] = useState<PersonalArtifact[]>([]);
   const [migrations, setMigrations] = useState<MigrationBatch[]>([]);
@@ -52,6 +65,7 @@ function ReviewBody() {
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [reportReviewId, setReportReviewId] = useState("");
+  const [freshness, setFreshness] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const controller = new AbortController();
@@ -144,6 +158,15 @@ function ReviewBody() {
           <label>下周调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
           <button type="submit">生成复盘</button>
         </form>
+        <ReviewSchedules defaultStart={mondayOf(today())} onRevoke={(schedule) => {
+          setReviews((current) => current.map((row) => {
+            const advice = row.input_snapshot.model_advice as { schedule_id?: string } | undefined;
+            return advice?.schedule_id === schedule
+              ? { ...row, input_snapshot: { ...row.input_snapshot, model_advice: undefined } }
+              : row;
+          }));
+          setRefresh((version) => version + 1);
+        }} />
         <ul className={styles.list}>{reviews.map((review) => <li key={review.id} id={`review-${review.id}`}>
           {review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
           {review.status === "superseded" && " · 历史版本"}
@@ -151,6 +174,18 @@ function ReviewBody() {
             {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟</p>
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <p className={styles.content}>{review.findings}</p>
+          {!!reviewAdvice(review).length && <details>
+            <summary>排程模型生成的建议</summary>
+            <ul>{reviewAdvice(review).map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </details>}
+          <button type="button" className="secondary" onClick={() => {
+            void readReviewFreshness(review.id)
+              .then((value) => setFreshness((current) => ({ ...current, [review.id]: value.stale })))
+              .catch((cause) => setError(errorMessage(cause)));
+          }}>检查来源变化</button>
+          {freshness[review.id] !== undefined && <p role="status">
+            {freshness[review.id] ? "来源有更新，可保存新版本重新汇总。" : "当前快照与来源一致。"}
+          </p>}
           {review.status !== "superseded" && <form className={styles.form} onSubmit={(event) => {
             event.preventDefault();
             const values = new FormData(event.currentTarget);
@@ -189,6 +224,19 @@ function ReviewBody() {
               }), `${label}草稿已生成，可编辑后再导出。`);
             }}>生成{label}</button>)}
         </div>
+        {modelAvailable && reportReviewId && reviews.some((item) => (
+          item.id === reportReviewId && item.status === "confirmed"
+        )) && <PersonalModelTask<ModelReview> key={reportReviewId} label="预览 AI 复盘资料"
+          selection={{ operation: "review_analysis", source_id: reportReviewId }}
+          render={(task, result, finish) => <>
+            <h3>AI 观察与建议</h3>
+            <ul>{[...result.observations, ...result.next_steps].map((item, index) => <li key={index}>{item}</li>)}</ul>
+            <button type="button" onClick={() => void run(async () => {
+              await adoptModelReview(task, result);
+              finish();
+            }, "含 AI 建议的复盘报告已保存，可编辑后导出。")}>保存为复盘报告草稿</button>
+          </>}
+        />}
         <ContextPackForm reviews={reviews} onSaved={() => setRefresh((value) => value + 1)} />
         <ul className={styles.list}>{artifacts.map((artifact) => <ArtifactCard key={`${artifact.id}-${artifact.version}`}
           artifact={artifact} onRun={run} onDownload={download} />)}</ul>

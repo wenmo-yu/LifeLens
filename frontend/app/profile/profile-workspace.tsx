@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   createProfileClaim, decideProfileClaim, deleteProfileClaim,
@@ -7,6 +8,7 @@ import {
   type ControlledContext, type PersonalSpec, type ProfileClaim,
 } from "@/lib/api";
 import { claimStatus, claimText, groupClaims, specHighlights } from "@/lib/profile-s2";
+import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "./s2.module.css";
 
@@ -22,9 +24,11 @@ const subjectTitles: Record<string, string> = {
   "preferences.learning_method": "学习偏好",
   "reflection.note": "反思",
   "custom.custom_note": "其他自述",
+  "custom.ai.preference": "已确认的偏好",
+  "custom.ai.reflection": "已确认的反思",
 };
 const categoryTitles: Record<string, string> = {
-  self_report: "个人经历与自述", preferences: "兴趣与偏好", reflection: "反思",
+  self_report: "个人经历与自述", preferences: "兴趣与偏好", reflection: "反思", custom: "自述与提取陈述",
 };
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 
@@ -33,6 +37,10 @@ function message(error: unknown) {
 }
 
 export function ProfileWorkspace() {
+  return <ProfileBody key={usePersonalSessionRevision()} />;
+}
+
+function ProfileBody() {
   const [claims, setClaims] = useState<ProfileClaim[]>([]);
   const [spec, setSpec] = useState<PersonalSpec | null>(null);
   const [context, setContext] = useState<ControlledContext | null>(null);
@@ -119,6 +127,13 @@ export function ProfileWorkspace() {
         </div>
         {error && <p className={styles.error}>{error}</p>}
         {notice && <p className={styles.notice}>{notice}</p>}
+        <nav className={styles.actions} aria-label="相关个人档案">
+          <a href="#profile-statements">自述、偏好与反思</a>
+          <Link href="/workspace#dossier">教育、项目与职业履历 ↗</Link>
+          <Link href="/week">时间约束与周容量 ↗</Link>
+          <Link href="/planning">目标与决策 ↗</Link>
+          <Link href="/timeline">事件时间线 ↗</Link>
+        </nav>
 
         <div className={styles.grid}>
           <section className={styles.card}>
@@ -166,7 +181,7 @@ export function ProfileWorkspace() {
           </section>
         </div>
 
-        <section className={styles.card}>
+        <section className={styles.card} id="profile-statements">
           <h2>时序陈述与待审候选</h2>
           <label>筛选档案类别
             <select className={styles.select} value={category}

@@ -593,6 +593,8 @@ async def update_goal(db: AsyncSession, user_id: str, goal_id: str, data: GoalUp
 
 
 async def forget_goal(db: AsyncSession, user_id: str, goal_id: str, revision: int) -> None:
+    from app.services.personal_model import forget_recoverable_source
+
     await check_write_scope(db, user_id)
     goal = await _goal_by_id(db, user_id, goal_id)
     if goal is None:
@@ -604,6 +606,7 @@ async def forget_goal(db: AsyncSession, user_id: str, goal_id: str, revision: in
     from app.services.personal_reflection import withdraw_projections
 
     await withdraw_projections(db, user_id, {goal_id})
+    await forget_recoverable_source(db, user_id, "goal_ids", goal_id)
     goal.title = ""
     goal.domain = ""
     goal.success_criteria = ""
@@ -1384,7 +1387,13 @@ async def export_planning_data(db: AsyncSession, user_id: str) -> list[dict]:
     result[PersonalDecisionModelTask.__tablename__] = [
         {
             "id": task.id, "decision_id": task.decision_id,
-            "decision_revision": task.decision_revision, "authorization": task.authorization,
+            "decision_revision": task.decision_revision, "operation": task.operation,
+            "authorization": {
+                key: value for key, value in task.authorization.items()
+                if key not in {
+                    "result_digest", "applied_targets", "saved_result", "source_snapshot",
+                }
+            },
             "status": task.status, "usage": task.usage, "created_at": task.created_at,
             "expires_at": task.expires_at,
         }
