@@ -370,7 +370,9 @@ async def run_turn(
     pending_delegation: dict | None = None,
 ) -> None:
     state = _Run(run, list(messages), len(messages))
-    definitions = tool_registry.definitions()
+    definitions = tool_registry.definitions(
+        personal_read_enabled=bool(run.get("personal_selection"))
+    )
     max_turns = min(get_settings().agent_max_turns, int(run.get("max_turns") or 12))
     start_turn = 0
 

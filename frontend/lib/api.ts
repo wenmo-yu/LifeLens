@@ -668,6 +668,30 @@ export async function listProfileClaims(signal?: AbortSignal) {
   return (await localPersonalFetch("/profile/claims", { signal })).json() as Promise<ProfileClaim[]>;
 }
 
+export type PersonalSourceCandidate = {
+  source_type: "record" | "claim" | "goal" | "decision" | "career";
+  id: string;
+  revision: number;
+  time_basis: string;
+  valid_at: string | null;
+  known_at: string | null;
+  purpose: string;
+  privacy_scope: string;
+  source_excerpt: string;
+  label: string;
+};
+
+export async function searchPersonalSources(
+  query: string, offset: number, limit: number, signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    query, purpose: "self", offset: String(offset), limit: String(limit),
+  });
+  return (await localPersonalFetch(`/sources/search?${params}`, { signal })).json() as Promise<{
+    items: PersonalSourceCandidate[]; total: number; offset: number;
+  }>;
+}
+
 export function createProfileClaim(input: ProfileDraft, key: string) {
   return localPersonalFetch("/profile/claims", {
     method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
@@ -1994,8 +2018,10 @@ export type PersonalRankingOperation = "personal_embedding" | "personal_rerank";
 export type PersonalModelSelection =
   | { operation: "interview_followup" | "interview_extract"; source_id: string; question_ids: string[] }
   | { operation: "import_extract"; source_id: string; message_ids: string[] }
-  | { operation: "plan_options"; week: string; goal_ids: string[]; plan_id?: string }
+  | { operation: "plan_options"; week: string; goal_ids: string[]; plan_id?: string;
+    claim_ids?: string[]; decision_ids?: string[]; career_entry_ids?: string[] }
   | { operation: "personal_briefing"; week: string; record_ids: string[]; goal_ids: string[];
+    claim_ids?: string[]; decision_ids?: string[]; career_entry_ids?: string[];
     question?: string; history_ids?: string[] }
   | { operation: PersonalRankingOperation; query: string; record_ids: string[] }
   | { operation: "review_analysis"; source_id: string };

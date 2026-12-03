@@ -38,6 +38,9 @@ class PlanSelection(_Strict):
     week: date
     goal_ids: list[UUID] = Field(min_length=1, max_length=6)
     plan_id: UUID | None = None
+    claim_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    decision_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    career_entry_ids: list[UUID] = Field(default_factory=list, max_length=5)
 
 
 class ReviewSelection(_Strict):
@@ -48,8 +51,11 @@ class ReviewSelection(_Strict):
 class BriefSelection(_Strict):
     operation: Literal["personal_briefing"]
     week: date
-    record_ids: list[UUID] = Field(max_length=5)
-    goal_ids: list[UUID] = Field(max_length=6)
+    record_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    goal_ids: list[UUID] = Field(default_factory=list, max_length=6)
+    claim_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    decision_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    career_entry_ids: list[UUID] = Field(default_factory=list, max_length=5)
     question: Note | None = None
     history_ids: list[UUID] = Field(default_factory=list, max_length=4)
 

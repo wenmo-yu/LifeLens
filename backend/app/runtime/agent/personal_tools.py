@@ -3,22 +3,201 @@
 from datetime import date
 from uuid import UUID
 
+from app.models.career_documents import CareerDossier
+from app.services import career_documents as career
 from app.services import personal_planning as planning
+from app.services import personal_profile as profile
 from app.services import personal_record as records
+
+MAX_SEARCH = 50
+MAX_SELECTED = 10
+_PURPOSE = {"self", "planning", "export"}
+
+
+def _purpose(args: dict) -> str:
+    purpose = args.get("purpose", "self")
+    if purpose not in _PURPOSE:
+        raise ValueError("未知的选材用途")
+    return purpose
+
+
+def _ids(args: dict, field: str, maximum: int = MAX_SELECTED) -> list[str]:
+    values = [str(value) for value in args.get(field, [])]
+    if len(values) > maximum or len(set(values)) != len(values):
+        raise ValueError("所选来源数量无效或存在重复")
+    return values
+
+
+def _item(
+    *,
+    source_type: str,
+    identifier: str,
+    revision: int,
+    time_basis: str,
+    valid_at: str | None,
+    known_at: str | None,
+    purpose: str,
+    privacy_scope: str,
+    excerpt: str,
+    label: str,
+) -> dict:
+    return {
+        "source_type": source_type,
+        "id": identifier,
+        "revision": revision,
+        "time_basis": time_basis,
+        "valid_at": valid_at,
+        "known_at": known_at,
+        "purpose": purpose,
+        "privacy_scope": privacy_scope,
+        "source_excerpt": excerpt[:400],
+        "label": label,
+    }
+
+
+async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
+    """Local, paginated source recall across the implemented personal domains."""
+    query = str(args.get("query") or "").strip().casefold()
+    purpose = _purpose(args)
+    offset = args.get("offset", 0)
+    limit = args.get("limit", 20)
+    if (
+        not isinstance(offset, int) or offset < 0
+        or not isinstance(limit, int) or not 1 <= limit <= MAX_SEARCH
+    ):
+        raise ValueError("分页参数无效")
+    allowed_types = args.get("source_types") or ["record", "claim", "goal", "decision", "career"]
+    if not isinstance(allowed_types, list) or any(
+        item not in {"record", "claim", "goal", "decision", "career"} for item in allowed_types
+    ):
+        raise ValueError("来源类型无效")
+
+    items: list[dict] = []
+    if "record" in allowed_types:
+        records_page = await records.list_records(db, owner, 500, 0)
+        items.extend(_item(
+            source_type="record", identifier=row.id, revision=row.revision,
+            time_basis="event",
+            valid_at=row.event_date.isoformat() if row.event_date else None,
+            known_at=row.recorded_at.isoformat(), purpose=purpose,
+            privacy_scope="personal", excerpt=row.body, label="个人记录",
+        ) for row in records_page)
+    if "claim" in allowed_types:
+        claims = await profile.list_claims(db, owner)
+        allowed_scopes = profile.PURPOSE_SCOPES[purpose]
+        for row in claims:
+            if row.approval_status != "confirmed" or row.privacy_scope not in allowed_scopes:
+                continue
+            items.append(_item(
+                source_type="claim", identifier=row.id, revision=row.revision,
+                time_basis="valid",
+                valid_at=row.valid_from.isoformat() if row.valid_from else None,
+                known_at=row.known_from.isoformat(), purpose=purpose,
+                privacy_scope=row.privacy_scope, excerpt=row.excerpt or str(row.value),
+                label=row.subject_key,
+            ))
+    if "goal" in allowed_types:
+        for row in await planning.list_goals(db, owner):
+            items.append(_item(
+                source_type="goal", identifier=row.id, revision=row.revision,
+                time_basis="valid",
+                valid_at=row.target_date.isoformat() if row.target_date else None,
+                known_at=row.created_at.isoformat(), purpose=purpose,
+                privacy_scope="personal", excerpt=f"{row.title} {row.success_criteria}",
+                label="目标",
+            ))
+    if "decision" in allowed_types:
+        for row in await planning.list_decisions(db, owner):
+            items.append(_item(
+                source_type="decision", identifier=row.id, revision=row.revision,
+                time_basis="created", valid_at=None,
+                known_at=row.created_at.isoformat(), purpose=purpose,
+                privacy_scope="personal", excerpt=f"{row.question} {row.rationale}",
+                label="决策",
+            ))
+    if "career" in allowed_types:
+        dossier = career.dossier_view(await db.get(CareerDossier, owner))
+        for row in dossier["entries"]:
+            items.append(_item(
+                source_type="career", identifier=str(row["id"]),
+                revision=dossier["revision"], time_basis="period",
+                valid_at=row.get("period") or None, known_at=None, purpose=purpose,
+                privacy_scope="personal", excerpt=" ".join(row.get("bullets") or []),
+                label=str(row.get("title") or "职业条目"),
+            ))
+
+    if query:
+        items = [
+            item for item in items
+            if query in f"{item['label']} {item['source_excerpt']}".casefold()
+        ]
+    items.sort(key=lambda item: (item["source_type"], item["id"]))
+    return {"items": items[offset:offset + limit], "total": len(items), "offset": offset}
+
+
+async def list_personal_claims(db, owner: str, args: dict, _context) -> dict:
+    """Read explicitly selected confirmed claims with purpose/privacy enforcement."""
+    purpose = _purpose(args)
+    allowed = profile.PURPOSE_SCOPES[purpose]
+    result = []
+    for identifier in _ids(args, "claim_ids"):
+        claim = await profile.read_claim(db, owner, identifier)
+        if claim.approval_status != "confirmed" or claim.privacy_scope not in allowed:
+            raise LookupError("所选陈述不属于该用途")
+        result.append(claim.model_dump(mode="json"))
+    return {"claims": result}
+
+
+async def read_personal_decisions(db, owner: str, args: dict, _context) -> dict:
+    selected = set(_ids(args, "decision_ids"))
+    result = []
+    for row in await planning.list_decisions(db, owner):
+        if row.id in selected:
+            result.append(row.model_dump(mode="json"))
+    if len(result) != len(selected):
+        raise LookupError("部分决策已撤回或不属于本人")
+    return {"decisions": result}
+
+
+async def read_career_entries(db, owner: str, args: dict, _context) -> dict:
+    selected = set(_ids(args, "career_entry_ids"))
+    dossier = career.dossier_view(await db.get(CareerDossier, owner))
+    result = [row for row in dossier["entries"] if str(row["id"]) in selected]
+    if len(result) != len(selected):
+        raise LookupError("部分职业条目已撤回或不属于本人")
+    return {"career": result, "revision": dossier["revision"]}
 
 
 async def get_personal_context(db, owner: str, args: dict, _context) -> dict:
-    items = [
-        await records.read_record(db, owner, str(UUID(identifier)))
-        for identifier in args["record_ids"]
-    ]
-    return {"records": [item.model_dump(mode="json") for item in items]}
+    purpose = _purpose(args)
+    snapshot: dict = {}
+    if "record_ids" in args:
+        items = [
+            await records.read_record(db, owner, str(UUID(identifier)))
+            for identifier in _ids(args, "record_ids", 5)
+        ]
+        snapshot["records"] = [item.model_dump(mode="json") for item in items]
+    if "claim_ids" in args:
+        snapshot.update(await list_personal_claims(db, owner, {**args, "purpose": purpose}, None))
+    if "goal_ids" in args:
+        items = [
+            await planning.read_goal(db, owner, str(UUID(identifier)))
+            for identifier in _ids(args, "goal_ids", 6)
+        ]
+        snapshot["goals"] = [item.model_dump(mode="json") for item in items]
+    if "decision_ids" in args:
+        snapshot.update(await read_personal_decisions(db, owner, args, None))
+    if "career_entry_ids" in args:
+        snapshot.update(await read_career_entries(db, owner, args, None))
+    if not snapshot:
+        raise ValueError("请至少选择一类个人来源")
+    return snapshot
 
 
 async def list_personal_goals(db, owner: str, args: dict, _context) -> dict:
     items = [
         await planning.read_goal(db, owner, str(UUID(identifier)))
-        for identifier in args["goal_ids"]
+        for identifier in _ids(args, "goal_ids", 6)
     ]
     return {"goals": [item.model_dump(mode="json") for item in items]}
 

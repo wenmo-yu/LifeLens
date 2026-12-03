@@ -209,6 +209,7 @@ async def submit_turn(
     token_id: str | None,
     request_key: str,
     accept_new: bool = True,
+    personal_selection: dict | None = None,
 ) -> tuple[AgentRun, bool]:
     """Queue input durably. Claiming the run appends it to the session history."""
 
@@ -224,7 +225,9 @@ async def submit_turn(
     import json
 
     digest = hashlib.sha256(
-        json.dumps(["agent_turn", session_id, text], sort_keys=True).encode()
+        json.dumps(
+            ["agent_turn", session_id, text, personal_selection or {}], sort_keys=True
+        ).encode()
     ).hexdigest()
     existing = await session.scalar(
         select(AgentRun).where(AgentRun.user_id == user_id, AgentRun.request_key == request_key)
@@ -244,6 +247,8 @@ async def submit_turn(
     payload = {
         "session_id": session_id, "text": text, "user_input_pending": True, "retry_failures": 0,
     }
+    if personal_selection:
+        payload["personal_selection"] = personal_selection
     role = await session.scalar(select(AgentRole).where(
         AgentRole.user_id == user_id, AgentRole.session_id == session_id,
         AgentRole.workspace_id == record.workspace_id,

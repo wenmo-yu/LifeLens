@@ -181,6 +181,10 @@ async def submit_turn(
             user_id=payload.user_id,
             session_id=session_id,
             text=payload.text,
+            personal_selection=(
+                payload.personal_selection.model_dump()
+                if payload.personal_selection is not None else None
+            ),
             token_id=principal.token_id,
             request_key=idempotency_key or str(uuid4()),
             accept_new=accept_new,

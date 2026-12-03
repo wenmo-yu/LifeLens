@@ -5,9 +5,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PersonalModelTask, usePersonalModelCapabilities } from "@/components/personal-model-task";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
-  adoptModelPlan, listGoals, listPersonalRecords,
+  adoptModelPlan, listGoals, listPersonalRecords, searchPersonalSources,
   type PersonalBrief, type PersonalGoal, type PersonalModelSelection, type PersonalRankingOperation,
-  type PersonalRecord, type PlanningOptions,
+  type PersonalRecord, type PersonalSourceCandidate, type PlanningOptions,
 } from "@/lib/api";
 import { desktopServer } from "@/lib/desktop";
 import styles from "../records/records.module.css";
@@ -22,8 +22,8 @@ export function PersonalBriefing({ userId }: { userId: string }) {
   const { available, ranking } = usePersonalModelCapabilities();
   const revision = usePersonalSessionRevision();
   const recovery = JSON.stringify(["lifelens-personal-assistant", desktopServer(), userId]);
-  return available || ranking.length ? <BriefingLoader key={`${recovery}:${revision}`}
-    recovery={recovery} available={available} ranking={ranking} /> : null;
+  return <BriefingLoader key={`${recovery}:${revision}`}
+    recovery={recovery} available={available} ranking={ranking} />;
 }
 
 type AssistantSettings = { recovery: string; available: boolean; ranking: PersonalRankingOperation[] };
@@ -32,14 +32,28 @@ function BriefingLoader(settings: AssistantSettings) {
   const [open, setOpen] = useState(false);
   return <details className={styles.panel} id="personal-assistant" open={open}
     onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>{settings.available ? "个人助理简报" : "记录语义排序"}</summary>
-    {open && <BriefingForm {...settings} />}
+    <summary>个人助手</summary>
+    {open && (settings.available || settings.ranking.length
+      ? <BriefingForm {...settings} />
+      : <div className={styles.extra}>
+        <p>模型尚未配置，不会自动发送资料。你仍可先导入记录、核对个人档案和手工安排计划。</p>
+        <div className={styles.actions}>
+          <Link href="/import">导入资料</Link>
+          <Link href="/profile">查看个人档案</Link>
+          <Link href="/planning">手工计划</Link>
+          <Link href="/settings">模型设置</Link>
+        </div>
+      </div>)}
   </details>;
 }
 
 function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
   const [records, setRecords] = useState<PersonalRecord[]>([]);
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
+  const [sources, setSources] = useState<PersonalSourceCandidate[]>([]);
+  const [sourceTotal, setSourceTotal] = useState(0);
+  const [sourceOffset, setSourceOffset] = useState(0);
+  const [sourceQuery, setSourceQuery] = useState("");
   const [error, setError] = useState("");
   const [selection, setSelection] = useState<PersonalModelSelection | null>(null);
   const [planning, setPlanning] = useState<PersonalModelSelection | null>(null);
@@ -60,11 +74,25 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
     return () => controller.abort();
   }, []);
 
+  function findSources() {
+    const controller = new AbortController();
+    void searchPersonalSources(sourceQuery.trim(), sourceOffset, 10, controller.signal).then((result) => {
+      setSources(result.items);
+      setSourceTotal(result.total);
+      setError("");
+    }).catch((cause) => {
+      setError(cause instanceof Error ? cause.message : "本地检索失败。");
+    });
+  }
+
   function select(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const recordIds = form.getAll("records").map(String);
-    const goalIds = form.getAll("goals").map(String);
+    const recordIds = [...new Set(form.getAll("records").map(String))];
+    const goalIds = [...new Set(form.getAll("goals").map(String))];
+    const claimIds = [...new Set(form.getAll("claims").map(String))];
+    const decisionIds = [...new Set(form.getAll("decisions").map(String))];
+    const careerIds = [...new Set(form.getAll("career").map(String))];
     const question = String(form.get("question")).trim();
     const sender = (event.nativeEvent as SubmitEvent).submitter;
     const mode = sender instanceof HTMLButtonElement ? sender.value : "";
@@ -82,19 +110,41 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
       return;
     }
     setError("");
-    setSelection({
+      setSelection({
       operation: "personal_briefing", week: String(form.get("week")),
-      record_ids: recordIds, goal_ids: goalIds, question: question || undefined,
+      record_ids: recordIds, goal_ids: goalIds,
+      claim_ids: claimIds, decision_ids: decisionIds, career_entry_ids: careerIds,
+      question: question || undefined,
     });
   }
 
   return <div className={styles.extra}>
-    {available && <p>选择要放入对话的资料。每轮发送前会预览所选记录、目标、周账本和要续用的对话。</p>}
+      {available && <p>先本地检索，再选择要放入对话的资料。发送前会预览来源、目标、周账本和要续用的对话。</p>}
     <form className={styles.form} onSubmit={select} onChange={() => {
       setSelection(null);
       setRankSelection(null);
     }}>
       {available && <label>周窗口（周一）<input type="date" name="week" defaultValue={monday(new Date())} required /></label>}
+      <label>本地检索<input value={sourceQuery} onChange={(event) => setSourceQuery(event.target.value)}
+        placeholder="记录、陈述、目标或决策中的词" maxLength={200} /></label>
+      <div className={styles.actions}>
+        <button type="button" className="secondary" onClick={findSources}>搜索我的资料</button>
+        {sourceOffset > 0 && <button type="button" className="secondary"
+          onClick={() => setSourceOffset(Math.max(0, sourceOffset - 10))}>上一页</button>}
+        {sourceOffset + sources.length < sourceTotal && <button type="button" className="secondary"
+          onClick={() => setSourceOffset(sourceOffset + 10)}>下一页</button>}
+      </div>
+      {sources.length > 0 && <fieldset>
+        <legend>检索结果（{sourceTotal}）</legend>
+        {sources.map((item) => <div className={styles.choice} key={`${item.source_type}-${item.id}`}>
+          <input type="checkbox" id={`source-${item.source_type}-${item.id}`}
+            name={item.source_type === "career" ? "career" : `${item.source_type}s`}
+            value={item.id} />
+          <label htmlFor={`source-${item.source_type}-${item.id}`}>
+            {item.label} · {item.source_excerpt.slice(0, 80)}
+          </label>
+        </div>)}
+      </fieldset>}
       {records.length > 0 && <fieldset>
         <legend>最近记录</legend>
         {records.map((item) => <div className={styles.choice} key={item.id}>
@@ -144,7 +194,13 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
             {id === "ledger" ? <Link href="/planning">周资源账本</Link>
               : confirmed?.operation === "personal_briefing" && confirmed.record_ids.includes(id)
                 ? <Link href={`/records?record=${id}`}>查看原记录</Link>
-                : <Link href={`/planning#goal-${id}`}>查看原目标</Link>}
+                : confirmed?.operation === "personal_briefing" && confirmed.claim_ids?.includes(id)
+                  ? <Link href={`/profile?claim=${id}`}>查看个人陈述</Link>
+                  : confirmed?.operation === "personal_briefing" && confirmed.decision_ids?.includes(id)
+                    ? <Link href={`/planning#decision-${id}`}>查看原决策</Link>
+                    : confirmed?.operation === "personal_briefing" && confirmed.career_entry_ids?.includes(id)
+                      ? <Link href="/workspace">查看职业条目</Link>
+                      : <Link href={`/planning#goal-${id}`}>查看原目标</Link>}
           </li>)}</ul>
         </li>)}</ul>
         {!!result.next_steps.length && <>
@@ -164,7 +220,11 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
           </form> : <p>本次对话已达到五轮。可以用当前资料开启新对话。</p>}
           <div className={styles.actions}>
             {confirmed.goal_ids.length > 0 && <button type="button" className="secondary" onClick={() => {
-              setPlanning({ operation: "plan_options", week: confirmed.week, goal_ids: confirmed.goal_ids });
+              setPlanning({
+                operation: "plan_options", week: confirmed.week, goal_ids: confirmed.goal_ids,
+                claim_ids: confirmed.claim_ids, decision_ids: confirmed.decision_ids,
+                career_entry_ids: confirmed.career_entry_ids,
+              });
             }}>用所选目标比较方案</button>}
             <button type="button" className="secondary" onClick={() => {
               setSelection(null);

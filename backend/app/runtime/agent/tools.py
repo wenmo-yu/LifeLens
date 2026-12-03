@@ -450,24 +450,122 @@ TOOLS.update({
 
 
 PERSONAL_READ_SCOPE = "personal.selected.read"
-for handler, description, field, shape in (
-    (personal_tools.get_personal_context, "Read explicitly selected personal records",
-     "record_ids", {"type": "array", "items": {"type": "string"}, "maxItems": 5}),
-    (personal_tools.list_personal_goals, "Read explicitly selected personal goals",
-     "goal_ids", {"type": "array", "items": {"type": "string"}, "maxItems": 6}),
-    (personal_tools.get_resource_ledger, "Read the selected week's resource ledger",
-     "week", {"type": "string", "format": "date"}),
-):
-    TOOLS[handler.__name__] = ToolSpec(
-        name=handler.__name__, description=description, handler=handler, side_effect="read",
-        scope=PERSONAL_READ_SCOPE, schema={
-            "type": "object", "properties": {field: shape},
-            "required": [field], "additionalProperties": False,
+_IDS = {"type": "array", "items": {"type": "string"}}
+_PERSONAL_TOOL_SCHEMAS = {
+    "get_personal_context": {
+        "type": "object",
+        "properties": {
+            "purpose": {"type": "string", "enum": ["self", "planning", "export"]},
+            "record_ids": {**_IDS, "maxItems": 5},
+            "claim_ids": {**_IDS, "maxItems": 10},
+            "goal_ids": {**_IDS, "maxItems": 6},
+            "decision_ids": {**_IDS, "maxItems": 10},
+            "career_entry_ids": {**_IDS, "maxItems": 10},
         },
+        "additionalProperties": False,
+    },
+    "search_personal_sources": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "maxLength": 200},
+            "purpose": {"type": "string", "enum": ["self", "planning", "export"]},
+            "source_types": {"type": "array", "items": {
+                "type": "string",
+                "enum": ["record", "claim", "goal", "decision", "career"],
+            }},
+            "offset": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+        },
+        "additionalProperties": False,
+    },
+    "list_personal_claims": {
+        "type": "object",
+        "properties": {
+            "purpose": {"type": "string", "enum": ["self", "planning", "export"]},
+            "claim_ids": {**_IDS, "minItems": 1, "maxItems": 10},
+        },
+        "required": ["claim_ids"], "additionalProperties": False,
+    },
+    "list_personal_goals": {
+        "type": "object",
+        "properties": {"goal_ids": {**_IDS, "minItems": 1, "maxItems": 6}},
+        "required": ["goal_ids"], "additionalProperties": False,
+    },
+    "read_personal_decisions": {
+        "type": "object",
+        "properties": {"decision_ids": {**_IDS, "minItems": 1, "maxItems": 10}},
+        "required": ["decision_ids"], "additionalProperties": False,
+    },
+    "read_career_entries": {
+        "type": "object",
+        "properties": {"career_entry_ids": {**_IDS, "minItems": 1, "maxItems": 10}},
+        "required": ["career_entry_ids"], "additionalProperties": False,
+    },
+    "get_resource_ledger": {
+        "type": "object",
+        "properties": {"week": {"type": "string", "format": "date"}},
+        "required": ["week"], "additionalProperties": False,
+    },
+}
+_PERSONAL_DESCRIPTIONS = {
+    "get_personal_context": "Read explicitly selected personal sources",
+    "search_personal_sources": "Search local personal sources with pagination",
+    "list_personal_claims": "Read explicitly selected confirmed personal claims",
+    "list_personal_goals": "Read explicitly selected personal goals",
+    "read_personal_decisions": "Read explicitly selected personal decisions",
+    "read_career_entries": "Read explicitly selected career dossier entries",
+    "get_resource_ledger": "Read the selected week's resource ledger",
+}
+for name, schema in _PERSONAL_TOOL_SCHEMAS.items():
+    TOOLS[name] = ToolSpec(
+        name=name, description=_PERSONAL_DESCRIPTIONS[name],
+        handler=getattr(personal_tools, name), side_effect="read",
+        scope=PERSONAL_READ_SCOPE, schema=schema,
     )
 
 
-def definitions() -> list[dict]:
+def personal_selection_allowed(
+    name: str, args: dict, selection: dict | None,
+) -> bool:
+    """Server-side check that a personal read stays inside the run selection."""
+    spec = TOOLS.get(name)
+    if spec is None or spec.scope != PERSONAL_READ_SCOPE:
+        return True
+    if not isinstance(selection, dict) or not selection:
+        return False
+    purpose = args.get("purpose", selection.get("purpose", "self"))
+    if purpose != selection.get("purpose", "self"):
+        return False
+    fields = {
+        "record_ids": "record_ids",
+        "claim_ids": "claim_ids",
+        "goal_ids": "goal_ids",
+        "decision_ids": "decision_ids",
+        "career_entry_ids": "career_entry_ids",
+    }
+    for field, selection_field in fields.items():
+        values = [str(value) for value in args.get(field, [])]
+        if values and not set(values) <= set(selection.get(selection_field, [])):
+            return False
+    if name == "search_personal_sources":
+        requested = args.get("source_types") or selection.get("source_types") or []
+        allowed = set(selection.get("source_types") or requested)
+        if not set(requested) <= allowed:
+            return False
+    if not any(args.get(field) for field in fields) and name not in {
+        "search_personal_sources", "get_resource_ledger",
+    }:
+        return False
+    return True
+
+
+def _visible_spec(spec: ToolSpec, personal_read_enabled: bool) -> bool:
+    if spec.scope == PERSONAL_READ_SCOPE:
+        return personal_read_enabled
+    return True
+
+
+def definitions(personal_read_enabled: bool = False) -> list[dict]:
     return [
         {
             "name": spec.name,
@@ -475,14 +573,14 @@ def definitions() -> list[dict]:
             "parameters": spec.schema,
             "side_effect": spec.side_effect,
         }
-        for spec in TOOLS.values() if spec.scope != PERSONAL_READ_SCOPE
+        for spec in TOOLS.values() if _visible_spec(spec, personal_read_enabled)
     ]
 
 
-def read_tools() -> list[str]:
+def read_tools(personal_read_enabled: bool = False) -> list[str]:
     return sorted(
         name for name, spec in TOOLS.items()
-        if spec.side_effect == "read" and spec.scope != PERSONAL_READ_SCOPE
+        if spec.side_effect == "read" and _visible_spec(spec, personal_read_enabled)
     )
 
 

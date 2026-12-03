@@ -208,7 +208,7 @@ async def create_claim(
     precision = data.get("date_precision") or "unknown"
 
     if approved and cardinality == "single":
-        await _supersede(session, user_id, subject_key, now, valid_from)
+        await _supersede(session, user_id, subject_key, now, valid_from, valid_to)
 
     row = PersonalClaim(
         id=str(uuid4()), user_id=user_id,
@@ -229,13 +229,30 @@ async def create_claim(
     return _view(row, version)
 
 
+def _overlaps(
+    old_from: date | None,
+    old_to: date | None,
+    new_from: date | None,
+    new_to: date | None,
+) -> bool:
+    """Half-open interval overlap; None means unbounded on that side."""
+    if old_to is not None and new_from is not None and old_to <= new_from:
+        return False
+    if new_to is not None and old_from is not None and new_to <= old_from:
+        return False
+    return True
+
+
 async def _supersede(
     session: AsyncSession,
     user_id: str,
     subject_key: str,
     now: datetime,
     new_valid_from: date | None = None,
+    new_valid_to: date | None = None,
 ) -> None:
+    if new_valid_from and new_valid_to and new_valid_from >= new_valid_to:
+        raise ClaimError("有效区间顺序错误")
     result = await session.execute(
         select(PersonalClaim, PersonalClaimVersion).join(
             PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
@@ -248,33 +265,53 @@ async def _supersede(
         )
     )
     for claim, version in result.all():
-        # B10：已结束的区间与新值不重叠，既不能被延长，也不应关闭其知识可见性，
-        # 否则“当时实际”的历史查询会丢失已发生的事实。
-        if version.valid_to is not None and (
-            new_valid_from is None or version.valid_to <= new_valid_from
+        # S07/Q05：只有真正重叠的区间才关闭旧知识版本；补录不相交的过去或
+        # 未来陈述不能影响另一段时间的有效性。
+        if not _overlaps(
+            version.valid_from, version.valid_to, new_valid_from, new_valid_to
         ):
             continue
         version.known_to = now
-        if not (new_valid_from and version.valid_from and version.valid_from < new_valid_from):
+        # S07/Q07：若新值只覆盖旧区间的一部分，保留新区间前后仍由旧值成立的
+        # 片段，作为“现在知道的历史”版本，而不是改写原版本。
+        preserved: list[tuple[date | None, date | None]] = []
+        if new_valid_from is not None and (
+            version.valid_from is None or version.valid_from < new_valid_from
+        ):
+            if (
+                new_valid_to is None or version.valid_from is None
+                or version.valid_from < new_valid_to
+            ):
+                preserved.append((version.valid_from, new_valid_from))
+        if new_valid_to is not None and (
+            version.valid_to is None or new_valid_to < version.valid_to
+        ):
+            if (
+                new_valid_from is None or version.valid_to is None
+                or new_valid_from < version.valid_to
+            ):
+                preserved.append((new_valid_to, version.valid_to))
+        if not preserved:
             continue
-        # Preserve "what we now know about the earlier period" as a separate
-        # knowledge version, without rewriting the old visible value.
         latest = await session.scalar(
             select(PersonalClaimVersion.revision)
             .where(PersonalClaimVersion.claim_id == claim.id)
             .order_by(PersonalClaimVersion.revision.desc())
             .limit(1)
         )
-        claim.revision = (latest or 0) + 1
-        session.add(PersonalClaimVersion(
-            claim_id=claim.id, revision=claim.revision, user_id=user_id,
-            subject_key=subject_key, value=version.value,
-            valid_from=version.valid_from, valid_to=new_valid_from,
-            date_precision=version.date_precision, known_from=now, known_to=None,
-            recorded_at=version.recorded_at, approval_status="confirmed",
-            source_refs=version.source_refs, supersedes_id=claim.id,
-            context_excerpt=version.context_excerpt,
-        ))
+        revision = latest or 0
+        for valid_from, valid_to in preserved:
+            revision += 1
+            session.add(PersonalClaimVersion(
+                claim_id=claim.id, revision=revision, user_id=user_id,
+                subject_key=subject_key, value=version.value,
+                valid_from=valid_from, valid_to=valid_to,
+                date_precision=version.date_precision, known_from=now, known_to=None,
+                recorded_at=version.recorded_at, approval_status="confirmed",
+                source_refs=version.source_refs, supersedes_id=claim.id,
+                context_excerpt=version.context_excerpt,
+            ))
+        claim.revision = revision
 
 
 async def _versions(
@@ -314,10 +351,12 @@ def _matching(
         known_to = _utc(version.known_to) if version.known_to else None
         if known_from > known_at or (known_to and known_at >= known_to):
             continue
+        # S08/Q06：结束日期是无条件的半开区间边界。未知起始日期不能让已过期
+        # 的陈述继续进入当前 context；严格历史查询仍不得伪造未知起始时间。
+        if version.valid_to is not None and valid_at >= version.valid_to:
+            continue
         if version.valid_from is not None:
             if version.valid_from > valid_at:
-                continue
-            if version.valid_to and valid_at >= version.valid_to:
                 continue
         elif strict_history:
             continue
@@ -408,7 +447,9 @@ async def decide_claim(
     now = datetime.now(UTC)
     current.known_to = now
     if decision == "confirm" and _cardinality(row.subject_key) == "single":
-        await _supersede(session, user_id, row.subject_key, now, current.valid_from)
+        await _supersede(
+            session, user_id, row.subject_key, now, current.valid_from, current.valid_to
+        )
     latest_revision = await session.scalar(
         select(PersonalClaimVersion.revision)
         .where(PersonalClaimVersion.claim_id == claim_id)
@@ -510,13 +551,11 @@ async def _withdraw_claims(
 
 async def spec_view(session: AsyncSession, user_id: str) -> SpecRead:
     today = date.today()
-    items = _latest(await _versions(session, user_id))
-    # B06：有限期但当前仍有效的值应进入说明书；未来开始的值不应提前进入。
+    # S08：说明书与 context 共用 _matching，避免“当前有效”在两个投影中含义不同。
+    matched = _matching(await _versions(session, user_id), today, datetime.now(UTC))
     confirmed = [
-        _view(row, version) for row, version in items
+        _view(row, version) for row, version in matched
         if version.approval_status == "confirmed"
-        and (version.valid_from is None or version.valid_from <= today)
-        and (version.valid_to is None or version.valid_to > today)
     ]
     unknown = [item for item in confirmed if item.valid_from is None]
     refs = {ref for item in confirmed for ref in item.source_refs}

@@ -283,8 +283,9 @@ async def complete(
     requested = {
         tool["name"] for tool in payload.tools if isinstance(tool.get("name"), str)
     }
+    personal_selection = (run.payload or {}).get("personal_selection")
     offered = [
-        tool for tool in tools.definitions()
+        tool for tool in tools.definitions(personal_read_enabled=bool(personal_selection))
         if tool["name"] in requested
         and (role_allowed is None or tool["name"] in role_allowed)
         and (
@@ -430,6 +431,14 @@ async def invoke_tool(
     spec = tools.TOOLS.get(payload.name)
     writing = spec is not None and spec.side_effect != "read"
     claim, run, role_allowed, workspace_id = await _capability(session, capability, writing=True)
+    if spec is not None and spec.scope == tools.PERSONAL_READ_SCOPE:
+        selection = (run.payload or {}).get("personal_selection")
+        if not tools.personal_selection_allowed(payload.name, payload.args, selection):
+            return {
+                "ok": False,
+                "code": "personal_selection_required",
+                "message": "Personal sources are not in this run's authorized scope",
+            }
     if workspace_id != "default" and (
         payload.name in career_tools.NAMES | career_tools.WRITES
     ):
@@ -546,6 +555,9 @@ async def invoke_tool(
             continuation=payload.continuation,
             result_allowed=result_allowed,
             provider=provider,
+            selected_personal_read=(
+                spec is not None and spec.scope == tools.PERSONAL_READ_SCOPE
+            ),
         )
     except ModelUnavailable as exc:
         await session.rollback()

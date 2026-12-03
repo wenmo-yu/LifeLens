@@ -69,6 +69,7 @@ _OPERATIONS: dict[str, tuple[str, str, type[BaseModel]]] = {
     "plan_options": (
         "比较本周行动方案",
         "提出至少两套不同的方案，包括最小可执行方案。引用输入中的目标 id。使用整数分钟。"
+        "必须遵守授权偏好、成功标准、目标期限与关键约束；行动需给预期成果、估计、依赖和明确截止。"
         "pinned_actions 会由程序保留，请仅提出新的待执行行动。",
         PlanOutput,
     ),
@@ -208,6 +209,17 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
                 "id", "revision", "title", "target_date", "success_criteria", "priority",
             }) for goal in goals],
         }
+        personal = await tools.invoke(
+            db, user_id=owner, name="get_personal_context",
+            args={
+                "purpose": "planning",
+                "claim_ids": _ids(selection.claim_ids),
+                "decision_ids": _ids(selection.decision_ids),
+                "career_entry_ids": _ids(selection.career_entry_ids),
+            },
+            run_id="personal-planning", selected_personal_read=True,
+        )
+        inputs.update(personal)
         if selection.plan_id is not None:
             inputs["adjustment"] = await _adjustment(db, owner, selection)
         return inputs, ledger["revision"]
@@ -216,7 +228,13 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
             raise Conflict("请选择周一对应的计划窗口")
         snapshot = {}
         for name, args in (
-            ("get_personal_context", {"record_ids": _ids(selection.record_ids)}),
+            ("get_personal_context", {
+                "purpose": "self",
+                "record_ids": _ids(selection.record_ids),
+                "claim_ids": _ids(selection.claim_ids),
+                "decision_ids": _ids(selection.decision_ids),
+                "career_entry_ids": _ids(selection.career_entry_ids),
+            }),
             ("list_personal_goals", {"goal_ids": _ids(selection.goal_ids)}),
             ("get_resource_ledger", {"week": selection.week.isoformat()}),
         ):
@@ -447,7 +465,12 @@ async def _result(db: AsyncSession, owner: str, task: Task, request: Request, va
     if isinstance(result, PlanOutput):
         await _plan_result(db, owner, task, inputs, answer)
     if isinstance(result, BriefOutput):
-        sources = {"ledger"} | {item["id"] for item in inputs["records"] + inputs["goals"]}
+        sources = {"ledger"}
+        for field in ("records", "goals", "claims", "decisions", "career"):
+            sources |= {
+                str(item["id"]) for item in inputs.get(field, [])
+                if isinstance(item, dict) and "id" in item
+            }
         if any(set(item.source_ids) - sources for item in result.observations):
             raise Conflict("助理结果引用了本次未授权的资料")
     return answer
