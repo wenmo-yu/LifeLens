@@ -142,8 +142,8 @@ async def answer_question(
     interview_id: str,
     data: InterviewAnswerInput,
 ) -> InterviewRead:
-    from app.services.personal_model import forget_source
-    from app.services.personal_profile import withdraw_source_claims
+    from app.services.personal_model import mark_source_stale
+    from app.services.personal_profile import flag_source_claims
 
     await check_write_scope(db, user_id)
     row = await _owned(db, user_id, interview_id)
@@ -170,8 +170,10 @@ async def answer_question(
 
     previous = answers.get(data.question_id, {})
     if previous.get("answer") and previous["answer"] != answer:
-        await withdraw_source_claims(db, user_id, f"interview:{row.id}:{data.question_id}")
-        await forget_source(
+        # S10：这是答案修正，不是隐私撤回。把派生陈述转为待复核，并标记模型
+        # 成果的来源已过期；已独立确认的目标、决策和职业条目继续保留。
+        await flag_source_claims(db, user_id, f"interview:{row.id}:{data.question_id}")
+        await mark_source_stale(
             db, user_id, row.id, ("interview_extract",), source_item=data.question_id,
         )
     answers[data.question_id] = {

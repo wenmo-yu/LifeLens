@@ -184,12 +184,19 @@ async def forget_record(
         PersonalWeekVersion.user_id == user_id,
         PersonalWeekVersion.source_record_id == record_id,
     ))
-    for week_version, body in related:
-        if week_version.goal and week_version.goal in body:
-            week_version.goal = ""
+    for week_version, _body in related:
+        # S11：来源关系已经由 source_record_id/revision 明确记录，不能再用
+        # 标题或目标正文的字符串包含去猜依赖，否则同义改写和无关记录都会误删。
+        if week_version.goal:
+            week_version.goal = f"{week_version.goal}（来源已撤回，请复核）"
         week_version.actions = [
-            {**action, "title": "已撤回来源的行动"}
-            if action.get("title") and action["title"] in body else action
+            {
+                **action,
+                "title": (
+                    f"{action['title']}（来源已撤回，请复核）"
+                    if action.get("title") else action.get("title")
+                ),
+            }
             for action in week_version.actions
         ]
     await session.execute(update(PersonalWeekVersion).where(

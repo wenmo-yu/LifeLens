@@ -493,6 +493,37 @@ async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revis
     await _withdraw_claims(session, user_id, [row])
 
 
+async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -> int:
+    """S10：来源普通修正时把已确认陈述转为待复核，不删除独立确认的事实。"""
+    items = _latest(await _versions(session, user_id))
+    affected = 0
+    now = datetime.now(UTC)
+    for claim, version in items:
+        if version.approval_status != "confirmed":
+            continue
+        if source not in (version.source_refs or []):
+            continue
+        version.known_to = now
+        latest = await session.scalar(
+            select(PersonalClaimVersion.revision)
+            .where(PersonalClaimVersion.claim_id == claim.id)
+            .order_by(PersonalClaimVersion.revision.desc())
+            .limit(1)
+        )
+        claim.revision = (latest or 0) + 1
+        session.add(PersonalClaimVersion(
+            claim_id=claim.id, revision=claim.revision, user_id=user_id,
+            subject_key=version.subject_key, value=version.value,
+            valid_from=version.valid_from, valid_to=version.valid_to,
+            date_precision=version.date_precision, known_from=now, known_to=None,
+            recorded_at=version.recorded_at, approval_status="proposed",
+            source_refs=version.source_refs, supersedes_id=claim.id,
+            context_excerpt=version.context_excerpt,
+        ))
+        affected += 1
+    return affected
+
+
 async def withdraw_source_claims(session: AsyncSession, user_id: str, source: str) -> None:
     rows = await _versions(session, user_id)
     affected = {

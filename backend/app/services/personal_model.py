@@ -49,7 +49,10 @@ from app.services import personal_reflection as reflection
 
 Conflict = consent.DecisionTaskConflict
 _SELECTION = TypeAdapter(ModelSelection)
-RECOVERABLE_OPERATIONS = ("personal_briefing", "plan_options")
+RECOVERABLE_OPERATIONS = (
+    "personal_briefing", "plan_options", "import_extract",
+    "interview_extract", "interview_followup", "review_analysis",
+)
 RANK_MESSAGES = {"personal_embedding": "按语义距离排序记录", "personal_rerank": "按相关性重排记录"}
 ACTIVE_TASK_STATUSES = {"running", "admitted"}
 _RULE = (
@@ -572,7 +575,7 @@ async def recover(db: AsyncSession, actor: Principal, task_id: str) -> dict:
     state["operation"] = task.operation
     if consent._expires_at(task) <= datetime.now(UTC) and (
         task.status in ACTIVE_TASK_STATUSES
-        or (task.status == "completed" and task.operation == "plan_options")
+        or (task.status == "completed" and task.operation in RECOVERABLE_OPERATIONS)
     ):
         return {**state, "status": "expired"}
     if task.status == "applied" and task.authorization.get("applied_plan"):
@@ -720,6 +723,35 @@ async def adopt_extraction(
     task.authorization = {**task.authorization, "applied_targets": saved}
     await db.commit()
     return saved
+
+
+async def mark_source_stale(
+    db: AsyncSession, owner: str, source_id: str, operations: tuple[str, ...],
+    *, source_item: str | None = None,
+) -> int:
+    """S10：普通来源修正只标待核实，不删除已独立确认的派生成果。"""
+    rows = await db.scalars(select(Task).where(
+        Task.user_id == owner, Task.decision_id == source_id, Task.operation.in_(operations),
+    ))
+    affected = 0
+    for task in rows:
+        targets = task.authorization.get("applied_targets", [])
+        changed = [
+            {
+                **target,
+                "source_status": "stale",
+                "stale_reason": "来源已修正，请用户复核后再保留",
+            }
+            if source_item is None or target.get("source_item") == source_item
+            else target
+            for target in targets
+        ]
+        if changed == targets:
+            continue
+        task.authorization = {**task.authorization, "applied_targets": changed}
+        affected += 1
+    await db.flush()
+    return affected
 
 
 async def forget_source(
