@@ -160,7 +160,7 @@ export default function AgentPage() {
   return <main className="site-page workspace-page">
     <SiteHeader active="agent" />
     <section className="workspace agent-workspace" aria-label="Agent 工作台">
-      <PersonalBriefing />
+      {identity && <PersonalBriefing userId={identity} />}
       <div className="section-heading light">
         <div><h2>职业 Agent</h2></div>
         <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>

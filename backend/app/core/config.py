@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     ai_base_url: str = "https://api.deepseek.com"
     ai_api_key: str = Field(default="", repr=False)
     ai_model: str = "deepseek-flash"
+    personal_retrieval_base_url: str = ""
+    personal_retrieval_api_key: str = Field(default="", repr=False)
+    personal_embedding_model: str = ""
+    personal_rerank_model: str = ""
     # Optional per-role model overrides: "answer=model-a,wiki=model-b,...".
     # Empty means every role uses ai_model. Kept as a string so it can be set
     # with a single env var (MODEL_ROLE_BINDINGS) in Compose/CI.

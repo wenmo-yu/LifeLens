@@ -1989,11 +1989,15 @@ export function deleteInterview(id: string, revision: number) {
   });
 }
 
+export type PersonalRankingOperation = "personal_embedding" | "personal_rerank";
+
 export type PersonalModelSelection =
   | { operation: "interview_followup" | "interview_extract"; source_id: string; question_ids: string[] }
   | { operation: "import_extract"; source_id: string; message_ids: string[] }
   | { operation: "plan_options"; week: string; goal_ids: string[]; plan_id?: string }
-  | { operation: "personal_briefing"; week: string; record_ids: string[]; goal_ids: string[] }
+  | { operation: "personal_briefing"; week: string; record_ids: string[]; goal_ids: string[];
+    question?: string; history_ids?: string[] }
+  | { operation: PersonalRankingOperation; query: string; record_ids: string[] }
   | { operation: "review_analysis"; source_id: string };
 
 export type PersonalModelPreview = {
@@ -2001,13 +2005,17 @@ export type PersonalModelPreview = {
   purpose: string;
   inputs: Record<string, unknown>;
   target: DecisionModelPreview["target"];
+  max_response_bytes?: number | null;
 };
 
 export type FollowupCandidate = { question: string; reason: string };
 export type ModelReview = { observations: string[]; next_steps: string[] };
-export type PersonalBrief = {
+type PersonalBriefSummary = {
   observations: { text: string; source_ids: string[] }[];
   next_steps: string[];
+};
+export type PersonalBrief = PersonalBriefSummary & {
+  history?: { question: string | null; answer: PersonalBriefSummary }[];
 };
 export type ExtractedCandidate = {
   source_id: string; quote: string; text: string; kind: string; uncertainty: string;
@@ -2025,7 +2033,9 @@ export type PlanningOptions = {
 };
 
 export function personalModelCapability(signal?: AbortSignal) {
-  return request<{ available: boolean }>("/personal/model-tasks/capability", { signal });
+  return request<{ available: boolean; ranking: PersonalRankingOperation[] }>(
+    "/personal/model-tasks/capability", { signal },
+  );
 }
 
 export function previewPersonalModel(selection: PersonalModelSelection, signal: AbortSignal) {
@@ -2047,6 +2057,32 @@ export function authorizePersonalModel(
 export function runPersonalModel<T>(id: string, signal: AbortSignal) {
   return request<{ result: T; usage: Record<string, number> }>(`/personal/model-tasks/${id}/run`, {
     method: "POST", signal,
+  });
+}
+
+export type PersonalModelRecovery<T> = {
+  status: string;
+  selection?: PersonalModelSelection;
+  result?: T;
+  plan_id?: string;
+  plan_week?: string;
+};
+
+export function recoverPersonalModel<T>(id: string, signal: AbortSignal) {
+  return request<PersonalModelRecovery<T>>(`/personal/model-tasks/${id}`, { signal });
+}
+
+export async function streamPersonalModel(id: string, signal: AbortSignal, onStatus: (status: string) => void) {
+  const response = await scopedFetch(`/personal/model-tasks/${id}/stream`, {
+    headers: { Accept: "text/event-stream" }, signal, cache: "no-store",
+  });
+  if (!response.ok) throw await responseError(response);
+  if (!response.body) throw new Error("模型任务进度不可用。");
+  await readRunEvents(response.body, (value) => {
+    const event = value as { run_id: string; event_type: string; data: { status?: unknown } };
+    if (event.run_id === id && event.event_type === "model.status" && typeof event.data.status === "string") {
+      onStatus(event.data.status);
+    }
   });
 }
 

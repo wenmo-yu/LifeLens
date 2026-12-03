@@ -78,6 +78,22 @@ def json_messages(system_prompt: str, user_prompt: str, schema: dict) -> list[di
     ]
 
 
+async def receive_bounded_json(
+    client: httpx.AsyncClient, url: str, headers: dict, payload: dict, limit: int,
+) -> dict:
+    received = bytearray()
+    async with client.stream("POST", url, headers=headers, json=payload) as reply:
+        reply.raise_for_status()
+        async for chunk in reply.aiter_bytes():
+            if len(received) + len(chunk) > limit:
+                raise ValueError("Model response exceeded its byte budget")
+            received.extend(chunk)
+    body = json.loads(received)
+    if not isinstance(body, dict):
+        raise ValueError("Model response must be a JSON object")
+    return body
+
+
 class OpenAICompatibleProvider:
     def __init__(
         self,
@@ -157,16 +173,9 @@ class OpenAICompatibleProvider:
                         response.raise_for_status()
                         body = response.json()
                     else:
-                        received = bytearray()
-                        async with client.stream(
-                            "POST", url, headers=headers, json=payload,
-                        ) as reply:
-                            reply.raise_for_status()
-                            async for chunk in reply.aiter_bytes():
-                                if len(received) + len(chunk) > max_response_bytes:
-                                    raise ValueError("Model response exceeded its byte budget")
-                                received.extend(chunk)
-                        body = json.loads(received)
+                        body = await receive_bounded_json(
+                            client, url, headers, payload, max_response_bytes,
+                        )
                 content = body["choices"][0]["message"]["content"].strip()
                 content = re.sub(
                     r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE

@@ -1,9 +1,12 @@
 """Private, explicit authorization for personal model requests."""
 
+import asyncio
+import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 
 from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_principal
 from app.schemas.personal_interview import InterviewRead
@@ -21,6 +24,7 @@ from app.schemas.personal_planning import DecisionModelTaskRead, PlanRead
 from app.schemas.personal_reflection import ArtifactRead
 from app.security.auth import Principal
 from app.services import personal_model as model
+from app.services import personal_ranking as ranking
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
 
@@ -37,19 +41,70 @@ async def _apply(action, *args):
 @router.get("/model-tasks/capability")
 async def capability(db: Session, authorization: Auth = None):
     actor = await personal_principal(db, authorization, "read")
-    return {"available": "manage" in actor.scopes and model.capability() is not None}
+    manage = "manage" in actor.scopes
+    return {
+        "available": manage and model.capability() is not None,
+        "ranking": [
+            operation for operation in ranking.OPERATIONS if manage and ranking.target(operation)
+        ],
+    }
 
 
 @router.post("/model-tasks/preview", response_model=ModelPreview)
 async def preview(payload: ModelSelection, db: Session, authorization: Auth = None):
     actor = await personal_principal(db, authorization, "manage")
-    return await _apply(model.preview, db, actor.user_id, payload)
+    return await _apply(model.preview, db, actor, payload)
 
 
 @router.post("/model-tasks", response_model=DecisionModelTaskRead)
 async def authorize(payload: ModelConsent, db: Session, authorization: Auth = None):
     actor = await personal_principal(db, authorization, "manage")
     return await _apply(model.authorize, db, actor, payload)
+
+
+@router.get("/model-tasks/{task_id}")
+async def recover(task_id: UUID, db: Session, authorization: Auth = None):
+    actor = await personal_principal(db, authorization, "manage")
+    return await _apply(model.recover, db, actor, str(task_id))
+
+
+@router.get("/model-tasks/{task_id}/stream")
+async def stream(task_id: UUID, request: Request, db: Session, authorization: Auth = None):
+    identifier = str(task_id)
+    actor = await personal_principal(db, authorization, "manage")
+    await _apply(model.recoverable_task, db, actor, identifier)
+    await db.rollback()
+
+    async def events():
+        previous, sequence = None, 0
+        for tick in range(90):
+            if await request.is_disconnected():
+                return
+            try:
+                principal = await personal_principal(db, authorization, "manage")
+                task = await model.recoverable_task(db, principal, identifier)
+                status = task.status
+            except (HTTPException, LookupError):
+                return
+            finally:
+                await db.rollback()
+            if status != previous:
+                sequence += 1
+                payload = json.dumps({
+                    "run_id": identifier, "seq": sequence, "event_type": "model.status",
+                    "data": {"status": status},
+                })
+                yield f"id: {sequence}\nevent: model.status\ndata: {payload}\n\n"
+                previous = status
+            elif tick % 20 == 0:
+                yield ": heartbeat\n\n"
+            if status not in model.ACTIVE_TASK_STATUSES | {"ready"}:
+                return
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-store", "X-Accel-Buffering": "no",
+    })
 
 
 @router.post("/model-tasks/{task_id}/run")

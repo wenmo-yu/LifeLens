@@ -50,10 +50,19 @@ class BriefSelection(_Strict):
     week: date
     record_ids: list[UUID] = Field(max_length=5)
     goal_ids: list[UUID] = Field(max_length=6)
+    question: Note | None = None
+    history_ids: list[UUID] = Field(default_factory=list, max_length=4)
+
+
+class RankSelection(_Strict):
+    operation: Literal["personal_embedding", "personal_rerank"]
+    query: Note
+    record_ids: list[UUID] = Field(min_length=2, max_length=5)
 
 
 ModelSelection = Annotated[
-    InterviewSelection | ImportSelection | PlanSelection | ReviewSelection | BriefSelection,
+    InterviewSelection | ImportSelection | PlanSelection | ReviewSelection | BriefSelection
+    | RankSelection,
     Field(discriminator="operation"),
 ]
 
@@ -67,6 +76,7 @@ class ModelPreview(BaseModel):
     target: DecisionModelTarget
     purpose: str
     inputs: dict
+    max_response_bytes: int | None = None
 
 
 class FollowupOutput(_Strict):

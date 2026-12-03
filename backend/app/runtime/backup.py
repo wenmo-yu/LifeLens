@@ -40,6 +40,11 @@ def _revoke_snapshot_model_tasks(connection: sqlite3.Connection) -> None:
                 "UPDATE personal_decision_model_tasks SET status = 'revoked' "
                 "WHERE operation <> 'decision' AND status = 'completed'"
             )
+            connection.execute(
+                "DELETE FROM personal_decision_model_tasks "
+                "WHERE operation IN ('personal_briefing', 'personal_embedding', 'personal_rerank') "
+                "OR (operation = 'plan_options' AND status <> 'applied')"
+            )
     if "personal_review_schedules" in tables:
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(personal_review_schedules)")

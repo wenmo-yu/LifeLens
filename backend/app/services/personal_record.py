@@ -167,6 +167,7 @@ async def forget_record(
     record_id: str,
     revision: int,
 ) -> None:
+    from app.services.personal_model import forget_recoverable_source
     from app.services.personal_profile import withdraw_source_claims
     from app.services.personal_reflection import withdraw_migration_record
 
@@ -202,6 +203,7 @@ async def forget_record(
     )
     await withdraw_source_claims(session, user_id, f"record:{record_id}")
     await withdraw_migration_record(session, user_id, record_id, row.request_key)
+    await forget_recoverable_source(session, user_id, "record_ids", record_id)
     await scope(session, user_id, PERSONAL_RECORD_DELETION, bump=True)
 
 

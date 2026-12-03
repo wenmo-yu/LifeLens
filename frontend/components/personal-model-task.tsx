@@ -1,29 +1,36 @@
 "use client";
 
 import {
+  ApiError,
   SESSION_CHANGE,
   authorizePersonalModel,
   personalModelCapability,
   previewPersonalModel,
+  recoverPersonalModel,
   revokePersonalModel,
   runPersonalModel,
+  streamPersonalModel,
   type PersonalModelPreview,
   type PersonalModelSelection,
+  type PersonalRankingOperation,
 } from "@/lib/api";
+import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import styles from "@/app/records/records.module.css";
 
-export function usePersonalModelCapability() {
-  const [available, setAvailable] = useState(false);
+export function usePersonalModelCapabilities() {
+  const [capabilities, setCapabilities] = useState<{ available: boolean; ranking: PersonalRankingOperation[] }>(
+    { available: false, ranking: [] },
+  );
   useEffect(() => {
     let controller: AbortController | null = null;
     function load() {
       controller?.abort();
-      setAvailable(false);
+      setCapabilities({ available: false, ranking: [] });
       const current = new AbortController();
       controller = current;
       void personalModelCapability(current.signal).then((data) => {
-        if (!current.signal.aborted) setAvailable(data.available);
+        if (!current.signal.aborted) setCapabilities({ ...data, ranking: data.ranking ?? [] });
       }).catch(() => undefined);
     }
     load();
@@ -33,17 +40,28 @@ export function usePersonalModelCapability() {
       window.removeEventListener(SESSION_CHANGE, load);
     };
   }, []);
-  return available;
+  return capabilities;
 }
 
-export function PersonalModelTask<T>({ label, selection, render }: {
+export function usePersonalModelCapability() {
+  return usePersonalModelCapabilities().available;
+}
+
+const running = (status: string) => status === "running" || status === "admitted";
+
+export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: {
   label: string;
   selection: PersonalModelSelection | null;
-  render: (task: string, result: T, finish: () => void) => ReactNode;
+  recoveryKey?: string;
+  render: (task: string, result: T, finish: () => void, selection?: PersonalModelSelection) => ReactNode;
 }) {
-  const [preview, setPreview] = useState<PersonalModelPreview | null>(null);
+  const [preview, setPreview] = useState<{
+    data: PersonalModelPreview; selection: PersonalModelSelection;
+  } | null>(null);
   const [task, setTask] = useState<string | null>(null);
-  const [result, setResult] = useState<{ value: T } | null>(null);
+  const [result, setResult] = useState<{ value: T; selection?: PersonalModelSelection } | null>(null);
+  const [status, setStatus] = useState("");
+  const [savedPlan, setSavedPlan] = useState<{ id: string; week?: string }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -55,13 +73,21 @@ export function PersonalModelTask<T>({ label, selection, render }: {
     setResult(null);
     setPreview(null);
     setPending(null);
+    setSavedPlan(undefined);
+    setStatus("");
+    if (recoveryKey) window.sessionStorage.removeItem(recoveryKey);
   }
 
   useEffect(() => {
     function reset() {
       active.current?.abort();
       active.current = null;
-      clear();
+      setTask(null);
+      setResult(null);
+      setPreview(null);
+      setPending(null);
+      setSavedPlan(undefined);
+      setStatus("");
       setError("");
       setMessage("");
       setBusy(false);
@@ -72,6 +98,45 @@ export function PersonalModelTask<T>({ label, selection, render }: {
       window.removeEventListener(SESSION_CHANGE, reset);
     };
   }, []);
+
+  useEffect(() => {
+    if (!recoveryKey) return;
+    const id = window.sessionStorage.getItem(recoveryKey);
+    if (!id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.current = controller;
+    queueMicrotask(() => {
+      if (!signal.aborted) {
+        setTask(id);
+        setBusy(true);
+      }
+    });
+    void recoverPersonalModel<T>(id, signal).then(async (state) => {
+      if (signal.aborted) return;
+      setStatus(state.status);
+      if (running(state.status)) {
+        await streamPersonalModel(id, signal, setStatus);
+        state = await recoverPersonalModel<T>(id, signal);
+      }
+      if (signal.aborted) return;
+      setStatus(state.status);
+      if (state.plan_id) setSavedPlan({ id: state.plan_id, week: state.plan_week });
+      if (state.result !== undefined) setResult({ value: state.result, selection: state.selection });
+    }).catch((cause: unknown) => {
+      if (signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 404) {
+        window.sessionStorage.removeItem(recoveryKey);
+        setTask(null);
+      } else setError(cause instanceof Error ? cause.message : "恢复模型任务失败。");
+    }).finally(() => {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
+    });
+    return () => controller.abort();
+  }, [recoveryKey]);
 
   async function request(action: (signal: AbortSignal) => Promise<void>) {
     if (active.current) return;
@@ -98,22 +163,54 @@ export function PersonalModelTask<T>({ label, selection, render }: {
     if (!selection) return;
     void request(async (signal) => {
       const data = await previewPersonalModel(selection, signal);
-      if (!signal.aborted) setPreview(data);
+      if (!signal.aborted) setPreview({ data, selection });
     });
   }
 
   function send() {
-    if (!preview || !selection) return;
+    if (!preview) return;
     const key = pending ?? crypto.randomUUID();
     setPending(key);
     void request(async (signal) => {
-      const grant = await authorizePersonalModel(selection, preview.fingerprint, key, signal);
+      if (recoveryKey) window.sessionStorage.setItem(recoveryKey, key);
+      const grant = await authorizePersonalModel(preview.selection, preview.data.fingerprint, key, signal);
       if (signal.aborted) return;
       setTask(grant.id);
       setPreview(null);
-      const output = await runPersonalModel<T>(grant.id, signal);
-      if (!signal.aborted) setResult({ value: output.result });
+      await run(grant.id, signal, preview.selection);
     });
+  }
+
+  async function run(id: string, signal: AbortSignal, confirmed?: PersonalModelSelection) {
+    setStatus("running");
+    const progress = new AbortController();
+    if (recoveryKey) {
+      void streamPersonalModel(id, AbortSignal.any([signal, progress.signal]), (next) => {
+        if (!signal.aborted && !progress.signal.aborted) setStatus(next);
+      }).catch(() => undefined);
+    }
+    try {
+      const output = await runPersonalModel<T>(id, signal);
+      if (!signal.aborted) {
+        setStatus("completed");
+        if (recoveryKey && !confirmed) {
+          const resumed = await recoverPersonalModel<T>(id, signal);
+          if (!signal.aborted) setResult({ value: output.result, selection: resumed.selection });
+        } else setResult({ value: output.result, selection: confirmed });
+      }
+    } catch (cause) {
+      if (!recoveryKey || signal.aborted) throw cause;
+      const attempt = await recoverPersonalModel<T>(id, signal).catch(() => null);
+      if (attempt?.result !== undefined && !signal.aborted) {
+        setStatus(attempt.status);
+        setResult({ value: attempt.result, selection: attempt.selection });
+        return;
+      }
+      if (!signal.aborted) setStatus(attempt?.status ?? "");
+      throw cause;
+    } finally {
+      progress.abort();
+    }
   }
 
   async function revoke() {
@@ -135,21 +232,34 @@ export function PersonalModelTask<T>({ label, selection, render }: {
     {message && <p role="status">{message}</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {preview ? <>
-      <h3>{preview.purpose} · 发送预览</h3>
-      <p>{preview.target.provider} · {preview.target.model}</p>
-      <p className={styles.content}>{preview.target.endpoint}</p>
-      <p>授权五分钟内可用一次。输入上限 {preview.target.max_input_bytes} 字节，
-        输出上限 {preview.target.max_output_tokens} token。接收方可能保留收到的内容。</p>
-      <pre className={styles.content}>{JSON.stringify(preview.inputs, null, 2)}</pre>
+      <h3>{preview.data.purpose} · 发送预览</h3>
+      <p>{preview.data.target.provider} · {preview.data.target.model}</p>
+      <p className={styles.content}>{preview.data.target.endpoint}</p>
+      <p>授权五分钟内可用一次。输入上限 {preview.data.target.max_input_bytes} 字节，输出上限{" "}
+        {preview.data.max_response_bytes ? `${preview.data.max_response_bytes} 字节`
+          : `${preview.data.target.max_output_tokens} token`}。接收方可能保留收到的内容。</p>
+      <pre className={styles.content}>{JSON.stringify(preview.data.inputs, null, 2)}</pre>
       <div className={styles.actions}>
         <button type="button" disabled={busy} onClick={send}>确认并发送一次</button>
         <button type="button" className="secondary" disabled={busy}
           onClick={clear}>取消预览</button>
       </div>
     </> : task ? <>
-      {busy && <p role="status">正在生成候选…</p>}
-      {result && render(task, result.value, clear)}
-      <button type="button" className="secondary" onClick={() => void revoke()}>撤回本次模型授权</button>
+      {busy && <p role="status">{status === "admitted" ? "模型正在处理已授权的资料…" : "正在读取任务状态…"}</p>}
+      {result && render(task, result.value, clear, result.selection)}
+      {!busy && status === "ready" && <button type="button" onClick={() => void request((signal) => run(task, signal))}>
+        继续已确认的发送
+      </button>}
+      {savedPlan && <p role="status">方案已保存为草稿。{" "}
+        <Link href={`/planning${savedPlan.week ? `?week=${savedPlan.week}` : ""}#plan-${savedPlan.id}`}>查看计划</Link>
+      </p>}
+      {!busy && !result && ["failed", "revoked", "expired"].includes(status) &&
+        <p role="status">本次任务已结束，可以重新预览。</p>}
+      <div className={styles.actions}>
+        {!savedPlan && <button type="button" className="secondary" onClick={() => void revoke()}>撤回本次模型授权</button>}
+        {!busy && recoveryKey && !result && status !== "ready" && <button type="button" className="secondary"
+          onClick={clear}>返回资料选择</button>}
+      </div>
     </> : <button type="button" className="secondary" disabled={!selection || busy}
       onClick={showPreview}>{label}</button>}
   </div>;

@@ -49,14 +49,10 @@ def model_target(
         return None
     try:
         settings.validate_generation()
-        url = httpx.URL(settings.ai_base_url)
-    except (RuntimeError, httpx.InvalidURL):
+    except RuntimeError:
         return None
-    loopback = url.host in {"localhost", "127.0.0.1", "::1"}
-    if (
-        not url.host or url.userinfo or url.query or url.fragment
-        or url.scheme != "https" and not (url.scheme == "http" and loopback)
-    ):
+    url = model_base_url(settings.ai_base_url)
+    if url is None:
         return None
     model = settings.model_for_role("analysis")
     if not model.strip() or len(model) > 200:
@@ -64,11 +60,25 @@ def model_target(
     return DecisionModelTarget(
         provider=settings.ai_provider,
         model=model,
-        endpoint=str(url).rstrip("/") + "/chat/completions",
+        endpoint=url + "/chat/completions",
         policy_version=policy_version,
         max_input_bytes=min(settings.ai_max_prompt_chars, 12_000),
         max_output_tokens=min(settings.ai_max_output_tokens, max_output_tokens),
     )
+
+
+def model_base_url(base_url: str) -> str | None:
+    try:
+        url = httpx.URL(base_url)
+    except httpx.InvalidURL:
+        return None
+    loopback = url.host in {"localhost", "127.0.0.1", "::1"}
+    if (
+        not url.host or url.userinfo or url.query or url.fragment
+        or url.scheme != "https" and not (url.scheme == "http" and loopback)
+    ):
+        return None
+    return str(url).rstrip("/")
 
 
 def _provider(target: DecisionModelTarget) -> OpenAICompatibleProvider:

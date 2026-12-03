@@ -12,6 +12,7 @@ from app.schemas.personal_reflection import ReviewScheduleInput
 from app.security.auth import Principal, create_access_token
 from app.services import personal_decision_model as decision_model
 from app.services import personal_planning as planning
+from app.services import personal_ranking as ranking
 from app.services import personal_reflection as reflection
 from app.services import personal_review_model as scheduled_model
 
@@ -181,6 +182,173 @@ async def test_model_plan_receipt_obeys_capacity_and_rechecks_revision(
         "result": candidate, "option": 0,
     })).status_code == 409
     assert len(calls) == 1
+
+
+async def test_personal_assistant_recovers_turns_and_withdraws_history(
+    client, personal_model_output,
+):
+    owner = await register(client, "remediation-owner")
+    other = await register(client, "another-assistant-owner")
+    output, calls = personal_model_output
+    record = (await client.post(f"{PERSONAL}/records", headers={
+        **owner, "Idempotency-Key": key(),
+    }, json={"body": "所选原始材料"})).json()
+    selection = {
+        "operation": "personal_briefing", "week": "2026-11-30",
+        "record_ids": [record["id"]], "goal_ids": [], "question": "如何开始？",
+    }
+    task, _ = await selected_model_grant(client, owner, selection)
+    assert not calls
+    assert (await client.get(task, headers=owner)).json()["status"] == "ready"
+    assert (await client.get(task, headers=other)).status_code == 404
+    output.update(
+        observations=[{"text": "先用合成记录", "source_ids": [record["id"]]}], next_steps=[],
+    )
+    first = await client.post(f"{task}/run", headers=owner)
+    assert first.status_code == 200, first.text
+    recovered = await client.get(task, headers=owner)
+    assert recovered.json()["result"] == first.json()["result"]
+    assert recovered.headers["cache-control"] == "no-store"
+    stream = await client.get(f"{task}/stream", headers=owner)
+    assert stream.headers["content-type"].startswith("text/event-stream")
+    assert '"status": "completed"' in stream.text and "所选原始材料" not in stream.text
+
+    followup = {
+        **selection, "question": "下一步呢？", "history_ids": [task.rsplit("/", 1)[-1]],
+    }
+    second, preview = await selected_model_grant(client, owner, followup)
+    assert preview["inputs"]["history"][0]["question"] == "如何开始？"
+    assert preview["inputs"]["history"][0]["answer"] == output
+    assert len(calls) == 1
+    assert (await client.post(f"{second}/run", headers=owner)).status_code == 200
+    restored = (await client.get(second, headers=owner)).json()
+    assert restored["selection"]["question"] == "下一步呢？"
+    assert restored["result"]["history"] == preview["inputs"]["history"]
+    assert len(calls) == 2
+
+    assert (await client.post(f"{task}/revoke", headers=owner)).status_code == 200
+    assert (await client.get(second, headers=owner)).status_code == 404
+    assert (await client.post(f"{MODEL}/preview", headers=owner, json=followup)).status_code == 409
+
+    replacement, _ = await selected_model_grant(client, owner, selection)
+    assert (await client.post(f"{replacement}/run", headers=owner)).status_code == 200
+    removed = await client.delete(f"{PERSONAL}/records/{record['id']}?revision=1", headers=owner)
+    assert removed.status_code == 204, removed.text
+    assert (await client.get(replacement, headers=owner)).status_code == 404
+
+
+async def test_personal_assistant_recovers_plan_approval_without_duplicate_draft(
+    client, personal_model_output,
+):
+    owner = await register(client, "remediation-owner")
+    output, calls = personal_model_output
+    week = "2026-11-30"
+    response = await client.put(f"{PERSONAL}/weeks/{week}/capacity", headers=owner, json={
+        "revision": 0, "time_zone": "UTC", "capacity_minutes": 90, "goal": "试验计划",
+    })
+    assert response.status_code == 200, response.text
+    goal = (await client.post(f"{PERSONAL}/goals", headers=owner, json={
+        "request_key": key(), "title": "读书", "domain": "learning", "priority": 1,
+    })).json()
+    selection = {"operation": "plan_options", "week": week, "goal_ids": [goal["id"]]}
+    output["options"] = [
+        {"title": title, "tradeoff": "按剩余时间选择", "assumptions": [],
+         "actions": [{"title": title, "minutes": minutes, "goal_id": goal["id"]}]}
+        for title, minutes in (("完整方案", 60), ("最小方案", 30))
+    ]
+    task, _ = await selected_model_grant(client, owner, selection)
+    assert (await client.post(f"{task}/run", headers=owner)).status_code == 200
+    recovered = await client.get(task, headers=owner)
+    assert recovered.status_code == 200, recovered.text
+    payload = {"option": 0, "result": recovered.json()["result"]}
+    saved = await client.post(f"{task}/plan", headers=owner, json=payload)
+    assert saved.status_code == 200 and saved.json()["status"] == "draft"
+    draft = saved.json()["id"]
+    retry = await client.post(f"{task}/plan", headers=owner, json=payload)
+    assert retry.status_code == 200 and retry.json()["id"] == draft
+    recovered = await client.get(task, headers=owner)
+    assert recovered.json()["status"] == "applied" and recovered.json()["plan_id"] == draft
+    assert "result" not in recovered.json()
+    reused = await client.post(f"{task}/plan", headers=owner, json={**payload, "option": 1})
+    assert reused.status_code == 409
+    plans = await client.get(f"{PERSONAL}/plans?week={week}", headers=owner)
+    assert [plan["id"] for plan in plans.json()] == [draft]
+    assert len(calls) == 1
+
+
+async def test_personal_external_ranking_sends_only_accepted_text_and_discards_revoked_result(
+    client, private_desktop, monkeypatch,
+):
+    monkeypatch.setenv("PERSONAL_RETRIEVAL_BASE_URL", "https://ranking.example.test/v1")
+    monkeypatch.setenv("PERSONAL_EMBEDDING_MODEL", "synthetic-embedding")
+    monkeypatch.setenv("PERSONAL_RERANK_MODEL", "synthetic-rerank")
+    get_settings.cache_clear()
+    owner = await register(client, "remediation-owner")
+    other = await register(client, "ranking-other")
+    sent = []
+    entered = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def respond(request):
+        sent.append((request.url.path, json.loads(request.content)))
+        if request.url.path == "/v1/embeddings":
+            return httpx.Response(200, json={"data": [
+                {"index": 2, "embedding": [1, 0]},
+                {"index": 0, "embedding": [1, 0]},
+                {"index": 1, "embedding": [0, 1]},
+            ], "usage": {"total_tokens": 16}})
+        entered.set()
+        await asyncio.wait_for(resume.wait(), timeout=10)
+        return httpx.Response(200, json={"results": [
+            {"index": 0, "relevance_score": 0.9}, {"index": 1, "relevance_score": 0.2},
+        ]})
+
+    monkeypatch.setattr(ranking, "_client", lambda timeout: httpx.AsyncClient(
+        timeout=timeout, transport=httpx.MockTransport(respond),
+    ))
+    selected = []
+    for text in ("复盘笔记", "早间练习", "没有勾选的私密记录"):
+        result = await client.post(f"{PERSONAL}/records", headers={
+            **owner, "Idempotency-Key": key(),
+        }, json={"body": text})
+        assert result.status_code == 201, result.text
+        selected.append(result.json()["id"])
+
+    selection = {
+        "operation": "personal_embedding", "query": "练习", "record_ids": selected[:2],
+    }
+    assert (await client.post(f"{MODEL}/preview", headers=other, json=selection)).status_code == 404
+    task, preview = await selected_model_grant(client, owner, selection)
+    assert preview["inputs"] == {"query": "练习", "documents": ["复盘笔记", "早间练习"]}
+    assert not sent
+    result = await client.post(f"{task}/run", headers=owner)
+    assert result.status_code == 200, result.text
+    assert result.json()["result"] == {"record_ids": [selected[1], selected[0]]}
+    assert result.json()["usage"] == {"input_tokens": 16}
+    assert sent == [("/v1/embeddings", {"model": "synthetic-embedding", "input": [
+        "练习", "复盘笔记", "早间练习",
+    ]})]
+    assert (await client.post(f"{task}/run", headers=owner)).status_code == 409
+
+    selection["operation"] = "personal_rerank"
+    interrupted, _ = await selected_model_grant(client, owner, selection)
+    active = asyncio.create_task(client.post(f"{interrupted}/run", headers=owner))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        revoked = await client.post(f"{interrupted}/revoke", headers=owner)
+        assert revoked.status_code == 200
+    finally:
+        resume.set()
+    assert (await active).status_code == 409
+    assert sent[-1] == ("/v1/rerank", {
+        "model": "synthetic-rerank", "query": "练习", "documents": ["复盘笔记", "早间练习"],
+    })
+
+    stale, _ = await selected_model_grant(client, owner, selection)
+    deleted = await client.delete(f"{PERSONAL}/records/{selected[0]}?revision=1", headers=owner)
+    assert deleted.status_code == 204, deleted.text
+    assert (await client.post(f"{stale}/run", headers=owner)).status_code == 404
+    assert len(sent) == 2
 
 
 async def test_import_extraction_routes_candidates_and_withdraws_links(
