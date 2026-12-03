@@ -2,10 +2,11 @@
 
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  answerInterview, changeInterviewStatus, createInterview, listInterviews,
+  SESSION_CHANGE, answerInterview, changeInterviewStatus, createInterview, deleteInterview,
+  listInterviews, workspaceRequestSignal,
   type PersonalInterview,
 } from "@/lib/api";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 
 const DEFAULT_QUESTIONS = [
@@ -14,23 +15,30 @@ const DEFAULT_QUESTIONS = [
   "你希望三个月后有什么变化？",
 ];
 
+const STATUS_TEXT: Record<string, string> = {
+  active: "进行中", paused: "已暂停", completed: "已完成",
+};
+
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
 }
 
-function newKey() {
-  return globalThis.crypto?.randomUUID?.() ?? String(Date.now());
-}
-
 export function InterviewWorkspace() {
+  const [sessionRevision, setSessionRevision] = useState(0);
+  useEffect(() => {
+    const reset = () => setSessionRevision((value) => value + 1);
+    window.addEventListener(SESSION_CHANGE, reset);
+    return () => window.removeEventListener(SESSION_CHANGE, reset);
+  }, []);
+
   return <main className="site-page">
     <SiteHeader active="interview" />
     <div className={styles.workspace}>
       <header className={styles.title}>
-        <h1>可恢复访谈</h1>
-        <p>逐题回答；可以跳过，也可以暂停后继续。答案仅保留在个人工作区，不会自动成为事实。</p>
+        <h1>个人访谈</h1>
+        <p>用本地模板或自定义问题梳理想法。已保存的答案会保留在个人工作区。</p>
       </header>
-      <InterviewBody />
+      <InterviewBody key={sessionRevision} />
     </div>
   </main>;
 }
@@ -40,7 +48,10 @@ function InterviewBody() {
   const [selectedId, setSelectedId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const submission = useRef<{ key: string; input: string } | null>(null);
   const selected = items.find((item) => item.id === selectedId) ?? items[0];
 
   useEffect(() => {
@@ -48,25 +59,45 @@ function InterviewBody() {
     void listInterviews(controller.signal).then((rows) => {
       if (controller.signal.aborted) return;
       setItems(rows);
-      setError("");
     }, (failure) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [refresh]);
+  }, []);
 
-  async function run(action: () => Promise<unknown>, message: string) {
+  async function run<T>(action: () => Promise<T>, message: string) {
+    if (running.current) return undefined;
+    running.current = true;
+    const scope = workspaceRequestSignal();
+    setBusy(true);
     setError("");
     setNotice("");
     try {
       const result = await action();
+      if (scope.aborted) return undefined;
       setNotice(message);
-      setRefresh((value) => value + 1);
       return result;
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (!scope.aborted) setError(errorMessage(failure));
       return undefined;
+    } finally {
+      running.current = false;
+      if (!scope.aborted) setBusy(false);
     }
+  }
+
+  function requestKey(payload: object) {
+    const input = JSON.stringify(payload);
+    if (submission.current?.input !== input) {
+      submission.current = { key: crypto.randomUUID(), input };
+    }
+    return submission.current.key;
+  }
+
+  function updateList(item: PersonalInterview) {
+    setItems((previous) => [item, ...previous.filter((row) => row.id !== item.id)]);
   }
 
   async function start(event: FormEvent<HTMLFormElement>) {
@@ -75,12 +106,16 @@ function InterviewBody() {
     const values = new FormData(form);
     const questions = String(values.get("questions") || "")
       .split("\n").map((line) => line.trim()).filter(Boolean);
-    const created = await run(() => createInterview({
-      request_key: newKey(),
+    const input = {
       topic: String(values.get("topic") || "").trim() || "个人访谈",
       questions: questions.length ? questions : DEFAULT_QUESTIONS,
-    }), "访谈已创建。") as PersonalInterview | undefined;
+    };
+    const created = await run(() => createInterview({
+      ...input, request_key: requestKey(input),
+    }), "访谈已创建。");
     if (created) {
+      submission.current = null;
+      updateList(created);
       setSelectedId(created.id);
       form.reset();
     }
@@ -89,41 +124,64 @@ function InterviewBody() {
   async function saveQuestion(event: FormEvent<HTMLFormElement>, questionId: string) {
     event.preventDefault();
     if (!selected) return;
-    const values = new FormData(event.currentTarget);
-    const skipped = values.get("skipped") === "on";
-    await run(() => answerInterview(selected.id, {
-      request_key: newKey(),
+    const button = (event.nativeEvent as SubmitEvent).submitter;
+    const skipped = button instanceof HTMLButtonElement && button.value === "skip";
+    const input = {
       revision: selected.revision,
       question_id: questionId,
-      answer: String(values.get("answer") || ""),
+      answer: skipped ? "" : String(new FormData(event.currentTarget).get("answer") ?? "").trim(),
       skipped,
+    };
+    const saved = await run(() => answerInterview(selected.id, {
+      ...input, request_key: requestKey({ interviewId: selected.id, ...input }),
     }), skipped ? "已跳过这道题。" : "已保存答案。");
+    if (saved) {
+      submission.current = null;
+      updateList(saved);
+    }
   }
 
   async function changeStatus(status: "active" | "paused" | "completed") {
     if (!selected) return;
-    await run(() => changeInterviewStatus(selected.id, {
+    if (status === "completed" && !window.confirm("完成后将锁定已保存的答案。请先保存需要保留的内容。确认完成？")) return;
+    const updated = await run(() => changeInterviewStatus(selected.id, {
       revision: selected.revision, status,
     }), status === "paused" ? "访谈已暂停。" : status === "active" ? "访谈已恢复。" : "访谈已完成。");
+    if (updated) updateList(updated);
+  }
+
+  async function remove() {
+    if (!selected || !window.confirm("删除这次访谈及其中的全部问题和答案？")) return;
+    const removed = await run(async () => {
+      await deleteInterview(selected.id, selected.revision);
+      return true;
+    }, "已删除本次访谈。");
+    if (removed) {
+      submission.current = null;
+      setItems((previous) => previous.filter((row) => row.id !== selected.id));
+      setSelectedId("");
+    }
   }
 
   return <div className={styles.columns}>
     <section className={styles.panel}>
-      <h2>访谈列表</h2>
+      <h2>开始访谈</h2>
       <form className={styles.form} onSubmit={start}>
         <label>主题<input name="topic" maxLength={200} placeholder="例如：职业方向" /></label>
-        <label>问题（每行一个）<textarea name="questions" rows={5}
+        <label>自定义问题（每行一个，留空使用模板）<textarea name="questions" rows={4}
           placeholder={DEFAULT_QUESTIONS.join("\n")} /></label>
-        <button type="submit">开始访谈</button>
+        <button type="submit" disabled={busy || loading}>开始访谈</button>
       </form>
+      <h2>访谈列表</h2>
       <ul className={styles.list}>
         {items.map((item) => <li key={item.id}>
-          <button type="button" onClick={() => setSelectedId(item.id)}>
+          <button type="button" className={item.id === selected?.id ? undefined : "secondary"}
+            aria-pressed={item.id === selected?.id} disabled={busy} onClick={() => setSelectedId(item.id)}>
             <strong>{item.topic}</strong>
-            <small>{item.status} · 已答 {item.answered_count} · 跳过 {item.skipped_count}</small>
+            <small>{STATUS_TEXT[item.status]} · 已答 {item.answered_count} · 跳过 {item.skipped_count}</small>
           </button>
         </li>)}
-        {!items.length && <li><small>还没有访谈。</small></li>}
+        {!items.length && <li><small>{loading ? "正在读取访谈…" : "还没有访谈。"}</small></li>}
       </ul>
     </section>
 
@@ -131,37 +189,41 @@ function InterviewBody() {
       {!selected ? <p>选择或创建一个访谈，逐题填写。</p> : <>
         <div className={styles.title}>
           <h2>{selected.topic}</h2>
-          <span>{selected.status} · 版本 {selected.revision}</span>
+          <span>{STATUS_TEXT[selected.status]}</span>
         </div>
-        <p>还剩 {selected.remaining_count} 题。跳过和暂停都会保留已答内容。</p>
+        <p>已答 {selected.answered_count} 题 · 跳过 {selected.skipped_count} 题 · 待处理 {selected.remaining_count} 题</p>
         <div className={styles.actions}>
           {selected.status === "active" && <button type="button" className="secondary"
-            onClick={() => void changeStatus("paused")}>暂停</button>}
+            disabled={busy} onClick={() => void changeStatus("paused")}>暂停</button>}
           {selected.status === "paused" && <button type="button" className="secondary"
-            onClick={() => void changeStatus("active")}>恢复</button>}
+            disabled={busy} onClick={() => void changeStatus("active")}>继续回答</button>}
           {selected.status !== "completed" && <button type="button" className="secondary"
-            onClick={() => void changeStatus("completed")}>完成访谈</button>}
+            disabled={busy} onClick={() => void changeStatus("completed")}>完成访谈</button>}
+          <button type="button" className="secondary" disabled={busy} onClick={() => void remove()}>
+            删除访谈
+          </button>
         </div>
         <div className={styles.extra}>
           {selected.questions.map((question, index) => (
-            <form key={`${selected.id}-${question.id}-${selected.revision}`}
+            <form key={`${selected.id}-${question.id}-${question.answered_at ?? "new"}`}
               className={styles.form} onSubmit={(event) => void saveQuestion(event, question.id)}>
               <label>{index + 1}. {question.prompt}
-                <textarea name="answer" rows={3} maxLength={4000}
+                <textarea name="answer" rows={3} maxLength={4000} required
                   defaultValue={question.answer ?? ""}
-                  disabled={selected.status === "completed" || question.skipped} />
+                  readOnly={busy || selected.status !== "active"} />
               </label>
-              <label><input type="checkbox" name="skipped" defaultChecked={question.skipped}
-                disabled={selected.status === "completed" || question.skipped} /> 跳过这题</label>
-              {!question.skipped && selected.status !== "completed"
-                && <button type="submit">保存本题</button>}
-              {question.skipped && <small>已跳过</small>}
+              {question.skipped && <small>已跳过{selected.status === "active" ? "，仍可补答。" : "。"}</small>}
+              {selected.status === "active" && <div className={styles.actions}>
+                <button type="submit" disabled={busy}>{question.skipped ? "保存补答" : "保存本题"}</button>
+                {!question.skipped && !question.answer && <button className="secondary" type="submit"
+                  value="skip" formNoValidate disabled={busy}>跳过这题</button>}
+              </div>}
             </form>
           ))}
         </div>
       </>}
-      {error && <p className={styles.error}>{error}</p>}
-      {notice && <p>{notice}</p>}
+      {error && <p role="alert" className={styles.error}>{error}</p>}
+      {notice && <p role="status">{notice}</p>}
     </section>
   </div>;
 }

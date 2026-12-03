@@ -4,6 +4,55 @@ import { expect, test } from "@playwright/test";
 
 const registrationSecret = process.env.E2E_PERSONAL_REGISTRATION_SECRET;
 
+test("interview preserves other drafts, allows skipped answers and removes private content", async ({ page }) => {
+  test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
+  await page.goto("/workspace");
+  await page.getByText("创建 Owner Token", { exact: true }).click();
+  await page.getByLabel("账号标识").fill(`interview-e2e-${randomUUID().slice(0, 8)}`);
+  await page.getByLabel("注册密钥").fill(registrationSecret!);
+  await page.getByRole("button", { name: "创建并连接" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/interview");
+  await page.getByLabel("主题").fill("合成访谈");
+  await page.getByLabel(/自定义问题/).fill("第一题？\n第二题？\n第三题？");
+  await page.getByRole("button", { name: "开始访谈" }).click();
+  await expect(page.getByRole("heading", { name: "合成访谈" })).toBeVisible();
+  const first = page.getByRole("textbox", { name: /第一题/ });
+  const second = page.getByRole("textbox", { name: /第二题/ });
+  const third = page.getByRole("textbox", { name: /第三题/ });
+  await first.fill("已保存的合成答案");
+  await second.fill("尚未保存的合成草稿");
+  await first.locator("xpath=ancestor::form").getByRole("button", { name: "保存本题" }).click();
+  await expect(page.getByRole("status")).toHaveText("已保存答案。");
+  await expect(second).toHaveValue("尚未保存的合成草稿");
+  await third.locator("xpath=ancestor::form").getByRole("button", { name: "跳过这题" }).click();
+  await expect(page.getByRole("status")).toHaveText("已跳过这道题。");
+  await page.getByRole("button", { name: "暂停", exact: true }).click();
+  await expect(second).not.toBeEditable();
+  await expect(second).toHaveValue("尚未保存的合成草稿");
+  await page.reload();
+  await expect(first).toHaveValue("已保存的合成答案");
+  await expect(third).not.toBeEditable();
+  await page.getByRole("button", { name: "继续回答" }).click();
+  await third.fill("原先跳过，现在补答");
+  await page.getByRole("button", { name: "保存补答" }).click();
+  await expect(page.getByRole("status")).toHaveText("已保存答案。");
+  await expect(third).toHaveValue("原先跳过，现在补答");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await page.getByRole("button", { name: "删除访谈" }).click();
+  await expect(first).toHaveValue("已保存的合成答案");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "删除访谈" }).click();
+  await expect(page.getByRole("status")).toHaveText("已删除本次访谈。");
+  await page.reload();
+  await expect(page.getByText("还没有访谈。", { exact: true })).toBeVisible();
+  await expect(first).toHaveCount(0);
+});
+
 test("signed-in personal workbench saves, plans, reviews and exports real data", async ({ page }) => {
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   const stamp = randomUUID().slice(0, 8);

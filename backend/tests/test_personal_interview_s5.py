@@ -3,6 +3,7 @@ import uuid
 import pytest
 
 from app.core.config import get_settings
+from app.models.personal_interview import PersonalInterview
 from app.schemas.personal_interview import InterviewInput
 from app.services import personal_interview as interviews
 
@@ -55,10 +56,12 @@ async def test_interview_skip_pause_resume_and_owner_isolation(client, private_d
     })
     assert duplicate.status_code == 201 and duplicate.json()["id"] == session["id"]
 
-    answered = await client.post(f"{INTERVIEWS}/{session['id']}/answer", headers=owner, json={
+    answer_input = {
         "request_key": key(), "revision": session["revision"],
         "question_id": session["questions"][0]["id"], "answer": "在完成一个项目",
-    })
+    }
+    answer_url = f"{INTERVIEWS}/{session['id']}/answer"
+    answered = await client.post(answer_url, headers=owner, json=answer_input)
     assert answered.status_code == 200, answered.text
     assert answered.json()["revision"] == 2
     assert answered.json()["answered_count"] == 1
@@ -71,6 +74,12 @@ async def test_interview_skip_pause_resume_and_owner_isolation(client, private_d
     assert skipped.json()["revision"] == 3
     assert skipped.json()["skipped_count"] == 1
     assert skipped.json()["remaining_count"] == 1
+    retry = await client.post(answer_url, headers=owner, json=answer_input)
+    assert retry.status_code == 200 and retry.json()["revision"] == 3
+    misused_key = await client.post(answer_url, headers=owner, json={
+        **answer_input, "question_id": session["questions"][2]["id"], "revision": 3,
+    })
+    assert misused_key.status_code == 409
 
     stale = await client.post(f"{INTERVIEWS}/{session['id']}/answer", headers=owner, json={
         "request_key": key(), "revision": 2,
@@ -82,6 +91,10 @@ async def test_interview_skip_pause_resume_and_owner_isolation(client, private_d
         "revision": 3, "status": "paused",
     })
     assert paused.status_code == 200 and paused.json()["status"] == "paused"
+    paused_write = await client.post(answer_url, headers=owner, json={
+        **answer_input, "request_key": key(), "revision": 4, "answer": "暂停期间的编辑",
+    })
+    assert paused_write.status_code == 409
     resumed = await client.post(f"{INTERVIEWS}/{session['id']}/status", headers=owner, json={
         "revision": 4, "status": "active",
     })
@@ -117,6 +130,35 @@ async def test_interview_export_and_purge(session_factory):
         await db.commit()
         exported = await interviews.export_interview_data(db, user_id)
         assert len(exported) == 1 and exported[0]["id"] == row.id
-        await interviews.purge_interviews(db, user_id)
+        await interviews.forget_interview(db, user_id, row.id, row.revision)
         await db.commit()
         assert await interviews.export_interview_data(db, user_id) == []
+        tombstone = await db.get(PersonalInterview, row.id)
+        assert tombstone.deleted_at is not None
+        assert (tombstone.topic, tombstone.questions, tombstone.answers) == ("", [], {})
+        await interviews.purge_interviews(db, user_id)
+        await db.commit()
+        assert await db.get(PersonalInterview, row.id) is None
+
+
+async def test_interview_delete_scrubs_answers_and_blocks_old_create_retry(client, private_desktop):
+    owner = await register(client, "interview-owner")
+    other = await register(client, "interview-other")
+    payload = {"request_key": key(), "topic": "合成隐私访谈", "questions": ["合成问题？"]}
+    created = (await client.post(INTERVIEWS, headers=owner, json=payload)).json()
+    url = f"{INTERVIEWS}/{created['id']}"
+    answered = await client.post(f"{url}/answer", headers=owner, json={
+        "request_key": key(), "revision": 1,
+        "question_id": created["questions"][0]["id"], "answer": "合成的私人回答",
+    })
+    assert answered.status_code == 200
+    assert (await client.delete(f"{url}?revision=2", headers=other)).status_code == 404
+    assert (await client.delete(f"{url}?revision=1", headers=owner)).status_code == 409
+    removed = await client.delete(f"{url}?revision=2", headers=owner)
+    assert removed.status_code == 204 and removed.headers["cache-control"] == "no-store"
+    assert (await client.get(url, headers=owner)).status_code == 404
+    assert (await client.get(INTERVIEWS, headers=owner)).json() == []
+    assert (await client.post(INTERVIEWS, headers=owner, json=payload)).status_code == 409
+    archive = await client.get("/api/v1/privacy/interview-owner/export", headers=owner)
+    assert archive.status_code == 200
+    assert archive.json()["personal_interviews"] == []
