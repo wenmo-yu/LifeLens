@@ -415,8 +415,9 @@ async def _generate_content(
     if artifact_type == "personal_manual":
         # S13：个人说明书始终使用当前有效陈述，不复用历史复盘快照。
         spec = await profile.spec_view(db, user_id)
-        claims = [item.model_dump(mode="json") for item in spec.confirmed]
-        claims.extend(item.model_dump(mode="json") for item in spec.unknown_start)
+        claims = [
+            item.model_dump(mode="json") for item in spec.confirmed if _exportable_claim(item)
+        ]
         source_refs = [item["id"] for item in claims]
     manifest = {
         "schema_version": SCHEMA_VERSION,
@@ -430,6 +431,9 @@ async def _generate_content(
     }
     lines = [f"# LifeLens {artifact_type}", ""]
     if artifact_type == "personal_manual":
+        manifest["inputs"] = [
+            {"type": "claim", "id": item["id"], "revision": item["revision"]} for item in claims
+        ]
         grouped: dict[str, list[dict]] = {}
         for item in claims:
             grouped.setdefault(str(item.get("subject_key") or "other"), []).append(item)
@@ -439,14 +443,18 @@ async def _generate_content(
         for subject, items in sorted(grouped.items()):
             lines.append(f"### {subject}")
             for item in items:
-                kind = str(item.get("kind") or "self_report")
+                kind = {
+                    "fact": "事实", "self_report": "自述", "preference": "偏好",
+                    "reflection": "反思",
+                    "hypothesis": "假设", "intention": "意向",
+                }.get(item.get("kind"), "自述")
                 start = item.get("valid_from") or "起始时间未知"
                 end = item.get("valid_to") or "当前有效"
                 lines.append(f"- {item['excerpt']}（类型：{kind}；{start} 至 {end}）")
         lines.extend([
             "", "## 当前目标与未知项",
             "- 目标与约束请结合人生规划查看；起始未知的陈述仍需按上面标注理解。",
-            "", "假设、私密内容和原始聊天未纳入本说明书；本文件是用户可读视图，不是事实源。",
+            "", "说明书仅汇总允许导出的陈述。假设和意向均按类型标注。",
         ])
     elif artifact_type == "life_plan":
         lines.append("## 当前目标")
@@ -517,14 +525,14 @@ async def preview_context_pack(
     if selection.claim_ids:
         spec = await profile.spec_view(db, user_id)
         claims = {
-            item.id: item for item in [*spec.confirmed, *spec.unknown_start]
-            if item.privacy_scope == "personal"
+            item.id: item for item in spec.confirmed if _exportable_claim(item)
         }
         for claim_id in dict.fromkeys(selection.claim_ids):
             item = claims.get(claim_id)
             if item is None:
                 raise ReflectionConflict("所选陈述已不可用于上下文包")
-            lines.extend(["## 个人陈述", item.excerpt, ""])
+            category = {"hypothesis": " · 假设", "intention": " · 意向"}.get(item.kind, "")
+            lines.extend([f"## 个人陈述{category}", item.excerpt, ""])
             inputs.append({"type": "claim", "id": item.id, "revision": item.revision})
     for goal_id in dict.fromkeys(selection.goal_ids):
         goal = await planning.read_goal(db, user_id, goal_id)
@@ -668,6 +676,21 @@ async def read_artifact(
     if row is None:
         raise LookupError("找不到该产物版本")
     return _artifact_view(row)
+
+
+def _exportable_claim(claim) -> bool:
+    return claim.privacy_scope == "personal" and profile.allows_purpose(claim, "export")
+
+
+async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> None:
+    if artifact.artifact_type != "personal_manual" or not artifact.source_refs:
+        return
+    claims = await db.scalars(select(PersonalClaim).where(
+        PersonalClaim.user_id == user_id, PersonalClaim.id.in_(artifact.source_refs),
+        PersonalClaim.deleted_at.is_(None),
+    ))
+    if {claim.id for claim in claims if _exportable_claim(claim)} != set(artifact.source_refs):
+        raise ReflectionConflict("此版本含不可导出的陈述，请用当前资料重新生成说明书")
 
 
 def render_artifact(artifact, export_format: str) -> tuple[str, str]:

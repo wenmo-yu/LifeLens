@@ -84,9 +84,8 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
         ) for row in records_page)
     if "claim" in allowed_types:
         claims = await profile.list_claims(db, owner)
-        allowed_scopes = profile.PURPOSE_SCOPES[purpose]
         for row in claims:
-            if row.approval_status != "confirmed" or row.privacy_scope not in allowed_scopes:
+            if row.approval_status != "confirmed" or not profile.allows_purpose(row, purpose):
                 continue
             items.append(_item(
                 source_type="claim", identifier=row.id, revision=row.revision,
@@ -138,13 +137,20 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
 async def list_personal_claims(db, owner: str, args: dict, _context) -> dict:
     """Read explicitly selected confirmed claims with purpose/privacy enforcement."""
     purpose = _purpose(args)
-    allowed = profile.PURPOSE_SCOPES[purpose]
+    identifiers = _ids(args, "claim_ids")
+    if not identifiers:
+        return {"claims": []}
+    current = {
+        claim.id: claim for claim in await profile.list_claims(db, owner, claim_ids=identifiers)
+    }
     result = []
-    for identifier in _ids(args, "claim_ids"):
-        claim = await profile.read_claim(db, owner, identifier)
-        if claim.approval_status != "confirmed" or claim.privacy_scope not in allowed:
+    for identifier in identifiers:
+        claim = current.get(identifier)
+        if claim is None or (
+            claim.approval_status != "confirmed" or not profile.allows_purpose(claim, purpose)
+        ):
             raise LookupError("所选陈述不属于该用途")
-        result.append(claim.model_dump(mode="json"))
+        result.append(profile.for_context(claim).model_dump(mode="json"))
     return {"claims": result}
 
 

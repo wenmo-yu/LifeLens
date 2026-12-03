@@ -4,7 +4,7 @@ from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.career_documents import Section
 from app.schemas.personal_planning import (
@@ -12,6 +12,13 @@ from app.schemas.personal_planning import (
     DecisionModelTarget,
     PlanActionInput,
     PlanRevisions,
+)
+from app.schemas.personal_profile import (
+    ClaimKind,
+    ClaimPurpose,
+    ClaimUse,
+    DatePrecision,
+    SubjectKey,
 )
 
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=700)]
@@ -159,9 +166,35 @@ class ReviewAdoption(_Strict):
     result: ReviewOutput
 
 
+class ExtractClaimEdit(ClaimUse):
+    subject_key: SubjectKey | None = None
+    kind: ClaimKind | None = None
+    valid_from: date | None = None
+    valid_to: date | None = None
+    date_precision: DatePrecision = "unknown"
+    privacy_scope: Literal["personal", "sensitive"] = "sensitive"
+    allowed_purposes: list[ClaimPurpose] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def coherent_dates(self):
+        if self.valid_from and self.valid_to and self.valid_from >= self.valid_to:
+            raise ValueError("失效日期必须晚于生效日期")
+        bounds = [bound for bound in (self.valid_from, self.valid_to) if bound is not None]
+        if bounds and self.date_precision == "unknown":
+            raise ValueError("填写日期后请选择日期精度")
+        if self.date_precision == "month" and any(bound.day != 1 for bound in bounds):
+            raise ValueError("按月记录时使用当月第一天")
+        if self.date_precision == "year" and any(
+            (bound.month, bound.day) != (1, 1) for bound in bounds
+        ):
+            raise ValueError("按年记录时使用当年第一天")
+        return self
+
+
 class ExtractEdit(_Strict):
     index: int = Field(ge=0, le=9)
     text: str = Field(min_length=1, max_length=500)
+    claim: ExtractClaimEdit | None = None
     event_date: date | None = None
     decision_options: list[Note] = Field(default_factory=list, max_length=10)
     career_section: Section | None = None
@@ -178,6 +211,7 @@ class ExtractAdoption(_Strict):
 
 
 class AdoptedCandidate(BaseModel):
+    index: int
     id: str
     kind: str
     approval_status: Literal["confirmed"]

@@ -1,28 +1,52 @@
 """S2 时序陈述与个人说明书的 API 结构。"""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 ClaimKind = Literal[
     "fact", "self_report", "preference", "reflection", "hypothesis", "intention"
 ]
 DatePrecision = Literal["day", "month", "year", "unknown"]
 PrivacyScope = Literal["personal", "sensitive"]
+ClaimPurpose = Literal["self", "planning", "export"]
+SubjectKey = Annotated[
+    str, StringConstraints(min_length=3, max_length=120, pattern=r"^[a-z][a-z0-9_.+-]*$"),
+]
 
 
-class ClaimDraft(BaseModel):
+class ClaimUse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    subject_key: str = Field(min_length=3, max_length=120,
-                             pattern=r"^[a-z][a-z0-9_.+-]*$")
+    privacy_scope: PrivacyScope = "personal"
+    allowed_purposes: list[ClaimPurpose] | None = Field(default=None, max_length=3)
+
+    @model_validator(mode="after")
+    def coherent_purposes(self):
+        if self.allowed_purposes is not None:
+            purposes = set(self.allowed_purposes)
+            if len(purposes) != len(self.allowed_purposes):
+                raise ValueError("陈述用途不能重复")
+            if self.privacy_scope == "sensitive" and purposes - {"self"}:
+                raise ValueError("私密陈述只可选择用于个人助手")
+        return self
+
+
+class ClaimDraft(ClaimUse):
+    subject_key: SubjectKey
     kind: ClaimKind
     value: dict[str, object] = Field(default_factory=dict)
     valid_from: date | None = None
     valid_to: date | None = None
     date_precision: DatePrecision = "day"
-    privacy_scope: PrivacyScope = "personal"
     source_refs: list[str] = Field(default_factory=list, max_length=50)
 
     @field_validator("source_refs")
@@ -56,6 +80,7 @@ class ClaimRead(BaseModel):
     source_refs: list[str]
     supersedes_id: str | None
     privacy_scope: PrivacyScope
+    allowed_purposes: list[ClaimPurpose] | None = None
     excerpt: str
 
 

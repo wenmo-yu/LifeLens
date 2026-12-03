@@ -224,10 +224,10 @@ function ReviewBody() {
               }), `${label}草稿已生成，可编辑后再导出。`);
             }}>生成{label}</button>)}
         </div>
-        {modelAvailable && reportReviewId && reviews.some((item) => (
-          item.id === reportReviewId && item.status === "confirmed"
-        )) && <PersonalModelTask<ModelReview> key={reportReviewId} label="预览 AI 复盘资料"
-          selection={{ operation: "review_analysis", source_id: reportReviewId }}
+        {modelAvailable && <PersonalModelTask<ModelReview> key={reportReviewId} label="预览 AI 复盘资料"
+          recoveryKey="lifelens:review-analysis"
+          selection={reviews.some((item) => item.id === reportReviewId && item.status === "confirmed")
+            ? { operation: "review_analysis", source_id: reportReviewId } : null}
           render={(task, result, finish) => <>
             <h3>AI 观察与建议</h3>
             <ul>{[...result.observations, ...result.next_steps].map((item, index) => <li key={index}>{item}</li>)}</ul>
@@ -284,7 +284,8 @@ function ContextPackForm({ reviews, onSaved }: {
       ]);
       setInputs([
         ...[...spec.confirmed, ...spec.unknown_start]
-          .filter((claim) => claim.privacy_scope === "personal")
+          .filter((claim) => claim.privacy_scope === "personal"
+            && (claim.allowed_purposes == null || claim.allowed_purposes.includes("export")))
           .map((claim) => ({ field: "claim_ids", id: claim.id, label: claim.excerpt })),
         ...goals.map((goal) => ({ field: "goal_ids", id: goal.id, label: goal.title })),
         ...decisions.map((decision) => ({

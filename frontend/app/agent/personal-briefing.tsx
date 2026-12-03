@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { PersonalModelTask, usePersonalModelCapabilities } from "@/components/personal-model-task";
+import { PlanningClaims } from "@/components/planning-claims";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   adoptModelPlan, listGoals, listPersonalRecords, searchPersonalSources,
@@ -56,7 +57,8 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
   const [sourceQuery, setSourceQuery] = useState("");
   const [error, setError] = useState("");
   const [selection, setSelection] = useState<PersonalModelSelection | null>(null);
-  const [planning, setPlanning] = useState<PersonalModelSelection | null>(null);
+  const [planning, setPlanning] = useState<Extract<PersonalModelSelection, { operation: "plan_options" }> | null>(null);
+  const [planningClaims, setPlanningClaims] = useState<string[]>([]);
   const [rankSelection, setRankSelection] = useState<PersonalModelSelection | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -220,9 +222,10 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
           </form> : <p>本次对话已达到五轮。可以用当前资料开启新对话。</p>}
           <div className={styles.actions}>
             {confirmed.goal_ids.length > 0 && <button type="button" className="secondary" onClick={() => {
+              setPlanningClaims([]);
               setPlanning({
                 operation: "plan_options", week: confirmed.week, goal_ids: confirmed.goal_ids,
-                claim_ids: confirmed.claim_ids, decision_ids: confirmed.decision_ids,
+                decision_ids: confirmed.decision_ids,
                 career_entry_ids: confirmed.career_entry_ids,
               });
             }}>用所选目标比较方案</button>}
@@ -233,8 +236,10 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
           </div>
         </>}
       </>} />}
+    {planning && <PlanningClaims selected={planningClaims} onChange={setPlanningClaims} />}
     {available && <PersonalModelTask<PlanningOptions> recoveryKey={`${recovery}:plan`}
-      selection={planning} label="预览助理规划资料" render={(task, result) =>
+      selection={planning && { ...planning, claim_ids: planningClaims }}
+      label="预览助理规划资料" render={(task, result) =>
         <AgentPlanApproval task={task} result={result} />} />}
   </div>;
 }

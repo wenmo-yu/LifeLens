@@ -583,6 +583,8 @@ export async function downloadPersonalRecords(items: PersonalRecordSelection[], 
   return (await localPersonalFetch("/records/export", { method: "POST", body: JSON.stringify({ items, format }) })).blob();
 }
 
+export type ClaimPurpose = "self" | "planning" | "export";
+
 export type ProfileClaim = {
   id: string;
   revision: number;
@@ -596,6 +598,7 @@ export type ProfileClaim = {
   known_to: string | null;
   approval_status: string;
   privacy_scope: string;
+  allowed_purposes?: ClaimPurpose[] | null;
   source_refs: string[];
   excerpt: string;
 };
@@ -625,6 +628,7 @@ export type ControlledContext = {
   policy_version: string;
   claims: ProfileClaim[];
   excluded_count: number;
+  cursor?: string | null;
   manifest: Record<string, unknown>;
 };
 
@@ -668,6 +672,10 @@ export async function listProfileClaims(signal?: AbortSignal) {
   return (await localPersonalFetch("/profile/claims", { signal })).json() as Promise<ProfileClaim[]>;
 }
 
+export async function readProfileClaim(id: string, signal?: AbortSignal) {
+  return (await localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}`, { signal })).json() as Promise<ProfileClaim>;
+}
+
 export type PersonalSourceCandidate = {
   source_type: "record" | "claim" | "goal" | "decision" | "career";
   id: string;
@@ -683,10 +691,12 @@ export type PersonalSourceCandidate = {
 
 export async function searchPersonalSources(
   query: string, offset: number, limit: number, signal?: AbortSignal,
+  filters?: { purpose: ClaimPurpose; types?: PersonalSourceCandidate["source_type"][] },
 ) {
   const params = new URLSearchParams({
-    query, purpose: "self", offset: String(offset), limit: String(limit),
+    query, purpose: filters?.purpose ?? "self", offset: String(offset), limit: String(limit),
   });
+  filters?.types?.forEach((type) => params.append("source_types", type));
   return (await localPersonalFetch(`/sources/search?${params}`, { signal })).json() as Promise<{
     items: PersonalSourceCandidate[]; total: number; offset: number;
   }>;
@@ -714,8 +724,13 @@ export function readPersonalSpec() {
   return localPersonalFetch("/profile/spec").then((response) => response.json() as Promise<PersonalSpec>);
 }
 
-export function readControlledContext(purpose: string) {
-  return localPersonalFetch(`/profile/context?purpose=${encodeURIComponent(purpose)}`)
+export function readControlledContext(purpose: string, options?: {
+  budget?: number; cursor?: string; signal?: AbortSignal;
+}) {
+  const params = new URLSearchParams({ purpose });
+  if (options?.budget !== undefined) params.set("budget_chars", String(options.budget));
+  if (options?.cursor) params.set("cursor", options.cursor);
+  return localPersonalFetch(`/profile/context?${params}`, { signal: options?.signal })
     .then((response) => response.json() as Promise<ControlledContext>);
 }
 
@@ -2094,6 +2109,7 @@ export type PersonalModelRecovery<T> = {
   result?: T;
   plan_id?: string;
   plan_week?: string;
+  adopted_candidates?: AdoptedExtractionCandidate[];
 };
 
 export function recoverPersonalModel<T>(id: string, signal: AbortSignal) {
@@ -2138,14 +2154,20 @@ export function adoptModelReview(id: string, result: ModelReview) {
 
 export type ExtractionApproval = {
   index: number; text: string; event_date?: string; decision_options?: string[];
+  claim?: {
+    subject_key?: string; kind: string; valid_from?: string; valid_to?: string;
+    date_precision: string; privacy_scope: string; allowed_purposes: ClaimPurpose[];
+  };
   career_section?: string; career_title?: string; week?: string; capacity_minutes?: number;
   week_goal?: string; time_zone?: string;
 };
 
+export type AdoptedExtractionCandidate = { index: number; id: string; kind: string };
+
 export function adoptModelExtraction(
   id: string, result: ModelExtraction, selected: ExtractionApproval[],
 ) {
-  return request<{ id: string; kind: string }[]>(`/personal/model-tasks/${id}/extraction`, {
+  return request<AdoptedExtractionCandidate[]>(`/personal/model-tasks/${id}/extraction`, {
     method: "POST", body: JSON.stringify({ result, selected }),
   });
 }
@@ -2153,6 +2175,7 @@ export function adoptModelExtraction(
 export function listModelImportMessages(batchId: string, offset: number, signal: AbortSignal) {
   return request<{
     items: { id: string; content: string; occurred_at: string | null }[];
+    total: number;
     next_offset: number | null;
   }>(`/personal/model-imports/${encodeURIComponent(batchId)}/messages?offset=${offset}`, { signal });
 }

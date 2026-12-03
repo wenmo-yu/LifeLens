@@ -139,7 +139,7 @@ async def test_claims_bitemporal_ownership_and_context(client, private_desktop):
     context = (await client.get(
         "/api/v1/personal/profile/context", headers=owner, params={"purpose": "planning"}
     )).json()
-    assert context["policy_version"] == "s2-context-1"
+    assert context["policy_version"] == "s2-context-2"
     assert context["purpose"] == "planning" and context["excluded_count"] >= 1
     assert all(item["privacy_scope"] == "personal" for item in context["claims"])
     assert context["manifest"]["claim_ids"] == [item["id"] for item in context["claims"]]

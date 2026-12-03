@@ -1,7 +1,7 @@
 "use client";
 
 import { SiteHeader } from "@/components/site-chrome";
-import { ExtractionCandidates } from "@/components/model-extraction";
+import { ExtractionCandidates, ExtractionReceipts } from "@/components/model-extraction";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import {
   SESSION_CHANGE, adoptModelFollowup, answerInterview, changeInterviewStatus, createInterview, deleteInterview,
@@ -260,6 +260,7 @@ function InterviewModel({ interview, busy, onAdopt }: {
     </fieldset>
     {interview.status === "active" && interview.questions.length < 20 && <PersonalModelTask<FollowupCandidate>
       key={`followup-${key}`} label="预览追问资料"
+      recoveryKey={`lifelens:followup:interview:${interview.id}`}
       selection={selected.length ? { ...source, operation: "interview_followup" } : null}
       render={(task, candidate) => <>
         <h3>候选追问</h3><p>{candidate.question}</p><p>{candidate.reason}</p>
@@ -267,8 +268,11 @@ function InterviewModel({ interview, busy, onAdopt }: {
       </>}
     />}
     <PersonalModelTask<ModelExtraction> key={`extract-${key}`} label="预览陈述提取资料"
+      recoveryKey={`lifelens:extract:interview:${interview.id}`}
       selection={selected.length ? { ...source, operation: "interview_extract" } : null}
-      render={(task, extraction) => <ExtractionCandidates task={task} extraction={extraction} />}
+      render={(task, extraction, finish, _selection, receipts) =>
+        <ExtractionCandidates task={task} extraction={extraction} receipts={receipts} finish={finish} />}
+      renderReceipts={(saved) => <ExtractionReceipts saved={saved} />}
     />
   </section>;
 }

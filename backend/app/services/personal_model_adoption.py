@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.career_documents import CareerDossier
 from app.schemas.career_documents import DossierEntry, DossierWrite
-from app.schemas.personal_model import ExtractEdit, ExtractedItem
+from app.schemas.personal_model import ExtractClaimEdit, ExtractEdit, ExtractedItem
 from app.schemas.personal_planning import DecisionInput, GoalInput
 from app.schemas.personal_record import RecordInput
 from app.schemas.personal_week import WeekCapacity
@@ -41,12 +41,18 @@ async def apply_candidate(
     key = _candidate_key(owner, source, candidate, entry)
     kind = candidate.kind
     if kind in {"preference", "reflection"}:
+        metadata = entry.claim or ExtractClaimEdit()
+        fields = metadata.model_dump(exclude={"kind", "subject_key"})
         item = await profile.create_claim(db, owner, {
-            "subject_key": f"custom.ai.{kind}", "kind": kind,
+            **fields,
+            "subject_key": metadata.subject_key or f"custom.ai.{kind}",
+            "kind": metadata.kind or kind,
             "value": {"text": text, "source_quote": candidate.quote},
-            "date_precision": "unknown", "privacy_scope": "sensitive", "source_refs": [source],
+            "source_refs": [source],
         }, approved=True, request_key=key)
         return _saved("claim", item.id)
+    if entry.claim is not None:
+        raise ValueError("只有保存到个人档案的候选可以设置陈述用途")
     if kind == "event":
         record = await records.create_record(
             db, owner, key, RecordInput(body=text, event_date=entry.event_date),

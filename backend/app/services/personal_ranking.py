@@ -93,7 +93,9 @@ async def run(
                 client, destination.endpoint, headers, request, MAX_RESPONSE_BYTES,
             )
         ranking = _ranking(operation, response, len(inputs["documents"]))
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError) as exc:
+    except (httpx.TimeoutException, TimeoutError) as exc:
+        raise ModelUnavailable("timeout") from exc
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise ModelUnavailable("ranking_unavailable") from exc
     usage = response.get("usage")
     tokens = usage.get("total_tokens") if isinstance(usage, dict) else None

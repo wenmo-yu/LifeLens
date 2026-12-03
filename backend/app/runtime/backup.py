@@ -41,6 +41,11 @@ def _revoke_snapshot_model_tasks(connection: sqlite3.Connection) -> None:
                 "WHERE operation <> 'decision' AND status = 'completed'"
             )
             connection.execute(
+                "UPDATE personal_decision_model_tasks SET authorization = "
+                "json_remove(authorization, '$.saved_result', '$.source_snapshot') "
+                "WHERE operation <> 'decision'"
+            )
+            connection.execute(
                 "DELETE FROM personal_decision_model_tasks "
                 "WHERE operation IN ('personal_briefing', 'personal_embedding', 'personal_rerank') "
                 "OR (operation = 'plan_options' AND status <> 'applied')"

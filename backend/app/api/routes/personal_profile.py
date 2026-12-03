@@ -113,7 +113,7 @@ async def read_context(
     valid_at: date | None = None,
     known_at: datetime | None = None,
     budget_chars: Annotated[int | None, Query(ge=200, le=20_000)] = None,
-    cursor: str | None = None,
+    cursor: Annotated[str | None, Query(max_length=320)] = None,
 ) -> ContextRead:
     owner = await personal_owner(db, authorization, "read")
     try:

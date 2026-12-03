@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { PersonalModelTask } from "@/components/personal-model-task";
+import { PlanningClaims } from "@/components/planning-claims";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { SiteHeader } from "@/components/site-chrome";
 import {
@@ -92,6 +93,7 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [editingPlan, setEditingPlan] = useState<PersonalPlan | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [claimIds, setClaimIds] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -290,11 +292,13 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
     {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
       <h2>AI 方案比较</h2>
       <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
+      <PlanningClaims selected={claimIds} onChange={setClaimIds} />
       <PersonalModelTask<PlanningOptions>
-        key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}`}
+        key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}:${claimIds.join(",")}`}
+        recoveryKey={`lifelens:planning:${week}`}
         label="预览规划资料"
         selection={ledger && selected.length >= 1 && selected.length <= 6
-          ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id } : null}
+          ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id, claim_ids: claimIds } : null}
         render={(task, result, finish) => <>
           {!!result.pinned_actions.length && <p>保留已有投入的行动及其前置{" "}
             {result.pinned_actions.map((item) => item.title).join("、")}

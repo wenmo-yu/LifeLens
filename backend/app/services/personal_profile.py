@@ -1,6 +1,8 @@
 """Temporal personal claims, personal specification and controlled context."""
 
 import base64
+import hashlib
+import json
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
@@ -14,10 +16,10 @@ from app.models.personal_profile import (
     PersonalImportMessage,
 )
 from app.runtime.store import check_write_scope, scope
-from app.schemas.personal_profile import ClaimRead, ContextRead, SpecRead
+from app.schemas.personal_profile import ClaimRead, ClaimUse, ContextRead, SpecRead
 
 PERSONAL_CLAIM_DELETION = "personal-claim-deletion"
-POLICY_VERSION = "s2-context-1"
+POLICY_VERSION = "s2-context-2"
 CARDINALITY = {
     "preferences.learning_method": "single",
     "self_report.current_focus": "single",
@@ -34,6 +36,17 @@ ACTIVE = {"proposed", "confirmed"}
 
 class ClaimError(ValueError):
     pass
+
+
+def allows_purpose(claim: PersonalClaim | ClaimRead, purpose: str) -> bool:
+    return claim.privacy_scope in PURPOSE_SCOPES[purpose] and (
+        claim.allowed_purposes is None or purpose in claim.allowed_purposes
+    )
+
+
+def for_context(claim: ClaimRead) -> ClaimRead:
+    value = {key: item for key, item in claim.value.items() if key != "source_quote"}
+    return claim.model_copy(update={"value": value})
 
 
 def _utc(value: datetime) -> datetime:
@@ -72,6 +85,7 @@ def _view(row: PersonalClaim, version: PersonalClaimVersion) -> ClaimRead:
         source_refs=version.source_refs,
         supersedes_id=version.supersedes_id,
         privacy_scope=row.privacy_scope,  # type: ignore[arg-type]
+        allowed_purposes=row.allowed_purposes,
         excerpt=version.context_excerpt,
     )
 
@@ -142,6 +156,11 @@ async def create_claim(
 ) -> ClaimRead:
     await check_write_scope(session, user_id)
     data = _as_dict(payload)
+    use = ClaimUse(
+        privacy_scope=data.get("privacy_scope") or "personal",
+        allowed_purposes=data.get("allowed_purposes"),
+    )
+    precision = data.get("date_precision") or "unknown"
     if request_key:
         existing = await session.scalar(
             select(PersonalClaim).where(
@@ -152,14 +171,14 @@ async def create_claim(
         if existing is not None:
             if existing.deleted_at is not None:
                 raise ClaimError("该陈述已撤回")
-            versions = (await session.execute(
+            first = await session.scalar(
                 select(PersonalClaimVersion).where(
-                    PersonalClaimVersion.claim_id == existing.id
-                ).order_by(PersonalClaimVersion.revision.desc()).limit(1)
-            )).scalars().all()
-            if versions:
+                    PersonalClaimVersion.claim_id == existing.id,
+                    PersonalClaimVersion.revision == 1,
+                )
+            )
+            if first is not None:
                 # B31：同一幂等键必须对应同一 payload；不能静默返回不同内容的结果。
-                first = versions[0]
                 expected = {
                     "subject_key": existing.subject_key,
                     "kind": existing.kind,
@@ -167,6 +186,8 @@ async def create_claim(
                     "valid_from": first.valid_from.isoformat() if first.valid_from else None,
                     "valid_to": first.valid_to.isoformat() if first.valid_to else None,
                     "privacy_scope": existing.privacy_scope,
+                    "allowed_purposes": existing.allowed_purposes,
+                    "date_precision": first.date_precision,
                     "source_refs": sorted(first.source_refs or []),
                 }
                 supplied = {
@@ -175,7 +196,9 @@ async def create_claim(
                     "value": data.get("value") or {},
                     "valid_from": str(data.get("valid_from")) if data.get("valid_from") else None,
                     "valid_to": str(data.get("valid_to")) if data.get("valid_to") else None,
-                    "privacy_scope": str(data.get("privacy_scope") or "personal"),
+                    "privacy_scope": use.privacy_scope,
+                    "allowed_purposes": use.allowed_purposes,
+                    "date_precision": precision,
                     "source_refs": sorted(data.get("source_refs") or []),
                 }
                 if supplied != expected:
@@ -199,13 +222,9 @@ async def create_claim(
         valid_from = date.fromisoformat(valid_from)
     if isinstance(valid_to, str):
         valid_to = date.fromisoformat(valid_to)
-    if valid_from and valid_to and valid_from > valid_to:
+    if valid_from and valid_to and valid_from >= valid_to:
         raise ClaimError("有效区间顺序错误")
-    privacy = data.get("privacy_scope") or "personal"
-    if privacy not in PURPOSE_SCOPES["self"]:
-        raise ClaimError("隐私范围无效")
     kind = data.get("kind") or "self_report"
-    precision = data.get("date_precision") or "unknown"
 
     if approved and cardinality == "single":
         await _supersede(session, user_id, subject_key, now, valid_from, valid_to)
@@ -214,7 +233,8 @@ async def create_claim(
         id=str(uuid4()), user_id=user_id,
         request_key=request_key or str(uuid4()),
         subject_key=subject_key, kind=str(kind),
-        privacy_scope=str(privacy), revision=1, created_at=now,
+        privacy_scope=use.privacy_scope, allowed_purposes=use.allowed_purposes,
+        revision=1, created_at=now,
     )
     session.add(row)
     version = PersonalClaimVersion(
@@ -315,9 +335,9 @@ async def _supersede(
 
 
 async def _versions(
-    session: AsyncSession, user_id: str,
+    session: AsyncSession, user_id: str, claim_ids: list[str] | None = None,
 ) -> list[tuple[PersonalClaim, PersonalClaimVersion]]:
-    result = await session.execute(
+    query = (
         select(PersonalClaim, PersonalClaimVersion).join(
             PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
         ).where(
@@ -325,6 +345,9 @@ async def _versions(
             PersonalClaim.deleted_at.is_(None),
         ).order_by(PersonalClaim.subject_key, PersonalClaim.id, PersonalClaimVersion.revision)
     )
+    if claim_ids is not None:
+        query = query.where(PersonalClaim.id.in_(claim_ids))
+    result = await session.execute(query)
     return [(row, version) for row, version in result.all()]
 
 
@@ -373,10 +396,11 @@ async def list_claims(
     known_at: datetime | None = None,
     *,
     strict_history: bool = False,
+    claim_ids: list[str] | None = None,
 ) -> list[ClaimRead]:
     valid_at = valid_at or date.today()
     known_at = _utc(known_at) if known_at else datetime.now(UTC)
-    items = await _versions(session, user_id)
+    items = await _versions(session, user_id, claim_ids)
     matched = _matching(items, valid_at, known_at, strict_history=strict_history)
     result = [_view(row, version) for row, version in matched]
     return sorted(result, key=lambda item: (item.subject_key, item.id))
@@ -613,43 +637,43 @@ async def context_view(
         raise ClaimError("上下文预算需在 200 到 20000 字符之间")
     selected_date = valid_at or date.today()
     selected_time = _utc(known_at) if known_at else datetime.now(UTC)
-    allowed = PURPOSE_SCOPES[purpose]
     items = await _versions(session, user_id)
     matched = _matching(items, selected_date, selected_time)
     claims: list[ClaimRead] = []
     excluded = len({row.id for row, _ in items}) - len(matched)
     for row, version in matched:
-        if version.approval_status != "confirmed" or row.privacy_scope not in allowed:
+        if version.approval_status != "confirmed" or not allows_purpose(row, purpose):
             excluded += 1
             continue
         # B07：_matching 已按 (valid_at, known_at) 正确筛选有限期记录，
         # 不再二次排除所有带 valid_to 的值，否则历史时点查询会丢失有效事实。
-        claims.append(_view(row, version))
+        claims.append(for_context(_view(row, version)))
     claims.sort(key=lambda item: (item.subject_key, item.id))
-    # B09：游标绑定 owner/用途/显式时间截点/策略版本，避免跨权限或跨查询复用。
-    # 未显式指定时间时使用 "latest" 标记，保证同一默认查询的分页可延续。
-    valid_marker = valid_at.isoformat() if valid_at else "latest"
-    known_marker = (
-        _utc(known_at).isoformat() if known_at else "latest"
-    )
-    fingerprint = (
-        f"{user_id}|{purpose}|{valid_marker}|{known_marker}|{POLICY_VERSION}"
-    )
+    # The query and the visible revisions are fenced independently. New current-day
+    # matches or withdrawals require restarting pagination even with the same filters.
+    query_fingerprint = hashlib.sha256(json.dumps([
+        user_id, purpose, selected_date.isoformat(),
+        _utc(known_at).isoformat() if known_at else None, budget_chars, POLICY_VERSION,
+    ]).encode()).hexdigest()
+    snapshot = hashlib.sha256(json.dumps([
+        (item.id, item.revision) for item in claims
+    ]).encode()).hexdigest()
 
     def _encode_cursor(claim_id: str) -> str:
         return base64.urlsafe_b64encode(
-            f"{fingerprint}|{claim_id}".encode()
+            f"{query_fingerprint}|{snapshot}|{claim_id}".encode()
         ).decode("ascii")
 
     start = 0
     if cursor:
         try:
-            decoded = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8")
-        except (ValueError, UnicodeDecodeError) as exc:
+            prefix, generation, claim_id = base64.urlsafe_b64decode(cursor).decode().split("|")
+        except (ValueError, UnicodeError) as exc:
             raise ClaimError("上下文游标与当前用途不匹配") from exc
-        prefix, separator, claim_id = decoded.rpartition("|")
-        if not separator or prefix != fingerprint:
+        if prefix != query_fingerprint:
             raise ClaimError("上下文游标与当前用途不匹配")
+        if generation != snapshot:
+            raise ClaimError("上下文资料已变化，请重新读取第一页")
         ids = [item.id for item in claims]
         if claim_id not in ids:
             raise ClaimError("上下文游标与当前用途不匹配")
