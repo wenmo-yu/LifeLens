@@ -70,6 +70,7 @@ try {
   await page.getByRole("group", { name: "行动 1" }).getByLabel("名称", { exact: true }).fill("合成行动");
   await page.getByRole("button", { name: "校验并保存草稿" }).click();
   await page.getByRole("button", { name: "激活", exact: true }).click();
+  await page.getByText("记录实际投入", { exact: true }).click();
   await page.getByLabel("实际分钟（留空表示未知）").fill("30");
   await page.getByRole("button", { name: "保存投入" }).click();
   await expect(page.getByRole("status")).toHaveText("实际投入已保存。");
@@ -79,6 +80,9 @@ try {
   await page.getByLabel("观察与依据").fill("基于安装验收中记录的实际投入。");
   await page.getByRole("button", { name: "生成复盘", exact: true }).click();
   await expect(page.getByText(/已知投入 30 分钟/)).toBeVisible();
+  const reviewSource = page.getByLabel("复盘报告使用的周期");
+  await expect(reviewSource.locator("option")).toHaveCount(2);
+  await reviewSource.selectOption({ index: 1 });
   await page.getByRole("button", { name: "生成复盘报告" }).click();
   const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "下载 Markdown" }).click();
