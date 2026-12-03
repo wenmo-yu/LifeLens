@@ -16,6 +16,15 @@ const destinations: Record<string, [string, string]> = {
   decision: ["/planning", "决策"],
 };
 
+function savedLink(kind: string, id: string): [string, string] {
+  if (kind === "claim") return [`/profile#claim-${id}`, "个人档案"];
+  if (kind === "event") return [`/records?record=${id}`, "个人记录"];
+  if (kind === "goal") return [`/planning#goal-${id}`, "目标"];
+  if (kind === "decision") return [`/planning#decision-${id}`, "决策"];
+  if (kind === "career") return [`/workspace#dossier-entry-${id}`, "职业档案"];
+  return ["/week", "每周容量"];
+}
+
 function readApproval(values: FormData, index: number, kind: string): ExtractionApproval {
   function text(name: string) { return String(values.get(`${name}-${index}`) ?? "").trim(); }
   const data: ExtractionApproval = { index, text: text("text") };
@@ -65,7 +74,7 @@ export function ExtractionCandidates({ task, extraction }: {
   task: string; extraction: ModelExtraction;
 }) {
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState<number | null>(null);
+  const [saved, setSaved] = useState<{ id: string; kind: string }[] | null>(null);
   const [error, setError] = useState("");
   if (!extraction.candidates.length) return <p>本次没有找到带原文依据的候选。</p>;
 
@@ -85,7 +94,7 @@ export function ExtractionCandidates({ task, extraction }: {
     setBusy(true);
     try {
       const confirmed = await adoptModelExtraction(task, extraction, selected);
-      setSaved(confirmed.length);
+      setSaved(confirmed);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "确认失败，请重新预览。");
     } finally {
@@ -94,7 +103,7 @@ export function ExtractionCandidates({ task, extraction }: {
   }
 
   return <section aria-label="待核对的模型候选">
-    <h3>待核对的模型候选</h3>
+    <h3>{saved ? "保存结果" : "待核对的模型候选"}</h3>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {saved === null ? <form className={styles.form} onSubmit={(event) => void save(event)}>
       <ul className={styles.list}>
@@ -109,15 +118,21 @@ export function ExtractionCandidates({ task, extraction }: {
               <label>确认后的文字<textarea name={`text-${index}`} rows={2} maxLength={500}
                 defaultValue={candidate.text} /></label>
               <CandidateFields index={index} kind={candidate.kind} />
-              <div><input id={`${task}-${index}`} type="checkbox" name="confirm" value={index} />
-                {" "}<label htmlFor={`${task}-${index}`}>选中这条候选</label></div>
+              <div className={styles.choice}>
+                <input id={`${task}-${index}`} type="checkbox" name="confirm" value={index} />
+                <label htmlFor={`${task}-${index}`}>选中这条候选</label>
+              </div>
             </fieldset>
           </li>;
         })}
       </ul>
       <button type="submit" disabled={busy}>确认并保存所选条目</button>
-    </form> : <p role="status">已保存 {saved} 项。{" "}
-      <Link href="/profile">查看个人档案 ↗</Link>
-    </p>}
+    </form> : <>
+      <p role="status">已保存 {saved.length} 项。</p>
+      <ul>{saved.map((item) => {
+        const [href, title] = savedLink(item.kind, item.id);
+        return <li key={item.id}><Link href={href}>打开{title} ↗</Link></li>;
+      })}</ul>
+    </>}
   </section>;
 }

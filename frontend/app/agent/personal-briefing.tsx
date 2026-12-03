@@ -74,16 +74,16 @@ function BriefingForm() {
       <label>周窗口（周一）<input type="date" name="week" defaultValue={monday(new Date())} required /></label>
       {records.length > 0 && <fieldset>
         <legend>最近记录</legend>
-        {records.map((item) => <div key={item.id}>
+        {records.map((item) => <div className={styles.choice} key={item.id}>
           <input type="checkbox" id={`brief-record-${item.id}`} name="records" value={item.id} />
-          {" "}<label htmlFor={`brief-record-${item.id}`}>{item.body.slice(0, 100)}</label>
+          <label htmlFor={`brief-record-${item.id}`}>{item.body.slice(0, 100)}</label>
         </div>)}
       </fieldset>}
       {goals.length > 0 && <fieldset>
         <legend>我的目标</legend>
-        {goals.map((item) => <div key={item.id}>
+        {goals.map((item) => <div className={styles.choice} key={item.id}>
           <input type="checkbox" id={`brief-goal-${item.id}`} name="goals" value={item.id} />
-          {" "}<label htmlFor={`brief-goal-${item.id}`}>{item.title}</label>
+          <label htmlFor={`brief-goal-${item.id}`}>{item.title}</label>
         </div>)}
       </fieldset>}
       <button type="submit">确认资料选择</button>

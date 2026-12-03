@@ -249,13 +249,13 @@ function InterviewModel({ interview, busy, onAdopt }: {
     <h3>AI 辅助访谈</h3>
     <fieldset disabled={busy} className={styles.form}>
       <legend>选择最多 6 个已保存答案</legend>
-      {answers.map((item) => <div key={item.id}>
+      {answers.map((item) => <div className={styles.choice} key={item.id}>
         <input id={`ai-${item.id}`} type="checkbox" checked={selected.includes(item.id)}
           disabled={selected.length >= 6 && !selected.includes(item.id)} onChange={(event) => {
             setSelected((current) => event.target.checked
               ? [...current, item.id] : current.filter((id) => id !== item.id));
           }} />
-        {" "}<label htmlFor={`ai-${item.id}`}>{item.prompt}</label>
+        <label htmlFor={`ai-${item.id}`}>{item.prompt}</label>
       </div>)}
     </fieldset>
     {interview.status === "active" && interview.questions.length < 20 && <PersonalModelTask<FollowupCandidate>
