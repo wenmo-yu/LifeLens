@@ -1,10 +1,12 @@
 "use client";
 
 import { SiteHeader } from "@/components/site-chrome";
+import { ExtractionCandidates } from "@/components/model-extraction";
+import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import {
-  SESSION_CHANGE, answerInterview, changeInterviewStatus, createInterview, deleteInterview,
+  SESSION_CHANGE, adoptModelFollowup, answerInterview, changeInterviewStatus, createInterview, deleteInterview,
   listInterviews, workspaceRequestSignal,
-  type PersonalInterview,
+  type FollowupCandidate, type ModelExtraction, type PersonalInterview,
 } from "@/lib/api";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
@@ -44,6 +46,7 @@ export function InterviewWorkspace() {
 }
 
 function InterviewBody() {
+  const modelAvailable = usePersonalModelCapability();
   const [items, setItems] = useState<PersonalInterview[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [error, setError] = useState("");
@@ -221,9 +224,51 @@ function InterviewBody() {
             </form>
           ))}
         </div>
+        {modelAvailable && selected.answered_count > 0 && <InterviewModel
+          key={`${selected.id}:${selected.revision}`} interview={selected} busy={busy}
+          onAdopt={(task, output) => void run(
+            () => adoptModelFollowup(task, output), "追问已加入访谈。",
+          ).then((item) => { if (item) updateList(item); })}
+        />}
       </>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
       {notice && <p role="status">{notice}</p>}
     </section>
   </div>;
+}
+
+function InterviewModel({ interview, busy, onAdopt }: {
+  interview: PersonalInterview; busy: boolean;
+  onAdopt: (task: string, output: FollowupCandidate) => void;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const answers = interview.questions.filter((item) => item.answer && !item.skipped);
+  const source = { source_id: interview.id, question_ids: selected };
+  const key = selected.join(",");
+  return <section className={styles.extra} aria-label="AI 辅助访谈">
+    <h3>AI 辅助访谈</h3>
+    <fieldset disabled={busy} className={styles.form}>
+      <legend>选择最多 6 个已保存答案</legend>
+      {answers.map((item) => <div key={item.id}>
+        <input id={`ai-${item.id}`} type="checkbox" checked={selected.includes(item.id)}
+          disabled={selected.length >= 6 && !selected.includes(item.id)} onChange={(event) => {
+            setSelected((current) => event.target.checked
+              ? [...current, item.id] : current.filter((id) => id !== item.id));
+          }} />
+        {" "}<label htmlFor={`ai-${item.id}`}>{item.prompt}</label>
+      </div>)}
+    </fieldset>
+    {interview.status === "active" && interview.questions.length < 20 && <PersonalModelTask<FollowupCandidate>
+      key={`followup-${key}`} label="预览追问资料"
+      selection={selected.length ? { ...source, operation: "interview_followup" } : null}
+      render={(task, candidate) => <>
+        <h3>候选追问</h3><p>{candidate.question}</p><p>{candidate.reason}</p>
+        <button type="button" disabled={busy} onClick={() => onAdopt(task, candidate)}>加入访谈</button>
+      </>}
+    />}
+    <PersonalModelTask<ModelExtraction> key={`extract-${key}`} label="预览陈述提取资料"
+      selection={selected.length ? { ...source, operation: "interview_extract" } : null}
+      render={(task, extraction) => <ExtractionCandidates task={task} extraction={extraction} />}
+    />
+  </section>;
 }

@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_planning import PersonalPlan, PersonalPlanLog
@@ -129,6 +129,7 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
     claims = [
         {
             "id": row.id,
+            "revision": version.revision,
             "subject_key": version.subject_key,
             "excerpt": version.context_excerpt,
             "valid_from": version.valid_from.isoformat() if version.valid_from else None,
@@ -354,6 +355,24 @@ async def read_review(db: AsyncSession, user_id: str, review_id: str):
     return _review_view(row)
 
 
+async def review_freshness(db: AsyncSession, user_id: str, review_id: str) -> dict:
+    review = await read_review(db, user_id, review_id)
+    current = await _snapshot(db, user_id, review.period_start, review.period_end)
+    previous = review.input_snapshot
+    changed = []
+    if review.summary != current["summary"]:
+        changed.append("stats")
+    for field in ("claims", "goals", "decisions", "plans"):
+        older = {item["id"]: item for item in previous.get(field, [])}
+        newer = {item["id"]: item for item in current.get(field, [])}
+        if older.keys() != newer.keys() or any(
+            any(newer[identifier].get(key) != value for key, value in item.items())
+            for identifier, item in older.items()
+        ):
+            changed.append(field)
+    return {"stale": bool(changed), "changed": changed}
+
+
 def _artifact_view(row: PersonalArtifact) -> ArtifactRead:
     return ArtifactRead(
         id=row.id,
@@ -427,7 +446,14 @@ async def _generate_content(
         ])
         if summary.get("insufficient_data"):
             lines.extend(["", "本周期暂无可汇总的记录，资料不足。"])
-        source_refs = [item.id for item in plans]
+        source_refs = [item["id"] for item in snapshot.get("plans", [])]
+        if review:
+            source_refs.append(review.id)
+        manifest["inputs"] = [
+            {"type": category, "id": item["id"], "revision": item.get("revision")}
+            for category in ("claims", "goals", "decisions", "plans")
+            for item in snapshot.get(category, [])
+        ]
     manifest["source_ref_count"] = len(source_refs)
     return {"markdown": "\n".join(lines), "sections": artifact_type}, manifest, source_refs
 
@@ -484,7 +510,9 @@ async def preview_context_pack(
     }
 
 
-async def generate_artifact(db: AsyncSession, user_id: str, data: ArtifactGenerate):
+async def generate_artifact(
+    db: AsyncSession, user_id: str, data: ArtifactGenerate, *, model_notes=None,
+):
     await check_write_scope(db, user_id)
     if data.privacy_scope == "sensitive" and data.artifact_type == "context_pack":
         raise ReflectionConflict("上下文包不能标记为敏感范围")
@@ -512,6 +540,11 @@ async def generate_artifact(db: AsyncSession, user_id: str, data: ArtifactGenera
         content, manifest, refs = await _generate_content(
             db, user_id, data.artifact_type, review, data.privacy_scope
         )
+        if model_notes is not None and review is not None:
+            content["markdown"] += "\n\n## AI 观察与待核对建议\n\n" + "\n".join(
+                f"- {item}" for item in model_notes.observations + model_notes.next_steps
+            )
+            manifest["model_assisted"] = True
     row = PersonalArtifact(
         version_id=str(uuid4()),
         id=str(data.request_key),
@@ -837,6 +870,7 @@ async def export_reflection_data(db: AsyncSession, user_id: str) -> list[dict]:
         {
             column.name: getattr(row, column.name)
             for column in PersonalReviewSchedule.__table__.columns
+            if column.name != "model_grant"
         }
         for row in schedules
     ]
@@ -891,15 +925,20 @@ def _next_period_start(period_type: str, start: date) -> date:
 
 
 def _schedule_view(row: PersonalReviewSchedule) -> ReviewScheduleRead:
+    from app.services.personal_review_model import authorized_until
+
     return ReviewScheduleRead(
         id=row.id, period_type=row.period_type,
         period_start=row.period_start, status=row.status,
+        model_authorized_until=authorized_until(row),
     )
 
 
 async def save_review_schedule(
     db: AsyncSession, user_id: str, data: ReviewScheduleInput
 ) -> ReviewScheduleRead:
+    from app.services.personal_review_model import clear_grant
+
     await check_write_scope(db, user_id)
     try:
         _period_end(data.period_type, data.period_start)
@@ -918,6 +957,8 @@ async def save_review_schedule(
         )
         db.add(row)
     else:
+        if row.period_start != data.period_start or row.status != data.status:
+            await clear_grant(db, row)
         row.period_start = data.period_start
         row.status = data.status
         row.updated_at = now
@@ -935,20 +976,26 @@ async def list_review_schedules(db: AsyncSession, user_id: str) -> list[ReviewSc
 async def trigger_due_reviews(
     db: AsyncSession, *, today: date | None = None, limit: int = 20
 ) -> list[ReviewScheduleRead]:
-    """Scheduler entry point: create one draft review per completed period."""
+    """Create at most the most recent completed review for each due schedule."""
+    from app.services import personal_review_model
+
     moment = today or date.today()
+    starts = {
+        "week": moment - timedelta(days=moment.weekday() + 7),
+        "month": (moment.replace(day=1) - timedelta(days=1)).replace(day=1),
+        "year": date(moment.year - 1, 1, 1),
+    }
+    due_periods = [and_(
+        PersonalReviewSchedule.period_type == kind, PersonalReviewSchedule.period_start <= start,
+    ) for kind, start in starts.items()]
     rows = await db.scalars(select(PersonalReviewSchedule).where(
         PersonalReviewSchedule.status == "active",
-        PersonalReviewSchedule.period_start <= moment,
+        or_(*due_periods),
     ).order_by(PersonalReviewSchedule.period_start, PersonalReviewSchedule.id).limit(limit))
     triggered: list[ReviewScheduleRead] = []
     for candidate in rows:
-        try:
-            end = _period_end(candidate.period_type, candidate.period_start)
-        except ValueError:
-            continue
-        if end > moment:
-            continue
+        expected_start = candidate.period_start
+        start = starts[candidate.period_type]
         async with db.begin_nested():
             await scope(db, candidate.user_id)
             row = await db.get(
@@ -956,25 +1003,26 @@ async def trigger_due_reviews(
             )
             if (
                 row is None or row.status != "active"
-                or row.period_start != candidate.period_start
+                or row.period_start != expected_start
             ):
                 continue
             request_key = uuid5(
                 NAMESPACE_URL,
-                f"lifelens:review-schedule:{row.user_id}:{row.period_type}:{row.period_start}",
+                f"lifelens:review-schedule:{row.user_id}:{row.period_type}:{start}",
             )
             try:
-                await create_review(db, row.user_id, ReviewInput(
+                created = await create_review(db, row.user_id, ReviewInput(
                     request_key=request_key,
                     period_type=row.period_type,  # type: ignore[arg-type]
-                    period_start=row.period_start,
-                    findings="按周期计划自动生成的汇总，待用户确认",
+                    period_start=start,
+                    findings=personal_review_model.PERIOD_DRAFT,
                     status="draft",
                 ))
+                await personal_review_model.queue(db, row, created.id)
             except ReflectionConflict as exc:
                 if "该周期已有复盘" not in str(exc):
                     continue
-            row.period_start = _next_period_start(row.period_type, row.period_start)
+            row.period_start = _next_period_start(row.period_type, start)
             row.updated_at = _now()
             triggered.append(_schedule_view(row))
     return triggered

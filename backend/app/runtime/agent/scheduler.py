@@ -48,7 +48,7 @@ from app.runtime.store import (
     read_scope,
     scope,
 )
-from app.services import personal_reflection
+from app.services import personal_reflection, personal_review_model
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -203,6 +203,8 @@ class AgentScheduler:
         )
         self.processes: dict[str, CliProcess] = {}
         self.tasks: set[asyncio.Task] = set()
+        self.personal_review_task: asyncio.Task | None = None
+        self.last_review_poll = 0.0
         self.stopping = asyncio.Event()
         self.started_at = time.time()
         self.last_heartbeat = 0.0
@@ -263,6 +265,9 @@ class AgentScheduler:
         for task in list(self.tasks):
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
+        if self.personal_review_task is not None:
+            self.personal_review_task.cancel()
+            await asyncio.gather(self.personal_review_task, return_exceptions=True)
         for process in list(self.processes.values()):
             await process.stop()
         self.processes.clear()
@@ -286,6 +291,11 @@ class AgentScheduler:
                 await personal_reflection.trigger_due_reviews(session)
         except SQLAlchemyError:
             LOG.exception("Personal review schedule polling failed")
+        if now - self.last_review_poll >= 5.0 and (
+            self.personal_review_task is None or self.personal_review_task.done()
+        ):
+            self.last_review_poll = now
+            self.personal_review_task = asyncio.create_task(self._review_model_once())
         try:
             async with self.factory.begin() as session:
                 await multi.reconcile_finished_children(session)
@@ -332,6 +342,12 @@ class AgentScheduler:
         self.tasks.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
             LOG.error("agent drive failed", exc_info=error)
+
+    async def _review_model_once(self) -> None:
+        try:
+            await personal_review_model.process_one(self.factory)
+        except SQLAlchemyError:
+            LOG.exception("Scheduled personal model job failed")
 
     async def _retire_deleted_sessions(self) -> None:
         idle = self.pool.idle_bound()

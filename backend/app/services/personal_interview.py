@@ -96,7 +96,8 @@ async def create_interview(
             raise InterviewConflict("该访谈已删除")
         if (
             existing.topic != data.topic
-            or [item["prompt"] for item in existing.questions] != data.questions
+            or [item["prompt"] for item in existing.questions if item.get("origin") != "model"]
+            != data.questions
         ):
             raise InterviewConflict("本次创建请求已用于其他访谈")
         return _view(existing)
@@ -141,6 +142,9 @@ async def answer_question(
     interview_id: str,
     data: InterviewAnswerInput,
 ) -> InterviewRead:
+    from app.services.personal_model import forget_source
+    from app.services.personal_profile import withdraw_source_claims
+
     await check_write_scope(db, user_id)
     row = await _owned(db, user_id, interview_id)
     answers = dict(row.answers or {})
@@ -164,6 +168,12 @@ async def answer_question(
     if not data.skipped and not data.answer:
         raise InterviewConflict("请填写答案，或明确选择跳过")
 
+    previous = answers.get(data.question_id, {})
+    if previous.get("answer") and previous["answer"] != answer:
+        await withdraw_source_claims(db, user_id, f"interview:{row.id}:{data.question_id}")
+        await forget_source(
+            db, user_id, row.id, ("interview_extract",), source_item=data.question_id,
+        )
     answers[data.question_id] = {
         "answer": answer,
         "skipped": data.skipped,
@@ -199,6 +209,9 @@ async def set_status(
 async def forget_interview(
     db: AsyncSession, user_id: str, interview_id: str, revision: int,
 ) -> None:
+    from app.services.personal_model import forget_source
+    from app.services.personal_profile import withdraw_source_claims
+
     await check_write_scope(db, user_id)
     row = await _owned(db, user_id, interview_id)
     if row.revision != revision:
@@ -207,6 +220,24 @@ async def forget_interview(
     row.topic = ""
     row.questions = []
     row.answers = {}
+    await forget_source(db, user_id, interview_id, ("interview_followup", "interview_extract"))
+    await withdraw_source_claims(db, user_id, f"interview:{interview_id}")
+
+
+async def append_followup(
+    db: AsyncSession, user_id: str, interview_id: str, revision: int, question_id: str,
+    prompt: str,
+) -> InterviewRead:
+    row = await _owned(db, user_id, interview_id)
+    if row.status != "active" or row.revision != revision or len(row.questions) >= 20:
+        raise InterviewConflict("访谈已变化，请重新生成追问")
+    if any(item["prompt"] == prompt for item in row.questions):
+        raise InterviewConflict("访谈已包含这道问题")
+    row.questions = [*row.questions, {"id": question_id, "prompt": prompt, "origin": "model"}]
+    row.revision += 1
+    row.updated_at = _now()
+    await db.flush()
+    return _view(row)
 
 
 async def export_interview_data(db: AsyncSession, user_id: str) -> list[dict]:

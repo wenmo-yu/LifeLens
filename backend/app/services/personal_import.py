@@ -498,6 +498,7 @@ async def purge_batches(session: AsyncSession, user_id: str) -> None:
 
 
 async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> None:
+    from app.services.personal_model import forget_source
     from app.services.personal_profile import withdraw_source_claims
 
     await check_write_scope(session, user_id)
@@ -511,6 +512,8 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
     if batch is None:
         raise LookupError("找不到该导入批次")
     await withdraw_source_claims(session, user_id, f"import:{batch_id}")
+    await withdraw_source_claims(session, user_id, f"import-item:{batch_id}")
+    await forget_source(session, user_id, batch_id, ("import_extract",))
     await session.execute(
         delete(PersonalImportMessage).where(PersonalImportMessage.batch_id == batch_id)
     )

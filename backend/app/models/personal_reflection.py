@@ -70,6 +70,7 @@ class PersonalReviewSchedule(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    model_grant: Mapped[dict | None] = mapped_column(JSON)
 
 
 class PersonalMigrationBatch(Base):

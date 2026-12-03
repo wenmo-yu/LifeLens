@@ -1988,6 +1988,111 @@ export function deleteInterview(id: string, revision: number) {
     method: "DELETE",
   });
 }
+
+export type PersonalModelSelection =
+  | { operation: "interview_followup" | "interview_extract"; source_id: string; question_ids: string[] }
+  | { operation: "import_extract"; source_id: string; message_ids: string[] }
+  | { operation: "plan_options"; week: string; goal_ids: string[]; plan_id?: string }
+  | { operation: "personal_briefing"; week: string; record_ids: string[]; goal_ids: string[] }
+  | { operation: "review_analysis"; source_id: string };
+
+export type PersonalModelPreview = {
+  fingerprint: string;
+  purpose: string;
+  inputs: Record<string, unknown>;
+  target: DecisionModelPreview["target"];
+};
+
+export type FollowupCandidate = { question: string; reason: string };
+export type ModelReview = { observations: string[]; next_steps: string[] };
+export type PersonalBrief = {
+  observations: { text: string; source_ids: string[] }[];
+  next_steps: string[];
+};
+export type ExtractedCandidate = {
+  source_id: string; quote: string; text: string; kind: string; uncertainty: string;
+};
+export type ModelExtraction = { candidates: ExtractedCandidate[] };
+export type PlanningOptions = {
+  week: string;
+  revisions: PlanRevisions;
+  pinned_actions: PlanActionInput[];
+  options: {
+    title: string; assumptions: string[]; tradeoff: string; feasibility: string;
+    conflicts: string[]; total_minutes: number;
+    actions: { title: string; goal_id: string; minutes: number }[];
+  }[];
+};
+
+export function personalModelCapability(signal?: AbortSignal) {
+  return request<{ available: boolean }>("/personal/model-tasks/capability", { signal });
+}
+
+export function previewPersonalModel(selection: PersonalModelSelection, signal: AbortSignal) {
+  return request<PersonalModelPreview>("/personal/model-tasks/preview", {
+    method: "POST", body: JSON.stringify(selection), signal,
+  });
+}
+
+export function authorizePersonalModel(
+  selection: PersonalModelSelection, fingerprint: string, requestKey: string, signal: AbortSignal,
+) {
+  return request<{ id: string }>("/personal/model-tasks", {
+    method: "POST",
+    body: JSON.stringify({ selection, fingerprint, request_key: requestKey, confirmed: true }),
+    signal,
+  });
+}
+
+export function runPersonalModel<T>(id: string, signal: AbortSignal) {
+  return request<{ result: T; usage: Record<string, number> }>(`/personal/model-tasks/${id}/run`, {
+    method: "POST", signal,
+  });
+}
+
+export function revokePersonalModel(id: string) {
+  return request<unknown>(`/personal/model-tasks/${id}/revoke`, { method: "POST" });
+}
+
+export function adoptModelFollowup(id: string, result: FollowupCandidate) {
+  return request<PersonalInterview>(`/personal/model-tasks/${id}/followup`, {
+    method: "POST", body: JSON.stringify(result),
+  });
+}
+
+export function adoptModelPlan(id: string, result: PlanningOptions, option: number) {
+  return request<PersonalPlan>(`/personal/model-tasks/${id}/plan`, {
+    method: "POST", body: JSON.stringify({ result, option }),
+  });
+}
+
+export function adoptModelReview(id: string, result: ModelReview) {
+  return request<PersonalArtifact>(`/personal/model-tasks/${id}/review-report`, {
+    method: "POST", body: JSON.stringify({ result }),
+  });
+}
+
+export type ExtractionApproval = {
+  index: number; text: string; event_date?: string; decision_options?: string[];
+  career_section?: string; career_title?: string; week?: string; capacity_minutes?: number;
+  week_goal?: string; time_zone?: string;
+};
+
+export function adoptModelExtraction(
+  id: string, result: ModelExtraction, selected: ExtractionApproval[],
+) {
+  return request<{ id: string; kind: string }[]>(`/personal/model-tasks/${id}/extraction`, {
+    method: "POST", body: JSON.stringify({ result, selected }),
+  });
+}
+
+export function listModelImportMessages(batchId: string, offset: number, signal: AbortSignal) {
+  return request<{
+    items: { id: string; content: string; occurred_at: string | null }[];
+    next_offset: number | null;
+  }>(`/personal/model-imports/${encodeURIComponent(batchId)}/messages?offset=${offset}`, { signal });
+}
+
 export function listPlans(week?: string, signal?: AbortSignal) {
   const query = week ? `?week=${encodeURIComponent(week)}` : "";
   return request<PersonalPlan[]>(`/personal/plans${query}`, { signal });
@@ -2095,6 +2200,41 @@ export type MigrationBatch = {
 export function listReviews() {
   return request<PeriodicReview[]>("/personal/reviews");
 }
+export function readReviewFreshness(id: string) {
+  return request<{ stale: boolean; changed: string[] }>(`/personal/reviews/${id}/freshness`);
+}
+export type PersonalReviewSchedule = {
+  id: string; period_type: "week" | "month" | "year";
+  period_start: string; status: "active" | "paused";
+  model_authorized_until?: string | null;
+};
+export function listReviewSchedules(signal?: AbortSignal) {
+  return request<PersonalReviewSchedule[]>("/personal/reviews/schedules", { signal });
+}
+export function saveReviewSchedule(input: Omit<PersonalReviewSchedule, "id">) {
+  return request<PersonalReviewSchedule>("/personal/reviews/schedules", {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+export type ReviewScheduleModelPreview = {
+  fingerprint: string; target: DecisionModelPreview["target"]; days: number;
+  fields: string[]; next_period: string;
+};
+export function previewReviewScheduleModel(id: string, days: number) {
+  return request<ReviewScheduleModelPreview>(`/personal/reviews/schedules/${id}/model-consent?days=${days}`);
+}
+export function saveReviewScheduleModel(id: string, preview: ReviewScheduleModelPreview) {
+  return request<{ authorized_until: string }>(`/personal/reviews/schedules/${id}/model-consent?days=${preview.days}`, {
+    method: "POST", body: JSON.stringify({
+      request_key: crypto.randomUUID(), fingerprint: preview.fingerprint, confirmed: true,
+    }),
+  });
+}
+export function revokeReviewScheduleModel(id: string) {
+  return request<{ authorized_until: null }>(`/personal/reviews/schedules/${id}/model-consent`, {
+    method: "DELETE",
+  });
+}
 export function createReview(input: {
   request_key: string; period_type: "week" | "month" | "year"; period_start: string;
   findings: string; next_adjustment?: string; status?: string;
@@ -2113,10 +2253,14 @@ export function reviseReview(id: string, input: {
 export function listArtifacts() {
   return request<PersonalArtifact[]>("/personal/artifacts");
 }
-export type PersonalTimelineKind = "record" | "claim" | "target" | "decision" | "progress" | "week_progress" | "review";
+export type PersonalTimelineKind =
+  | "record" | "claim" | "target" | "decision" | "progress" | "week_progress" | "review" | "career";
 export type PersonalTimelineItem = {
   id: string; kind: PersonalTimelineKind; day: string | null; text: string;
   source_id: string; week: string | null;
+  time_basis?: "planned" | "recorded";
+  period_label?: string | null;
+  source_refs?: string[];
 };
 export function listPersonalTimeline(query: URLSearchParams, signal?: AbortSignal) {
   return request<{ items: PersonalTimelineItem[]; next_cursor: string | null }>(

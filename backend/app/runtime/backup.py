@@ -26,12 +26,27 @@ class BackupError(RuntimeError):
 
 
 def _revoke_snapshot_model_tasks(connection: sqlite3.Connection) -> None:
-    if "personal_decision_model_tasks" in _table_names(connection):
+    tables = _table_names(connection)
+    if "personal_decision_model_tasks" in tables:
         connection.execute(
             "UPDATE personal_decision_model_tasks SET status = 'revoked' "
             "WHERE status IN ('ready', 'running', 'admitted')"
         )
-        connection.commit()
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(personal_decision_model_tasks)")
+        }
+        if "operation" in columns:
+            connection.execute(
+                "UPDATE personal_decision_model_tasks SET status = 'revoked' "
+                "WHERE operation <> 'decision' AND status = 'completed'"
+            )
+    if "personal_review_schedules" in tables:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(personal_review_schedules)")
+        }
+        if "model_grant" in columns:
+            connection.execute("UPDATE personal_review_schedules SET model_grant = NULL")
+    connection.commit()
 
 
 def sqlite_path(database_url: str) -> Path:

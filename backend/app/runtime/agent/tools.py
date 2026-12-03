@@ -21,7 +21,7 @@ from app.models.audit import AuditEvent
 from app.models.evidence import Evidence
 from app.models.run import AgentRun
 from app.retrieval.service import search_evidence
-from app.runtime.agent import career_tools, file_broker, multi
+from app.runtime.agent import career_tools, file_broker, multi, personal_tools
 from app.runtime.agent.store import AgentQueueFull
 from app.services.profile import read_profile
 from app.services.profile_state import read_build_status
@@ -449,6 +449,24 @@ TOOLS.update({
 })
 
 
+PERSONAL_READ_SCOPE = "personal.selected.read"
+for handler, description, field, shape in (
+    (personal_tools.get_personal_context, "Read explicitly selected personal records",
+     "record_ids", {"type": "array", "items": {"type": "string"}, "maxItems": 5}),
+    (personal_tools.list_personal_goals, "Read explicitly selected personal goals",
+     "goal_ids", {"type": "array", "items": {"type": "string"}, "maxItems": 6}),
+    (personal_tools.get_resource_ledger, "Read the selected week's resource ledger",
+     "week", {"type": "string", "format": "date"}),
+):
+    TOOLS[handler.__name__] = ToolSpec(
+        name=handler.__name__, description=description, handler=handler, side_effect="read",
+        scope=PERSONAL_READ_SCOPE, schema={
+            "type": "object", "properties": {field: shape},
+            "required": [field], "additionalProperties": False,
+        },
+    )
+
+
 def definitions() -> list[dict]:
     return [
         {
@@ -457,12 +475,15 @@ def definitions() -> list[dict]:
             "parameters": spec.schema,
             "side_effect": spec.side_effect,
         }
-        for spec in TOOLS.values()
+        for spec in TOOLS.values() if spec.scope != PERSONAL_READ_SCOPE
     ]
 
 
 def read_tools() -> list[str]:
-    return sorted(name for name, spec in TOOLS.items() if spec.side_effect == "read")
+    return sorted(
+        name for name, spec in TOOLS.items()
+        if spec.side_effect == "read" and spec.scope != PERSONAL_READ_SCOPE
+    )
 
 
 def write_tools() -> list[str]:
@@ -487,10 +508,13 @@ async def invoke(
     continuation: dict | None = None,
     result_allowed: Callable[[str], Awaitable[bool]] | None = None,
     provider: LLMProvider | None = None,
+    selected_personal_read: bool = False,
 ) -> dict:
     spec = TOOLS.get(name)
     if spec is None:
         raise ToolRejected("unknown_tool", f"Tool is not registered: {name}")
+    if spec.scope == PERSONAL_READ_SCOPE and not selected_personal_read:
+        raise ToolRejected("personal_selection_required", "Personal sources require task consent")
     # Model-supplied identity is never authoritative; reject it loudly so the
     # failure is visible in tests instead of silently ignored.
     for forbidden in ("user_id", "workspace_id", "session_id"):

@@ -234,7 +234,7 @@ export function CareerDocuments({ userId, evidence, analysisId, onDossierSaved }
             <button type="button" className="secondary" onClick={() => setSourceDraft(null)}>取消导入</button>
           </fieldset>}
         </fieldset>
-        {dossier.entries.map((entry, index) => <fieldset key={entry.id} disabled={busy}>
+        {dossier.entries.map((entry, index) => <fieldset key={entry.id} id={`dossier-entry-${entry.id}`} disabled={busy}>
           <legend>{SECTIONS[entry.section]} · {entry.title || "新经历"}</legend>
           {ENTRY_FIELDS.map(([key, label]) => <label key={key}>{label}<input maxLength={160}
             required={key === "title"} value={entry[key]}

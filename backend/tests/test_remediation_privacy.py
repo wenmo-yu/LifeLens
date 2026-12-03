@@ -1,14 +1,19 @@
 import asyncio
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import uuid4
 
 import httpx
 import pytest
 
 from app.core.config import get_settings
+from app.schemas.personal_planning import DecisionModelConsent
+from app.schemas.personal_reflection import ReviewScheduleInput
+from app.security.auth import Principal, create_access_token
 from app.services import personal_decision_model as decision_model
 from app.services import personal_planning as planning
+from app.services import personal_reflection as reflection
+from app.services import personal_review_model as scheduled_model
 
 PERSONAL = "/api/v1/personal"
 
@@ -37,6 +42,342 @@ async def register(client, user_id):
     )
     assert response.status_code == 200, response.text
     return {"Authorization": "Bearer " + response.json()["token"]}
+
+
+@pytest.fixture
+def personal_model_output(private_desktop, monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    monkeypatch.setenv("AI_BASE_URL", "http://127.0.0.1:19876/v1")
+    monkeypatch.setenv("AI_MODEL", "selected-source-test")
+    get_settings.cache_clear()
+    original = decision_model._provider
+    output = {}
+    calls = []
+
+    async def send(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps(output, ensure_ascii=False)}}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+        })
+
+    def controlled(target):
+        provider = original(target)
+        provider.transport = httpx.MockTransport(send)
+        return provider
+
+    monkeypatch.setattr(decision_model, "_provider", controlled)
+    return output, calls
+
+
+MODEL = PERSONAL + "/model-tasks"
+
+
+async def selected_model_grant(client, owner, selection):
+    preview = await client.post(f"{MODEL}/preview", headers=owner, json=selection)
+    assert preview.status_code == 200, preview.text
+    grant = await client.post(MODEL, headers=owner, json={
+        "selection": selection, "request_key": key(), "confirmed": True,
+        "fingerprint": preview.json()["fingerprint"],
+    })
+    assert grant.status_code == 200, grant.text
+    return f"{MODEL}/{grant.json()['id']}", preview.json()
+
+
+async def test_selected_interview_followup_and_claim_withdrawal(client, personal_model_output):
+    owner = await register(client, "remediation-owner")
+    other = await register(client, "interview-model-other")
+    output, calls = personal_model_output
+    interview = (await client.post(PERSONAL + "/interviews", headers=owner, json={
+        "request_key": key(), "topic": "怎样学得更稳", "questions": ["偏好什么方式？", "未选问题"],
+    })).json()
+    url = PERSONAL + "/interviews/" + interview["id"]
+    selected, excluded = [item["id"] for item in interview["questions"]]
+    for revision, (question, text) in enumerate((
+        (selected, "我喜欢先看实例"),
+        (excluded, "不发送的另一条回答"),
+    ), 1):
+        response = await client.post(f"{url}/answer", headers=owner, json={
+            "request_key": key(), "revision": revision, "question_id": question, "answer": text,
+        })
+        assert response.status_code == 200, response.text
+    selection = {
+        "operation": "interview_followup", "source_id": interview["id"], "question_ids": [selected],
+    }
+    assert (await client.post(f"{MODEL}/preview", headers=other, json=selection)).status_code == 404
+    task, preview = await selected_model_grant(client, owner, selection)
+    assert not calls and "不发送的另一条回答" not in json.dumps(preview, ensure_ascii=False)
+    output.update(question="哪种实例更容易记住？", reason="聚焦学习材料")
+    result = await client.post(f"{task}/run", headers=owner)
+    assert result.status_code == 200, result.text
+    assert len(calls) == 1 and "不发送的另一条回答" not in json.dumps(calls, ensure_ascii=False)
+    candidate = result.json()["result"]
+    assert len((await client.get(url, headers=owner)).json()["questions"]) == 2
+    assert (await client.post(f"{task}/run", headers=owner)).status_code == 409
+    assert (await client.post(f"{task}/followup", headers=owner, json={
+        **candidate, "question": "客户端篡改",
+    })).status_code == 409
+    adopted = await client.post(f"{task}/followup", headers=owner, json=candidate)
+    assert adopted.status_code == 200, adopted.text
+    assert adopted.json()["questions"][-1]["prompt"] == "哪种实例更容易记住？"
+
+    output.clear()
+    output["candidates"] = [{
+        "source_id": selected, "quote": "我喜欢先看实例", "text": "偏好实例学习",
+        "kind": "preference", "uncertainty": "",
+    }]
+    extract, _ = await selected_model_grant(
+        client, owner, {**selection, "operation": "interview_extract"},
+    )
+    response = await client.post(f"{extract}/run", headers=owner)
+    assert response.status_code == 200, response.text
+    confirmed = await client.post(f"{extract}/extraction", headers=owner, json={
+        "result": response.json()["result"], "selected": [{"index": 0, "text": "先用实例入门"}],
+    })
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()[0]["approval_status"] == "confirmed"
+    revision = adopted.json()["revision"]
+    removed = await client.delete(f"{url}?revision={revision}", headers=owner)
+    assert removed.status_code == 204, removed.text
+    archive = await client.get("/api/v1/privacy/remediation-owner/export", headers=owner)
+    assert "我喜欢先看实例" not in archive.text
+    assert "先用实例入门" not in archive.text
+
+
+async def test_model_plan_receipt_obeys_capacity_and_rechecks_revision(
+    client, personal_model_output,
+):
+    owner = await register(client, "remediation-owner")
+    output, calls = personal_model_output
+    week = "2026-11-30"
+    capacity = f"{PERSONAL}/weeks/{week}/capacity"
+    saved = await client.put(capacity, headers=owner, json={
+        "revision": 0, "time_zone": "UTC", "capacity_minutes": 90, "goal": "试验计划",
+    })
+    assert saved.status_code == 200, saved.text
+    goal = (await client.post(f"{PERSONAL}/goals", headers=owner, json={
+        "request_key": key(), "title": "读书", "domain": "learning", "priority": 1,
+    })).json()
+    selection = {"operation": "plan_options", "week": week, "goal_ids": [goal["id"]]}
+    output["options"] = [
+        {"title": title, "tradeoff": "假设本周时间稳定", "assumptions": [],
+         "actions": [{"title": title, "minutes": minutes, "goal_id": goal["id"]}]}
+        for title, minutes in (("大方案", 100), ("最小方案", 30))
+    ]
+    task, _ = await selected_model_grant(client, owner, selection)
+    response = await client.post(f"{task}/run", headers=owner)
+    assert response.status_code == 200, response.text
+    candidate = response.json()["result"]
+    assert [item["feasibility"] for item in candidate["options"]] == ["feasible", "infeasible"]
+    assert (await client.post(f"{task}/plan", headers=owner, json={
+        "result": candidate, "option": 1,
+    })).status_code == 409
+    updated = await client.put(capacity, headers=owner, json={
+        "revision": saved.json()["revision"], "time_zone": "UTC",
+        "capacity_minutes": 20, "goal": "试验计划",
+    })
+    assert updated.status_code == 200, updated.text
+    assert (await client.post(f"{task}/plan", headers=owner, json={
+        "result": candidate, "option": 0,
+    })).status_code == 409
+    assert len(calls) == 1
+
+
+async def test_import_extraction_routes_candidates_and_withdraws_links(
+    client, personal_model_output,
+):
+    owner = await register(client, "remediation-owner")
+    output, calls = personal_model_output
+    original = "我做过一个离线计时器，也打算改进操作界面。"
+    imported = await client.post(f"{PERSONAL}/imports", headers={
+        **owner, "Idempotency-Key": key(),
+    }, json={
+        "filename": "fixture.json", "create_proposals": False,
+        "content": json.dumps({"messages": [
+            {"id": "self:01", "role": "user", "content": original},
+            {"id": "assistant:02", "role": "assistant", "content": "你还担任过高管。"},
+        ]}, ensure_ascii=False),
+    })
+    assert imported.status_code == 201, imported.text
+    batch = imported.json()["batch"]["id"]
+    messages = (await client.get(
+        f"{PERSONAL}/model-imports/{batch}/messages", headers=owner,
+    )).json()
+    assert [item["content"] for item in messages["items"]] == [original]
+    message_id = messages["items"][0]["id"]
+    selection = {"operation": "import_extract", "source_id": batch, "message_ids": [message_id]}
+    task, _ = await selected_model_grant(client, owner, selection)
+    assert not calls
+    output["candidates"] = [
+        {"source_id": message_id, "quote": original, "text": title, "kind": kind}
+        for title, kind in (("完成过计时器", "career"), ("改进界面", "goal"))
+    ]
+    generated = await client.post(f"{task}/run", headers=owner)
+    assert generated.status_code == 200, generated.text
+    assert "你还担任过高管" not in json.dumps(calls, ensure_ascii=False)
+    selection = {
+        "result": generated.json()["result"],
+        "selected": [
+            {"index": 1, "text": "合成目标界面"},
+            {"index": 0, "text": "合成项目细节"},
+        ],
+    }
+    rejected = await client.post(f"{task}/extraction", headers=owner, json=selection)
+    assert rejected.status_code == 409, rejected.text
+    assert (await client.get(f"{PERSONAL}/goals", headers=owner)).json() == []
+    selection["selected"][1].update(career_title="合成计时器", career_section="project")
+    approved = await client.post(f"{task}/extraction", headers=owner, json=selection)
+    assert approved.status_code == 200, approved.text
+    assert [item["kind"] for item in approved.json()] == ["goal", "career"]
+    career = "/api/v1/career/remediation-owner/dossier"
+    assert (await client.get(career, headers=owner)).json()["entries"][0]["title"] == "合成计时器"
+    response = await client.delete(f"{PERSONAL}/imports/{batch}", headers=owner)
+    assert response.status_code == 204, response.text
+    assert (await client.get(f"{PERSONAL}/goals", headers=owner)).json() == []
+    assert (await client.get(career, headers=owner)).json()["entries"] == []
+
+
+async def test_model_replan_keeps_logged_action_and_original_plan_history(
+    client, personal_model_output,
+):
+    owner = await register(client, "remediation-owner")
+    output, _ = personal_model_output
+    week = "2026-11-30"
+    capacity = await client.put(f"{PERSONAL}/weeks/{week}/capacity", headers=owner, json={
+        "revision": 0, "time_zone": "UTC", "capacity_minutes": 90, "goal": "保留已做工作",
+    })
+    assert capacity.status_code == 200, capacity.text
+    goal = (await client.post(f"{PERSONAL}/goals", headers=owner, json={
+        "request_key": key(), "title": "完成练习", "domain": "learning", "priority": 1,
+    })).json()
+    goals = [goal["id"]]
+    revisions = {
+        "capacity_revision": capacity.json()["revision"], "ledger_revision": 0,
+        "goal_revisions": {goal["id"]: goal["revision"]},
+    }
+    saved = await client.post(f"{PERSONAL}/plans", headers=owner, json={
+        "request_key": key(), "week_start": week, "revisions": revisions, "goal_ids": goals,
+        "actions": [{"title": "已有行动", "goal_ids": goals, "planned_minutes": 30}],
+    })
+    assert saved.status_code == 201, saved.text
+    original = saved.json()
+    path = f"{PERSONAL}/plans/{original['id']}"
+    current = {"revision": original["revision"], "plan_id": original["id"], "revisions": revisions}
+    activated = await client.post(f"{path}/activate", headers=owner, json=current)
+    assert activated.status_code == 200, activated.text
+    current["revision"] = activated.json()["revision"]
+    revisions["ledger_revision"] = activated.json()["ledger_revision"]
+    action_id = original["actions"][0]["id"]
+    logged = await client.post(f"{path}/progress", headers=owner, json={
+        **current, "request_key": key(), "action_id": action_id,
+        "actual_minutes": 15, "occurred_on": week,
+    })
+    assert logged.status_code == 200, logged.text
+    current["revision"] = logged.json()["revision"]
+    revisions["ledger_revision"] = logged.json()["ledger_revision"]
+    paused = await client.post(
+        f"{path}/status", headers=owner, json={**current, "status": "paused"},
+    )
+    assert paused.status_code == 200, paused.text
+
+    output["options"] = [
+        {"title": label, "tradeoff": "核对原有投入", "assumptions": [],
+         "actions": [{"goal_id": goal["id"], "title": label, "minutes": minutes}]}
+        for label, minutes in (("短练习", 20), ("长练习", 50))
+    ]
+    task, preview = await selected_model_grant(client, owner, {
+        "operation": "plan_options", "week": week, "goal_ids": goals, "plan_id": original["id"],
+    })
+    assert preview["inputs"]["adjustment"]["pinned_actions"][0]["id"] == action_id
+    response = await client.post(f"{task}/run", headers=owner)
+    assert response.status_code == 200, response.text
+    adopted = await client.post(f"{task}/plan", headers=owner, json={
+        "result": response.json()["result"], "option": 0,
+    })
+    assert adopted.status_code == 200, adopted.text
+    new_plan = adopted.json()
+    assert new_plan["logical_key"] == original["logical_key"] and new_plan["status"] == "draft"
+    assert new_plan["actions"][0]["id"] == action_id
+    assert new_plan["actions"][0]["actual_minutes"] == 15
+    assert (await client.get(path, headers=owner)).json()["status"] == "superseded"
+
+
+async def test_recurring_review_requires_model_consent_and_clears_draft_advice(
+    session_factory, personal_model_output, monkeypatch,
+):
+    output, calls = personal_model_output
+    output.update(observations=["统计仅记载已知投入。"], next_steps=["检查下周容量"])
+    owner = "review-model-owner"
+    async with session_factory() as db:
+        token, _ = await create_access_token(db, user_id=owner, name="owner", scopes=["manage"])
+        actor = Principal(owner, token.id, tuple(token.scopes))
+        schedule = await reflection.save_review_schedule(db, owner, ReviewScheduleInput(
+            period_type="week", period_start=date(2026, 10, 5), status="active",
+        ))
+        await db.commit()
+        first = await reflection.trigger_due_reviews(db, today=date(2026, 11, 30))
+        await db.commit()
+        assert first[0].period_start == date(2026, 11, 30)
+    assert not await scheduled_model.process_one(session_factory)
+    assert calls == []
+    async with session_factory() as db:
+        preview = await scheduled_model.preview(db, owner, schedule.id, 30)
+        await scheduled_model.change_grant(db, actor, schedule.id, 30, DecisionModelConsent(
+            request_key=key(), confirmed=True, fingerprint=preview["fingerprint"],
+        ))
+        await reflection.trigger_due_reviews(db, today=date(2026, 12, 7))
+        await db.commit()
+    assert calls == []
+    assert await scheduled_model.process_one(session_factory)
+    assert not await scheduled_model.process_one(session_factory)
+    assert len(calls) == 1
+    sent = json.loads(calls[0]["messages"][-1]["content"])
+    assert set(sent) == {"period_start", "period_end", "summary"}
+    assert set(sent["summary"]) == set(scheduled_model.FIELDS)
+    async with session_factory() as db:
+        drafts = await reflection.list_reviews(db, owner)
+        latest = next(item for item in drafts if item.period_start == date(2026, 11, 30))
+        assert latest.status == "draft" and latest.input_snapshot["model_advice"]["next_steps"]
+        await scheduled_model.change_grant(db, actor, schedule.id, 30, None)
+        updated = await reflection.read_review(db, owner, latest.id)
+        assert "model_advice" not in updated.input_snapshot
+
+    original_provider = decision_model._provider
+    arrived, released = asyncio.Event(), asyncio.Event()
+
+    def delayed_provider(target):
+        provider = original_provider(target)
+        call = provider.generate_json_with_usage
+
+        async def delayed_call(**kwargs):
+            result = await call(**kwargs)
+            arrived.set()
+            await released.wait()
+            return result
+
+        provider.generate_json_with_usage = delayed_call
+        return provider
+
+    monkeypatch.setattr(decision_model, "_provider", delayed_provider)
+    async with session_factory() as db:
+        preview = await scheduled_model.preview(db, owner, schedule.id, 30)
+        await scheduled_model.change_grant(db, actor, schedule.id, 30, DecisionModelConsent(
+            request_key=key(), confirmed=True, fingerprint=preview["fingerprint"],
+        ))
+        await reflection.trigger_due_reviews(db, today=date(2026, 12, 14))
+        await db.commit()
+    running = asyncio.create_task(scheduled_model.process_one(session_factory))
+    try:
+        await asyncio.wait_for(arrived.wait(), 5)
+        async with session_factory() as db:
+            await scheduled_model.change_grant(db, actor, schedule.id, 30, None)
+    finally:
+        released.set()
+        assert await asyncio.wait_for(running, 5)
+    async with session_factory() as db:
+        drafts = await reflection.list_reviews(db, owner)
+        latest = next(item for item in drafts if item.period_start == date(2026, 12, 7))
+        assert "model_advice" not in latest.input_snapshot
 
 
 async def test_decision_private_data_has_no_dispatch_without_task_consent(

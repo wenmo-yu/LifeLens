@@ -1384,7 +1384,11 @@ async def export_planning_data(db: AsyncSession, user_id: str) -> list[dict]:
     result[PersonalDecisionModelTask.__tablename__] = [
         {
             "id": task.id, "decision_id": task.decision_id,
-            "decision_revision": task.decision_revision, "authorization": task.authorization,
+            "decision_revision": task.decision_revision, "operation": task.operation,
+            "authorization": {
+                key: value for key, value in task.authorization.items()
+                if key not in {"result_digest", "applied_targets"}
+            },
             "status": task.status, "usage": task.usage, "created_at": task.created_at,
             "expires_at": task.expires_at,
         }

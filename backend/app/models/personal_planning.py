@@ -52,7 +52,7 @@ class PersonalDecision(Base):
 
 
 class PersonalDecisionModelTask(Base):
-    """Single-use authorization and audit metadata for one decision request."""
+    """Single-use authorization metadata. Legacy decision grants use operation "decision"."""
 
     __tablename__ = "personal_decision_model_tasks"
 
@@ -67,6 +67,10 @@ class PersonalDecisionModelTask(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     usage: Mapped[dict | None] = mapped_column(JSON)
+    operation: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="decision", server_default="decision",
+    )
+    selection: Mapped[dict | None] = mapped_column(JSON)
 
 
 class PersonalPlanLedger(Base):

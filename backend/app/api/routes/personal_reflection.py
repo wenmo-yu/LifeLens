@@ -4,7 +4,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_owner
+from app.api.routes.personal_records import (
+    Auth,
+    PrivateJSONResponse,
+    Session,
+    personal_owner,
+    personal_principal,
+)
+from app.schemas.personal_planning import DecisionModelConsent
 from app.schemas.personal_reflection import (
     ArtifactEdit,
     ArtifactGenerate,
@@ -15,8 +22,10 @@ from app.schemas.personal_reflection import (
     ReviewScheduleInput,
 )
 from app.services import personal_reflection as reflection
+from app.services import personal_review_model
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
+ConsentDays = Annotated[int, Query(ge=1, le=366)]
 
 
 def _error(exc: Exception) -> HTTPException:
@@ -71,6 +80,47 @@ async def revise_review(
         db, reflection.revise_review, await personal_owner(db, authorization, "write"),
         review_id, payload,
     )
+
+
+@router.get("/reviews/schedules/{schedule_id}/model-consent")
+async def preview_schedule_model(
+    schedule_id: str, db: Session, days: ConsentDays = 30, authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "manage")
+    try:
+        return await personal_review_model.preview(db, owner, schedule_id, days)
+    except (LookupError, RuntimeError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/reviews/schedules/{schedule_id}/model-consent")
+async def authorize_schedule_model(
+    schedule_id: str, payload: DecisionModelConsent, db: Session,
+    days: ConsentDays = 30, authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        return await personal_review_model.change_grant(db, actor, schedule_id, days, payload)
+    except (LookupError, RuntimeError) as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/reviews/schedules/{schedule_id}/model-consent")
+async def revoke_schedule_model(schedule_id: str, db: Session, authorization: Auth = None):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        return await personal_review_model.change_grant(db, actor, schedule_id, 30, None)
+    except (LookupError, RuntimeError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/reviews/{review_id}/freshness")
+async def review_freshness(review_id: str, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await reflection.review_freshness(db, owner, review_id)
+    except LookupError as exc:
+        raise _error(exc) from exc
 
 
 @router.get("/artifacts")
