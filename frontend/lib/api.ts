@@ -1882,8 +1882,45 @@ export function deleteGoal(id: string, revision: number) {
 export function listDecisions(signal?: AbortSignal) {
   return request<PersonalDecision[]>("/personal/decisions", { signal });
 }
+export function deleteDecision(id: string, revision: number) {
+  return request<void>(`/personal/decisions/${encodeURIComponent(id)}?revision=${revision}`, {
+    method: "DELETE",
+  });
+}
 export function readDecisionCandidateCapability(signal?: AbortSignal) {
-  return request<{ offline_demo: boolean }>("/personal/decisions/candidate-capability", { signal });
+  return request<{ offline_demo: boolean; task_consent?: boolean }>(
+    "/personal/decisions/candidate-capability", { signal },
+  );
+}
+export type DecisionModelPreview = {
+  decision_id: string; decision_revision: number; fingerprint: string;
+  target: {
+    provider: string; model: string; endpoint: string; policy_version: string;
+    max_input_bytes: number; max_output_tokens: number;
+  };
+  question: string; options: string[]; criteria: string[]; assumptions: string;
+};
+type DecisionModelTask = { id: string; status: string; expires_at: string };
+
+export function previewDecisionModel(id: string, signal?: AbortSignal) {
+  return request<DecisionModelPreview>(
+    `/personal/decisions/${encodeURIComponent(id)}/model-preview`, { signal },
+  );
+}
+export function authorizeDecisionModel(id: string, requestKey: string, fingerprint: string, signal?: AbortSignal) {
+  return request<DecisionModelTask>(`/personal/decisions/${encodeURIComponent(id)}/model-tasks`, {
+    method: "POST", body: JSON.stringify({ request_key: requestKey, fingerprint, confirmed: true }), signal,
+  });
+}
+export function runDecisionModel(id: string, signal?: AbortSignal) {
+  return request<DecisionCandidate>(`/personal/decision-model-tasks/${encodeURIComponent(id)}/run`, {
+    method: "POST", signal,
+  });
+}
+export function revokeDecisionModel(id: string) {
+  return request<DecisionModelTask>(`/personal/decision-model-tasks/${encodeURIComponent(id)}/revoke`, {
+    method: "POST",
+  });
 }
 export function createDecision(input: {
   request_key: string; question: string; options: string[];

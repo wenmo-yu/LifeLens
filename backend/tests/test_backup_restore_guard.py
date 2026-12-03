@@ -1,8 +1,9 @@
 """用户发起的恢复必须先预览被删除资料和凭证。"""
 
 import sqlite3
+from contextlib import closing
 
-from app.runtime.backup import backup, main, preview_restore
+from app.runtime.backup import backup, main, preview_restore, restore_snapshot
 
 
 def make_database(path):
@@ -93,3 +94,27 @@ def test_blank_space_restore_drill_requires_explicit_confirmation(tmp_path):
         "9b2c3d4e5f6a",
     )
     connection.close()
+
+def test_desktop_snapshots_cannot_restore_ready_model_authorizations(tmp_path):
+    source = tmp_path / "source.db"
+    make_blank_database(source)
+    with closing(sqlite3.connect(source)) as connection:
+        connection.execute("create table personal_decision_model_tasks (id text, status text)")
+        connection.executemany(
+            "insert into personal_decision_model_tasks values (?, ?)",
+            [("a", "ready"), ("b", "admitted"), ("c", "completed")],
+        )
+        connection.commit()
+
+    def states(database):
+        with closing(sqlite3.connect(database)) as connection:
+            return connection.execute(
+                "select status from personal_decision_model_tasks order by id"
+            ).fetchall()
+
+    snapshot = backup(f"sqlite:///{source.as_posix()}", tmp_path / "backups")
+    assert states(source) == [("ready",), ("admitted",), ("completed",)]
+    assert states(snapshot) == [("revoked",), ("revoked",), ("completed",)]
+    target = tmp_path / "restored.db"
+    restore_snapshot(target, source)
+    assert states(target) == states(snapshot)

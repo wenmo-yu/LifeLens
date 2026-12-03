@@ -51,6 +51,24 @@ class PersonalDecision(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class PersonalDecisionModelTask(Base):
+    """Single-use authorization and audit metadata for one decision request."""
+
+    __tablename__ = "personal_decision_model_tasks"
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    actor_token_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    decision_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    decision_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    authorization: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    usage: Mapped[dict | None] = mapped_column(JSON)
+
+
 class PersonalPlanLedger(Base):
     """每个用户、每周窗口只有一条资源占用版本，激活与进度共用乐观锁。"""
 

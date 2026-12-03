@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from typing import Any, Protocol
 
@@ -87,6 +88,7 @@ class OpenAICompatibleProvider:
         model: str,
         timeout: float,
         transport: httpx.AsyncBaseTransport | None = None,
+        trust_env: bool = True,
     ) -> None:
         self.provider = provider
         self.base_url = base_url.rstrip("/")
@@ -94,6 +96,7 @@ class OpenAICompatibleProvider:
         self.model = model
         self.timeout = timeout
         self.transport = transport
+        self.trust_env = trust_env
 
     @property
     def diagnostics(self) -> dict[str, Any]:
@@ -114,6 +117,8 @@ class OpenAICompatibleProvider:
 
     async def generate_json_with_usage(
         self, *, messages: list[dict], operation: str, max_output_tokens: int | None = None,
+        before_dispatch: Callable[[], Awaitable[None]] | None = None,
+        max_response_bytes: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, int]]:
         started = time.perf_counter()
         headers = {"Content-Type": "application/json"}
@@ -140,13 +145,28 @@ class OpenAICompatibleProvider:
             try:
                 async with (
                     asyncio.timeout(self.timeout),
-                    httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client,
+                    httpx.AsyncClient(
+                        timeout=self.timeout, transport=self.transport, trust_env=self.trust_env,
+                    ) as client,
                 ):
-                    response = await client.post(
-                        f"{self.base_url}/chat/completions", headers=headers, json=payload
-                    )
-                    response.raise_for_status()
-                body = response.json()
+                    if before_dispatch is not None:
+                        await before_dispatch()
+                    url = f"{self.base_url}/chat/completions"
+                    if max_response_bytes is None:
+                        response = await client.post(url, headers=headers, json=payload)
+                        response.raise_for_status()
+                        body = response.json()
+                    else:
+                        received = bytearray()
+                        async with client.stream(
+                            "POST", url, headers=headers, json=payload,
+                        ) as reply:
+                            reply.raise_for_status()
+                            async for chunk in reply.aiter_bytes():
+                                if len(received) + len(chunk) > max_response_bytes:
+                                    raise ValueError("Model response exceeded its byte budget")
+                                received.extend(chunk)
+                        body = json.loads(received)
                 content = body["choices"][0]["message"]["content"].strip()
                 content = re.sub(
                     r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE
@@ -175,6 +195,10 @@ class OpenAICompatibleProvider:
                 raise ModelUnavailable(reason) from None
             usage = body.get("usage")
             usage = usage if isinstance(usage, dict) else {}
+            usage = {
+                key: usage[key] for key in ("prompt_tokens", "completion_tokens")
+                if type(usage.get(key)) is int and usage[key] >= 0
+            }
             metric = self._record(operation, started, "success", usage, None)
             span.set_attribute("careerlens.status", "success")
             span.set_attribute("gen_ai.usage.input_tokens", metric.prompt_tokens)

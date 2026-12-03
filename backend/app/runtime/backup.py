@@ -25,6 +25,15 @@ class BackupError(RuntimeError):
     """Backup refused or produced an unusable artifact."""
 
 
+def _revoke_snapshot_model_tasks(connection: sqlite3.Connection) -> None:
+    if "personal_decision_model_tasks" in _table_names(connection):
+        connection.execute(
+            "UPDATE personal_decision_model_tasks SET status = 'revoked' "
+            "WHERE status IN ('ready', 'running', 'admitted')"
+        )
+        connection.commit()
+
+
 def sqlite_path(database_url: str) -> Path:
     """Extract the file path from a SQLAlchemy SQLite URL."""
 
@@ -59,6 +68,8 @@ def backup(database_url: str, out_dir: Path, *, stamp: datetime | None = None) -
     # VACUUM INTO quotes the target itself, so bind it as a parameter.
     with closing(sqlite3.connect(source)) as connection:
         connection.execute("VACUUM INTO ?", (str(target),))
+    with closing(sqlite3.connect(target)) as snapshot:
+        _revoke_snapshot_model_tasks(snapshot)
     report = verify(target)
     if not report["ok"]:
         target.unlink(missing_ok=True)
@@ -112,6 +123,7 @@ def restore_snapshot(database: Path, snapshot: Path) -> None:
     with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as source:
         with closing(sqlite3.connect(database)) as destination:
             source.backup(destination)
+            _revoke_snapshot_model_tasks(destination)
     actual = verify(database)
     if not actual["ok"] or actual["revision"] != expected["revision"]:
         raise BackupError("Restored SQLite database did not pass verification")

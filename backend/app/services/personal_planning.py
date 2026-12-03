@@ -22,6 +22,7 @@ from app.llm.provider import (
 from app.models.learning import LearningProgress
 from app.models.personal_planning import (
     PersonalDecision,
+    PersonalDecisionModelTask,
     PersonalGoal,
     PersonalPlan,
     PersonalPlanLedger,
@@ -738,6 +739,30 @@ async def decide(
     return _decision_view(row)
 
 
+async def forget_decision(db: AsyncSession, user_id: str, decision_id: str, revision: int) -> None:
+    from app.services.personal_reflection import withdraw_projections
+
+    await check_write_scope(db, user_id)
+    decision = await db.get(PersonalDecision, decision_id)
+    if decision is None or decision.user_id != user_id or decision.deleted_at is not None:
+        raise LookupError("找不到该决策")
+    if decision.revision != revision:
+        raise PlanConflict("决策已更新，请重新读取后再提交")
+    await withdraw_projections(db, user_id, {decision_id})
+    await db.execute(delete(PersonalDecisionModelTask).where(
+        PersonalDecisionModelTask.user_id == user_id,
+        PersonalDecisionModelTask.decision_id == decision_id,
+    ))
+    decision.deleted_at = _now()
+    decision.question = ""
+    decision.options = []
+    decision.criteria = []
+    decision.assumptions = ""
+    decision.selected_option = None
+    decision.rationale = ""
+    decision.decided_at = None
+
+
 async def decision_candidate(
     db: AsyncSession,
     user_id: str,
@@ -1353,11 +1378,24 @@ async def export_planning_data(db: AsyncSession, user_id: str) -> list[dict]:
             {column.name: getattr(row, column.name) for column in model.__table__.columns}
             for row in rows
         ]
+    tasks = await db.scalars(select(PersonalDecisionModelTask).where(
+        PersonalDecisionModelTask.user_id == user_id,
+    ))
+    result[PersonalDecisionModelTask.__tablename__] = [
+        {
+            "id": task.id, "decision_id": task.decision_id,
+            "decision_revision": task.decision_revision, "authorization": task.authorization,
+            "status": task.status, "usage": task.usage, "created_at": task.created_at,
+            "expires_at": task.expires_at,
+        }
+        for task in tasks
+    ]
     return [result]
 
 
 async def purge_planning(db: AsyncSession, user_id: str) -> None:
     for model in (
-        PersonalPlanLog, PersonalPlan, PersonalPlanLedger, PersonalDecision, PersonalGoal,
+        PersonalDecisionModelTask, PersonalPlanLog, PersonalPlan, PersonalPlanLedger,
+        PersonalDecision, PersonalGoal,
     ):
         await db.execute(delete(model).where(model.user_id == user_id))

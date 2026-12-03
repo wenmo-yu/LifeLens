@@ -97,6 +97,38 @@ class DecisionCandidateRead(BaseModel):
     fallback_reason: str | None = None
 
 
+class DecisionModelTarget(BaseModel):
+    provider: str
+    model: str
+    endpoint: str
+    policy_version: str
+    max_input_bytes: int
+    max_output_tokens: int
+
+
+class DecisionModelPreview(BaseModel):
+    decision_id: str
+    decision_revision: int
+    fingerprint: str
+    target: DecisionModelTarget
+    question: str
+    options: list[str]
+    criteria: list[str]
+    assumptions: str
+
+
+class DecisionModelConsent(_Strict):
+    request_key: UUID
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    confirmed: Literal[True]
+
+
+class DecisionModelTaskRead(BaseModel):
+    id: str
+    status: str
+    expires_at: datetime
+
+
 class PlanRevisions(_Strict):
     capacity_revision: int = Field(ge=0)
     ledger_revision: int = Field(ge=0)
