@@ -261,19 +261,26 @@ async def submit_turn(
     if personal_selection:
         from app.runtime.agent import personal_tools
 
+        # B301/Z01：选材存在时必须先预览并携带匹配的指纹。服务端不再静默
+        # 为省略指纹的调用方生成指纹，否则绕过「先预览、后发送」契约。
+        if not personal_fingerprint:
+            raise AgentConflict("请先预览所选资料后再发送")
         if record.workspace_id != "default":
             raise AgentConflict("Personal sources require the personal workspace")
         try:
             fingerprint = await personal_tools.selection_fingerprint(
                 session, user_id, personal_selection,
             )
-            if personal_fingerprint and fingerprint != personal_fingerprint:
+            if fingerprint != personal_fingerprint:
                 raise AgentConflict("选材已变化，请重新预览后发送")
             payload["personal_snapshot"] = fingerprint
             payload["personal_history_confined"] = True
         except (LookupError, ValueError) as exc:
             raise AgentConflict(str(exc)) from exc
         payload["personal_selection"] = personal_selection
+    elif personal_fingerprint:
+        # B301/Z01：无选材时拒绝孤立指纹，避免伪造或残留的预览凭据被接受。
+        raise AgentConflict("没有选材时不能提交预览指纹")
     role = await session.scalar(select(AgentRole).where(
         AgentRole.user_id == user_id, AgentRole.session_id == session_id,
         AgentRole.workspace_id == record.workspace_id,

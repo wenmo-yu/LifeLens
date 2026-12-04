@@ -162,21 +162,36 @@ async def _caller_scopes(session: AsyncSession, run: AgentRun) -> tuple[str, ...
     return tuple(sorted({str(scope) for scope in (token.scopes or [])}))
 
 
-async def _wait_for_claim_end(factory: async_sessionmaker, token: str | None) -> None:
-    """Watch the durable claim even while an upstream service is silent."""
+async def _wait_for_claim_end(
+    factory: async_sessionmaker, token: str | None, run_id: str | None = None,
+) -> None:
+    """Watch the durable claim and any personal-source authorization.
+
+    B302/Z04：在途撤权（用途改变、来源修正或超时）必须终止仍在输出的模型流。
+    与调用前/工具前共用 `_current_personal_selection`，但只在流存活时按间隔
+    轻量检查，不为每个 token 重读全库。普通流不传 run_id，行为不变。
+    """
     while True:
         await asyncio.sleep(0.5)
         async with factory() as watch:
             try:
-                await _capability(watch, token)
+                _, run, _, _ = await _capability(watch, token)
             except HTTPException:
                 return
+            if run_id is not None and (run.payload or {}).get("personal_selection"):
+                try:
+                    valid = await _current_personal_selection(watch, run)
+                except Exception:
+                    valid = False
+                if not valid:
+                    return
 
 
 async def _guarded_stream(
     source: AsyncGenerator[dict, None], factory: async_sessionmaker, token: str | None,
+    *, run_id: str | None = None,
 ) -> AsyncGenerator[dict, None]:
-    watcher = asyncio.create_task(_wait_for_claim_end(factory, token))
+    watcher = asyncio.create_task(_wait_for_claim_end(factory, token, run_id))
     frame = None
     try:
         while True:
@@ -406,7 +421,9 @@ async def complete(
                 messages, offered, provider=provider, settings=model_settings,
             )
             factory = async_sessionmaker(session.bind)
-            async with aclosing(_guarded_stream(upstream, factory, capability)) as stream:
+            async with aclosing(_guarded_stream(
+                upstream, factory, capability, run_id=claim.run_id,
+            )) as stream:
                 async for event in stream:
                     if event.get("type") == "done" and event.get("usage_known"):
                         await _settle_model_grant(

@@ -54,6 +54,7 @@ import {
 } from "@/lib/api";
 import { desktopServer, notify } from "@/lib/desktop";
 import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
+import { previewStillValid, selectionKey } from "@/lib/agent-preview";
 import { RunEventProtocolError } from "@/lib/run-events";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
@@ -183,7 +184,8 @@ export default function AgentPage() {
 }
 
 type AgentSelectionPreview = Awaited<ReturnType<typeof previewAgentSources>> & {
-  selection: PersonalAgentSelection; sessionId: string;
+  selection: PersonalAgentSelection; sessionId: string; userId: string;
+  selectionKey: string; createdAt: number;
 };
 
 function AgentPersonalSources({ sources, includeLedger, preview, busy, onSources, onLedger, onPreview }: {
@@ -195,7 +197,8 @@ function AgentPersonalSources({ sources, includeLedger, preview, busy, onSources
   const week = calendar?.data?.window.week_start;
   return <fieldset disabled={busy} className="input-panel">
     <legend>本轮资料与授权</legend>
-    <p>核对预览后提交。Agent 可读取所列资料，并续用同一组资料版本的对话。</p>
+    <p>核对预览后提交。Agent 只能读取所列资料，并只续用同一组资料版本的对话。</p>
+    <p className="muted">更换资料、模型或周账本会切换上下文：新会话不会自动继承之前选材下说过的内容。需要沿用旧结论时，请重新预览并授权相关产物。</p>
     <PersonalSourcePicker purpose="self" limits={briefingLimits} selected={sources} onChange={onSources} />
     {week && <label><input type="checkbox" checked={includeLedger}
       onChange={(event) => onLedger(event.target.checked)} /> 包含 {week} 的周资源账本</label>}
@@ -213,6 +216,8 @@ function AgentPersonalSources({ sources, includeLedger, preview, busy, onSources
 }
 
 function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) {
+  const workbenchCalendar = usePersonalCalendar();
+  const workbenchWeek = workbenchCalendar?.data?.window.week_start;
   const [title, setTitle] = useState("");
   const [input, setInput] = useState("");
   const [sessions, setSessions] = useState<AgentSession[]>([]);
@@ -221,7 +226,18 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
   const [personalSources, setPersonalSources] = useState<SourceChoice[]>([]);
   const [includeLedger, setIncludeLedger] = useState(false);
   const [storedPreview, setSourcePreview] = useState<AgentSelectionPreview | null>(null);
-  const sourcePreview = storedPreview?.sessionId === selected ? storedPreview : null;
+  const currentSelection: PersonalAgentSelection = {
+    purpose: "self", record_ids: sourceIds(personalSources, "record"),
+    claim_ids: sourceIds(personalSources, "claim"), goal_ids: sourceIds(personalSources, "goal"),
+    decision_ids: sourceIds(personalSources, "decision"),
+    career_entry_ids: sourceIds(personalSources, "career"),
+    ledger_week: includeLedger ? workbenchWeek : undefined,
+  };
+  // B303/Z07：预览必须随会话、账号、选材内容与时效一起失效，过时的异步
+  // 预览不得覆盖当前状态，也不能被用于提交旧资料。
+  const sourcePreview = previewStillValid(storedPreview, {
+    sessionId: selected, userId, selection: currentSelection,
+  }) ? storedPreview : null;
   const [history, setHistory] = useState<{
     key: string; messages: AgentMessage[]; older: boolean;
   } | null>(null);
@@ -536,12 +552,20 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
   async function previewSources(selection: PersonalAgentSelection) {
     setBusy(true);
     setError("");
+    const signal = workspaceRequestSignal();
+    const previewSession = selected;
+    const previewUser = userId;
+    const previewKey = selectionKey(selection);
     try {
+      const result = await previewAgentSources(selection, signal);
+      // Z07：账号、会话或选材在异步预览期间变化后，旧响应不得覆盖当前状态。
+      if (signal.aborted || selected !== previewSession || userId !== previewUser) return;
       setSourcePreview({
-        selection, sessionId: selected, ...await previewAgentSources(selection, workspaceRequestSignal()),
+        selection, sessionId: previewSession, userId: previewUser,
+        selectionKey: previewKey, createdAt: Date.now(), ...result,
       });
     } catch (cause) {
-      setError(describeError(cause, "无法预览本轮资料。"));
+      if (!signal.aborted) setError(describeError(cause, "无法预览本轮资料。"));
     } finally {
       setBusy(false);
     }
