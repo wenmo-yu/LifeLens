@@ -422,6 +422,11 @@ async def _validate(
     referenced = [*goal_ids]
     for item in actions:
         referenced.extend(item.get("goal_ids") or [])
+    # B311/Z18：待复核目标在新增/重排/激活时统一拦截，但只影响能否排期，
+    # 不删除既有实际投入与历史计划。暂停/取消仍由状态机单独放行。
+    from app.services import personal_source_review as source_review
+
+    pending_goals = (await source_review.pending_ids(db, user_id)).get("goal", set())
     deadlines: dict[str, date | None] = {}
     for goal_id in dict.fromkeys(referenced):
         goal = await _goal_by_id(db, user_id, goal_id)
@@ -430,7 +435,14 @@ async def _validate(
             continue
         if revisions.goal_revisions.get(goal_id) != goal.revision:
             conflicts.append(f"目标 {goal_id} 已更新，请重新读取后再提交")
-        deadlines[goal_id] = goal.target_date
+        if goal_id in pending_goals:
+            conflicts.append(f"目标 {goal_id} 的来源待复核，请核对后再排期")
+        target = goal.target_date
+        # B310/Z17：目标已过期限必须重新确认或给出明确补救计划；期限落在本周内
+        # 的行动必须给出明确完成日，不能只靠“本周”含糊通过。
+        if target is not None and target < week:
+            conflicts.append(f"目标 {goal_id} 的截止日期早于本周，请重新确认期限或补救计划")
+        deadlines[goal_id] = target
 
     conflicts.extend(_validate_dependencies(actions))
     by_id = {action["id"]: action for action in actions}
@@ -445,10 +457,15 @@ async def _validate(
             conflicts.append(f"行动 {action['title']} 的截止日期早于本周")
         if due and due >= current.week_end:
             conflicts.append(f"行动 {action['title']} 的截止日期超出本周")
-        # S05/Q10：有明确目标截止时，行动截止不得越过目标截止；否则模型不能
-        # 声称该行动可按期完成。
+        # S05/Q10/B310：有明确目标截止时，行动截止不得越过目标截止；期限落在
+        # 本周内时行动必须给出明确完成日，否则视为信息不完整（needs_input），
+        # 不能靠“本周”含糊通过。
         for goal_id in action.get("goal_ids") or []:
             target = deadlines.get(goal_id)
+            if target is not None and target < current.week_end and due is None:
+                conflicts.append(
+                    f"行动 {action['title']} 缺少完成日期，目标 {goal_id} 有本周内期限"
+                )
             if due and target and due > target:
                 conflicts.append(f"行动 {action['title']} 晚于目标 {goal_id} 的截止日期")
         for predecessor in action.get("depends_on") or []:
