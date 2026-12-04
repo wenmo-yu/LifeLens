@@ -50,17 +50,20 @@ export function usePersonalModelCapability() {
 
 const running = (status: string) => status === "running" || status === "admitted";
 
-export function PersonalModelTask<T>({ label, selection, recoveryKey, render, renderReceipts }: {
+export function PersonalModelTask<T>({ label, selection, recoveryKey, render, renderReceipts, requireCurrentSelection }: {
   label: string;
   selection: PersonalModelSelection | null;
   recoveryKey?: string;
+  requireCurrentSelection?: boolean;
   render: (task: string, result: T, finish: () => void, selection: PersonalModelSelection | undefined,
     receipts: AdoptedExtractionCandidate[]) => ReactNode;
   renderReceipts?: (receipts: AdoptedExtractionCandidate[]) => ReactNode;
 }) {
-  const [preview, setPreview] = useState<{
+  const [preparedPreview, setPreview] = useState<{
     data: PersonalModelPreview; selection: PersonalModelSelection;
   } | null>(null);
+  // Editable selections must not retain a send button for a superseded preview.
+  const preview = !requireCurrentSelection || preparedPreview?.selection === selection ? preparedPreview : null;
   const [task, setTask] = useState<string | null>(null);
   const [result, setResult] = useState<{ value: T; selection?: PersonalModelSelection } | null>(null);
   const [status, setStatus] = useState("");
@@ -69,7 +72,7 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render, re
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ key: string; fingerprint: string } | null>(null);
   const active = useRef<AbortController | null>(null);
 
   function clear() {
@@ -176,8 +179,9 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render, re
 
   function send() {
     if (!preview) return;
-    const key = pending ?? crypto.randomUUID();
-    setPending(key);
+    const fingerprint = preview.data.fingerprint;
+    const key = pending?.fingerprint === fingerprint ? pending.key : crypto.randomUUID();
+    setPending({ key, fingerprint });
     void request(async (signal) => {
       if (recoveryKey) window.sessionStorage.setItem(recoveryKey, key);
       const grant = await authorizePersonalModel(preview.selection, preview.data.fingerprint, key, signal);

@@ -211,6 +211,10 @@ jobs:
       - name: Verify the signed-in personal workbench in the browser
         env:
           DATABASE_URL: sqlite+aiosqlite:///./e2e-personal.db
+          # Enable local consent previews without sending to any model.
+          AI_PROVIDER: local
+          AI_BASE_URL: http://127.0.0.1:9/v1
+          AI_MODEL: synthetic-preview-only
           AUTH_MODE: required
           AUTH_REGISTRATION_ENABLED: "true"
           AUTH_REGISTRATION_SECRET: synthetic-e2e-registration
