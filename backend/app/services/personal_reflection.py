@@ -16,7 +16,7 @@ from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_planning import PersonalDecisionModelTask, PersonalPlan, PersonalPlanLog
-from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+from app.models.personal_profile import PersonalClaim
 from app.models.personal_record import PersonalRecord
 from app.models.personal_reflection import (
     PersonalArtifact,
@@ -117,27 +117,23 @@ async def _snapshot(
             break
         offset += 500
     week_views = [await weeks.read_week(db, user_id, week) for week in week_starts]
-    claim_rows = await db.execute(
-        select(PersonalClaim, PersonalClaimVersion).join(
-            PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
-        ).where(
-            PersonalClaim.user_id == user_id,
-            PersonalClaim.deleted_at.is_(None),
-            PersonalClaimVersion.approval_status == "confirmed",
-            PersonalClaimVersion.known_to.is_(None),
-            PersonalClaim.privacy_scope == "personal",
-        )
-    )
+    # B313/Z22：复盘陈述按周期结束日与知识截止查询，未来才生效或后来才录入
+    # 的陈述不得混入历史。当前状态单列，历史不虚构快照。
+    pending_claims = pending.get("claim", set())
+    claim_views = await profile.list_claims(db, user_id, valid_at=end, known_at=cutoff)
     claims = [
         {
-            "id": row.id,
-            "revision": version.revision,
-            "subject_key": version.subject_key,
-            "excerpt": version.context_excerpt,
-            "valid_from": version.valid_from.isoformat() if version.valid_from else None,
-            "known_from": version.known_from.isoformat(),
+            "id": item.id,
+            "revision": item.revision,
+            "subject_key": item.subject_key,
+            "excerpt": item.excerpt,
+            "valid_from": item.valid_from.isoformat() if item.valid_from else None,
+            "known_from": item.known_from.isoformat(),
         }
-        for row, version in claim_rows
+        for item in claim_views
+        if item.privacy_scope == "personal"
+        and item.approval_status == "confirmed"
+        and item.id not in pending_claims
     ]
     logs = await db.scalars(select(PersonalPlanLog).join(
         PersonalPlan, PersonalPlan.id == PersonalPlanLog.plan_id,
@@ -193,10 +189,16 @@ async def _snapshot(
         "activated_plan_count": len(activated_plans),
         "draft_plan_count": len(in_period) - len(activated_plans),
         "active_plan_count": sum(1 for plan in activated_plans if plan.status == "active"),
+        "scheduled_action_count": sum(len(plan.actions) for plan in activated_plans),
         "action_count": len(action_ids),
         "completed_action_count": len(completed_ids),
         "known_actual_minutes": known_minutes,
         "unknown_actual_entries": unknown_entries,
+        "count_basis": (
+            "plan_count 含草稿与历史版本；scheduled_action_count 仅计曾激活计划的排定行动；"
+            "action_count 含仅有真实日志的普通周行动，跨周按相交周去重；未知分钟不计为 0，"
+            "因此这些数字不构成精确期间执行率"
+        ),
         "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
         "capacity_basis": "相交周窗口的整周容量之和",
         "needs_replan_weeks": sum(1 for item in ledgers if item["needs_replan"]),
@@ -518,9 +520,13 @@ async def _generate_content(
         summary = snapshot.get("summary", {})
         lines.extend([
             f"周期：{snapshot.get('period_start')} 至 {snapshot.get('period_end')}",
-            f"计划 {summary.get('plan_count', 0)} 份 · 行动 {summary.get('action_count', 0)} 项 · "
+            f"计划版本 {summary.get('plan_count', 0)} 份（含草稿与历史版本）· "
+            f"正式排定行动 {summary.get('scheduled_action_count', 0)} 项 · "
+            f"记录到的行动 {summary.get('action_count', 0)} 项 · "
             f"已完成 {summary.get('completed_action_count', 0)} 项",
-            f"已知实际投入 {summary.get('known_actual_minutes', 0)} 分钟",
+            f"已知实际投入 {summary.get('known_actual_minutes', 0)} 分钟 · "
+            f"未知投入 {summary.get('unknown_actual_entries', 0)} 条（不计为 0）",
+            f"口径：{summary.get('count_basis', '')}",
             "",
             "## 观察与调整",
             review.findings if review else "尚未填写观察。",
