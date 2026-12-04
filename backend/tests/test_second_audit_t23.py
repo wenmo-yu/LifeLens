@@ -84,8 +84,15 @@ async def test_ordinary_answer_edit_marks_sources_stale_without_deleting_results
 ):
     """S10/Q17: answer correction keeps independently confirmed derived facts."""
     from app.models.personal_planning import PersonalDecisionModelTask
+    from app.runtime.agent import personal_tools
+    from app.schemas.career_documents import DossierEntry, DossierWrite
     from app.schemas.personal_planning import GoalInput
+    from app.schemas.personal_reflection import ArtifactGenerate, ContextSelection
+    from app.security.auth import Principal
+    from app.services import career_documents as career
     from app.services import personal_planning as planning
+    from app.services import personal_reflection as reflection
+    from app.services import personal_source_review as source_review
 
     async with session_factory() as session:
         interview = await interviews.create_interview(session, "owner", InterviewInput(
@@ -100,6 +107,11 @@ async def test_ordinary_answer_edit_marks_sources_stale_without_deleting_results
             request_key=uuid4(), title="按实例学习", domain="personal", priority=1,
             success_criteria="完成一次实例练习",
         ))
+        entry = DossierEntry(id=uuid4(), title="旧合成职业经历", section="project")
+        dossier = await career.write_dossier(
+            session, Principal("owner", None, ()),
+            DossierWrite(expected_revision=0, entries=[entry]),
+        )
         claim = await profile.create_claim(session, "owner", {
             "subject_key": "preferences.learning_method", "kind": "preference",
             "value": {"text": "偏好实例学习"},
@@ -111,6 +123,8 @@ async def test_ordinary_answer_edit_marks_sources_stale_without_deleting_results
             operation="interview_extract", fingerprint="0" * 64,
             authorization={"applied_targets": [{
                 "kind": "goal", "id": goal.id, "source_item": question_id,
+            }, {
+                "kind": "career", "id": str(entry.id), "source_item": question_id,
             }]}, status="applied", created_at=claim.recorded_at,
             expires_at=claim.recorded_at,
         ))
@@ -129,6 +143,40 @@ async def test_ordinary_answer_edit_marks_sources_stale_without_deleting_results
             __import__("sqlalchemy").select(PersonalDecisionModelTask)
         )).one()
         assert task.authorization["applied_targets"][0]["source_status"] == "stale"
+        with pytest.raises(ValueError, match="重新核对"):
+            await personal_tools.list_personal_goals(
+                session, "owner", {"goal_ids": [goal.id]}, None,
+            )
+        assert (await personal_tools.search_personal_sources(
+            session, "owner", {"source_types": ["goal"], "query": "实例"}, None,
+        ))["total"] == 0
+        with pytest.raises(reflection.ReflectionConflict, match="待复核"):
+            await reflection.preview_context_pack(
+                session, "owner", ContextSelection(goal_ids=[goal.id]),
+            )
+        artifact = await reflection.generate_artifact(session, "owner", ArtifactGenerate(
+            request_key=uuid4(), artifact_type="life_plan", title="复核中的规划报告",
+        ))
+        assert "按实例学习" not in artifact.content["markdown"]
+        pending = await source_review.pending_items(session, "owner")
+        reviews = {item["kind"]: item for item in pending}
+        assert set(reviews) == {"goal", "career"}
+        assert await source_review.pending_items(session, "other") == []
+        assert await source_review.pending_projection_ids(session, "owner")
+        assert career.dossier_view(dossier)["entries"][0]["title"] == entry.title
+        with pytest.raises(ValueError, match="重新核对"):
+            await personal_tools.read_career_entries(
+                session, "owner", {"career_entry_ids": [str(entry.id)]}, None,
+            )
+        review = reviews["goal"]
+        with pytest.raises(ValueError, match="重新读取"):
+            await source_review.confirm(session, "owner", "goal", goal.id, "0" * 64, goal.revision)
+        await source_review.confirm(
+            session, "owner", "goal", goal.id, review["token"], goal.revision,
+        )
+        assert (await personal_tools.list_personal_goals(
+            session, "owner", {"goal_ids": [goal.id]}, None,
+        ))["goals"][0]["title"] == goal.title
 
 
 @pytest.mark.asyncio

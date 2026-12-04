@@ -176,6 +176,7 @@ async def answer_question(
         await mark_source_stale(
             db, user_id, row.id, ("interview_extract",), source_item=data.question_id,
         )
+        await check_write_scope(db, user_id, bump=True)
     answers[data.question_id] = {
         "answer": answer,
         "skipped": data.skipped,

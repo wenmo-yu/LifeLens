@@ -2,11 +2,12 @@
 
 import { SiteHeader } from "@/components/site-chrome";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
+import { PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   adoptModelReview, commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
-  generateArtifact, listArtifacts, listDecisions, listGoals, listMigrations, listReviews,
-  previewContextPack, previewMigration, readPersonalCalendar, readPersonalSpec, readReviewFreshness, reviseReview,
+  generateArtifact, listArtifacts, listMigrations, listReviews,
+  previewContextPack, previewMigration, readPersonalCalendar, readReviewFreshness, reviseReview,
   type ContextSelection, type MigrationBatch, type ModelReview, type PeriodicReview, type PersonalArtifact,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
@@ -14,12 +15,6 @@ import { usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
 import disclosure from "./context-pack.module.css";
 import { ReviewSchedules } from "./review-schedules";
-
-const contextCategories = [
-  ["claim_ids", "已确认陈述"],
-  ["goal_ids", "目标"],
-  ["decision_ids", "决策"],
-] as const;
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -72,6 +67,8 @@ function ReviewBody() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [reviewDate, setReviewDate] = useState<string | null>(null);
+  const reviewDay = reviewDate ?? calendar?.today ?? "";
   const [reportReviewId, setReportReviewId] = useState("");
   const [freshness, setFreshness] = useState<Record<string, boolean>>({});
 
@@ -122,6 +119,7 @@ function ReviewBody() {
         status: "confirmed",
       });
       form.reset();
+      setReviewDate(null);
     }, "周期复盘已生成，数字来自权威记录。");
   }
 
@@ -161,11 +159,11 @@ function ReviewBody() {
           <label>周期<select name="period" defaultValue="week">
             <option value="week">周</option><option value="month">月</option><option value="year">年</option>
           </select></label>
-          <label>周期内日期<input key={calendar?.today} name="start" type="date"
-            required defaultValue={calendar?.today} /></label>
+          <label>周期内日期<input name="start" type="date" required value={reviewDay}
+            onChange={(event) => setReviewDate(event.target.value)} /></label>
           <label>观察与依据<textarea name="findings" rows={3} required maxLength={6000} /></label>
           <label>下周调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
-          <button type="submit">生成复盘</button>
+          <button type="submit" disabled={!reviewDay}>生成复盘</button>
         </form>
         {calendar && <ReviewSchedules defaultStart={calendar.window.week_start} onRevoke={(schedule) => {
           setReviews((current) => current.map((row) => {
@@ -276,49 +274,29 @@ function ContextPackForm({ reviews, onSaved }: {
   reviews: PeriodicReview[];
   onSaved: () => void;
 }) {
-  const [inputs, setInputs] = useState<Array<{ field: string; id: string; label: string }>>([]);
+  const [sources, setSources] = useState<SourceChoice[]>([]);
+  const [reviewId, setReviewId] = useState("");
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [selectedCount, setSelectedCount] = useState(0);
   const [preview, setPreview] = useState<{
     selection: ContextSelection; markdown: string; preview_hash: string;
   } | null>(null);
 
-  async function open() {
-    setBusy(true);
+  function open() {
     setMessage("");
-    try {
-      const [spec, goals, decisions] = await Promise.all([
-        readPersonalSpec(), listGoals(), listDecisions(),
-      ]);
-      setInputs([
-        ...[...spec.confirmed, ...spec.unknown_start]
-          .filter((claim) => claim.privacy_scope === "personal"
-            && (claim.allowed_purposes == null || claim.allowed_purposes.includes("export")))
-          .map((claim) => ({ field: "claim_ids", id: claim.id, label: claim.excerpt })),
-        ...goals.map((goal) => ({ field: "goal_ids", id: goal.id, label: goal.title })),
-        ...decisions.map((decision) => ({
-          field: "decision_ids", id: decision.id, label: decision.question,
-        })),
-      ]);
-      setOpened(true);
-      setSelectedCount(0);
-    } catch (error) {
-      setMessage(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+    setSources([]);
+    setReviewId("");
+    setOpened(true);
   }
 
   async function renderPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
     const selection = {
-      claim_ids: data.getAll("claim_ids").map(String),
-      goal_ids: data.getAll("goal_ids").map(String),
-      decision_ids: data.getAll("decision_ids").map(String),
-      review_id: String(data.get("review_id") ?? "") || null,
+      claim_ids: sourceIds(sources, "claim"),
+      goal_ids: sourceIds(sources, "goal"),
+      decision_ids: sourceIds(sources, "decision"),
+      review_id: reviewId || null,
     };
     setBusy(true);
     setMessage("");
@@ -356,30 +334,13 @@ function ContextPackForm({ reviews, onSaved }: {
   return <div className={styles.form}>
     {message && <p role="status">{message}</p>}
     {opened ? <>
-      <form className={styles.form} onSubmit={(event) => { void renderPreview(event); }}
-        onChange={(event) => {
-          const selection = new FormData(event.currentTarget);
-          const count = contextCategories.reduce(
-            (sum, [field]) => sum + selection.getAll(field).length, 0,
-          );
-          setSelectedCount(count + Number(Boolean(selection.get("review_id"))));
-          setPreview(null);
-        }}>
+      <form className={styles.form} onSubmit={(event) => { void renderPreview(event); }}>
         <fieldset className={disclosure.choices} disabled={busy}>
           <legend>选择要放入上下文包的内容</legend>
-          {contextCategories.map(([field, label]) => {
-            const options = inputs.filter((item) => item.field === field);
-            if (!options.length) return null;
-            return <fieldset key={field}>
-              <legend>{label}</legend>
-              {options.map((item) => <label className={disclosure.choice} key={item.id}>
-                <input type="checkbox" name={field} value={item.id} />
-                <span>{item.label}</span>
-              </label>)}
-            </fieldset>;
-          })}
+          <PersonalSourcePicker purpose="export" limits={{ claim: 50, goal: 50, decision: 50 }}
+            selected={sources} initialSearch onChange={(items) => { setSources(items); setPreview(null); }} />
           <label>复盘观察
-            <select name="review_id">
+            <select value={reviewId} onChange={(event) => { setReviewId(event.target.value); setPreview(null); }}>
               <option value="">不包含</option>
               {reviews.filter((review) => review.status === "confirmed").map((review) =>
                 <option key={review.id} value={review.id}>{review.period_start} 至 {review.period_end}</option>,
@@ -388,7 +349,7 @@ function ContextPackForm({ reviews, onSaved }: {
           </label>
         </fieldset>
         <div className={styles.actions}>
-          <button type="submit" className="secondary" disabled={busy || !selectedCount}>预览实际正文</button>
+          <button type="submit" className="secondary" disabled={busy || (!sources.length && !reviewId)}>预览实际正文</button>
           <button type="button" className="secondary" disabled={busy} onClick={() => {
             setPreview(null);
             setOpened(false);
@@ -400,7 +361,7 @@ function ContextPackForm({ reviews, onSaved }: {
         <button type="button" disabled={busy} onClick={() => { void save(); }}>确认并保存</button>
       </>}
     </> : <button type="button" className="secondary" disabled={busy}
-      onClick={() => { void open(); }}>选择上下文包内容</button>}
+      onClick={open}>选择上下文包内容</button>}
   </div>;
 }
 

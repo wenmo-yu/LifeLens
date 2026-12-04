@@ -183,6 +183,8 @@ async def read_messages(
     latest: bool = False,
     through_seq: int | None = None,
     before_seq: int | None = None,
+    model_run_id: str | None = None,
+    model_personal_snapshot: str | None = None,
 ) -> list[AgentMessage]:
     query = select(AgentMessage).where(
         AgentMessage.session_id == session_id,
@@ -193,6 +195,15 @@ async def read_messages(
         query = query.where(AgentMessage.message_seq <= through_seq)
     if before_seq is not None:
         query = query.where(AgentMessage.message_seq < before_seq)
+    if model_run_id is not None:
+        origin = select(AgentRun.id).where(
+            AgentRun.id == AgentMessage.run_id, AgentRun.user_id == user_id,
+        )
+        snapshot = AgentRun.payload["personal_snapshot"].as_string()
+        if model_personal_snapshot is not None:
+            query = query.where(origin.where(snapshot == model_personal_snapshot).exists())
+        else:
+            query = query.where(~origin.where(snapshot.is_not(None)).exists())
     sort_key = AgentMessage.message_seq.desc() if latest else AgentMessage.message_seq
     rows = list(await session.scalars(query.order_by(sort_key).limit(limit)))
     if latest:
@@ -210,6 +221,7 @@ async def submit_turn(
     request_key: str,
     accept_new: bool = True,
     personal_selection: dict | None = None,
+    personal_fingerprint: str | None = None,
 ) -> tuple[AgentRun, bool]:
     """Queue input durably. Claiming the run appends it to the session history."""
 
@@ -224,11 +236,10 @@ async def submit_turn(
     import hashlib
     import json
 
-    digest = hashlib.sha256(
-        json.dumps(
-            ["agent_turn", session_id, text, personal_selection or {}], sort_keys=True
-        ).encode()
-    ).hexdigest()
+    identity = ["agent_turn", session_id, text, personal_selection or {}]
+    if personal_fingerprint:
+        identity.append(personal_fingerprint)
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     existing = await session.scalar(
         select(AgentRun).where(AgentRun.user_id == user_id, AgentRun.request_key == request_key)
     )
@@ -253,9 +264,13 @@ async def submit_turn(
         if record.workspace_id != "default":
             raise AgentConflict("Personal sources require the personal workspace")
         try:
-            payload["personal_snapshot"] = await personal_tools.selection_fingerprint(
+            fingerprint = await personal_tools.selection_fingerprint(
                 session, user_id, personal_selection,
             )
+            if personal_fingerprint and fingerprint != personal_fingerprint:
+                raise AgentConflict("选材已变化，请重新预览后发送")
+            payload["personal_snapshot"] = fingerprint
+            payload["personal_history_confined"] = True
         except (LookupError, ValueError) as exc:
             raise AgentConflict(str(exc)) from exc
         payload["personal_selection"] = personal_selection
@@ -671,10 +686,11 @@ async def settle(
             run_id=run.id,
             citations=citations or [],
         )
-        record.context_memory = context.update_memory(
-            record.context_memory, claim.text, text, epoch=run.input_epoch,
-            message_seq=(run.payload or {}).get("input_message_seq"),
-        )
+        if not (run.payload or {}).get("personal_snapshot"):
+            record.context_memory = context.update_memory(
+                record.context_memory, claim.text, text, epoch=run.input_epoch,
+                message_seq=(run.payload or {}).get("input_message_seq"),
+            )
     await _append(
         session,
         run,
@@ -697,7 +713,11 @@ async def settle(
         run.result = {**run.result, "saved_outputs": saved_outputs}
     run.lease_owner = None
     run.lease_until = None
-    run.payload = {}
+    run.payload = {
+        key: model_state[key] for key in (
+            "personal_snapshot", "personal_selection", "personal_history_confined",
+        ) if key in model_state
+    }
     await close_agent_barriers(session, run.id)
     await session.flush()
     return run

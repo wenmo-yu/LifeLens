@@ -177,7 +177,7 @@ function InterviewBody() {
       </form>
       <h2>访谈列表</h2>
       <ul className={styles.list}>
-        {items.map((item) => <li key={item.id}>
+        {items.map((item) => <li key={item.id} id={`interview-${item.id}`}>
           <button type="button" className={item.id === selected?.id ? undefined : "secondary"}
             aria-pressed={item.id === selected?.id} disabled={busy} onClick={() => setSelectedId(item.id)}>
             <strong>{item.topic}</strong>

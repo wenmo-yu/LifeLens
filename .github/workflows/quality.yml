@@ -220,6 +220,9 @@ jobs:
           AUTH_REGISTRATION_SECRET: synthetic-e2e-registration
           AUTH_TOKEN_PEPPER: synthetic-e2e-pepper-32-characters
           PERSONAL_WORKSPACE_ENABLED: "true"
+          AGENT_RUNTIME_ENABLED: "true"
+          AGENT_MODEL_PROVIDER: demo
+          E2E_PERSONAL_AGENT: "true"
           E2E_PERSONAL_REGISTRATION_SECRET: synthetic-e2e-registration
         run: |
           set -euo pipefail
@@ -227,7 +230,9 @@ jobs:
           api_pid=$!
           (cd frontend && exec node node_modules/next/dist/bin/next start --port 3100) > /tmp/personal-web.log 2>&1 &
           web_pid=$!
-          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true; wait || true' EXIT
+          (cd backend && exec python -m app.runtime.agent.scheduler) > /tmp/personal-agent.log 2>&1 &
+          agent_pid=$!
+          trap 'kill "$api_pid" "$web_pid" "$agent_pid" 2>/dev/null || true; wait || true' EXIT
           for _ in $(seq 1 90); do
             if curl -sf http://127.0.0.1:8100/health/ready > /dev/null \
               && curl -sf http://127.0.0.1:3100/ > /dev/null; then
@@ -246,6 +251,7 @@ jobs:
           echo "=== web ===" && tail -200 /tmp/web.log || true
           echo "=== personal API ===" && tail -200 /tmp/personal-api.log || true
           echo "=== personal web ===" && tail -200 /tmp/personal-web.log || true
+          echo "=== personal agent ===" && tail -200 /tmp/personal-agent.log || true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -1,8 +1,8 @@
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
-from sqlalchemy import and_, delete, select, update
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
@@ -61,13 +61,8 @@ async def read_record(
     return record_view(*result)
 
 
-async def list_records(
-    session: AsyncSession,
-    user_id: str,
-    limit: int,
-    offset: int,
-) -> list[RecordRead]:
-    query = (
+def _current_records(user_id: str):
+    return (
         owned_records(user_id)
         .add_columns(PersonalRecordVersion)
         .join(
@@ -77,11 +72,48 @@ async def list_records(
                 PersonalRecordVersion.revision == PersonalRecord.revision,
             ),
         )
-        .order_by(PersonalRecord.recorded_at.desc(), PersonalRecord.id.desc())
     )
+
+
+def _record_order(query):
+    return query.order_by(PersonalRecord.recorded_at.desc(), PersonalRecord.id.desc())
+
+
+async def list_records(
+    session: AsyncSession, user_id: str, limit: int, offset: int,
+) -> list[RecordRead]:
+    query = _record_order(_current_records(user_id))
     return [
         record_view(*result) for result in await session.execute(query.limit(limit).offset(offset))
     ]
+
+
+async def search_records(
+    session: AsyncSession, user_id: str, query: str, offset: int, limit: int, *,
+    since: date | None = None, until: date | None = None,
+    ids: list[str] | None = None, excluded: set[str] | None = None,
+) -> tuple[list[RecordRead], int]:
+    statement = _current_records(user_id)
+    if ids is not None:
+        statement = statement.where(PersonalRecord.id.in_(ids))
+    if excluded:
+        statement = statement.where(PersonalRecord.id.not_in(excluded))
+    if query and query not in "个人记录":
+        statement = statement.where(PersonalRecordVersion.body.icontains(query, autoescape=True))
+    event_day = func.coalesce(
+        PersonalRecordVersion.event_date, func.date(PersonalRecord.recorded_at),
+    )
+    if since is not None:
+        statement = statement.where(event_day >= since)
+    if until is not None:
+        statement = statement.where(event_day <= until)
+    total = await session.scalar(
+        statement.with_only_columns(func.count(PersonalRecord.id), maintain_column_froms=True),
+    ) or 0
+    if offset >= total or limit <= 0:
+        return [], total
+    rows = await session.execute(_record_order(statement).offset(offset).limit(limit))
+    return [record_view(*row) for row in rows], total
 
 
 async def create_record(

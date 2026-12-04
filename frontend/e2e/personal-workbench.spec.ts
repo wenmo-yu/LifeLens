@@ -4,6 +4,60 @@ import { expect, test } from "@playwright/test";
 
 const registrationSecret = process.env.E2E_PERSONAL_REGISTRATION_SECRET;
 
+test("signed-in Agent sends the reviewed cross-page selection to the real runtime", async ({ page, request }) => {
+  test.skip(!registrationSecret || process.env.E2E_PERSONAL_AGENT !== "true",
+    "Requires the authenticated API and the local Agent scheduler.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const user = `personal-agent-${randomUUID().slice(0, 8)}`;
+  const registration = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: user, name: "合成测试" },
+  });
+  expect(registration.ok()).toBeTruthy();
+  const { token } = await registration.json();
+  for (let index = 1; index <= 12; index += 1) {
+    const text = `合成跨页资料 ${String(index).padStart(2, "0")}`;
+    const record = await request.post(api + "/personal/records", {
+      headers: { Authorization: `Bearer ${token}`, "Idempotency-Key": randomUUID() },
+      data: { body: text },
+    });
+    expect(record.ok()).toBeTruthy();
+  }
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/agent");
+  await page.getByLabel("会话标题").fill("个人资料联合验收");
+  await page.getByRole("button", { name: "新建会话" }).click();
+  await page.getByText("为本轮选择个人资料", { exact: true }).click();
+  const panel = page.getByRole("group", { name: "本轮资料与授权" });
+  await panel.getByLabel("本地检索").fill("合成跨页资料");
+  await panel.getByRole("button", { name: "搜索我的资料" }).click();
+  await panel.getByRole("checkbox", { name: "合成跨页资料 12", exact: true }).check();
+  await panel.getByRole("button", { name: "下一页" }).click();
+  await panel.getByRole("checkbox", { name: "合成跨页资料 01", exact: true }).check();
+  const selected = panel.getByRole("list", { name: "已选资料" });
+  await expect(selected.getByRole("listitem")).toHaveCount(2);
+  await selected.getByRole("button", { name: /移除 .*01/ }).click();
+  await expect(selected.getByRole("listitem")).toHaveCount(1);
+  await panel.getByRole("checkbox", { name: "合成跨页资料 01", exact: true }).check();
+  await panel.getByRole("button", { name: "预览本轮授权资料" }).click();
+  const preview = panel.getByLabel(/本轮可读取的资料/);
+  await expect(preview).toHaveValue(/合成跨页资料 12/);
+  await expect(preview).toHaveValue(/合成跨页资料 01/);
+  await expect(preview).not.toHaveValue(/合成跨页资料 11/);
+  await page.getByLabel("消息", { exact: true }).fill("汇总我选择的两条资料");
+  await page.getByRole("button", { name: "提交一轮" }).click();
+  const answer = page.locator(".agent-history").getByText("已选资料摘要", { exact: false });
+  await expect(answer).toBeVisible({ timeout: 45_000 });
+  const history = page.locator(".agent-history");
+  await expect(history).toContainText("合成跨页资料 12");
+  await expect(history).toContainText("合成跨页资料 01");
+  await expect(history).not.toContainText("合成跨页资料 11");
+});
+
 test("calendar preference survives reload and determines future planning windows", async ({ page }) => {
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   await page.goto("/workspace");
@@ -198,9 +252,18 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
     .getByRole("link", { name: "打开个人记录来源" }).click();
   await expect(page.getByLabel("记录正文")).toHaveValue(note);
 
+  let releaseCalendar!: () => void;
+  const calendarReady = new Promise<void>((resolve) => { releaseCalendar = resolve; });
+  await page.route("**/api/v1/personal/weeks/calendar", async (route) => {
+    await calendarReady;
+    await route.continue();
+  });
   await page.goto("/review");
   await page.getByLabel("观察与依据").fill("本周完成 35 分钟的合成练习。");
-  await page.getByRole("button", { name: "生成复盘", exact: true }).click();
+  const generateReview = page.getByRole("button", { name: "生成复盘", exact: true });
+  await expect(generateReview).toBeDisabled();
+  releaseCalendar();
+  await generateReview.click();
   await expect(page.getByText(/已知投入 35 分钟/)).toBeVisible();
 
   await page.getByRole("button", { name: "选择上下文包内容" }).click();
@@ -221,19 +284,23 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
 test("personal assistant loads pages directly and previews selections from both pages", async ({ page }) => {
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   const stamp = randomUUID().slice(0, 8);
-  const keyword = '分页选材 ' + stamp;
+  const keyword = `分页选材 ${stamp}`;
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill('assistant-e2e-' + stamp);
+  await page.getByLabel("账号标识").fill(`assistant-e2e-${stamp}`);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
 
   await page.goto("/records");
+  const recordIds: string[] = [];
   for (let n = 1; n <= 11; n++) {
-    const body = keyword + " · 样本 " + String(n).padStart(2, "0");
+    const body = `${keyword} · 样本 ${String(n).padStart(2, "0")}`;
     await page.getByLabel("记录正文").fill(body);
+    const saved = page.waitForResponse((response) => response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/personal/records"));
     await page.getByRole("button", { name: "保存记录" }).click();
+    recordIds.push((await (await saved).json()).id);
     await expect(page.getByRole("button", { name: new RegExp(body) })).toBeVisible();
   }
 
@@ -244,26 +311,21 @@ test("personal assistant loads pages directly and previews selections from both 
   await search.fill(keyword);
   await assistant.getByRole("button", { name: "搜索我的资料" }).click();
 
-  const results = assistant.getByRole("group", { name: "检索结果（11）" });
-  const first = results.getByRole("checkbox").first();
+  const results = assistant.getByRole("group", { name: "检索结果（11 条）" });
+  const first = results.getByRole("checkbox", { name: /样本 11$/ });
   await expect(results.getByRole("checkbox")).toHaveCount(10);
-  const firstId = await first.getAttribute("id");
-  expect(firstId).toMatch(/^source-record-/);
   await first.check();
 
   await assistant.getByRole("button", { name: "下一页" }).click();
   const second = results.getByRole("checkbox");
   await expect(second).toHaveCount(1);
-  const secondId = await second.getAttribute("id");
-  expect(secondId).toMatch(/^source-record-/);
-  expect(secondId).not.toBe(firstId);
+  await expect(second).toHaveAccessibleName(/样本 01$/);
   await second.check();
-  await expect(assistant.getByRole("group", { name: "已选资料（2）" })
-    .getByRole("button", { name: /移除已选记录.*样本/ })).toHaveCount(2);
+  const selected = assistant.getByRole("list", { name: "已选资料" });
+  await expect(selected.getByRole("button", { name: /移除 .*样本/ })).toHaveCount(2);
 
   await assistant.getByRole("button", { name: "上一页" }).click();
   await expect(results.getByRole("checkbox")).toHaveCount(10);
-  await expect(first).toHaveAttribute("id", firstId!);
   await expect(first).toBeChecked();
 
   const preview = assistant.getByRole("button", { name: "预览个人助理资料" });
@@ -275,18 +337,16 @@ test("personal assistant loads pages directly and previews selections from both 
     expect((await requestEvent).postDataJSON().record_ids.sort()).toEqual(recordIds.sort());
     await expect(assistant.getByRole("heading", { name: /发送预览/ })).toBeVisible();
   };
-  const recordId = (id: string) => id.replace(/^source-record-/, "");
-  await previewRecords([recordId(firstId!), recordId(secondId!)]);
+  await previewRecords([recordIds[10], recordIds[0]]);
 
-  const selected = assistant.getByRole("group", { name: "已选资料（2）" });
-  await selected.getByRole("button", { name: /移除已选记录/ }).first().click();
+  await selected.getByRole("button", { name: /移除 .*样本 11/ }).click();
   await expect(assistant.getByRole("button", { name: "确认并发送一次" })).toHaveCount(0);
-  await previewRecords([recordId(secondId!)]);
+  await previewRecords([recordIds[0]]);
 
   await assistant.getByRole("button", { name: "下一页" }).click();
   await expect(results.getByRole("checkbox")).toHaveCount(1);
   await search.fill(keyword + " · 样本 01");
   await search.press("Enter");
-  await expect(assistant.getByRole("group", { name: "检索结果（1）" }).getByRole("checkbox")).toHaveCount(1);
-  await expect(assistant.getByRole("group", { name: "已选资料（1）" })).toBeVisible();
+  await expect(assistant.getByRole("group", { name: "检索结果（1 条）" }).getByRole("checkbox")).toHaveCount(1);
+  await expect(selected.getByRole("listitem")).toHaveCount(1);
 });

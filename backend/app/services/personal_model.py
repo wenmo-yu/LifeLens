@@ -4,6 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import func, select
@@ -13,7 +14,7 @@ from app.core.config import get_settings
 from app.llm.provider import ModelUnavailable, json_messages
 from app.models.personal_planning import PersonalDecisionModelTask as Task
 from app.models.personal_profile import PersonalImportBatch, PersonalImportMessage
-from app.runtime.agent import tools
+from app.runtime.agent import personal_tools, tools
 from app.schemas.personal_model import (
     AdoptedCandidate,
     BriefOutput,
@@ -48,6 +49,7 @@ from app.services import personal_model_adoption as adoption
 from app.services import personal_planning as planning
 from app.services import personal_ranking as ranking
 from app.services import personal_reflection as reflection
+from app.services import personal_source_review as source_review
 
 Conflict = consent.DecisionTaskConflict
 _SELECTION = TypeAdapter(ModelSelection)
@@ -154,6 +156,7 @@ async def import_message_page(
 
 async def _adjustment(db: AsyncSession, owner: str, selection: PlanSelection) -> dict:
     plan = await planning.read_plan(db, owner, str(selection.plan_id))
+    await source_review.require_current(db, owner, "goal", plan.goal_ids)
     if plan.status not in {"draft", "paused"} or plan.week_start != selection.week:
         raise Conflict("请从本周当前草稿或已暂停的计划发起调整")
     logs = await planning._lineage_logs(db, owner, plan.logical_key)
@@ -183,6 +186,12 @@ async def _adjustment(db: AsyncSession, owner: str, selection: PlanSelection) ->
 
 
 async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tuple[dict, int]:
+    if isinstance(selection, (PlanSelection, BriefSelection, RankSelection)):
+        fields = selection.model_dump(mode="json")
+        pending = await source_review.pending_ids(db, owner)
+        if any(ids.intersection(fields.get(personal_tools.SELECTION_FIELDS[kind], []))
+               for kind, ids in pending.items()):
+            raise Conflict("所选资料的来源已变化，请先回到原条目重新核对")
     if isinstance(selection, InterviewSelection):
         current = await interview.read_interview(db, owner, str(selection.source_id))
         followup = selection.operation == "interview_followup"
@@ -268,6 +277,7 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
         )
         return {"query": selection.query, **result}, 1
     review = await reflection.read_review(db, owner, str(selection.source_id))
+    await reflection.require_review_sources(db, owner, review)
     if review.status != "confirmed":
         raise Conflict("请先选择已确认的当前复盘")
     return {
@@ -644,6 +654,10 @@ async def forget_recoverable_source(
     db: AsyncSession, owner: str, selection_field: str, source_id: str | set[str],
 ) -> None:
     ids = {source_id} if isinstance(source_id, str) else source_id
+    if selection_field in personal_tools.SELECTION_FIELDS.values():
+        from app.runtime.agent.privacy import redact_personal_sources
+
+        await redact_personal_sources(db, owner, selection_field, ids)
     rows = list(await db.scalars(select(Task).where(
         Task.user_id == owner, Task.operation.in_((*RECOVERABLE_OPERATIONS, *ranking.OPERATIONS)),
     )))
@@ -844,6 +858,7 @@ async def mark_source_stale(
             {
                 **target,
                 "source_status": "stale",
+                "source_review_key": str(uuid4()),
                 "stale_reason": "来源已修正，请用户复核后再保留",
             }
             if source_item is None or target.get("source_item") == source_item

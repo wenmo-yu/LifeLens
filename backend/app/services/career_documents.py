@@ -27,6 +27,7 @@ from app.schemas.career_documents import (
 )
 from app.security import Principal
 from app.services.evidence import create_evidence_chunks
+from app.services.personal_source_review import pending_ids
 
 TITLES = {
     "personal_bio": ("个人简介", "Personal Bio"),
@@ -191,12 +192,13 @@ async def draft_from_source(session: AsyncSession, user_id: str, evidence_id: st
 
 async def _inputs(session: AsyncSession, user_id: str, payload: DocumentInput):
     dossier = dossier_view(await session.get(CareerDossier, user_id, populate_existing=True))
-    lookup = {entry["id"]: entry for entry in dossier["entries"]}
+    pending = (await pending_ids(session, user_id)).get("career", set())
+    lookup = {entry["id"]: entry for entry in dossier["entries"] if entry["id"] not in pending}
     selected = (
         [str(value) for value in payload.entry_ids] if payload.entry_ids is not None else None
     )
     if selected is not None and not set(selected) <= lookup.keys():
-        raise CareerConflict("One or more selected dossier entries are no longer available.")
+        raise CareerConflict("部分职业条目已撤回或待复核，请更新选择")
     entries = [
         DossierEntry.model_validate(entry) for key, entry in lookup.items()
         if selected is None or key in selected

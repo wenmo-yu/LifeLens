@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { AgentMessageBody } from "@/components/agent-message-body";
+import { briefingLimits, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
+import { usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { PersonalBriefing } from "./personal-briefing";
 import {
@@ -29,6 +31,7 @@ import {
   listTeamTasks,
   markAgentNotificationsRead,
   previewAgentApproval,
+  previewAgentSources,
   retryAgentTask,
   searchAgentFacts,
   streamRun,
@@ -46,6 +49,7 @@ import {
   type BackgroundRun,
   type EvidenceItem,
   type FileEffect,
+  type PersonalAgentSelection,
   type RunEvent,
 } from "@/lib/api";
 import { desktopServer, notify } from "@/lib/desktop";
@@ -162,7 +166,7 @@ export default function AgentPage() {
     <section className="workspace agent-workspace" aria-label="Agent 工作台">
       {identity && <PersonalBriefing userId={identity} />}
       <div className="section-heading light">
-        <div><h2>职业 Agent</h2></div>
+        <div><h2>Agent 对话</h2></div>
         <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>
       </div>
       {demo && <details className="agent-demouser">
@@ -172,17 +176,52 @@ export default function AgentPage() {
       </details>}
       {error && <p role="alert">{error} <Link href="/workspace">打开工作台</Link></p>}
       {!userId && !error && !demo && <p role="status">正在确认工作区身份…</p>}
-      {userId && <Workbench key={revision + ":" + userId} userId={userId} />}
+      {userId && <Workbench key={revision + ":" + userId} userId={userId} signedIn={Boolean(identity)} />}
     </section>
     <SiteFooter />
   </main>;
 }
 
-function Workbench({ userId }: { userId: string }) {
+type AgentSelectionPreview = Awaited<ReturnType<typeof previewAgentSources>> & {
+  selection: PersonalAgentSelection; sessionId: string;
+};
+
+function AgentPersonalSources({ sources, includeLedger, preview, busy, onSources, onLedger, onPreview }: {
+  sources: SourceChoice[]; includeLedger: boolean; preview: AgentSelectionPreview | null;
+  busy: boolean; onSources: (sources: SourceChoice[]) => void;
+  onLedger: (include: boolean) => void; onPreview: (selection: PersonalAgentSelection) => void;
+}) {
+  const calendar = usePersonalCalendar();
+  const week = calendar?.data?.window.week_start;
+  return <fieldset disabled={busy} className="input-panel">
+    <legend>本轮资料与授权</legend>
+    <p>核对预览后提交。Agent 可读取所列资料，并续用同一组资料版本的对话。</p>
+    <PersonalSourcePicker purpose="self" limits={briefingLimits} selected={sources} onChange={onSources} />
+    {week && <label><input type="checkbox" checked={includeLedger}
+      onChange={(event) => onLedger(event.target.checked)} /> 包含 {week} 的周资源账本</label>}
+    <button type="button" className="secondary" disabled={!sources.length && !includeLedger}
+      onClick={() => onPreview({
+        purpose: "self", record_ids: sourceIds(sources, "record"), claim_ids: sourceIds(sources, "claim"),
+        goal_ids: sourceIds(sources, "goal"), decision_ids: sourceIds(sources, "decision"),
+        career_entry_ids: sourceIds(sources, "career"), ledger_week: includeLedger ? week : undefined,
+      })}>预览本轮授权资料</button>
+    {preview && <label>本轮可读取的资料 · {preview.target.model || preview.target.provider}
+      {preview.target.endpoint && <small>{preview.target.endpoint}</small>}
+      <textarea value={JSON.stringify(preview.snapshot, null, 2)} readOnly rows={8} />
+    </label>}
+  </fieldset>;
+}
+
+function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) {
   const [title, setTitle] = useState("");
   const [input, setInput] = useState("");
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [selected, setSelected] = useState("");
+  const [personalOpen, setPersonalOpen] = useState(false);
+  const [personalSources, setPersonalSources] = useState<SourceChoice[]>([]);
+  const [includeLedger, setIncludeLedger] = useState(false);
+  const [storedPreview, setSourcePreview] = useState<AgentSelectionPreview | null>(null);
+  const sourcePreview = storedPreview?.sessionId === selected ? storedPreview : null;
   const [history, setHistory] = useState<{
     key: string; messages: AgentMessage[]; older: boolean;
   } | null>(null);
@@ -444,6 +483,9 @@ function Workbench({ userId }: { userId: string }) {
     setRuns([]);
     setInput("");
     setAttachment(null);
+    setPersonalSources([]);
+    setIncludeLedger(false);
+    setSourcePreview(null);
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -464,17 +506,23 @@ function Workbench({ userId }: { userId: string }) {
     event.preventDefault();
     const text = input.trim();
     if (!runtime.ready || !selected || !text || busy || submitting.current) return;
+    if ((personalSources.length || includeLedger) && !sourcePreview) {
+      setError("请预览所选资料，再提交本轮对话。");
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setError("");
     setNotice("");
     const signal = workspaceRequestSignal();
     try {
-      const submission = await submissionSlot(userId, selected, text);
+      const identity = sourcePreview ? JSON.stringify([text, sourcePreview.fingerprint]) : text;
+      const submission = await submissionSlot(userId, selected, identity);
       signal.throwIfAborted();
-      const run = await submitAgentTurn(userId, selected, text, submission.key);
+      const run = await submitAgentTurn(userId, selected, text, submission.key, sourcePreview ?? undefined);
       submission.clear();
       setInput("");
+      setSourcePreview(null);
       setTeamOverride("");
       setManualRun(run.id);
       setNotice("消息已提交。可关闭窗口，稍后查看进度。");
@@ -483,6 +531,20 @@ function Workbench({ userId }: { userId: string }) {
         ? caught.message
         : "尚未确认提交结果。保留当前消息重试可找回同一提交。");
     } finally { setBusy(false); submitting.current = false; }
+  }
+
+  async function previewSources(selection: PersonalAgentSelection) {
+    setBusy(true);
+    setError("");
+    try {
+      setSourcePreview({
+        selection, sessionId: selected, ...await previewAgentSources(selection, workspaceRequestSignal()),
+      });
+    } catch (cause) {
+      setError(describeError(cause, "无法预览本轮资料。"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function importAttachment() {
@@ -699,6 +761,14 @@ function Workbench({ userId }: { userId: string }) {
           </article>}
         </div>}
         {selected && <form className="agent-form" onSubmit={send}>
+          {signedIn && <details open={personalOpen} onToggle={(event) => setPersonalOpen(event.currentTarget.open)}>
+            <summary>为本轮选择个人资料</summary>
+            {personalOpen && <AgentPersonalSources key={selected} sources={personalSources} includeLedger={includeLedger}
+              preview={sourcePreview} busy={busy}
+              onSources={(value) => { setPersonalSources(value); setSourcePreview(null); }}
+              onLedger={(value) => { setIncludeLedger(value); setSourcePreview(null); }}
+              onPreview={(selection) => { void previewSources(selection); }} />}
+          </details>}
           {!input && <div className="agent-shortcuts" aria-label="常用任务">
             <button type="button" className="secondary" onClick={() =>
               setInput("从我的经历中找出适合写进简历的项目证据，并列出需要补充的细节。")
@@ -715,7 +785,8 @@ function Workbench({ userId }: { userId: string }) {
                 event.currentTarget.form?.requestSubmit();
               }
             }} placeholder="例如，找出我能写进项目经历的三条证据" /></label>
-          <button type="submit" disabled={busy || !runtime.ready || !input.trim()}>提交一轮</button>
+          <button type="submit" disabled={busy || !runtime.ready || !input.trim()
+            || ((personalSources.length > 0 || includeLedger) && !sourcePreview)}>提交一轮</button>
           <details>
             <summary>导入附件</summary>
             <label>选择简历或项目文档<input type="file" accept=".pdf,.docx,.txt,.md,.html,.xlsx,.csv"

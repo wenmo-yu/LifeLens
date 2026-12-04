@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ExtractionCandidates, ExtractionReceipts } from "@/components/model-extraction";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
+import { SelectedItems } from "@/components/personal-source-picker";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   commitPersonalImport, deletePersonalImport, listModelImportMessages, listPersonalImports,
@@ -14,7 +15,7 @@ import { useEffect, useState } from "react";
 import styles from "../profile/s2.module.css";
 
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
-type ImportSelection = { offset: number; selected: string[] };
+type ImportSelection = { offset: number; selected: { key: string; label: string }[] };
 const emptySelection: ImportSelection = { offset: 0, selected: [] };
 
 function message(error: unknown) {
@@ -211,6 +212,7 @@ function ImportModel({ id, selection, onSelection }: {
   const pageSize = 20;
   const [page, setPage] = useState<Awaited<ReturnType<typeof listModelImportMessages>> | null>(null);
   const { offset, selected } = selection;
+  const ids = selected.map((item) => item.key);
   const [error, setError] = useState("");
   const [pageInput, setPageInput] = useState("");
   useEffect(() => {
@@ -235,16 +237,19 @@ function ImportModel({ id, selection, onSelection }: {
       <legend>本人主分支消息 {offset + 1}–{offset + page.items.length} / {page.total}</legend>
       {page.items.map((item) => <div className={styles.item} key={item.id}>
         <label>
-          <input type="checkbox" checked={selected.includes(item.id)}
-            disabled={selected.length >= 8 && !selected.includes(item.id)} onChange={(event) => {
+          <input type="checkbox" checked={ids.includes(item.id)}
+            disabled={selected.length >= 8 && !ids.includes(item.id)} onChange={(event) => {
               onSelection({ offset, selected: event.target.checked
-                ? [...selected, item.id] : selected.filter((key) => key !== item.id) });
+                ? [...selected, { key: item.id, label: item.content.slice(0, 100) }]
+                : selected.filter((value) => value.key !== item.id) });
             }} />
           {" "}{item.content}
         </label>
       </div>)}
     </fieldset> : <p>本批次没有可选的本人主分支消息。</p>)}
     <p>已选 {selected.length}/8 条，可跨页勾选。</p>
+    <SelectedItems items={selected} announce={false}
+      onRemove={(key) => onSelection({ offset, selected: selected.filter((item) => item.key !== key) })} />
     <div className={styles.actions}>
       {page && offset > 0 && <button type="button" className="secondary"
         onClick={() => turnPage(Math.max(0, offset - pageSize))}>上一批消息</button>}
@@ -261,9 +266,9 @@ function ImportModel({ id, selection, onSelection }: {
         value={pageInput} onChange={(event) => setPageInput(event.target.value)} /></label>
       <button type="submit" className="secondary">跳转</button>
     </form>}
-    <PersonalModelTask<ModelExtraction> key={selected.join(",")} label="预览本次 AI 提取资料"
+    <PersonalModelTask<ModelExtraction> key={ids.join(",")} label="预览本次 AI 提取资料"
       recoveryKey={`lifelens:extract:import:${id}`}
-      selection={selected.length ? { operation: "import_extract", source_id: id, message_ids: selected } : null}
+      selection={ids.length ? { operation: "import_extract", source_id: id, message_ids: ids } : null}
       render={(task, output, finish, _selection, receipts) =>
         <ExtractionCandidates task={task} extraction={output} receipts={receipts} finish={finish} />}
       renderReceipts={(saved) => <ExtractionReceipts saved={saved} />}

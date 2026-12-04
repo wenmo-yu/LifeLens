@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { PersonalModelTask } from "@/components/personal-model-task";
 import { PlanningClaims } from "@/components/planning-claims";
+import { SourceReview, usePendingSources } from "@/components/source-review";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteHeader } from "@/components/site-chrome";
@@ -92,6 +93,7 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const sourceReview = usePendingSources(refresh);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const receiveModelCandidate = useCallback((id: string, candidate: DecisionCandidate | null) => {
@@ -284,6 +286,7 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
         recoveryKey={`lifelens:planning:${week}`}
         label="预览规划资料"
         selection={ledger && selected.length >= 1 && selected.length <= 6
+          && selected.every((id) => !sourceReview.find("goal", id))
           ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id, claim_ids: claimIds } : null}
         render={(task, result, finish) => <>
           {!!result.pinned_actions.length && <p>保留已有投入的行动及其前置{" "}
@@ -324,6 +327,8 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
         <h2>我的目标</h2>
         <ul className={styles.list}>{goals.map((goal) => <li key={goal.id} id={`goal-${goal.id}`}>
           <strong>{goal.title}</strong> · 优先级 {goal.priority} · {statusLabels[goal.status] ?? goal.status}
+          <SourceReview source={sourceReview.find("goal", goal.id)} revision={goal.revision}
+            disabled={busy} onConfirmed={sourceReview.clear} />
           <details key={goal.revision}>
             <summary>编辑目标</summary>
             <form className={styles.form} onSubmit={(event) => {
@@ -374,6 +379,8 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
         <ul className={styles.list}>{decisions.map((decision) => <li key={decision.id}
           id={`decision-${decision.id}`}>
           <strong>{decision.question}</strong>
+          <SourceReview source={sourceReview.find("decision", decision.id)} revision={decision.revision}
+            disabled={busy} onConfirmed={sourceReview.clear} />
           <div>{decision.options.join(" / ")}</div>
           {decision.selected_option
             ? <p>已决定：{decision.selected_option}（{decision.rationale || "未填写理由"}）</p>

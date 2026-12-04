@@ -2,7 +2,9 @@
 
 from uuid import uuid4
 
-from app.runtime.agent import personal_tools, tools
+import pytest
+
+from app.runtime.agent import personal_tools, store, tools
 from app.schemas.personal_record import RecordInput, RecordUpdate
 from app.services import personal_record
 
@@ -65,3 +67,48 @@ async def test_q04_search_and_ledger_do_not_expand_selected_sources(session_fact
             db, owner, str(first.id), RecordUpdate(revision=1, body="内容修改"),
         )
         assert await personal_tools.selection_fingerprint(db, owner, selection) != fingerprint
+
+
+async def test_agent_preview_and_history_are_bound_to_the_selected_version(session_factory):
+    owner = "agent-followup-owner"
+    async with session_factory.begin() as db:
+        session = await store.create_session(db, user_id=owner, title="Synthetic")
+        record = await personal_record.create_record(
+            db, owner, str(uuid4()), RecordInput(body="已选原来的全文"),
+        )
+        selected = {"record_ids": [str(record.id)]}
+        fingerprint = await personal_tools.selection_fingerprint(db, owner, selected)
+        common = {"user_id": owner, "session_id": session.id, "token_id": None}
+        private, _ = await store.submit_turn(
+            db, **common, text="私有提问", request_key=str(uuid4()),
+            personal_selection=selected, personal_fingerprint=fingerprint,
+        )
+        ordinary, _ = await store.submit_turn(
+            db, **common, text="普通提问", request_key=str(uuid4()),
+        )
+        for run in (private, ordinary):
+            await store.append_message(
+                db, record=session, role="user", content=run.payload["text"], run_id=run.id,
+            )
+        regular = await store.read_messages(db, **{
+            "user_id": owner, "session_id": session.id, "model_run_id": ordinary.id,
+        })
+        assert [message.content for message in regular] == ["普通提问"]
+        scoped = await store.read_messages(
+            db, user_id=owner, session_id=session.id, model_run_id=private.id,
+            model_personal_snapshot=fingerprint,
+        )
+        assert [message.content for message in scoped] == ["私有提问"]
+        await personal_record.edit_record(
+            db, owner, str(record.id), RecordUpdate(body="来源修改后的全文", revision=1),
+        )
+        with pytest.raises(store.AgentConflict, match="选材已变化"):
+            await store.submit_turn(
+                db, **common, text="私有提问", request_key=str(uuid4()),
+                personal_selection=selected, personal_fingerprint=fingerprint,
+            )
+        await personal_record.forget_record(db, owner, str(record.id), 2)
+        remaining = await store.read_messages(db, user_id=owner, session_id=session.id)
+        assert [message.content for message in remaining] == [
+            "[内容已随关联个人资料清除]", "普通提问",
+        ]

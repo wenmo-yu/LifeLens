@@ -3,13 +3,17 @@
 import hashlib
 import json
 from datetime import date
+from urllib.parse import urlsplit
 from uuid import UUID
 
+from app.core.config import get_settings
 from app.models.career_documents import CareerDossier
+from app.runtime.agent import execution
 from app.services import career_documents as career
 from app.services import personal_planning as planning
 from app.services import personal_profile as profile
 from app.services import personal_record as records
+from app.services import personal_source_review as review
 
 MAX_SEARCH = 50
 MAX_SELECTED = 10
@@ -49,14 +53,14 @@ def _item(
 ) -> dict:
     return {
         "source_type": source_type,
-        "id": identifier,
+        "id": str(identifier),
         "revision": revision,
         "time_basis": time_basis,
         "valid_at": valid_at,
         "known_at": known_at,
         "purpose": purpose,
         "privacy_scope": privacy_scope,
-        "source_excerpt": excerpt[:400],
+        "source_excerpt": excerpt,
         "label": label,
     }
 
@@ -77,17 +81,13 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
         item not in {"record", "claim", "goal", "decision", "career"} for item in allowed_types
     ):
         raise ValueError("来源类型无效")
+    since = date.fromisoformat(str(args["since"])) if args.get("since") else None
+    until = date.fromisoformat(str(args["until"])) if args.get("until") else None
+    if since is not None and until is not None and since > until:
+        raise ValueError("起始日期不得晚于结束日期")
+    pending = await review.pending_ids(db, owner)
 
     items: list[dict] = []
-    if "record" in allowed_types:
-        records_page = await records.list_records(db, owner, 500, 0)
-        items.extend(_item(
-            source_type="record", identifier=row.id, revision=row.revision,
-            time_basis="event",
-            valid_at=row.event_date.isoformat() if row.event_date else None,
-            known_at=row.recorded_at.isoformat(), purpose=purpose,
-            privacy_scope="personal", excerpt=row.body, label="个人记录",
-        ) for row in records_page)
     if "claim" in allowed_types:
         claims = await profile.list_claims(db, owner)
         for row in claims:
@@ -137,13 +137,48 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
             item for item in items
             if str(item["id"]) in selection.get(SELECTION_FIELDS[item["source_type"]], [])
         ]
-    if query:
-        items = [
-            item for item in items
-            if query in f"{item['label']} {item['source_excerpt']}".casefold()
-        ]
+    def matches(item: dict) -> bool:
+        if str(item["id"]) in pending.get(item["source_type"], set()):
+            return False
+        if query and query not in f"{item['label']} {item['source_excerpt']}".casefold():
+            return False
+        if since is None and until is None:
+            return True
+        timestamp = item["valid_at"] or item["known_at"]
+        try:
+            day = date.fromisoformat(timestamp[:10]) if timestamp else None
+        except ValueError:
+            return False
+        return (
+            day is not None and (since is None or day >= since) and (until is None or day <= until)
+        )
+
+    items = [item for item in items if matches(item)]
     items.sort(key=lambda item: (item["source_type"], item["id"]))
-    return {"items": items[offset:offset + limit], "total": len(items), "offset": offset}
+    page = items[offset:offset + limit]
+    total = len(items)
+    if "record" in allowed_types:
+        records_page, record_count = await records.search_records(
+            db, owner, query, max(0, offset - total), limit - len(page),
+            since=since, until=until,
+            ids=selection.get("record_ids", []) if selection is not None else None,
+            excluded=pending.get("record"),
+        )
+        total += record_count
+        page.extend(_item(
+            source_type="record", identifier=row.id, revision=row.revision,
+            time_basis="event",
+            valid_at=row.event_date.isoformat() if row.event_date else None,
+            known_at=row.recorded_at.isoformat(), purpose=purpose,
+            privacy_scope="personal", excerpt=row.body, label="个人记录",
+        ) for row in records_page)
+    for item in page:
+        full = item["source_excerpt"]
+        start = 0
+        if query:
+            start = max(0, full.casefold().find(query) - 60)
+        item["source_excerpt"] = ("…" if start else "") + full[start:start + 399]
+    return {"items": page, "total": total, "offset": offset}
 
 
 async def list_personal_claims(db, owner: str, args: dict, _context) -> dict:
@@ -168,6 +203,7 @@ async def list_personal_claims(db, owner: str, args: dict, _context) -> dict:
 
 async def read_personal_decisions(db, owner: str, args: dict, _context) -> dict:
     selected = set(_ids(args, "decision_ids"))
+    await review.require_current(db, owner, "decision", selected)
     result = []
     for row in await planning.list_decisions(db, owner):
         if row.id in selected:
@@ -179,6 +215,7 @@ async def read_personal_decisions(db, owner: str, args: dict, _context) -> dict:
 
 async def read_career_entries(db, owner: str, args: dict, _context) -> dict:
     selected = set(_ids(args, "career_entry_ids"))
+    await review.require_current(db, owner, "career", selected)
     dossier = career.dossier_view(await db.get(CareerDossier, owner))
     result = [row for row in dossier["entries"] if str(row["id"]) in selected]
     if len(result) != len(selected):
@@ -190,6 +227,7 @@ async def get_personal_context(db, owner: str, args: dict, _context) -> dict:
     purpose = _purpose(args)
     snapshot: dict = {}
     if "record_ids" in args:
+        await review.require_current(db, owner, "record", _ids(args, "record_ids", 5))
         items = [
             await records.read_record(db, owner, str(UUID(identifier)))
             for identifier in _ids(args, "record_ids", 5)
@@ -198,11 +236,7 @@ async def get_personal_context(db, owner: str, args: dict, _context) -> dict:
     if "claim_ids" in args:
         snapshot.update(await list_personal_claims(db, owner, {**args, "purpose": purpose}, None))
     if "goal_ids" in args:
-        items = [
-            await planning.read_goal(db, owner, str(UUID(identifier)))
-            for identifier in _ids(args, "goal_ids", 6)
-        ]
-        snapshot["goals"] = [item.model_dump(mode="json") for item in items]
+        snapshot.update(await list_personal_goals(db, owner, args, None))
     if "decision_ids" in args:
         snapshot.update(await read_personal_decisions(db, owner, args, None))
     if "career_entry_ids" in args:
@@ -213,9 +247,11 @@ async def get_personal_context(db, owner: str, args: dict, _context) -> dict:
 
 
 async def list_personal_goals(db, owner: str, args: dict, _context) -> dict:
+    selected = _ids(args, "goal_ids", 6)
+    await review.require_current(db, owner, "goal", selected)
     items = [
         await planning.read_goal(db, owner, str(UUID(identifier)))
-        for identifier in _ids(args, "goal_ids", 6)
+        for identifier in selected
     ]
     return {"goals": [item.model_dump(mode="json") for item in items]}
 
@@ -226,7 +262,7 @@ async def get_resource_ledger(db, owner: str, args: dict, _context) -> dict:
     return {**ledger, "week_start": week.isoformat()}
 
 
-async def selection_fingerprint(db, owner: str, selection: dict) -> str:
+async def selection_snapshot(db, owner: str, selection: dict) -> dict:
     selected = {
         field: selection[field] for field in SELECTION_FIELDS.values() if selection.get(field)
     }
@@ -241,5 +277,25 @@ async def selection_fingerprint(db, owner: str, selection: dict) -> str:
         )
     if not snapshot:
         raise ValueError("请选择要授权的来源或周资源账本")
-    serialized = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str)
+    return snapshot
+
+
+def agent_target() -> dict:
+    settings = get_settings()
+    provider, model = execution.resolve_model({}, settings)
+    url = urlsplit(settings.ai_base_url or "")
+    endpoint = None
+    if provider not in {"demo", "scripted"} and url.hostname:
+        netloc = url.netloc.rsplit("@", 1)[-1]
+        endpoint = url._replace(netloc=netloc, query="", fragment="").geturl()
+        model = model or settings.ai_model
+    return {"provider": provider, "model": model, "endpoint": endpoint}
+
+
+def snapshot_fingerprint(snapshot: dict, target: dict) -> str:
+    serialized = json.dumps([snapshot, target], ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+async def selection_fingerprint(db, owner: str, selection: dict) -> str:
+    return snapshot_fingerprint(await selection_snapshot(db, owner, selection), agent_target())

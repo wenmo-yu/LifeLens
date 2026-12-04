@@ -63,6 +63,7 @@ class TurnCreate(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     text: str = Field(min_length=1, max_length=20_000)
     personal_selection: PersonalSourceSelection | None = None
+    personal_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class ApprovalRead(BaseModel):

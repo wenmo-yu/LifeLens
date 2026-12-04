@@ -689,17 +689,51 @@ export type PersonalSourceCandidate = {
   label: string;
 };
 
+export type PersonalAgentSelection = {
+  purpose: ClaimPurpose;
+  record_ids?: string[]; claim_ids?: string[]; goal_ids?: string[];
+  decision_ids?: string[]; career_entry_ids?: string[]; ledger_week?: string;
+};
+
 export async function searchPersonalSources(
   query: string, offset: number, limit: number, signal?: AbortSignal,
-  filters?: { purpose: ClaimPurpose; types?: PersonalSourceCandidate["source_type"][] },
+  filters?: { purpose: ClaimPurpose; types?: PersonalSourceCandidate["source_type"][];
+    since?: string; until?: string },
 ) {
   const params = new URLSearchParams({
     query, purpose: filters?.purpose ?? "self", offset: String(offset), limit: String(limit),
   });
   filters?.types?.forEach((type) => params.append("source_types", type));
+  if (filters?.since) params.set("since", filters.since);
+  if (filters?.until) params.set("until", filters.until);
   return (await localPersonalFetch(`/sources/search?${params}`, { signal })).json() as Promise<{
     items: PersonalSourceCandidate[]; total: number; offset: number;
   }>;
+}
+
+export async function previewAgentSources(selection: PersonalAgentSelection, signal?: AbortSignal) {
+  const response = await localPersonalFetch("/sources/agent-preview", {
+    method: "POST", signal, body: JSON.stringify(selection),
+  });
+  return response.json() as Promise<{
+    fingerprint: string; snapshot: Record<string, unknown>;
+    target: { provider: string; model: string | null; endpoint: string | null };
+  }>;
+}
+
+export type PendingSource = {
+  kind: "record" | "goal" | "decision" | "career";
+  id: string; token: string; interview_ids: string[];
+};
+
+export async function listPendingSources(signal?: AbortSignal) {
+  return (await localPersonalFetch("/sources/pending-review", { signal })).json() as Promise<PendingSource[]>;
+}
+
+export async function confirmPendingSource(source: PendingSource, revision: number) {
+  await localPersonalFetch(`/sources/pending-review/${source.kind}/${encodeURIComponent(source.id)}`, {
+    method: "POST", body: JSON.stringify({ token: source.token, revision }),
+  });
 }
 
 export function createProfileClaim(input: ProfileDraft, key: string) {
@@ -1716,11 +1750,15 @@ export function listAgentMessages(userId: string, sessionId: string, options: {
 
 export function submitAgentTurn(
   userId: string, sessionId: string, text: string, idempotencyKey: string,
+  personal?: { selection: PersonalAgentSelection; fingerprint: string },
 ) {
   return request<BackgroundRun>(`/agent/sessions/${encodeURIComponent(sessionId)}/runs`, {
     method: "POST",
     headers: { "Idempotency-Key": idempotencyKey },
-    body: JSON.stringify({ user_id: userId, text }),
+    body: JSON.stringify({
+      user_id: userId, text, personal_selection: personal?.selection,
+      personal_fingerprint: personal?.fingerprint,
+    }),
   });
 }
 

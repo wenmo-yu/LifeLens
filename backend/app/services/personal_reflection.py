@@ -42,6 +42,7 @@ from app.schemas.personal_reflection import (
 from app.services import personal_calendar as calendar
 from app.services import personal_planning as planning
 from app.services import personal_profile as profile
+from app.services import personal_source_review as source_review
 from app.services import personal_week as weeks
 
 SCHEMA_VERSION = "lifelens-context-1"
@@ -84,8 +85,13 @@ async def _snapshot(
     period_cutoff = datetime.combine(end + calendar.DAY, time.min, ZoneInfo(time_zone))
     cutoff = min(period_cutoff.astimezone(UTC), _now())
     goals, unknown_goals = await planning.goals_before(db, user_id, cutoff)
+    pending = await source_review.pending_ids(db, user_id)
+    unverified_goals = pending.get("goal", set())
+    unknown_goals += sum(item["id"] in unverified_goals for item in goals)
+    goals = [item for item in goals if item["id"] not in unverified_goals]
     decisions = [
-        item for item in await planning.list_decisions(db, user_id) if item.created_at.date() <= end
+        item for item in await planning.list_decisions(db, user_id)
+        if item.created_at.date() <= end and item.id not in pending.get("decision", set())
     ]
     week_starts = rules.intersecting(start, end)
     first_week = week_starts[0]
@@ -399,13 +405,28 @@ def _artifact_view(row: PersonalArtifact) -> ArtifactRead:
     )
 
 
+async def require_review_sources(db: AsyncSession, owner: str, review: ReviewRead) -> None:
+    pending = await source_review.pending_ids(db, owner)
+    for kind in ("goal", "decision"):
+        used = {item["id"] for item in review.input_snapshot.get(kind + "s", [])}
+        if used.intersection(pending.get(kind, set())):
+            raise ReflectionConflict("该复盘包含待复核来源，请核对来源或生成新版本")
+
+
 async def _generate_content(
     db: AsyncSession, user_id: str, artifact_type: str, review, privacy_scope: str,
 ) -> tuple[dict, dict, list[str]]:
-    goals = await planning.list_goals(db, user_id)
-    decisions = await planning.list_decisions(db, user_id)
-    plans = await planning.list_plans(db, user_id, limit=20)
+    pending = await source_review.pending_ids(db, user_id)
+    goal_ids = pending.get("goal", set())
+    decision_ids = pending.get("decision", set())
+    goals = [item for item in await planning.list_goals(db, user_id) if item.id not in goal_ids]
+    decisions = [
+        item for item in await planning.list_decisions(db, user_id) if item.id not in decision_ids
+    ]
+    plans = [item for item in await planning.list_plans(db, user_id, limit=20)
+             if not goal_ids.intersection(item.goal_ids)]
     if review:
+        await require_review_sources(db, user_id, review)
         snapshot = dict(review.input_snapshot)
     else:
         rules = await calendar.load(db, user_id)
@@ -525,6 +546,10 @@ async def preview_context_pack(
 ) -> dict:
     lines = ["# LifeLens 选择性上下文包", ""]
     inputs = []
+    pending = await source_review.pending_ids(db, user_id)
+    if (pending.get("goal", set()).intersection(selection.goal_ids)
+        or pending.get("decision", set()).intersection(selection.decision_ids)):
+        raise ReflectionConflict("所选资料待复核，请打开原条目核对后再导出")
     if selection.claim_ids:
         spec = await profile.spec_view(db, user_id)
         claims = {
@@ -553,6 +578,7 @@ async def preview_context_pack(
         review = await read_review(db, user_id, selection.review_id)
         if review.status != "confirmed":
             raise ReflectionConflict("请选择已确认的复盘")
+        await require_review_sources(db, user_id, review)
         lines.extend(["## 复盘观察", review.findings, ""])
         inputs.append({"type": "review", "id": review.id, "revision": review.revision})
     if not inputs:
@@ -686,6 +712,11 @@ def _exportable_claim(claim) -> bool:
 
 
 async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> None:
+    pending = await source_review.pending_ids(db, user_id)
+    related = {item["id"] for item in artifact.input_manifest.get("inputs", []) if "id" in item}
+    related.update(artifact.source_refs)
+    if any(related.intersection(ids) for ids in pending.values()):
+        raise ReflectionConflict("该版本包含待复核来源，请核对来源或重新生成")
     if artifact.artifact_type != "personal_manual" or not artifact.source_refs:
         return
     claims = await db.scalars(select(PersonalClaim).where(

@@ -55,6 +55,51 @@ async def redact_old_evidence(
         await session.execute(statement)
 
 
+async def redact_personal_sources(
+    session: AsyncSession, owner: str, selection_field: str, source_ids: set[str],
+) -> None:
+    runs = await session.scalars(select(AgentRun).where(
+        AgentRun.user_id == owner, AgentRun.executor_kind == "agent",
+        AgentRun.payload["personal_snapshot"].as_string().is_not(None),
+    ).order_by(AgentRun.id).with_for_update())
+    matched = [
+        row for row in runs
+        if source_ids.intersection((row.payload.get("personal_selection") or {})
+                                   .get(selection_field, []))
+    ]
+    if not matched:
+        return
+    affected = {row.id for row in matched}
+    legacy_sessions = {
+        row.session_id for row in matched if not row.payload.get("personal_history_confined")
+    }
+    if legacy_sessions:
+        await session.execute(update(AgentSession).where(
+            AgentSession.user_id == owner, AgentSession.id.in_(legacy_sessions),
+        ).values(context_memory=None))
+    await session.execute(update(AgentMessage).where(
+        AgentMessage.user_id == owner, AgentMessage.run_id.in_(affected),
+    ).values(content="[内容已随关联个人资料清除]", citations=[]))
+    await session.execute(update(RunEvent).where(
+        RunEvent.user_id == owner, RunEvent.run_id.in_(affected),
+    ).values(event_type="privacy.redacted", data={}))
+    for model in (AgentApproval, AgentArtifact, AgentToolResult, AgentToolLedger):
+        await session.execute(delete(model).where(
+            model.user_id == owner, model.run_id.in_(affected),
+        ))
+    active = AgentRun.status.not_in(TERMINAL)
+    await session.execute(update(AgentRun).where(
+        AgentRun.user_id == owner, AgentRun.id.in_(affected),
+    ).values(
+        payload={"personal_snapshot": "redacted", "personal_history_confined": True},
+        result=None, upload_bytes=None,
+        lease_owner=None, lease_until=None,
+        status=case((active, "cancelled"), else_=AgentRun.status),
+        error_code=case((active, "inputs_deleted"), else_=AgentRun.error_code),
+        fencing_token=case((active, AgentRun.fencing_token + 1), else_=AgentRun.fencing_token),
+    ))
+
+
 def evidence_redactions(user_id: str, epoch: int, original: str = ""):
     runs = select(AgentRun.id).where(
         AgentRun.user_id == user_id, AgentRun.executor_kind == "agent",

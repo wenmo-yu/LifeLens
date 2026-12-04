@@ -15,6 +15,7 @@ from app.retrieval.providers import (
     get_reranker_provider,
 )
 from app.retrieval.qdrant_store import QdrantEvidenceStore, delete_points
+from app.services.personal_source_review import pending_projection_ids
 
 MAX_TOP_K = 20
 
@@ -69,6 +70,7 @@ async def search_evidence(
     limit = min(MAX_TOP_K, max(1, limit))
     if not query.strip() or len(query) > 2000:
         raise ValueError("Search query must contain 1–2000 characters")
+    blocked = await pending_projection_ids(session, user_id) if session is not None else set()
     if settings.retrieval_backend != "local":
         try:
             store = await asyncio.to_thread(get_qdrant_store)
@@ -79,7 +81,7 @@ async def search_evidence(
             rows = evidence or []
             if session is not None:
                 rows = list(await session.scalars(select(Evidence).where(
-                    Evidence.user_id == user_id, Evidence.id.in_(candidate_ids),
+                    Evidence.user_id == user_id, Evidence.id.in_(candidate_ids - blocked),
                 )))
             live = {
                 value["id"]: value for value in _evidence_rows(rows, user_id)
@@ -113,7 +115,7 @@ async def search_evidence(
     rows = evidence or []
     if session is not None:
         rows = list(await session.scalars(select(Evidence).where(
-            Evidence.user_id == user_id,
+            Evidence.user_id == user_id, Evidence.id.not_in(blocked),
         ).order_by(Evidence.created_at.desc(), Evidence.id).limit(budget + 1)))
     partial = len(rows) > budget
     results = hybrid_search(query, _evidence_rows(rows[:budget], user_id), limit=limit)
