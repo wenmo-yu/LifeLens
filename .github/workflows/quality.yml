@@ -230,9 +230,7 @@ jobs:
           api_pid=$!
           (cd frontend && exec node node_modules/next/dist/bin/next start --port 3100) > /tmp/personal-web.log 2>&1 &
           web_pid=$!
-          (cd backend && exec python -m app.runtime.agent.scheduler) > /tmp/personal-agent.log 2>&1 &
-          agent_pid=$!
-          trap 'kill "$api_pid" "$web_pid" "$agent_pid" 2>/dev/null || true; wait || true' EXIT
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true; wait || true' EXIT
           for _ in $(seq 1 90); do
             if curl -sf http://127.0.0.1:8100/health/ready > /dev/null \
               && curl -sf http://127.0.0.1:3100/ > /dev/null; then
@@ -242,6 +240,10 @@ jobs:
           done
           curl -sf http://127.0.0.1:8100/health/ready > /dev/null
           curl -sf http://127.0.0.1:3100/ > /dev/null
+          # The API finishes creating the disposable SQLite schema before the scheduler reads it.
+          (cd backend && exec python -m app.runtime.agent.scheduler) > /tmp/personal-agent.log 2>&1 &
+          agent_pid=$!
+          trap 'kill "$api_pid" "$web_pid" "$agent_pid" 2>/dev/null || true; wait || true' EXIT
           (cd frontend && pnpm exec playwright test e2e/personal-workbench.spec.ts)
       - name: Show service logs on failure
         if: failure()

@@ -15,10 +15,15 @@ test("signed-in Agent sends the reviewed cross-page selection to the real runtim
   });
   expect(registration.ok()).toBeTruthy();
   const { token } = await registration.json();
+  const headers = { Authorization: `Bearer ${token}` };
+  await expect.poll(async () => {
+    const response = await request.get(`${api}/runtime/status`, { headers, params: { user_id: user } });
+    return response.ok() && Boolean((await response.json()).heartbeats?.scheduler?.healthy);
+  }, { message: "The real Agent scheduler must publish a healthy heartbeat", timeout: 20_000 }).toBe(true);
   for (let index = 1; index <= 12; index += 1) {
     const text = `合成跨页资料 ${String(index).padStart(2, "0")}`;
     const record = await request.post(api + "/personal/records", {
-      headers: { Authorization: `Bearer ${token}`, "Idempotency-Key": randomUUID() },
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
       data: { body: text },
     });
     expect(record.ok()).toBeTruthy();
