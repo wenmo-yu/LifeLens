@@ -389,6 +389,44 @@ def _matching(
     return list(matches.values())
 
 
+async def search_claims_overlapping(
+    session: AsyncSession,
+    user_id: str,
+    since: date | None,
+    until: date | None,
+) -> list[ClaimRead]:
+    """B307/Z12: find currently-known claims whose validity overlaps a period.
+
+    Unlike list_claims (a single point in time), this surfaces ended historical
+    values when the search window intersects their valid interval, and labels
+    the date basis for values without an event date.
+    """
+    result: list[ClaimRead] = []
+    latest_by_claim: dict[str, tuple[PersonalClaim, PersonalClaimVersion]] = {}
+    for row, version in await _versions(session, user_id):
+        # Historical recall intentionally includes ended values: take the
+        # currently-known (not superseded) version of each claim.
+        if version.approval_status != "confirmed" or version.known_to is not None:
+            continue
+        prior = latest_by_claim.get(row.id)
+        if prior is None or version.revision > prior[1].revision:
+            latest_by_claim[row.id] = (row, version)
+    for row, version in latest_by_claim.values():
+        if version.valid_from is not None and version.valid_to is not None:
+            start, end = version.valid_from, version.valid_to
+        elif version.valid_from is not None:
+            start, end = version.valid_from, date.max
+        else:
+            # No event date: fall back to the recording date, explicitly labelled.
+            start = end = _utc(version.known_from).date()
+        if since is not None and end <= since:
+            continue
+        if until is not None and start > until:
+            continue
+        result.append(_view(row, version))
+    return result
+
+
 async def list_claims(
     session: AsyncSession,
     user_id: str,
@@ -501,7 +539,23 @@ async def decide_claim(
     return _view(row, version)
 
 
-async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revision: int) -> None:
+async def update_claim_use(
+    session: AsyncSession,
+    user_id: str,
+    claim_id: str,
+    revision: int,
+    *,
+    privacy_scope: str | None = None,
+    allowed_purposes: list[str] | None = None,
+) -> ClaimRead:
+    """B308/Z14：就地更新陈述用途，不重建事实、不改写有效期。
+
+    带实体 CAS 与显式用户授权（由路由的 write scope 保证）。撤销用途对
+    当前外发立即生效：变更 bump 会话代际，使在途选材预览失效；历史事实
+    与已发生的知识版本继续保留，历史查询不绕过当前披露限制。
+    """
+    from app.schemas.personal_profile import ClaimUse as _ClaimUse
+
     await check_write_scope(session, user_id)
     row = await session.scalar(
         select(PersonalClaim).where(
@@ -514,37 +568,93 @@ async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revis
         raise LookupError("找不到这条陈述")
     if row.revision != revision:
         raise ClaimError("陈述版本已变化，请重新读取")
+    use = _ClaimUse(
+        privacy_scope=privacy_scope or row.privacy_scope,
+        allowed_purposes=allowed_purposes,
+    )
+    row.privacy_scope = use.privacy_scope
+    row.allowed_purposes = use.allowed_purposes
+    current = await session.scalar(
+        select(PersonalClaimVersion).where(
+            PersonalClaimVersion.claim_id == claim_id,
+            PersonalClaimVersion.known_to.is_(None),
+        ).order_by(PersonalClaimVersion.revision.desc()).limit(1)
+    )
+    if current is None:
+        raise ClaimError("找不到该陈述的当前版本")
+    # Advance the entity revision so an old use token can no longer be replayed.
+    row.revision += 1
+    await scope(session, user_id, bump=True)
+    view = _view(row, current)
+    return view.model_copy(update={"revision": row.revision})
+
+
+async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revision: int) -> None:
+    await check_write_scope(session, user_id)
+    row = await session.scalar(
+        select(PersonalClaim).where(
+            PersonalClaim.id == claim_id,
+            PersonalClaim.user_id == user_id,
+            PersonalClaim.deleted_at.is_(None),
+        )
+    )
+    if row is None:
+        raise LookupError("找不到这条陈述")
+    # B305/Z09：列表可能展示一个较早的有效片段（version_revision），其
+    # revision 小于实体 revision。删除作用于整个 claim，因此只要提交的
+    # revision 是该 claim 真实存在的任一版本，即为有效 CAS；仍拒绝伪造版本。
+    known = await session.scalar(
+        select(PersonalClaimVersion.revision).where(
+            PersonalClaimVersion.claim_id == claim_id,
+            PersonalClaimVersion.revision == revision,
+        ).limit(1)
+    )
+    if known is None:
+        raise ClaimError("陈述版本已变化，请重新读取")
     await _withdraw_claims(session, user_id, [row])
 
 
 async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -> int:
-    """S10：来源普通修正时把已确认陈述转为待复核，不删除独立确认的事实。"""
-    items = _latest(await _versions(session, user_id))
+    """S10/B304：来源普通修正时把已确认陈述转为待复核，不删除独立确认的事实。
+
+    有限期覆盖可让同一个 claim 同时存在多个 known_to=None 的当前可见片段。
+    必须遍历全部片段并一次性分配单调版本，否则较早区间仍以 confirmed 身份
+    留在当前已知视图中。
+    """
+    rows = await _versions(session, user_id)
     affected = 0
     now = datetime.now(UTC)
-    for claim, version in items:
-        if version.approval_status != "confirmed":
+    # Collect every still-live confirmed fragment referencing the source, grouped
+    # by claim so we can allocate revisions monotonically without PK collisions.
+    todo: dict[str, tuple[PersonalClaim, list[PersonalClaimVersion]]] = {}
+    for claim, version in rows:
+        if version.approval_status != "confirmed" or version.known_to is not None:
             continue
         if source not in (version.source_refs or []):
             continue
-        version.known_to = now
+        todo.setdefault(claim.id, (claim, []))[1].append(version)
+    for claim_id, (claim, fragments) in todo.items():
         latest = await session.scalar(
             select(PersonalClaimVersion.revision)
-            .where(PersonalClaimVersion.claim_id == claim.id)
+            .where(PersonalClaimVersion.claim_id == claim_id)
             .order_by(PersonalClaimVersion.revision.desc())
             .limit(1)
         )
-        claim.revision = (latest or 0) + 1
-        session.add(PersonalClaimVersion(
-            claim_id=claim.id, revision=claim.revision, user_id=user_id,
-            subject_key=version.subject_key, value=version.value,
-            valid_from=version.valid_from, valid_to=version.valid_to,
-            date_precision=version.date_precision, known_from=now, known_to=None,
-            recorded_at=version.recorded_at, approval_status="proposed",
-            source_refs=version.source_refs, supersedes_id=claim.id,
-            context_excerpt=version.context_excerpt,
-        ))
-        affected += 1
+        revision = latest or 0
+        for version in fragments:
+            version.known_to = now
+            revision += 1
+            session.add(PersonalClaimVersion(
+                claim_id=claim_id, revision=revision, user_id=user_id,
+                subject_key=version.subject_key, value=version.value,
+                valid_from=version.valid_from, valid_to=version.valid_to,
+                date_precision=version.date_precision, known_from=now, known_to=None,
+                recorded_at=version.recorded_at, approval_status="proposed",
+                source_refs=version.source_refs, supersedes_id=claim_id,
+                context_excerpt=version.context_excerpt,
+            ))
+            affected += 1
+        claim.revision = revision
     return affected
 
 
@@ -606,8 +716,10 @@ async def _withdraw_claims(
     await scope(session, user_id, bump=True)
 
 
-async def spec_view(session: AsyncSession, user_id: str) -> SpecRead:
-    today = date.today()
+async def spec_view(session: AsyncSession, user_id: str, today: date | None = None) -> SpecRead:
+    # B306：允许调用方传入账户业务时钟下的“今天”，默认仍用服务器日期以兼容
+    # 既有调用；路由层统一使用账户时区。
+    today = today or date.today()
     # S08：说明书与 context 共用 _matching，避免“当前有效”在两个投影中含义不同。
     matched = _matching(await _versions(session, user_id), today, datetime.now(UTC))
     confirmed = [
@@ -632,6 +744,8 @@ async def context_view(
     known_at: datetime | None,
     budget_chars: int | None = None,
     cursor: str | None = None,
+    *,
+    strict_history: bool = False,
 ) -> ContextRead:
     if purpose not in PURPOSE_SCOPES:
         raise ClaimError("未知的用途，无法生成受控上下文")
@@ -640,7 +754,7 @@ async def context_view(
     selected_date = valid_at or date.today()
     selected_time = _utc(known_at) if known_at else datetime.now(UTC)
     items = await _versions(session, user_id)
-    matched = _matching(items, selected_date, selected_time)
+    matched = _matching(items, selected_date, selected_time, strict_history=strict_history)
     claims: list[ClaimRead] = []
     excluded = len({row.id for row, _ in items}) - len(matched)
     for row, version in matched:

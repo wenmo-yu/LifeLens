@@ -748,6 +748,16 @@ export function decideProfileClaim(id: string, revision: number, decision: "conf
   }).then((response) => response.json() as Promise<ProfileClaim>);
 }
 
+export function updateProfileClaimUse(
+  id: string, revision: number, use: {
+    privacy_scope: "personal" | "sensitive"; allowed_purposes: string[];
+  },
+) {
+  return localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}/use`, {
+    method: "PATCH", body: JSON.stringify({ revision, ...use }),
+  }).then((response) => response.json() as Promise<ProfileClaim>);
+}
+
 export async function deleteProfileClaim(id: string, revision: number) {
   await localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}?revision=${revision}`, {
     method: "DELETE",

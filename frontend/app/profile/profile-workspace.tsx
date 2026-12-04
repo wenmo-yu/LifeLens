@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   ApiError, createProfileClaim, decideProfileClaim, deleteProfileClaim,
-  listProfileClaims, readControlledContext, readPersonalSpec, readProfileClaim,
+  listProfileClaims, readControlledContext, readPersonalSpec, readProfileClaim, updateProfileClaimUse,
   type ControlledContext, type PersonalSpec, type ProfileClaim,
 } from "@/lib/api";
 import { claimStatus, claimText, groupClaims, specHighlights } from "@/lib/profile-s2";
@@ -40,6 +40,41 @@ const contextBudget = 2400;
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
+}
+
+const allPurposes = ["self", "planning", "export"] as const;
+
+function UseEditor({ claim, onDone, onError }: {
+  claim: ProfileClaim; onDone: (note: string) => void; onError: (note: string) => void;
+}) {
+  const [purposes, setPurposes] = useState<string[]>(claim.allowed_purposes ?? []);
+  const [sensitive, setSensitive] = useState(claim.privacy_scope === "sensitive");
+  const [busy, setBusy] = useState(false);
+  const effective = sensitive ? purposes.filter((item) => item === "self") : purposes;
+  async function save() {
+    setBusy(true);
+    try {
+      const updated = await updateProfileClaimUse(claim.id, claim.revision, {
+        privacy_scope: sensitive ? "sensitive" : "personal",
+        allowed_purposes: [...effective],
+      });
+      onDone(`已更新用途，新版本 ${updated.revision}`);
+    } catch (cause) {
+      onError(message(cause));
+    } finally { setBusy(false); }
+  }
+  return <div className={styles.actions}>
+    {allPurposes.map((use) => <label key={use}>
+      <input type="checkbox" checked={effective.includes(use)} disabled={busy || (sensitive && use !== "self")}
+        onChange={(event) => setPurposes((items) => event.target.checked
+          ? [...items, use] : items.filter((item) => item !== use))} />
+      {useTitles[use]}
+    </label>)}
+    <label><input type="checkbox" checked={sensitive} disabled={busy}
+      onChange={(event) => setSensitive(event.target.checked)} />敏感范围（仅个人助手）</label>
+    <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
+      onClick={() => void save()}>保存用途</button>
+  </div>;
 }
 
 export function ProfileWorkspace() {
@@ -272,6 +307,9 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
                     <p>{group.key} · 版本 {claim.revision} · 记录于 {timestamp.format(new Date(claim.known_from))}</p>
                     {claim.valid_to && <p>有效至 {claim.valid_to}</p>}
                     {claim.source_refs.map((ref) => <p key={ref}>{ref}</p>)}
+                    {claim.approval_status === "confirmed" && <UseEditor claim={claim}
+                      onDone={(note) => { setNotice(note); void load(); }}
+                      onError={setError} />}
                   </details>
                   <div className={styles.actions}>
                     {claim.approval_status === "proposed" && <>

@@ -89,18 +89,23 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
 
     items: list[dict] = []
     if "claim" in allowed_types:
-        claims = await profile.list_claims(db, owner)
+        # B307/Z12：按有效区间重叠检索历史陈述，已结束但落在查询窗口内的
+        # 偏好也可被发现；无事件日期者按录入日检索并标注 date_basis。
+        claims = await profile.search_claims_overlapping(db, owner, since, until)
         for row in claims:
-            if row.approval_status != "confirmed" or not profile.allows_purpose(row, purpose):
+            if not profile.allows_purpose(row, purpose):
                 continue
-            items.append(_item(
+            basis = "valid" if row.valid_from is not None else "known"
+            entry = _item(
                 source_type="claim", identifier=row.id, revision=row.revision,
-                time_basis="valid",
+                time_basis=basis,
                 valid_at=row.valid_from.isoformat() if row.valid_from else None,
                 known_at=row.known_from.isoformat(), purpose=purpose,
                 privacy_scope=row.privacy_scope, excerpt=row.excerpt or str(row.value),
                 label=row.subject_key,
-            ))
+            )
+            entry["_date_matched"] = True  # interval overlap already applied
+            items.append(entry)
     if "goal" in allowed_types:
         for row in await planning.list_goals(db, owner):
             items.append(_item(
@@ -144,6 +149,8 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
             return False
         if since is None and until is None:
             return True
+        if item.get("_date_matched"):
+            return True
         timestamp = item["valid_at"] or item["known_at"]
         try:
             day = date.fromisoformat(timestamp[:10]) if timestamp else None
@@ -178,6 +185,7 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
         if query:
             start = max(0, full.casefold().find(query) - 60)
         item["source_excerpt"] = ("…" if start else "") + full[start:start + 399]
+        item.pop("_date_matched", None)
     return {"items": page, "total": total, "offset": offset}
 
 

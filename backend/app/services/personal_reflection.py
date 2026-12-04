@@ -712,19 +712,67 @@ def _exportable_claim(claim) -> bool:
 
 
 async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> None:
+    """B309/Z15/Z16: verify the *current* disclosure of every dependency.
+
+    Historical text may be kept, but re-export must walk typed dependencies
+    recursively (review -> claims/goals/decisions/records), not only direct IDs.
+    Old artifacts missing references stay viewable but refuse to re-export.
+    """
+    inputs = [
+        item for item in artifact.input_manifest.get("inputs", [])
+        if isinstance(item, dict) and "id" in item
+    ]
+    typed: dict[str, set[str]] = {}
+    for item in inputs:
+        typed.setdefault(str(item.get("type") or "unknown"), set()).add(str(item["id"]))
+    for identifier in artifact.source_refs or []:
+        typed.setdefault("unknown", set()).add(str(identifier))
+
     pending = await source_review.pending_ids(db, user_id)
-    related = {item["id"] for item in artifact.input_manifest.get("inputs", []) if "id" in item}
-    related.update(artifact.source_refs)
-    if any(related.intersection(ids) for ids in pending.values()):
-        raise ReflectionConflict("该版本包含待复核来源，请核对来源或重新生成")
-    if artifact.artifact_type != "personal_manual" or not artifact.source_refs:
-        return
-    claims = await db.scalars(select(PersonalClaim).where(
-        PersonalClaim.user_id == user_id, PersonalClaim.id.in_(artifact.source_refs),
-        PersonalClaim.deleted_at.is_(None),
-    ))
-    if {claim.id for claim in claims if _exportable_claim(claim)} != set(artifact.source_refs):
-        raise ReflectionConflict("此版本含不可导出的陈述，请用当前资料重新生成说明书")
+    claim_ids: set[str] = set(typed.get("claim", set()))
+    review_ids = set(typed.get("review", set()))
+
+    # Expand selected reviews into their authoritative snapshot dependencies.
+    for review_id in review_ids:
+        row = await db.scalar(select(PersonalReview).where(
+            PersonalReview.id == review_id, PersonalReview.user_id == user_id,
+            PersonalReview.deleted_at.is_(None),
+        ))
+        if row is None:
+            raise ReflectionConflict("此版本引用的复盘已撤回，请重新生成")
+        snapshot = row.input_snapshot or {}
+        for category in ("claims", "goals", "decisions", "plans"):
+            for item in snapshot.get(category, []):
+                if isinstance(item, dict) and "id" in item:
+                    key = "claim" if category == "claims" else category[:-1]
+                    typed.setdefault(key, set()).add(str(item["id"]))
+        claim_ids |= {str(item["id"]) for item in snapshot.get("claims", [])
+                      if isinstance(item, dict) and "id" in item}
+
+    # Every pending dependency blocks re-export, after expansion.
+    for kind, ids in typed.items():
+        pending_kind = kind if kind in {"goal", "decision", "record", "career"} else None
+        if pending_kind and ids.intersection(pending.get(pending_kind, set())):
+            raise ReflectionConflict("该版本包含待复核来源，请核对来源或重新生成")
+    if artifact.source_refs:
+        all_refs = {rid for ids in typed.values() for rid in ids}
+        if any(all_refs.intersection(ids) for ids in pending.values()):
+            raise ReflectionConflict("该版本包含待复核来源，请核对来源或重新生成")
+
+    # Any source_ref that is actually a claim must still be exportable now.
+    # This also catches legacy artifacts whose manifest omits a claim but whose
+    # source_refs were extended; review/plan/decision ids never match the claim
+    # table, so they are safely ignored here.
+    reference_ids = set(claim_ids) | set(artifact.source_refs or [])
+    if reference_ids:
+        claims = (await db.scalars(select(PersonalClaim).where(
+            PersonalClaim.user_id == user_id, PersonalClaim.id.in_(reference_ids),
+            PersonalClaim.deleted_at.is_(None),
+        ))).all()
+        real_claims = {claim.id for claim in claims}
+        exportable = {claim.id for claim in claims if _exportable_claim(claim)}
+        if exportable != real_claims:
+            raise ReflectionConflict("此版本含不可导出的陈述，请用当前资料重新生成")
 
 
 def render_artifact(artifact, export_format: str) -> tuple[str, str]:

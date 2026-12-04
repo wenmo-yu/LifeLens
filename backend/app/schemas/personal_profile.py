@@ -91,6 +91,12 @@ class ClaimDecision(BaseModel):
     decision: Literal["confirm", "reject"]
 
 
+class ClaimUseUpdate(ClaimUse):
+    """B308: update privacy scope / allowed purposes without rebuilding the fact."""
+
+    revision: int = Field(ge=1)
+
+
 class ClaimQuery(BaseModel):
     valid_at: date | None = None
     known_at: datetime | None = None
