@@ -4,6 +4,39 @@ import { expect, test } from "@playwright/test";
 
 const registrationSecret = process.env.E2E_PERSONAL_REGISTRATION_SECRET;
 
+test("calendar preference survives reload and determines future planning windows", async ({ page }) => {
+  test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
+  await page.goto("/workspace");
+  await page.getByText("创建 Owner Token", { exact: true }).click();
+  await page.getByLabel("账号标识").fill(`calendar-e2e-${randomUUID().slice(0, 8)}`);
+  await page.getByLabel("注册密钥").fill(registrationSecret!);
+  await page.getByRole("button", { name: "创建并连接" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/settings#personal-calendar");
+  const settings = page.getByRole("region", { name: "时区与周起始" });
+  await settings.getByLabel("每周第一天").selectOption({ label: "星期三" });
+  await settings.getByLabel("时区", { exact: true }).fill("America/Los_Angeles");
+  await settings.getByRole("button", { name: "保存周历设置" }).click();
+  await expect(settings.getByRole("status")).toHaveText("周历设置已保存。");
+  await page.reload();
+  await expect(settings.getByLabel("每周第一天")).toHaveValue("2");
+  const pending = await settings.getByText(/下次变更自/).textContent();
+  const start = pending?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  expect(start).toBeTruthy();
+  expect(new Date(`${start}T12:00:00Z`).getUTCDay()).toBe(3);
+
+  await page.goto(`/week?week=${start}`);
+  await expect(page.getByText(/America\/Los_Angeles/)).toBeVisible();
+  await page.getByLabel("周可用分钟").fill("120");
+  await page.getByLabel("本周目标", { exact: true }).fill("新周历容量");
+  await page.getByRole("button", { name: "保存容量和目标" }).click();
+  await expect(page.getByText("已保存本周容量和目标。")).toBeVisible();
+  await page.goto(`/planning?week=${start}`);
+  await expect(page.getByRole("region", { name: "本周资源账本" }).getByText("120 分钟").first())
+    .toBeVisible();
+});
+
 test("interview preserves other drafts, allows skipped answers and removes private content", async ({ page }) => {
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   await page.goto("/workspace");

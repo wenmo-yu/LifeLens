@@ -343,8 +343,6 @@ async def activate_career_learning(session, user_id, args, context):
     if type(minutes) is not int or not 1 <= minutes <= 10_080:
         raise ValueError("planned_minutes must be between 1 and 10080")
     week = date.fromisoformat(text_arg(args, "week_start", 10))
-    if week.weekday() != 0:
-        raise ValueError("week_start must be a Monday")
     revisions = PlanRevisions.model_validate(args.get("revisions"))
     request_key = uuid5(
         NAMESPACE_URL, f"lifelens:agent-activation:{user_id}:{context.invocation_id}",

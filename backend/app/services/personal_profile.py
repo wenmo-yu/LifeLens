@@ -586,6 +586,7 @@ async def import_proposal_ids(
 async def _withdraw_claims(
     session: AsyncSession, user_id: str, claims: list[PersonalClaim],
 ) -> None:
+    from app.services.personal_model import forget_recoverable_source
     from app.services.personal_reflection import withdraw_projections
 
     if not claims:
@@ -600,6 +601,7 @@ async def _withdraw_claims(
         )
     )
     await withdraw_projections(session, user_id, ids)
+    await forget_recoverable_source(session, user_id, "claim_ids", ids)
     await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
     await scope(session, user_id, bump=True)
 

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "stage/**"]
 
 permissions:
   contents: read
@@ -33,6 +33,7 @@ jobs:
     env:
       COVERAGE_CORE: sysmon
       LIFELENS_AGENT_TEST_POSTGRES_URL: postgresql+asyncpg://lifelens_ci:lifelens_ci@127.0.0.1:55432/lifelens_ci
+      LIFELENS_TEST_POSTGRES_URL: postgresql+asyncpg://lifelens_ci:lifelens_ci@127.0.0.1:55432/lifelens_ci
     defaults:
       run:
         working-directory: backend

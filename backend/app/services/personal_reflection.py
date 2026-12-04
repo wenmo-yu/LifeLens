@@ -7,14 +7,15 @@
 import hashlib
 import json
 from calendar import monthrange
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time
 from uuid import NAMESPACE_URL, uuid4, uuid5
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.personal_planning import PersonalPlan, PersonalPlanLog
+from app.models.personal_planning import PersonalDecisionModelTask, PersonalPlan, PersonalPlanLog
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.models.personal_record import PersonalRecord
 from app.models.personal_reflection import (
@@ -38,6 +39,7 @@ from app.schemas.personal_reflection import (
     ReviewScheduleInput,
     ReviewScheduleRead,
 )
+from app.services import personal_calendar as calendar
 from app.services import personal_planning as planning
 from app.services import personal_profile as profile
 from app.services import personal_week as weeks
@@ -59,11 +61,10 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _period_end(period_type: str, start: date) -> date:
+def _period_end(rules: calendar.Calendar, period_type: str, start: date) -> date:
+    rules.window(start)  # Check supported date bounds for all review types.
     if period_type == "week":
-        if start.weekday() != 0:
-            raise ValueError("周复盘请选择星期一")
-        return start + timedelta(days=6)
+        return rules.require_start(start).week_end - calendar.DAY
     if period_type == "month":
         if start.day != 1:
             raise ValueError("月复盘请选择当月第一天")
@@ -75,24 +76,19 @@ def _period_end(period_type: str, start: date) -> date:
     raise ValueError("不支持的复盘周期")
 
 
-def _week_starts(start: date, end: date) -> list[date]:
-    first = start - timedelta(days=start.weekday())
-    result = []
-    current = first
-    while current <= end:
-        result.append(current)
-        current += timedelta(days=7)
-    return result
-
-
-async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> dict:
-    goals = [
-        item for item in await planning.list_goals(db, user_id) if item.created_at.date() <= end
-    ]
+async def _snapshot(
+    db: AsyncSession, user_id: str, start: date, end: date, time_zone: str | None = None,
+) -> dict:
+    rules = await calendar.load(db, user_id)
+    time_zone = time_zone or rules.rule_for(start).time_zone
+    period_cutoff = datetime.combine(end + calendar.DAY, time.min, ZoneInfo(time_zone))
+    cutoff = min(period_cutoff.astimezone(UTC), _now())
+    goals, unknown_goals = await planning.goals_before(db, user_id, cutoff)
     decisions = [
         item for item in await planning.list_decisions(db, user_id) if item.created_at.date() <= end
     ]
-    first_week = start - timedelta(days=start.weekday())
+    week_starts = rules.intersecting(start, end)
+    first_week = week_starts[0]
     # B15：先按窗口在数据库过滤并分页读取，不能取最近 50 条再过滤，
     # 否则跨年复盘会丢失更早的计划与真实投入。
     in_period: list[PersonalPlan] = []
@@ -114,7 +110,7 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         if len(batch) < 500:
             break
         offset += 500
-    week_views = [await weeks.read_week(db, user_id, week) for week in _week_starts(start, end)]
+    week_views = [await weeks.read_week(db, user_id, week) for week in week_starts]
     claim_rows = await db.execute(
         select(PersonalClaim, PersonalClaimVersion).join(
             PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
@@ -175,17 +171,19 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
     # 容量之和，显式标注口径，避免冒充窗口内精确容量。
     ledgers = [
         await planning.week_ledger_summary(db, user_id, week)
-        for week in _week_starts(start, end)
+        for week in week_starts
     ]
     summary = {
-        "insufficient_data": not (goals or decisions or activated_plans or claims or any(
-            week.revision > 0 for week in week_views
-        )),
-        "goal_count": len(goals),
+        "insufficient_data": not (
+            goals or unknown_goals or decisions or activated_plans or claims
+            or any(week.revision > 0 for week in week_views)
+        ),
+        "goal_count": len(goals) + unknown_goals,
+        "goal_state_unknown_count": unknown_goals,
         "decision_count": len(decisions),
         "decided_count": sum(1 for item in decisions if item.selected_option),
         "plan_count": len(in_period),
-        "status_basis": "目标与决策状态为当前状态；计划投入按窗口与发生日统计",
+        "status_basis": "目标按截止时已知版本；决策为当前状态；投入按发生日统计",
         "activated_plan_count": len(activated_plans),
         "draft_plan_count": len(in_period) - len(activated_plans),
         "active_plan_count": sum(1 for plan in activated_plans if plan.status == "active"),
@@ -203,10 +201,8 @@ async def _snapshot(db: AsyncSession, user_id: str, start: date, end: date) -> d
         "period_start": start.isoformat(),
         "period_end": end.isoformat(),
         "generated_at": _now().isoformat(),
-        "goals": [
-            {"id": item.id, "title": item.title, "status": item.status, "revision": item.revision}
-            for item in goals
-        ],
+        "goals": goals,
+        "goal_state_known_before": cutoff.isoformat(),
         "decisions": [
             {"id": item.id, "question": item.question,
              "selected_option": item.selected_option, "revision": item.revision}
@@ -245,7 +241,8 @@ def _review_view(row: PersonalReview) -> ReviewRead:
 
 async def create_review(db: AsyncSession, user_id: str, data: ReviewInput):
     await check_write_scope(db, user_id)
-    end = _period_end(data.period_type, data.period_start)
+    rules = await calendar.load(db, user_id)
+    end = _period_end(rules, data.period_type, data.period_start)
     existing = await db.scalar(
         select(PersonalReview).where(
             PersonalReview.user_id == user_id,
@@ -267,11 +264,10 @@ async def create_review(db: AsyncSession, user_id: str, data: ReviewInput):
     ).order_by(PersonalReview.revision.desc()).limit(1))
     if latest is not None and latest.deleted_at is None:
         raise ReflectionConflict("该周期已有复盘，请编辑现有复盘")
-    snapshot = await _snapshot(db, user_id, data.period_start, end)
-    first_week = await weeks.read_week(
-        db, user_id, data.period_start - timedelta(days=data.period_start.weekday())
-    )
-    time_zone = first_week.time_zone or "Asia/Shanghai"
+    window = rules.window(data.period_start)
+    first_week = await weeks.read_week(db, user_id, window.week_start)
+    time_zone = first_week.time_zone or window.time_zone
+    snapshot = await _snapshot(db, user_id, data.period_start, end, time_zone)
     row = PersonalReview(
         id=str(uuid4()),
         user_id=user_id,
@@ -322,7 +318,9 @@ async def revise_review(db: AsyncSession, user_id: str, review_id: str, data: Re
         return _review_view(existing)
     if current.status == "superseded":
         raise ReflectionConflict("已有更新的复盘版本，请从最新版本继续编辑")
-    snapshot = await _snapshot(db, user_id, current.period_start, current.period_end)
+    snapshot = await _snapshot(
+        db, user_id, current.period_start, current.period_end, current.time_zone,
+    )
     snapshot["submitted_status"] = data.status
     current.status = "superseded"
     row = PersonalReview(
@@ -370,7 +368,7 @@ async def read_review(db: AsyncSession, user_id: str, review_id: str):
 
 async def review_freshness(db: AsyncSession, user_id: str, review_id: str) -> dict:
     review = await read_review(db, user_id, review_id)
-    current = await _snapshot(db, user_id, review.period_start, review.period_end)
+    current = await _snapshot(db, user_id, review.period_start, review.period_end, review.time_zone)
     previous = review.input_snapshot
     changed = []
     if review.summary != current["summary"]:
@@ -407,9 +405,14 @@ async def _generate_content(
     goals = await planning.list_goals(db, user_id)
     decisions = await planning.list_decisions(db, user_id)
     plans = await planning.list_plans(db, user_id, limit=20)
-    snapshot = dict(review.input_snapshot) if review else await _snapshot(
-        db, user_id, date.today() - timedelta(days=7), date.today()
-    )
+    if review:
+        snapshot = dict(review.input_snapshot)
+    else:
+        rules = await calendar.load(db, user_id)
+        today = rules.today(_now())
+        snapshot = await _snapshot(
+            db, user_id, today - calendar.WEEK, today, rules.rule_for(today).time_zone,
+        )
     claims = [item for item in snapshot.get("claims", []) if item.get("excerpt")]
     source_refs = [item["id"] for item in claims]
     if artifact_type == "personal_manual":
@@ -960,7 +963,7 @@ async def withdraw_projections(db: AsyncSession, user_id: str, source_ids: set[s
         row.id for row in reviews
         if any(
             item.get("id") in source_ids
-            for field in ("claims", "goals", "decisions")
+            for field in ("claims", "goals", "decisions", "plans")
             for item in row.input_snapshot.get(field, [])
         )
     }
@@ -974,6 +977,13 @@ async def withdraw_projections(db: AsyncSession, user_id: str, source_ids: set[s
     }
     now = _now()
     if review_ids:
+        await db.execute(delete(PersonalDecisionModelTask).where(
+            PersonalDecisionModelTask.user_id == user_id,
+            PersonalDecisionModelTask.decision_id.in_(review_ids),
+            PersonalDecisionModelTask.operation.in_((
+                "review_analysis", "scheduled_review_analysis",
+            )),
+        ))
         await db.execute(update(PersonalReview).where(
             PersonalReview.user_id == user_id, PersonalReview.id.in_(review_ids),
         ).values(deleted_at=now, input_snapshot={}, summary={}, findings="", next_adjustment=""))
@@ -988,14 +998,6 @@ async def purge_reflection(db: AsyncSession, user_id: str) -> None:
         PersonalArtifact, PersonalReview, PersonalMigrationBatch, PersonalReviewSchedule,
     ):
         await db.execute(delete(model).where(model.user_id == user_id))
-
-
-def _next_period_start(period_type: str, start: date) -> date:
-    if period_type == "week":
-        return start + timedelta(days=7)
-    if period_type == "month":
-        return date(start.year + (start.month == 12), start.month % 12 + 1, 1)
-    return date(start.year + 1, 1, 1)
 
 
 def _schedule_view(row: PersonalReviewSchedule) -> ReviewScheduleRead:
@@ -1014,26 +1016,30 @@ async def save_review_schedule(
     from app.services.personal_review_model import clear_grant
 
     await check_write_scope(db, user_id)
-    try:
-        _period_end(data.period_type, data.period_start)
-    except ValueError as exc:
-        raise ReflectionConflict(str(exc)) from exc
     row = await db.scalar(select(PersonalReviewSchedule).where(
         PersonalReviewSchedule.user_id == user_id,
         PersonalReviewSchedule.period_type == data.period_type,
     ))
+    rules = await calendar.load(db, user_id)
+    start = data.period_start
+    if row is not None and row.period_start == start and data.period_type == "week":
+        start = rules.window(start).week_start
+    try:
+        _period_end(rules, data.period_type, start)
+    except ValueError as exc:
+        raise ReflectionConflict(str(exc)) from exc
     now = _now()
     if row is None:
         row = PersonalReviewSchedule(
             id=str(uuid4()), user_id=user_id, period_type=data.period_type,
-            period_start=data.period_start, status=data.status,
+            period_start=start, status=data.status,
             created_at=now, updated_at=now,
         )
         db.add(row)
     else:
-        if row.period_start != data.period_start or row.status != data.status:
+        if row.period_start != start or row.status != data.status:
             await clear_grant(db, row)
-        row.period_start = data.period_start
+        row.period_start = start
         row.status = data.status
         row.updated_at = now
     await db.flush()
@@ -1041,45 +1047,60 @@ async def save_review_schedule(
 
 
 async def list_review_schedules(db: AsyncSession, user_id: str) -> list[ReviewScheduleRead]:
+    from app.services.personal_review_model import OPERATION
+
     rows = await db.scalars(select(PersonalReviewSchedule).where(
         PersonalReviewSchedule.user_id == user_id
     ).order_by(PersonalReviewSchedule.period_type))
-    return [_schedule_view(row) for row in rows]
+    task = PersonalDecisionModelTask
+    schedules = []
+    for row in rows:
+        view = _schedule_view(row)
+        view.latest_model_status = await db.scalar(select(task.status).where(
+            task.user_id == user_id, task.operation == OPERATION,
+            task.selection["schedule_id"].as_string() == row.id,
+        ).order_by(task.created_at.desc(), task.id.desc()).limit(1))
+        schedules.append(view)
+    return schedules
 
 
-async def trigger_due_reviews(
-    db: AsyncSession, *, today: date | None = None, limit: int = 20
-) -> list[ReviewScheduleRead]:
-    """Create at most the most recent completed review for each due schedule."""
+def _complete_period(
+    rules: calendar.Calendar, schedule: PersonalReviewSchedule, today: date,
+) -> date | None:
+    earliest = schedule.period_start
+    if schedule.period_type == "week":
+        start = rules.window(rules.window(today).week_start - calendar.DAY).week_start
+        earliest = rules.window(earliest).week_start
+    elif schedule.period_type == "month":
+        start = (today.replace(day=1) - calendar.DAY).replace(day=1)
+    else:
+        start = date(today.year - 1, 1, 1)
+    return start if start >= earliest else None
+
+
+async def _trigger_schedule(
+    db: AsyncSession, candidate: PersonalReviewSchedule, now: datetime, today: date | None,
+) -> ReviewScheduleRead | None:
     from app.services import personal_review_model
 
-    moment = today or date.today()
-    starts = {
-        "week": moment - timedelta(days=moment.weekday() + 7),
-        "month": (moment.replace(day=1) - timedelta(days=1)).replace(day=1),
-        "year": date(moment.year - 1, 1, 1),
-    }
-    due_periods = [and_(
-        PersonalReviewSchedule.period_type == kind, PersonalReviewSchedule.period_start <= start,
-    ) for kind, start in starts.items()]
-    rows = await db.scalars(select(PersonalReviewSchedule).where(
-        PersonalReviewSchedule.status == "active",
-        or_(*due_periods),
-    ).order_by(PersonalReviewSchedule.period_start, PersonalReviewSchedule.id).limit(limit))
-    triggered: list[ReviewScheduleRead] = []
-    for candidate in rows:
-        expected_start = candidate.period_start
-        start = starts[candidate.period_type]
+    owner = candidate.user_id
+    rules = await calendar.load(db, owner)
+    if _complete_period(rules, candidate, today or rules.today(now)) is None:
+        return None
+    expected_start = candidate.period_start
+    # Same lock order as preference changes and schedule writes. Recheck after acquiring it.
+    try:
         async with db.begin_nested():
-            await scope(db, candidate.user_id)
+            await scope(db, owner)
             row = await db.get(
                 PersonalReviewSchedule, candidate.id, with_for_update=True, populate_existing=True
             )
-            if (
-                row is None or row.status != "active"
-                or row.period_start != expected_start
-            ):
-                continue
+            if row is None or row.status != "active" or row.period_start != expected_start:
+                return None
+            rules = await calendar.load(db, owner)
+            start = _complete_period(rules, row, today or rules.today(now))
+            if start is None:
+                return None
             request_key = uuid5(
                 NAMESPACE_URL,
                 f"lifelens:review-schedule:{row.user_id}:{row.period_type}:{start}",
@@ -1095,8 +1116,46 @@ async def trigger_due_reviews(
                 await personal_review_model.queue(db, row, created.id)
             except ReflectionConflict as exc:
                 if "该周期已有复盘" not in str(exc):
-                    continue
-            row.period_start = _next_period_start(row.period_type, start)
+                    raise
+            row.period_start = _period_end(rules, row.period_type, start) + calendar.DAY
             row.updated_at = _now()
-            triggered.append(_schedule_view(row))
+            return _schedule_view(row)
+    except ReflectionConflict:
+        return None
+
+
+async def trigger_due_reviews(
+    db: AsyncSession, *, today: date | None = None, now: datetime | None = None, limit: int = 20,
+) -> list[ReviewScheduleRead]:
+    """Generate at most one completed period per schedule, using the owner's calendar."""
+    now = now or _now()
+    # A coarse SQL bound includes all time zones. Scan in batches so a row that is
+    # not yet due locally cannot starve other users behind it.
+    upper = today or now.date() + calendar.DAY
+    query = select(PersonalReviewSchedule).where(
+        PersonalReviewSchedule.status == "active", PersonalReviewSchedule.period_start < upper,
+    ).order_by(PersonalReviewSchedule.period_start, PersonalReviewSchedule.id).limit(100)
+    cursor = None
+    triggered = []
+    while len(triggered) < limit:
+        page = query
+        if cursor is not None:
+            start, identifier = cursor
+            page = page.where(or_(
+                PersonalReviewSchedule.period_start > start,
+                and_(PersonalReviewSchedule.period_start == start,
+                     PersonalReviewSchedule.id > identifier),
+            ))
+        rows = list(await db.scalars(page))
+        if not rows:
+            break
+        cursor = (rows[-1].period_start, rows[-1].id)
+        for row in rows:
+            result = await _trigger_schedule(db, row, now, today)
+            if result is not None:
+                triggered.append(result)
+                if len(triggered) == limit:
+                    break
+        if len(rows) < 100:
+            break
     return triggered

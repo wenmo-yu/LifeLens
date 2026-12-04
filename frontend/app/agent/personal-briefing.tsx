@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PersonalModelTask, usePersonalModelCapabilities } from "@/components/personal-model-task";
 import { PlanningClaims } from "@/components/planning-claims";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
+import { usePersonalCalendar } from "@/lib/personal-calendar";
 import {
   adoptModelPlan, listGoals, listPersonalRecords, searchPersonalSources,
   type PersonalBrief, type PersonalGoal, type PersonalModelSelection, type PersonalRankingOperation,
@@ -12,12 +13,6 @@ import {
 } from "@/lib/api";
 import { desktopServer } from "@/lib/desktop";
 import styles from "../records/records.module.css";
-
-function monday(date: Date) {
-  const value = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  value.setUTCDate(value.getUTCDate() - ((value.getUTCDay() + 6) % 7));
-  return value.toISOString().slice(0, 10);
-}
 
 export function PersonalBriefing({ userId }: { userId: string }) {
   const { available, ranking } = usePersonalModelCapabilities();
@@ -49,6 +44,8 @@ function BriefingLoader(settings: AssistantSettings) {
 }
 
 function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
+  const [weekDay, setWeekDay] = useState("");
+  const calendar = usePersonalCalendar(weekDay || undefined);
   const [records, setRecords] = useState<PersonalRecord[]>([]);
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [sources, setSources] = useState<PersonalSourceCandidate[]>([]);
@@ -111,9 +108,10 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
       setError("最多选择 5 条记录和 6 个目标。");
       return;
     }
+    if (!calendar?.data) return;
     setError("");
-      setSelection({
-      operation: "personal_briefing", week: String(form.get("week")),
+    setSelection({
+      operation: "personal_briefing", week: calendar.data.window.week_start,
       record_ids: recordIds, goal_ids: goalIds,
       claim_ids: claimIds, decision_ids: decisionIds, career_entry_ids: careerIds,
       question: question || undefined,
@@ -122,11 +120,14 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
 
   return <div className={styles.extra}>
       {available && <p>先本地检索，再选择要放入对话的资料。发送前会预览来源、目标、周账本和要续用的对话。</p>}
-    <form className={styles.form} onSubmit={select} onChange={() => {
+    <form className={styles.form} onSubmit={(event) => { void select(event); }} onChange={() => {
       setSelection(null);
       setRankSelection(null);
     }}>
-      {available && <label>周窗口（周一）<input type="date" name="week" defaultValue={monday(new Date())} required /></label>}
+      {available && <label>周窗口<input type="date" name="week" required
+        value={weekDay || calendar?.data?.window.week_start || ""}
+        onChange={(event) => setWeekDay(event.target.value)} /></label>}
+      {available && calendar?.error && <p role="alert">{calendar.error}</p>}
       <label>本地检索<input value={sourceQuery} onChange={(event) => setSourceQuery(event.target.value)}
         placeholder="记录、陈述、目标或决策中的词" maxLength={200} /></label>
       <div className={styles.actions}>
@@ -163,7 +164,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
       </fieldset>}
       <label>{available ? "想讨论的问题（选填）" : "检索查询"}<textarea name="question" rows={2} maxLength={700} /></label>
       <div className={styles.actions}>
-        {available && <button type="submit">确认资料选择</button>}
+        {available && <button type="submit" disabled={!calendar?.data}>确认资料选择</button>}
         {ranking.map((operation) => <button className="secondary" key={operation} type="submit" value={operation}>
           {operation === "personal_embedding" ? "按语义距离排序" : "按相关性重排"}
         </button>)}
@@ -193,7 +194,8 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
         <ul>{result.observations.map((item, index) => <li key={index}>
           {item.text}
           <ul>{item.source_ids.map((id) => <li key={id}>
-            {id === "ledger" ? <Link href="/planning">周资源账本</Link>
+            {id === "ledger" ? <Link href={confirmed?.operation === "personal_briefing"
+              ? `/planning?week=${confirmed.week}` : "/planning"}>周资源账本</Link>
               : confirmed?.operation === "personal_briefing" && confirmed.record_ids.includes(id)
                 ? <Link href={`/records?record=${id}`}>查看原记录</Link>
                 : confirmed?.operation === "personal_briefing" && confirmed.claim_ids?.includes(id)

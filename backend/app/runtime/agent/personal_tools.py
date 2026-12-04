@@ -1,5 +1,7 @@
 """Read tools for a request with an explicit personal source selection."""
 
+import hashlib
+import json
 from datetime import date
 from uuid import UUID
 
@@ -12,6 +14,10 @@ from app.services import personal_record as records
 MAX_SEARCH = 50
 MAX_SELECTED = 10
 _PURPOSE = {"self", "planning", "export"}
+SELECTION_FIELDS = {
+    "record": "record_ids", "claim": "claim_ids", "goal": "goal_ids",
+    "decision": "decision_ids", "career": "career_entry_ids",
+}
 
 
 def _purpose(args: dict) -> str:
@@ -125,6 +131,12 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
                 label=str(row.get("title") or "职业条目"),
             ))
 
+    selection = getattr(_context, "personal_selection", None)
+    if selection is not None:
+        items = [
+            item for item in items
+            if str(item["id"]) in selection.get(SELECTION_FIELDS[item["source_type"]], [])
+        ]
     if query:
         items = [
             item for item in items
@@ -210,7 +222,24 @@ async def list_personal_goals(db, owner: str, args: dict, _context) -> dict:
 
 async def get_resource_ledger(db, owner: str, args: dict, _context) -> dict:
     week = date.fromisoformat(args["week"])
-    if week.weekday() != 0:
-        raise ValueError("请选择周一对应的周窗口")
     ledger = await planning.week_ledger_summary(db, owner, week)
     return {**ledger, "week_start": week.isoformat()}
+
+
+async def selection_fingerprint(db, owner: str, selection: dict) -> str:
+    selected = {
+        field: selection[field] for field in SELECTION_FIELDS.values() if selection.get(field)
+    }
+    snapshot = {}
+    if selected:
+        snapshot = await get_personal_context(
+            db, owner, {**selected, "purpose": selection.get("purpose", "self")}, None,
+        )
+    if selection.get("ledger_week"):
+        snapshot["ledger"] = await get_resource_ledger(
+            db, owner, {"week": selection["ledger_week"]}, None,
+        )
+    if not snapshot:
+        raise ValueError("请选择要授权的来源或周资源账本")
+    serialized = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()

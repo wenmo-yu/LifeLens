@@ -110,6 +110,9 @@ async def write_dossier(
     active_ids = {entry["id"] for entry in new_entries}
     removed = set(old) - active_ids
     if removed:
+        from app.services.personal_model import forget_recoverable_source
+
+        await forget_recoverable_source(session, user_id, "career_entry_ids", removed)
         versions = await session.scalars(select(CareerDocumentVersion).where(
             CareerDocumentVersion.user_id == user_id,
         ))

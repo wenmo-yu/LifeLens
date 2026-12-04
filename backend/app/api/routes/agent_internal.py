@@ -9,6 +9,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from anyio import CancelScope
@@ -35,6 +36,7 @@ from app.runtime.agent import (
     mcp_execution,
     model,
     multi,
+    personal_tools,
     roles,
     store,
     tools,
@@ -45,6 +47,7 @@ router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
 CapabilityHeader = Annotated[str | None, Header(alias="X-Agent-Capability")]
 MAX_STORED_TOOL_RESULT_BYTES = 4_000_000
+PERSONAL_SELECTION_TTL = timedelta(minutes=15)
 
 
 class ModelMessage(BaseModel):
@@ -430,8 +433,10 @@ async def invoke_tool(
 ):
     spec = tools.TOOLS.get(payload.name)
     writing = spec is not None and spec.side_effect != "read"
+    personal_read = spec is not None and spec.scope == tools.PERSONAL_READ_SCOPE
+    selection = None
     claim, run, role_allowed, workspace_id = await _capability(session, capability, writing=True)
-    if spec is not None and spec.scope == tools.PERSONAL_READ_SCOPE:
+    if personal_read:
         selection = (run.payload or {}).get("personal_selection")
         if not tools.personal_selection_allowed(payload.name, payload.args, selection):
             return {
@@ -475,6 +480,29 @@ async def invoke_tool(
         return {"ok": False, "code": "budget_exhausted", "message": "Tool budget exhausted"}
     # Charge the attempt independently of business rollback or file intents.
     await session.commit()
+    if personal_read:
+        _, run, _, workspace_id = await _capability(session, capability, writing=True)
+        caller_scopes = await _caller_scopes(session, run)
+        created = run.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        try:
+            expected = (run.payload or {}).get("personal_snapshot")
+            current = (
+                await personal_tools.selection_fingerprint(session, run.user_id, selection)
+                if expected and selection else None
+            )
+        except (LookupError, ValueError):
+            current = None
+        if (
+            workspace_id != "default" or not {"read", "manage"}.intersection(caller_scopes)
+            or datetime.now(UTC) - created >= PERSONAL_SELECTION_TTL
+            or current is None or current != expected
+        ):
+            return {
+                "ok": False, "code": "personal_selection_changed",
+                "message": "Personal sources changed or the run authorization expired",
+            }
     if writing:
         _, run, role_allowed, workspace_id = await _capability(session, capability, writing=True)
         caller_scopes = await _caller_scopes(session, run)
@@ -555,9 +583,8 @@ async def invoke_tool(
             continuation=payload.continuation,
             result_allowed=result_allowed,
             provider=provider,
-            selected_personal_read=(
-                spec is not None and spec.scope == tools.PERSONAL_READ_SCOPE
-            ),
+            selected_personal_read=personal_read,
+            personal_selection=selection,
         )
     except ModelUnavailable as exc:
         await session.rollback()

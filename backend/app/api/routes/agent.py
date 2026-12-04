@@ -182,7 +182,7 @@ async def submit_turn(
             session_id=session_id,
             text=payload.text,
             personal_selection=(
-                payload.personal_selection.model_dump()
+                payload.personal_selection.model_dump(mode="json")
                 if payload.personal_selection is not None else None
             ),
             token_id=principal.token_id,

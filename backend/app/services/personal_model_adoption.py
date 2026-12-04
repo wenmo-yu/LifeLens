@@ -85,8 +85,8 @@ async def apply_candidate(
                 },
             ))
         return _saved(kind, key)
-    if entry.week is None or entry.week.weekday() != 0 or entry.capacity_minutes is None:
-        raise ValueError("请确认容量分钟数和生效周（周一）")
+    if entry.week is None or entry.capacity_minutes is None:
+        raise ValueError("请确认容量分钟数和生效周")
     snapshot = await weeks.read_week(db, owner, entry.week)
     goal = (entry.week_goal or snapshot.goal or "").strip()
     zone = snapshot.time_zone or entry.time_zone

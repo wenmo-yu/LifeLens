@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -54,6 +54,7 @@ class PersonalSourceSelection(BaseModel):
     goal_ids: list[str] = Field(default_factory=list, max_length=6)
     decision_ids: list[str] = Field(default_factory=list, max_length=10)
     career_entry_ids: list[str] = Field(default_factory=list, max_length=10)
+    ledger_week: date | None = None
 
 
 class TurnCreate(BaseModel):

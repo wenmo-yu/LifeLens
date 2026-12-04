@@ -210,8 +210,6 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
             {"id": row.id, "text": row.content, "version": row.content_version} for row in rows
         ]}, 1
     if isinstance(selection, PlanSelection):
-        if selection.week.weekday() != 0:
-            raise Conflict("请选择周一对应的计划窗口")
         goals = [
             await planning.read_goal(db, owner, identifier)
             for identifier in _ids(selection.goal_ids)
@@ -241,8 +239,6 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
             inputs["adjustment"] = await _adjustment(db, owner, selection)
         return inputs, ledger["revision"]
     if isinstance(selection, BriefSelection):
-        if selection.week.weekday() != 0:
-            raise Conflict("请选择周一对应的计划窗口")
         snapshot = {}
         for name, args in (
             ("get_personal_context", {
@@ -645,14 +641,33 @@ async def recover(db: AsyncSession, actor: Principal, task_id: str) -> dict:
 
 
 async def forget_recoverable_source(
-    db: AsyncSession, owner: str, selection_field: str, source_id: str,
+    db: AsyncSession, owner: str, selection_field: str, source_id: str | set[str],
 ) -> None:
-    rows = await db.scalars(select(Task).where(
+    ids = {source_id} if isinstance(source_id, str) else source_id
+    rows = list(await db.scalars(select(Task).where(
         Task.user_id == owner, Task.operation.in_((*RECOVERABLE_OPERATIONS, *ranking.OPERATIONS)),
-    ))
+    )))
+    affected = {
+        task.id for task in rows
+        if ids.intersection((task.selection or {}).get(selection_field, []))
+    }
+    while True:
+        next_turns = {
+            task.id for task in rows if task.id not in affected
+            and affected.intersection((task.selection or {}).get("history_ids", []))
+        }
+        if not next_turns:
+            break
+        affected.update(next_turns)
     for task in rows:
-        if source_id in (task.selection or {}).get(selection_field, []):
-            await db.delete(task)
+        if task.id not in affected:
+            continue
+        if task.operation == "plan_options" and task.authorization.get("applied_plan"):
+            await planning.withdraw_model_plan(
+                db, owner, task.authorization["applied_plan"],
+                (task.selection or {}).get("plan_id"),
+            )
+        await db.delete(task)
 
 
 async def adopt_followup(db: AsyncSession, actor: Principal, task_id: str, output: FollowupOutput):

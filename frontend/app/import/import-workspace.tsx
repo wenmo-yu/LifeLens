@@ -14,6 +14,8 @@ import { useEffect, useState } from "react";
 import styles from "../profile/s2.module.css";
 
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+type ImportSelection = { offset: number; selected: string[] };
+const emptySelection: ImportSelection = { offset: 0, selected: [] };
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -44,6 +46,7 @@ function ImportBody() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [modelBatch, setModelBatch] = useState<string | null>(null);
+  const [modelSelections, setModelSelections] = useState<Record<string, ImportSelection>>({});
 
   async function loadBatches() {
     setBatches(await listPersonalImports());
@@ -187,9 +190,13 @@ function ImportBody() {
               {modelAvailable && <button type="button" className="secondary" disabled={busy}
                 aria-expanded={modelBatch === batch.id}
                 onClick={() => setModelBatch((current) => current === batch.id ? null : batch.id)}>
-                选取消息进行 AI 提取
+                {modelBatch === batch.id ? "收起提取面板，稍后继续" : "选取消息进行 AI 提取"}
               </button>}
-              {modelAvailable && modelBatch === batch.id && <ImportModel key={batch.id} id={batch.id} />}
+              {modelAvailable && modelBatch === batch.id && <ImportModel key={batch.id} id={batch.id}
+                selection={modelSelections[batch.id] ?? emptySelection}
+                onSelection={(change) => setModelSelections(
+                  (current) => ({ ...current, [batch.id]: change }),
+                )} />}
             </div>
           ))}
         </section>
@@ -198,11 +205,12 @@ function ImportBody() {
   );
 }
 
-function ImportModel({ id }: { id: string }) {
+function ImportModel({ id, selection, onSelection }: {
+  id: string; selection: ImportSelection; onSelection: (change: ImportSelection) => void;
+}) {
   const pageSize = 20;
   const [page, setPage] = useState<Awaited<ReturnType<typeof listModelImportMessages>> | null>(null);
-  const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState<string[]>([]);
+  const { offset, selected } = selection;
   const [error, setError] = useState("");
   const [pageInput, setPageInput] = useState("");
   useEffect(() => {
@@ -218,7 +226,7 @@ function ImportModel({ id }: { id: string }) {
     if (next === offset) return;
     setPage(null);
     setError("");
-    setOffset(next);
+    onSelection({ selected, offset: next });
   }
   return <section className={styles.form} aria-label="选择要发送给模型的聊天消息">
     {error && <p role="alert">{error}</p>}
@@ -229,8 +237,8 @@ function ImportModel({ id }: { id: string }) {
         <label>
           <input type="checkbox" checked={selected.includes(item.id)}
             disabled={selected.length >= 8 && !selected.includes(item.id)} onChange={(event) => {
-              setSelected((current) => event.target.checked
-                ? [...current, item.id] : current.filter((key) => key !== item.id));
+              onSelection({ offset, selected: event.target.checked
+                ? [...selected, item.id] : selected.filter((key) => key !== item.id) });
             }} />
           {" "}{item.content}
         </label>
@@ -243,7 +251,7 @@ function ImportModel({ id }: { id: string }) {
       {page && page.next_offset !== null && <button type="button" className="secondary"
         onClick={() => turnPage(page.next_offset!)}>下一批消息</button>}
       {selected.length > 0 && <button type="button" className="secondary"
-        onClick={() => setSelected([])}>清空已选消息</button>}
+        onClick={() => onSelection({ offset, selected: [] })}>清空已选消息</button>}
     </div>
     {page && page.total > pageSize && <form className={styles.actions} onSubmit={(event) => {
       event.preventDefault();

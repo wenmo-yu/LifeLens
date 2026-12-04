@@ -6,10 +6,11 @@ import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   adoptModelReview, commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
   generateArtifact, listArtifacts, listDecisions, listGoals, listMigrations, listReviews,
-  previewContextPack, previewMigration, readPersonalSpec, readReviewFreshness, reviseReview,
+  previewContextPack, previewMigration, readPersonalCalendar, readPersonalSpec, readReviewFreshness, reviseReview,
   type ContextSelection, type MigrationBatch, type ModelReview, type PeriodicReview, type PersonalArtifact,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
+import { usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
 import disclosure from "./context-pack.module.css";
 import { ReviewSchedules } from "./review-schedules";
@@ -19,19 +20,6 @@ const contextCategories = [
   ["goal_ids", "目标"],
   ["decision_ids", "决策"],
 ] as const;
-
-function today() {
-  const now = new Date();
-  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-    .map((part) => String(part).padStart(2, "0")).join("-");
-}
-
-function mondayOf(day: string) {
-  const date = new Date(`${day}T12:00:00Z`);
-  const weekday = date.getUTCDay();
-  date.setUTCDate(date.getUTCDate() - ((weekday + 6) % 7));
-  return date.toISOString().slice(0, 10);
-}
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -43,6 +31,25 @@ function reviewAdvice(review: PeriodicReview) {
   const suggestion = value as { observations?: unknown[]; next_steps?: unknown[] };
   return [...(suggestion.observations ?? []), ...(suggestion.next_steps ?? [])]
     .filter((item): item is string => typeof item === "string");
+}
+
+function ReviewGoalSnapshot({ review }: { review: PeriodicReview }) {
+  const goals = review.input_snapshot.goals as
+    Array<{ id: string; title: string; status: string; revision: number }> | undefined;
+  const historical = Boolean(review.input_snapshot.goal_state_known_before);
+  const unknown = Number(review.summary.goal_state_unknown_count ?? 0);
+  if (!goals?.length && !unknown) return null;
+  const labels: Record<string, string> = {
+    draft: "草稿", active: "进行中", paused: "已暂停", completed: "已完成", archived: "已归档",
+  };
+  return <details>
+    <summary>{historical ? "周期目标快照" : "旧版复盘保存的目标"}</summary>
+    {!historical && <p>这份复盘采用生成时的目标状态。</p>}
+    {unknown > 0 && <p>{unknown} 个目标缺少当时的版本记录，历史状态待确认。</p>}
+    <ul>{goals?.map((goal) => <li key={goal.id}>
+      {goal.title} · {labels[goal.status] ?? goal.status} · 版本 {goal.revision}
+    </li>)}</ul>
+  </details>;
 }
 
 export function ReviewWorkspace() {
@@ -58,6 +65,7 @@ export function ReviewWorkspace() {
 
 function ReviewBody() {
   const modelAvailable = usePersonalModelCapability();
+  const calendar = usePersonalCalendar()?.data;
   const [reviews, setReviews] = useState<PeriodicReview[]>([]);
   const [artifacts, setArtifacts] = useState<PersonalArtifact[]>([]);
   const [migrations, setMigrations] = useState<MigrationBatch[]>([]);
@@ -101,10 +109,10 @@ function ReviewBody() {
     const values = new FormData(form);
     const type = String(values.get("period"));
     const start = String(values.get("start"));
-    const aligned = type === "week" ? mondayOf(start)
-      : type === "month" ? `${start.slice(0, 7)}-01`
-        : `${start.slice(0, 4)}-01-01`;
     await run(async () => {
+      const aligned = type === "week" ? (await readPersonalCalendar(start)).window.week_start
+        : type === "month" ? `${start.slice(0, 7)}-01`
+          : `${start.slice(0, 4)}-01-01`;
       await createReview({
         request_key: crypto.randomUUID(),
         period_type: type as "week" | "month" | "year",
@@ -153,12 +161,13 @@ function ReviewBody() {
           <label>周期<select name="period" defaultValue="week">
             <option value="week">周</option><option value="month">月</option><option value="year">年</option>
           </select></label>
-          <label>起始日期<input name="start" type="date" required defaultValue={today()} /></label>
+          <label>周期内日期<input key={calendar?.today} name="start" type="date"
+            required defaultValue={calendar?.today} /></label>
           <label>观察与依据<textarea name="findings" rows={3} required maxLength={6000} /></label>
           <label>下周调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
           <button type="submit">生成复盘</button>
         </form>
-        <ReviewSchedules defaultStart={mondayOf(today())} onRevoke={(schedule) => {
+        {calendar && <ReviewSchedules defaultStart={calendar.window.week_start} onRevoke={(schedule) => {
           setReviews((current) => current.map((row) => {
             const advice = row.input_snapshot.model_advice as { schedule_id?: string } | undefined;
             return advice?.schedule_id === schedule
@@ -166,13 +175,14 @@ function ReviewBody() {
               : row;
           }));
           setRefresh((version) => version + 1);
-        }} />
+        }} />}
         <ul className={styles.list}>{reviews.map((review) => <li key={review.id} id={`review-${review.id}`}>
           {review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
           {review.status === "superseded" && " · 历史版本"}
           <p>计划 {review.summary.plan_count ?? 0} 份 · 行动 {review.summary.action_count ?? 0} 项
             {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟</p>
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
+          <ReviewGoalSnapshot review={review} />
           <p className={styles.content}>{review.findings}</p>
           {!!reviewAdvice(review).length && <details>
             <summary>排程模型生成的建议</summary>

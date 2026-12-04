@@ -47,6 +47,7 @@ class ToolContext:
     continuation: dict | None = None
     result_allowed: Callable[[str], Awaitable[bool]] | None = None
     provider: LLMProvider | None = None
+    personal_selection: dict | None = None
 
 
 ToolHandler = Callable[[AsyncSession, str, dict, ToolContext], Awaitable[dict]]
@@ -536,6 +537,8 @@ def personal_selection_allowed(
     purpose = args.get("purpose", selection.get("purpose", "self"))
     if purpose != selection.get("purpose", "self"):
         return False
+    if name == "get_resource_ledger":
+        return bool(selection.get("ledger_week")) and args.get("week") == selection["ledger_week"]
     fields = {
         "record_ids": "record_ids",
         "claim_ids": "claim_ids",
@@ -552,6 +555,7 @@ def personal_selection_allowed(
         allowed = set(selection.get("source_types") or requested)
         if not set(requested) <= allowed:
             return False
+        return any(selection.get(field) for field in fields)
     if not any(args.get(field) for field in fields) and name not in {
         "search_personal_sources", "get_resource_ledger",
     }:
@@ -607,6 +611,7 @@ async def invoke(
     result_allowed: Callable[[str], Awaitable[bool]] | None = None,
     provider: LLMProvider | None = None,
     selected_personal_read: bool = False,
+    personal_selection: dict | None = None,
 ) -> dict:
     spec = TOOLS.get(name)
     if spec is None:
@@ -635,6 +640,7 @@ async def invoke(
         continuation=continuation,
         result_allowed=result_allowed,
         provider=provider,
+        personal_selection=personal_selection,
     )
     if spec.side_effect == "write":
         prior = await session.scalar(
@@ -678,7 +684,15 @@ async def invoke(
         raise ToolRejected("approval_required", f"Unsupported side effect: {spec.side_effect}")
 
     try:
-        result = await spec.handler(session, user_id, args, context)
+        effective_args = args
+        if personal_selection is not None and spec.scope == PERSONAL_READ_SCOPE:
+            effective_args = {**args, "purpose": personal_selection.get("purpose", "self")}
+            if name == "search_personal_sources" and not args.get("source_types"):
+                effective_args["source_types"] = personal_selection.get("source_types") or [
+                    kind for kind, field in personal_tools.SELECTION_FIELDS.items()
+                    if personal_selection.get(field)
+                ]
+        result = await spec.handler(session, user_id, effective_args, context)
     except ToolRejected:
         raise
     except file_broker.BrokerRejected as exc:

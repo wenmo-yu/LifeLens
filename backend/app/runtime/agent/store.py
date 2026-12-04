@@ -248,12 +248,24 @@ async def submit_turn(
         "session_id": session_id, "text": text, "user_input_pending": True, "retry_failures": 0,
     }
     if personal_selection:
+        from app.runtime.agent import personal_tools
+
+        if record.workspace_id != "default":
+            raise AgentConflict("Personal sources require the personal workspace")
+        try:
+            payload["personal_snapshot"] = await personal_tools.selection_fingerprint(
+                session, user_id, personal_selection,
+            )
+        except (LookupError, ValueError) as exc:
+            raise AgentConflict(str(exc)) from exc
         payload["personal_selection"] = personal_selection
     role = await session.scalar(select(AgentRole).where(
         AgentRole.user_id == user_id, AgentRole.session_id == session_id,
         AgentRole.workspace_id == record.workspace_id,
     ))
     if role is not None:
+        if personal_selection:
+            raise AgentConflict("Roles cannot inherit personal source authorization")
         if role.state != "active":
             raise AgentConflict("Role is not active")
         try:

@@ -2,7 +2,7 @@ name: Desktop Host
 
 on:
   push:
-    branches: [main]
+    branches: [main, "stage/**"]
     paths:
       - "desktop/**"
       - "frontend/**"

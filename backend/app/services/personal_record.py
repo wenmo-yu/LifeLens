@@ -6,7 +6,7 @@ from sqlalchemy import and_, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
-from app.models.personal_week import PersonalWeekVersion
+from app.models.personal_week import PersonalWeek, PersonalWeekVersion
 from app.runtime.store import check_write_scope, scope
 from app.schemas.personal_record import RecordInput, RecordRead, RecordUpdate
 
@@ -174,35 +174,25 @@ async def forget_record(
     row = await _current_for_write(session, user_id, record_id, revision)
     row.deleted_at = datetime.now(UTC)
     row.request_hash = None
-    related = await session.execute(select(
-        PersonalWeekVersion, PersonalRecordVersion.body,
-    ).join(PersonalRecordVersion, (
-        PersonalWeekVersion.source_record_id == PersonalRecordVersion.record_id
-    ) & (
-        PersonalWeekVersion.source_record_revision == PersonalRecordVersion.revision
-    )).where(
+    related = await session.scalars(select(PersonalWeekVersion).where(
         PersonalWeekVersion.user_id == user_id,
         PersonalWeekVersion.source_record_id == record_id,
     ))
-    for week_version, _body in related:
-        # S11：来源关系已经由 source_record_id/revision 明确记录，不能再用
-        # 标题或目标正文的字符串包含去猜依赖，否则同义改写和无关记录都会误删。
-        if week_version.goal:
-            week_version.goal = f"{week_version.goal}（来源已撤回，请复核）"
+    affected_weeks = set()
+    for week_version in related:
+        affected_weeks.add(week_version.week_start)
+        # A week-level legacy reference does not distinguish which text came from its
+        # source. Scrub that version's text and retain the ledger's action IDs and minutes.
+        week_version.goal = "来源已撤回，请重新确认周目标"
         week_version.actions = [
-            {
-                **action,
-                "title": (
-                    f"{action['title']}（来源已撤回，请复核）"
-                    if action.get("title") else action.get("title")
-                ),
-            }
+            {**action, "title": "来源已撤回，请重新确认行动"}
             for action in week_version.actions
         ]
-    await session.execute(update(PersonalWeekVersion).where(
-        PersonalWeekVersion.user_id == user_id,
-        PersonalWeekVersion.source_record_id == record_id,
-    ).values(source_record_id=None, source_record_revision=None))
+        week_version.source_record_id = week_version.source_record_revision = None
+    if affected_weeks:
+        await session.execute(update(PersonalWeek).where(
+            PersonalWeek.user_id == user_id, PersonalWeek.week_start.in_(affected_weeks),
+        ).values(revision=PersonalWeek.revision + 1))
     await session.execute(
         delete(PersonalRecordVersion).where(
             PersonalRecordVersion.record_id == record_id,

@@ -764,7 +764,7 @@ export type WeekAction = {
 };
 
 export type WeekPlan = {
-  week_start: string; revision: number; time_zone: string | null;
+  week_start: string; week_end: string; revision: number; time_zone: string | null;
   capacity_minutes: number | null; goal: string | null;
   source_record: PersonalRecordSelection | null;
   actions: WeekAction[];
@@ -774,6 +774,24 @@ export type WeekPlan = {
   spent_minutes: number; reserved_minutes: number; available_minutes: number | null;
   needs_replan: boolean; draft_goal: string | null; draft_source_revision: number | null;
 };
+
+export type PersonalCalendar = {
+  today: string;
+  window: { week_start: string; week_end: string; time_zone: string };
+  first_weekday: number; time_zone: string; pending_from: string | null;
+  saved_first_weekday: number; saved_time_zone: string;
+};
+
+export async function readPersonalCalendar(day?: string, signal?: AbortSignal) {
+  const query = day ? "?day=" + encodeURIComponent(day) : "";
+  return (await localPersonalFetch("/weeks/calendar" + query, { signal })).json() as Promise<PersonalCalendar>;
+}
+
+export async function savePersonalCalendar(input: { first_weekday: number; time_zone: string }) {
+  return (await localPersonalFetch("/weeks/calendar", {
+    method: "PUT", body: JSON.stringify(input),
+  })).json() as Promise<PersonalCalendar>;
+}
 
 export async function readPersonalWeek(week: string, revision?: number, signal?: AbortSignal) {
   return (await localPersonalFetch("/weeks/" + encodeURIComponent(week)
@@ -1889,7 +1907,8 @@ export type PlanRevisions = {
   capacity_revision: number; ledger_revision: number; goal_revisions: Record<string, number>;
 };
 export type PersonalPlan = {
-  id: string; logical_key: string; week_start: string; revision: number; status: string;
+  id: string; logical_key: string; week_start: string; week_end: string; time_zone: string;
+  revision: number; status: string;
   feasibility: string; goal_ids: string[]; actions: PlanAction[]; can_record_history: boolean;
   capacity_minutes: number | null; spent_minutes: number; reserved_minutes: number;
   available_minutes: number | null; ledger_revision: number; capacity_revision: number;
@@ -2294,6 +2313,7 @@ export type PersonalReviewSchedule = {
   id: string; period_type: "week" | "month" | "year";
   period_start: string; status: "active" | "paused";
   model_authorized_until?: string | null;
+  latest_model_status?: string | null;
 };
 export function listReviewSchedules(signal?: AbortSignal) {
   return request<PersonalReviewSchedule[]>("/personal/reviews/schedules", { signal });

@@ -275,8 +275,6 @@ async def activate_learning_to_week(
     await authorize_user(
         session, user_id=payload.user_id, authorization=authorization, required_scope="write",
     )
-    if payload.week_start.weekday() != 0:
-        raise HTTPException(422, "请选择这一周的星期一")
     command = CareerActivation(
         request_key=payload.request_key,
         learning_id=plan_id,

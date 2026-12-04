@@ -5,10 +5,10 @@
 暂停、恢复和进度写入都必须在同一事务中重验并递增。
 """
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -24,6 +24,7 @@ from app.models.personal_planning import (
     PersonalDecision,
     PersonalDecisionModelTask,
     PersonalGoal,
+    PersonalGoalVersion,
     PersonalPlan,
     PersonalPlanLedger,
     PersonalPlanLog,
@@ -51,6 +52,7 @@ from app.schemas.personal_planning import (
     PlanRevisions,
     PlanStatusInput,
 )
+from app.services import personal_calendar as calendar
 from app.services import personal_week as weeks
 
 ACTIVE_GOAL_STATUSES = {"draft", "active"}
@@ -161,6 +163,7 @@ async def _all_plan_logs_for_week(
         PersonalPlan.week_start == week,
         PersonalPlan.deleted_at.is_(None),
     )
+    window = await calendar.require_start(db, user_id, week)
     return list(
         await db.scalars(
             select(PersonalPlanLog)
@@ -169,7 +172,7 @@ async def _all_plan_logs_for_week(
                 PersonalPlanLog.plan_id.in_(plan_ids),
                 PersonalPlanLog.withdrawn.is_(False),
                 PersonalPlanLog.occurred_on >= week,
-                PersonalPlanLog.occurred_on < week + timedelta(days=7),
+                PersonalPlanLog.occurred_on < window.week_end,
             )
             .order_by(PersonalPlanLog.created_at, PersonalPlanLog.id)
         )
@@ -217,10 +220,13 @@ async def _plan_view(db: AsyncSession, user_id: str, row: PersonalPlan) -> PlanR
         reserved += _reserved(own_actions)
     capacity = week.capacity_minutes
     available = capacity - spent - reserved if capacity is not None else None
+    window = await calendar.require_start(db, user_id, row.week_start)
     return PlanRead(
         id=row.id,
         logical_key=row.logical_key,
         week_start=row.week_start,
+        week_end=week.week_end,
+        time_zone=week.time_zone or window.time_zone,
         revision=row.revision,
         status=row.status,
         feasibility=row.feasibility,
@@ -326,6 +332,7 @@ async def week_ledger_summary(db: AsyncSession, user_id: str, week: date) -> dic
     ledger = await db.get(PersonalPlanLedger, (user_id, week))
     return {
         "week_start": week,
+        "week_end": view.week_end.isoformat(),
         "revision": ledger.revision if ledger else 0,
         "capacity_revision": view.revision,
         "capacity_minutes": capacity,
@@ -428,12 +435,16 @@ async def _validate(
     conflicts.extend(_validate_dependencies(actions))
     by_id = {action["id"]: action for action in actions}
     for action in actions:
+        if action.get("source_withdrawn"):
+            conflicts.append("请重新核对来源已撤回的行动")
         field_week = action.get("week_start") or week.isoformat()
         if date.fromisoformat(field_week) != week:
             conflicts.append(f"行动 {action['title']} 属于其他周窗口")
         due = date.fromisoformat(action["due_date"]) if action.get("due_date") else None
         if due and due < week:
             conflicts.append(f"行动 {action['title']} 的截止日期早于本周")
+        if due and due >= current.week_end:
+            conflicts.append(f"行动 {action['title']} 的截止日期超出本周")
         # S05/Q10：有明确目标截止时，行动截止不得越过目标截止；否则模型不能
         # 声称该行动可按期完成。
         for goal_id in action.get("goal_ids") or []:
@@ -562,6 +573,7 @@ async def create_goal(db: AsyncSession, user_id: str, data: GoalInput) -> GoalRe
         created_at=_now(),
     )
     db.add(goal)
+    _save_goal_version(db, goal, goal.created_at)
     await db.flush()
     return _goal_view(goal)
 
@@ -576,8 +588,51 @@ def _goal_view(goal: PersonalGoal) -> GoalRead:
         success_criteria=goal.success_criteria,
         target_date=goal.target_date,
         status=goal.status,
-        created_at=goal.created_at.astimezone(UTC),
+        created_at=(
+            goal.created_at.replace(tzinfo=UTC)
+            if goal.created_at.tzinfo is None else goal.created_at.astimezone(UTC)
+        ),
     )
+
+
+def _save_goal_version(db: AsyncSession, goal: PersonalGoal, known_at: datetime) -> None:
+    db.add(PersonalGoalVersion(
+        goal_id=goal.id, revision=goal.revision, user_id=goal.user_id, known_at=known_at,
+        snapshot=_goal_view(goal).model_dump(mode="json"),
+    ))
+
+
+async def goals_before(
+    db: AsyncSession, user_id: str, cutoff: datetime,
+) -> tuple[list[dict], int]:
+    # The left join keeps migrated goals with no known state at the historical cutoff.
+    version = PersonalGoalVersion
+    latest = (
+        select(version.goal_id, func.max(version.revision).label("revision"))
+        .where(version.user_id == user_id, version.known_at < cutoff)
+        .group_by(version.goal_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(version.snapshot, version.known_at).select_from(PersonalGoal)
+        .outerjoin(latest, latest.c.goal_id == PersonalGoal.id)
+        .outerjoin(version, (version.goal_id == latest.c.goal_id)
+                   & (version.revision == latest.c.revision))
+        .where(PersonalGoal.user_id == user_id, PersonalGoal.deleted_at.is_(None),
+               PersonalGoal.created_at < cutoff)
+        .order_by(PersonalGoal.id)
+    )
+    known = []
+    unknown = 0
+    for snapshot, known_at in rows:
+        if snapshot is None:
+            unknown += 1
+        else:
+            known.append({
+                **snapshot, "known_at": known_at.replace(tzinfo=UTC).isoformat()
+                if known_at.tzinfo is None else known_at.astimezone(UTC).isoformat(),
+            })
+    return known, unknown
 
 
 async def list_goals(db: AsyncSession, user_id: str) -> list[GoalRead]:
@@ -610,6 +665,7 @@ async def update_goal(db: AsyncSession, user_id: str, goal_id: str, data: GoalUp
         setattr(goal, field, value)
     if changes:
         goal.revision += 1
+        _save_goal_version(db, goal, _now())
         await _reconcile_goal_plans(db, user_id, goal, forget=False)
     await db.flush()
     return _goal_view(goal)
@@ -625,11 +681,14 @@ async def forget_goal(db: AsyncSession, user_id: str, goal_id: str, revision: in
     if goal.revision != revision:
         raise PlanConflict("目标已更新，请重新读取后再提交")
     goal.deleted_at = _now()
+    await forget_recoverable_source(db, user_id, "goal_ids", goal_id)
+    await db.execute(delete(PersonalGoalVersion).where(
+        PersonalGoalVersion.user_id == user_id, PersonalGoalVersion.goal_id == goal.id,
+    ))
     await _reconcile_goal_plans(db, user_id, goal, forget=True)
     from app.services.personal_reflection import withdraw_projections
 
     await withdraw_projections(db, user_id, {goal_id})
-    await forget_recoverable_source(db, user_id, "goal_ids", goal_id)
     goal.title = ""
     goal.domain = ""
     goal.success_criteria = ""
@@ -682,6 +741,43 @@ async def _reconcile_goal_plans(
         ledger = await _ledger(db, user_id, week)
         ledger.revision += 1
         ledger.updated_at = _now()
+
+
+async def withdraw_model_plan(
+    db: AsyncSession, owner: str, adopted_id: str, original_id: str | None,
+) -> None:
+    """Clear source-derived action text throughout the lineage while preserving actuals."""
+    adopted = await db.get(PersonalPlan, adopted_id)
+    if adopted is None or adopted.user_id != owner:
+        return
+    original = await db.get(PersonalPlan, original_id) if original_id is not None else None
+    original_ids = {
+        item["id"] for item in original.actions
+    } if original is not None and original.user_id == owner else set()
+    derived_ids = {item["id"] for item in adopted.actions} - original_ids
+    if not derived_ids:
+        return
+    plans = await db.scalars(select(PersonalPlan).where(
+        PersonalPlan.user_id == owner, PersonalPlan.logical_key == adopted.logical_key,
+        PersonalPlan.revision >= adopted.revision,
+    ))
+    changed = set()
+    for row in plans:
+        if derived_ids.isdisjoint(item["id"] for item in row.actions):
+            continue
+        row.actions = [
+            {**item, "title": "来源已撤回，请重新确认行动", "expected_outcome": "",
+             "source_withdrawn": True}
+            if item["id"] in derived_ids else item for item in row.actions
+        ]
+        row.feasibility = "needs_input"
+        changed.add(row.id)
+    ledger = await _ledger(db, owner, adopted.week_start)
+    ledger.revision += 1
+    ledger.updated_at = _now()
+    from app.services.personal_reflection import withdraw_projections
+
+    await withdraw_projections(db, owner, changed)
 
 
 async def create_decision(db: AsyncSession, user_id: str, data: DecisionInput) -> DecisionRead:
@@ -766,6 +862,7 @@ async def decide(
 
 
 async def forget_decision(db: AsyncSession, user_id: str, decision_id: str, revision: int) -> None:
+    from app.services.personal_model import forget_recoverable_source
     from app.services.personal_reflection import withdraw_projections
 
     await check_write_scope(db, user_id)
@@ -775,6 +872,7 @@ async def forget_decision(db: AsyncSession, user_id: str, decision_id: str, revi
     if decision.revision != revision:
         raise PlanConflict("决策已更新，请重新读取后再提交")
     await withdraw_projections(db, user_id, {decision_id})
+    await forget_recoverable_source(db, user_id, "decision_ids", decision_id)
     await db.execute(delete(PersonalDecisionModelTask).where(
         PersonalDecisionModelTask.user_id == user_id,
         PersonalDecisionModelTask.decision_id == decision_id,
@@ -1150,7 +1248,8 @@ async def log_progress(db: AsyncSession, user_id: str, data: PlanProgress) -> Pl
     if action is None:
         raise LookupError("找不到该计划行动")
     action_week = date.fromisoformat(action["week_start"])
-    if not action_week <= data.occurred_on < action_week + timedelta(days=7):
+    window = await calendar.require_start(db, user_id, action_week)
+    if not action_week <= data.occurred_on < window.week_end:
         raise PlanConflict("投入日期须在行动所属周内")
     db.add(
         PersonalPlanLog(
@@ -1234,7 +1333,8 @@ async def amend_progress(
     if ledger.revision != data.ledger_revision:
         raise PlanConflict("资源账本已变化，请重新读取余量后再提交")
     if data.entry and not (
-        plan.week_start <= data.entry.occurred_on < plan.week_start + timedelta(days=7)
+        plan.week_start <= data.entry.occurred_on
+        < (await calendar.require_start(db, user_id, plan.week_start)).week_end
     ):
         raise PlanConflict("投入日期须在行动所属周内")
     now = _now()
@@ -1335,6 +1435,7 @@ async def activate_career_learning(
     """
 
     await check_write_scope(db, user_id)
+    await calendar.require_start(db, user_id, data.week_start)
     learning = await db.get(LearningProgress, data.learning_id)
     if learning is None or learning.user_id != user_id:
         raise LookupError("找不到该学习记录")
@@ -1445,7 +1546,10 @@ async def activate_career_learning(
 
 
 async def export_planning_data(db: AsyncSession, user_id: str) -> list[dict]:
-    models = (PersonalGoal, PersonalDecision, PersonalPlan, PersonalPlanLog, PersonalPlanLedger)
+    models = (
+        PersonalGoal, PersonalGoalVersion, PersonalDecision, PersonalPlan, PersonalPlanLog,
+        PersonalPlanLedger,
+    )
     result = {}
     for model in models:
         query = select(model).where(model.user_id == user_id)
@@ -1480,6 +1584,6 @@ async def export_planning_data(db: AsyncSession, user_id: str) -> list[dict]:
 async def purge_planning(db: AsyncSession, user_id: str) -> None:
     for model in (
         PersonalDecisionModelTask, PersonalPlanLog, PersonalPlan, PersonalPlanLedger,
-        PersonalDecision, PersonalGoal,
+        PersonalDecision, PersonalGoalVersion, PersonalGoal,
     ):
         await db.execute(delete(model).where(model.user_id == user_id))

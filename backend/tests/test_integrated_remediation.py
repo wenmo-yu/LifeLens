@@ -48,7 +48,7 @@ async def register(client, user_id):
 
 
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
-async def concurrent_client(tmp_path, request):
+async def concurrent_sessions(tmp_path, request):
     admin = None
     if request.param == "postgres":
         url = os.environ.get("LIFELENS_AGENT_TEST_POSTGRES_URL")
@@ -62,26 +62,33 @@ async def concurrent_client(tmp_path, request):
         engine = create_async_engine(f"sqlite+aiosqlite:///{database}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def session():
-        async with sessions() as db:
-            yield db
-
     try:
         if admin is not None:
             async with admin.begin() as connection:
                 await connection.execute(CreateSchema(schema))
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
-        app.dependency_overrides[get_session] = session
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
-            yield http
+        yield sessions
     finally:
-        app.dependency_overrides.pop(get_session, None)
         await engine.dispose()
         if admin is not None:
             async with admin.begin() as connection:
                 await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
             await admin.dispose()
+
+
+@pytest_asyncio.fixture
+async def concurrent_client(concurrent_sessions):
+    async def session():
+        async with concurrent_sessions() as db:
+            yield db
+
+    try:
+        app.dependency_overrides[get_session] = session
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            yield http
+    finally:
+        app.dependency_overrides.pop(get_session, None)
 
 
 async def new_goal(client, headers, title):

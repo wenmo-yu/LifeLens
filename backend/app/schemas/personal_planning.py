@@ -237,6 +237,8 @@ class PlanRead(BaseModel):
     id: str
     logical_key: str
     week_start: date
+    week_end: date
+    time_zone: str
     revision: int
     status: str
     feasibility: str
