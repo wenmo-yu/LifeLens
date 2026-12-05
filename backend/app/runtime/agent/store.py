@@ -24,7 +24,7 @@ from app.models.agent import AgentApproval, AgentMessage, AgentSession
 from app.models.evidence import Evidence
 from app.models.multi import AgentTask
 from app.models.run import TERMINAL, AgentRun, RunEvent
-from app.runtime.agent import context, continuation, execution
+from app.runtime.agent import context, continuation, execution, personal_tools
 from app.runtime.agent.capability import Capability
 from app.runtime.store import (
     ACTIVE_QUEUE,
@@ -183,6 +183,8 @@ async def read_messages(
     latest: bool = False,
     through_seq: int | None = None,
     before_seq: int | None = None,
+    model_run_id: str | None = None,
+    model_personal_snapshot: str | None = None,
 ) -> list[AgentMessage]:
     query = select(AgentMessage).where(
         AgentMessage.session_id == session_id,
@@ -193,6 +195,15 @@ async def read_messages(
         query = query.where(AgentMessage.message_seq <= through_seq)
     if before_seq is not None:
         query = query.where(AgentMessage.message_seq < before_seq)
+    if model_run_id is not None:
+        origin = select(AgentRun.id).where(
+            AgentRun.id == AgentMessage.run_id, AgentRun.user_id == user_id,
+        )
+        snapshot = AgentRun.payload["personal_snapshot"].as_string()
+        if model_personal_snapshot is not None:
+            query = query.where(origin.where(snapshot == model_personal_snapshot).exists())
+        else:
+            query = query.where(~origin.where(snapshot.is_not(None)).exists())
     sort_key = AgentMessage.message_seq.desc() if latest else AgentMessage.message_seq
     rows = list(await session.scalars(query.order_by(sort_key).limit(limit)))
     if latest:
@@ -209,6 +220,8 @@ async def submit_turn(
     token_id: str | None,
     request_key: str,
     accept_new: bool = True,
+    personal_selection: dict | None = None,
+    personal_fingerprint: str | None = None,
 ) -> tuple[AgentRun, bool]:
     """Queue input durably. Claiming the run appends it to the session history."""
 
@@ -223,9 +236,10 @@ async def submit_turn(
     import hashlib
     import json
 
-    digest = hashlib.sha256(
-        json.dumps(["agent_turn", session_id, text], sort_keys=True).encode()
-    ).hexdigest()
+    identity = ["agent_turn", session_id, text, personal_selection or {}]
+    if personal_fingerprint:
+        identity.append(personal_fingerprint)
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     existing = await session.scalar(
         select(AgentRun).where(AgentRun.user_id == user_id, AgentRun.request_key == request_key)
     )
@@ -244,11 +258,34 @@ async def submit_turn(
     payload = {
         "session_id": session_id, "text": text, "user_input_pending": True, "retry_failures": 0,
     }
+    if personal_selection:
+        # B301/Z01：选材存在时必须先预览并携带匹配的指纹。服务端不再静默
+        # 为省略指纹的调用方生成指纹，否则绕过「先预览、后发送」契约。
+        if not personal_fingerprint:
+            raise AgentConflict("请先预览所选资料后再发送")
+        if record.workspace_id != "default":
+            raise AgentConflict("Personal sources require the personal workspace")
+        try:
+            fingerprint = await personal_tools.selection_fingerprint(
+                session, user_id, personal_selection,
+            )
+            if fingerprint != personal_fingerprint:
+                raise AgentConflict("选材已变化，请重新预览后发送")
+            payload["personal_snapshot"] = fingerprint
+            payload["personal_history_confined"] = True
+        except (LookupError, ValueError) as exc:
+            raise AgentConflict(str(exc)) from exc
+        payload["personal_selection"] = personal_selection
+    elif personal_fingerprint:
+        # B301/Z01：无选材时拒绝孤立指纹，避免伪造或残留的预览凭据被接受。
+        raise AgentConflict("没有选材时不能提交预览指纹")
     role = await session.scalar(select(AgentRole).where(
         AgentRole.user_id == user_id, AgentRole.session_id == session_id,
         AgentRole.workspace_id == record.workspace_id,
     ))
     if role is not None:
+        if personal_selection:
+            raise AgentConflict("Roles cannot inherit personal source authorization")
         if role.state != "active":
             raise AgentConflict("Role is not active")
         try:
@@ -600,6 +637,11 @@ async def append_event(
     run, _ = await require_active_execution(session, claim, generation=generation, lock=True)
     if generation != (run.result or {}).get("acknowledged", {}).get("runtime_generation"):
         raise StaleClaim("runtime_generation does not match the acknowledged bind")
+    private_turn = (run.payload or {}).get("personal_selection")
+    if private_turn and kind in {"message.delta", "message.completed"}:
+        # The user can replay persisted SSE events even after a failed run. Publish
+        # selected-source answers only through the authorization-checked commit.
+        return run.event_seq
     return await _append(session, run, claim, kind, data, generation=generation)
 
 
@@ -622,6 +664,12 @@ async def settle(
         raise StaleClaim("Cannot settle a run from a stale runtime generation")
     model_state = run.payload or {}
     usage = model_state.get("model_usage") or usage
+    if model_state.get("personal_selection"):
+        current = await personal_tools.current_selection(session, run)
+        if not current:
+            stop_reason, error, text, citations = "failed", "personal_selection_changed", "", []
+        if not usage and model_state.get("model_calls"):
+            usage = {"usage_known": False}
     role = (run.payload or {}).get("role") or {}
     schema = role.get("output_schema") or {}
     if stop_reason == "completed" and not execution.valid_output(schema, text):
@@ -654,10 +702,11 @@ async def settle(
             run_id=run.id,
             citations=citations or [],
         )
-        record.context_memory = context.update_memory(
-            record.context_memory, claim.text, text, epoch=run.input_epoch,
-            message_seq=(run.payload or {}).get("input_message_seq"),
-        )
+        if not (run.payload or {}).get("personal_snapshot"):
+            record.context_memory = context.update_memory(
+                record.context_memory, claim.text, text, epoch=run.input_epoch,
+                message_seq=(run.payload or {}).get("input_message_seq"),
+            )
     await _append(
         session,
         run,
@@ -680,7 +729,11 @@ async def settle(
         run.result = {**run.result, "saved_outputs": saved_outputs}
     run.lease_owner = None
     run.lease_until = None
-    run.payload = {}
+    run.payload = {
+        key: model_state[key] for key in (
+            "personal_snapshot", "personal_selection", "personal_history_confined",
+        ) if key in model_state
+    }
     await close_agent_barriers(session, run.id)
     await session.flush()
     return run

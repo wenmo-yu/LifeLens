@@ -62,7 +62,7 @@ def run_migrations(database_url: str | None = None, *, backup_before_upgrade: bo
         command.upgrade(alembic_config, "head")
     except Exception as exc:
         if snapshot is not None:
-            restore_snapshot(database, snapshot)
+            restore_snapshot(database, snapshot, migration_rollback=True)
             raise RuntimeError(f"Migration failed; restored {snapshot.name}") from exc
         raise
 

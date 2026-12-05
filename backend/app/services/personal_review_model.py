@@ -1,10 +1,11 @@
 """Time-limited scheduled analysis of aggregate review data."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import case, select, update
 
 from app.core.config import get_settings
 from app.llm.provider import ModelUnavailable, json_messages
@@ -19,6 +20,7 @@ from app.services import personal_decision_model as consent
 from app.services import personal_model as bound
 
 OPERATION = "scheduled_review_analysis"
+RUN_SECONDS = 180
 PERIOD_DRAFT = "按周期计划自动生成的汇总，待用户确认"
 FIELDS = (
     "insufficient_data", "plan_count", "action_count", "completed_action_count",
@@ -125,7 +127,7 @@ async def _check(db, owner: str, identifier: str, expected: str):
         await check_write_scope(db, owner)
     except StaleInput as exc:
         raise bound.Conflict("账户已注销") from exc
-    task = await db.get(Task, (owner, identifier), populate_existing=True)
+    task = await db.get(Task, (owner, identifier), populate_existing=True, with_for_update=True)
     if (
         task is None or task.operation != OPERATION or task.status != expected
         or consent._expires_at(task) <= datetime.now(UTC)
@@ -160,10 +162,24 @@ async def _check(db, owner: str, identifier: str, expected: str):
 
 
 async def process_one(factory) -> bool:
-    if _target() is None:
-        return False
     async with factory() as db:
         now = datetime.now(UTC)
+        # Terminalize abandoned admissions without another paid dispatch. Guard the update
+        # so a worker that already committed a result cannot be overwritten by this sweep.
+        expired = await db.execute(update(Task).where(
+            Task.operation == OPERATION, Task.expires_at <= now,
+            Task.status.in_(("ready", "running", "admitted")),
+        ).values(status=case(
+            (Task.status == "admitted", "unknown"),
+            (Task.status == "running", "failed"),
+            else_="expired",
+        )))
+        if expired.rowcount:
+            await db.commit()
+        else:
+            await db.rollback()
+        if _target() is None:
+            return False
         candidate = (await db.execute(select(Task.user_id, Task.id).where(
             Task.operation == OPERATION, Task.status == "ready", Task.expires_at > now,
         ).order_by(Task.created_at, Task.id).limit(1))).first()
@@ -182,7 +198,10 @@ async def process_one(factory) -> bool:
                 "根据周期计数给出简短的观察和建议。保留未知量，不推断未提供的经历或趋势。",
                 bound._json(payload), ReviewOutput.model_json_schema(),
             )
+            if len(bound._json(messages).encode()) > target.max_input_bytes:
+                raise bound.Conflict("排程输入超出授权额度")
             task.status = "running"
+            task.expires_at = min(consent._expires_at(task), now + timedelta(seconds=RUN_SECONDS))
             await db.commit()
             claimed = True
 
@@ -191,11 +210,12 @@ async def process_one(factory) -> bool:
                 outbound.status = "admitted"
                 await db.commit()
 
-            value, usage = await consent._provider(target).generate_json_with_usage(
-                messages=messages, operation=OPERATION,
-                max_output_tokens=target.max_output_tokens, before_dispatch=admit,
-                max_response_bytes=consent.MAX_RESPONSE_BYTES,
-            )
+            async with asyncio.timeout(RUN_SECONDS):
+                value, usage = await consent._provider(target).generate_json_with_usage(
+                    messages=messages, operation=OPERATION,
+                    max_output_tokens=target.max_output_tokens, before_dispatch=admit,
+                    max_response_bytes=consent.MAX_RESPONSE_BYTES,
+                )
             output = ReviewOutput.model_validate(value).model_dump()
             if usage.get("output_tokens", 0) > target.max_output_tokens:
                 raise bound.Conflict("模型返回超出额度")
@@ -209,12 +229,20 @@ async def process_one(factory) -> bool:
             }
             task.status, task.usage = "completed", usage
             await db.commit()
-        except (bound.Conflict, LookupError, ModelUnavailable, ValidationError):
+        except (
+            bound.Conflict, LookupError, ModelUnavailable, TimeoutError, ValidationError,
+        ) as exc:
             await db.rollback()
             await scope(db, owner)
-            task = await db.get(Task, (owner, identifier), populate_existing=True)
+            task = await db.get(
+                Task, (owner, identifier), populate_existing=True, with_for_update=True,
+            )
             active = {"running", "admitted"} if claimed else {"ready"}
             if task is not None and task.status in active:
-                task.status = "failed"
+                uncertain = task.status == "admitted" and (
+                    isinstance(exc, (ModelUnavailable, TimeoutError))
+                    or consent._expires_at(task) <= datetime.now(UTC)
+                )
+                task.status = "unknown" if uncertain else "failed"
                 await db.commit()
     return True

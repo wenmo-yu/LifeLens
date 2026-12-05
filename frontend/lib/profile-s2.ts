@@ -43,8 +43,8 @@ export function claimStatus(claim: S2Claim): string {
   return STATUS[claim.approval_status] ?? claim.approval_status;
 }
 
-export function groupClaims(claims: S2Claim[]): Array<{ key: string; items: S2Claim[] }> {
-  const groups = new Map<string, S2Claim[]>();
+export function groupClaims<T extends S2Claim>(claims: T[]): Array<{ key: string; items: T[] }> {
+  const groups = new Map<string, T[]>();
   for (const claim of [...claims].sort((a, b) => a.subject_key.localeCompare(b.subject_key))) {
     const items = groups.get(claim.subject_key) ?? [];
     items.push(claim);

@@ -3,10 +3,21 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 Minutes = Annotated[int, Field(ge=0, le=10_080, strict=True)]
 GoalText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+def _validate_zone(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise ValueError("请选择有效的工作区时区") from exc
+    return value
+
+
+WeekZone = Annotated[str, Field(min_length=1, max_length=128), AfterValidator(_validate_zone)]
 
 
 class WeekCommand(BaseModel):
@@ -15,21 +26,34 @@ class WeekCommand(BaseModel):
     revision: int = Field(ge=0, strict=True)
 
 
+class CalendarInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    first_weekday: int = Field(ge=0, le=6, strict=True)
+    time_zone: WeekZone
+
+
+class CalendarWindow(BaseModel):
+    week_start: date
+    week_end: date  # Exclusive
+    time_zone: str
+
+
+class CalendarRead(BaseModel):
+    today: date
+    window: CalendarWindow
+    first_weekday: int
+    time_zone: str
+    pending_from: date | None
+    saved_first_weekday: int
+    saved_time_zone: str
+
+
 class WeekCapacity(WeekCommand):
-    time_zone: str = Field(min_length=1, max_length=128)
+    time_zone: WeekZone
     capacity_minutes: Minutes
     goal: GoalText
     source_record_id: UUID | None = None
-
-    @field_validator("time_zone")
-    @classmethod
-    def validate_zone(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (ValueError, ZoneInfoNotFoundError) as exc:
-            raise ValueError("请选择有效的工作区时区") from exc
-        return value
-
 
 class WeekPlannedAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -88,6 +112,7 @@ class WeekVersionRead(BaseModel):
 
 class WeekRead(BaseModel):
     week_start: date
+    week_end: date
     revision: int
     time_zone: str | None = None
     capacity_minutes: int | None = None

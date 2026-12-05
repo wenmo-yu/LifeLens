@@ -41,6 +41,11 @@ def _revoke_snapshot_model_tasks(connection: sqlite3.Connection) -> None:
                 "WHERE operation <> 'decision' AND status = 'completed'"
             )
             connection.execute(
+                "UPDATE personal_decision_model_tasks SET authorization = "
+                "json_remove(authorization, '$.saved_result', '$.source_snapshot') "
+                "WHERE operation <> 'decision'"
+            )
+            connection.execute(
                 "DELETE FROM personal_decision_model_tasks "
                 "WHERE operation IN ('personal_briefing', 'personal_embedding', 'personal_rerank') "
                 "OR (operation = 'plan_options' AND status <> 'applied')"
@@ -51,6 +56,15 @@ def _revoke_snapshot_model_tasks(connection: sqlite3.Connection) -> None:
         }
         if "model_grant" in columns:
             connection.execute("UPDATE personal_review_schedules SET model_grant = NULL")
+    if "agent_runs" in tables:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_runs)")}
+        if {"payload", "status", "lease_owner", "lease_until", "error_code"} <= columns:
+            connection.execute(
+                "UPDATE agent_runs SET status = 'cancelled', lease_owner = NULL, "
+                "lease_until = NULL, payload = '{}', error_code = 'restored_selection_revoked' "
+                "WHERE status NOT IN ('succeeded', 'failed', 'cancelled') "
+                "AND json_extract(payload, '$.personal_selection') IS NOT NULL"
+            )
     connection.commit()
 
 
@@ -134,7 +148,7 @@ def verify(path: Path) -> dict:
     }
 
 
-def restore_snapshot(database: Path, snapshot: Path) -> None:
+def restore_snapshot(database: Path, snapshot: Path, *, migration_rollback: bool = False) -> None:
     """Restore a verified SQLite snapshot before supervised services start."""
     expected = verify(snapshot)
     if not expected["ok"]:
@@ -142,6 +156,8 @@ def restore_snapshot(database: Path, snapshot: Path) -> None:
     # Let SQLite replace the pages using its own locking and WAL protocol.
     with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as source:
         with closing(sqlite3.connect(database)) as destination:
+            if not migration_rollback and _disclosure_conflicts(source, destination):
+                raise BackupError("快照会恢复旧的披露权限或丢失待复核状态")
             source.backup(destination)
             _revoke_snapshot_model_tasks(destination)
     actual = verify(database)
@@ -158,6 +174,60 @@ def _table_names(connection: sqlite3.Connection) -> set[str]:
         for row in connection.execute("select name from sqlite_master where type='table'")
         if not row[0].startswith("sqlite_")
     }
+
+
+def _claim_disclosure(connection: sqlite3.Connection) -> dict:
+    if "personal_claims" not in _table_names(connection):
+        return {}
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(personal_claims)")}
+    if not {"user_id", "id", "revision", "privacy_scope", "deleted_at"} <= columns:
+        return {}
+    purposes = "allowed_purposes" if "allowed_purposes" in columns else "NULL"
+    rows = connection.execute(
+        f"SELECT user_id, id, revision, privacy_scope, {purposes} FROM personal_claims "
+        "WHERE deleted_at IS NULL"
+    )
+    claims = {}
+    for owner, identifier, revision, privacy, raw in rows:
+        uses = json.loads(raw or "null")
+        purposes_set = frozenset(uses) if uses is not None else None
+        claims[(owner, identifier)] = (revision, privacy, purposes_set)
+    return claims
+
+
+def _pending_receipts(connection: sqlite3.Connection) -> dict:
+    if "personal_decision_model_tasks" not in _table_names(connection):
+        return {}
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(personal_decision_model_tasks)")
+    }
+    if not {"operation", "authorization", "user_id"} <= columns:
+        return {}
+    return {
+        (owner, task, item.get("source_item"), item.get("kind"), item.get("id")):
+        item.get("source_review_key")
+        for owner, task, raw in connection.execute(
+            "SELECT user_id, id, authorization FROM personal_decision_model_tasks "
+            "WHERE operation = 'interview_extract'"
+        )
+        for item in json.loads(raw or "{}").get("applied_targets", [])
+        if item.get("source_status") == "stale"
+    }
+
+
+def _disclosure_conflicts(source: sqlite3.Connection, target: sqlite3.Connection) -> dict[str, int]:
+    incoming = _claim_disclosure(source)
+    changed = sum(
+        key in incoming and value[0] >= incoming[key][0] and value[1:] != incoming[key][1:]
+        for key, value in _claim_disclosure(target).items()
+    )
+    receipts = _pending_receipts(source)
+    lost = sum(
+        key not in receipts or receipts[key] != value
+        for key, value in _pending_receipts(target).items()
+    )
+    conflicts = {"claim_uses": changed, "pending_review": lost}
+    return {key: count for key, count in conflicts.items() if count}
 
 
 def preview_restore(snapshot: Path, target: Path | None = None) -> dict:
@@ -177,7 +247,11 @@ def preview_restore(snapshot: Path, target: Path | None = None) -> dict:
 
     deleted_rows: dict[str, int] = {}
     sensitive: dict[str, int] = {}
+    disclosure_conflicts: dict[str, int] = {}
     with closing(connect(snapshot)) as source:
+        if target is not None and target.exists():
+            with closing(connect(target)) as destination:
+                disclosure_conflicts = _disclosure_conflicts(source, destination)
         snapshot_tables = _table_names(source)
         for table in sorted(snapshot_tables):
             columns = {
@@ -218,6 +292,8 @@ def preview_restore(snapshot: Path, target: Path | None = None) -> dict:
         reasons.append("快照包含目标空间已删除的个人资料")
     if sensitive:
         reasons.append("快照包含凭证、会话、租约或调度状态")
+    if disclosure_conflicts:
+        reasons.append("快照会恢复旧的披露权限或丢失待复核状态")
     return {
         "ok": not reasons,
         "detail": "preview ok" if not reasons else "；".join(reasons),
@@ -225,6 +301,7 @@ def preview_restore(snapshot: Path, target: Path | None = None) -> dict:
         "target": str(target) if target else None,
         "deleted_rows": deleted_rows,
         "sensitive": sensitive,
+        "disclosure_conflicts": disclosure_conflicts,
     }
 
 
@@ -257,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         snapshot = Path(args.preview or args.restore)
         report = preview_restore(snapshot, target_path)
         print(json.dumps(report, ensure_ascii=False))
-        if not report["ok"] and not args.allow_deleted:
+        if report.get("disclosure_conflicts") or (not report["ok"] and not args.allow_deleted):
             return 2
         if args.restore:
             try:

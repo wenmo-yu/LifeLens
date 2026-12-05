@@ -33,6 +33,7 @@ from app.runtime.store import DELETION, INPUT, scope
 from app.security import Principal
 from app.security.auth import DELETED_ACCOUNT
 from app.services.audit import add_audit_event
+from app.services.personal_calendar import export_rules
 from app.services.personal_import import purge_batches
 from app.services.personal_interview import export_interview_data, purge_interviews
 from app.services.personal_planning import export_planning_data, purge_planning
@@ -273,6 +274,7 @@ async def export_user_data(
         "schema_version": "1.0",
         "personal_record_history": personal_records,
         "personal_weeks": personal_weeks,
+        "personal_calendar_rules": await export_rules(session, user_id),
         "personal_profile": personal_profile,
         "personal_planning": personal_planning_data,
         "personal_interviews": personal_interview_data,

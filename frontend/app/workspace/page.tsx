@@ -14,7 +14,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   SESSION_CHANGE, activateCareerLearningToWeek, clearAccessToken, getEvaluationRuns, getObservabilitySummary,
-  getWorkspaceSession, listAssessmentResults, listGoals, readLedger, registerOwner,
+  getWorkspaceSession, listAssessmentResults, listGoals, readLedger, readPersonalCalendar, registerOwner,
   resetWorkspaceRequests, runBenchmarkRegression, setAccessToken, workspaceRequestSignal,
   type AssessmentResult, type EvaluationRun, type KnowledgeMode, type LearningPlanStep,
   type ObservabilitySummary, type JobSelfAssessment, type LearningProgressEntry,
@@ -22,13 +22,7 @@ import {
 } from "@/lib/api";
 import { useWorkspace } from "@/lib/use-workspace";
 import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
-
-function currentMonday() {
-  const now = new Date();
-  const day = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
-  return day.toISOString().slice(0, 10);
-}
+import { usePersonalCalendar } from "@/lib/personal-calendar";
 
 export default function Home() {
   const demoUser = useLocalWorkspaceUser();
@@ -147,7 +141,8 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
   const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<string[]>([]);
   const [learningGoals, setLearningGoals] = useState<PersonalGoal[]>([]);
   const [learningGoalId, setLearningGoalId] = useState("");
-  const [learningWeek, setLearningWeek] = useState(currentMonday);
+  const [learningDay, setLearningDay] = useState("");
+  const calendar = usePersonalCalendar();
   const {
     evidenceText, setEvidenceText, profile, overview, evidenceList, jobTitle, setJobTitle, jdText, setJdText, weeklyHours, setWeeklyHours, education, setEducation, confirmedGaps, setConfirmedGaps, analysis, analysisChanged, roleSuggestions, courses, savedJobs, savedJobTitle, setSavedJobTitle, report, chatInput, setChatInput, chat, knowledgeMode, setKnowledgeMode, wikiSources, wikiSelection, setWikiSelection, wikiTitle, setWikiTitle, confirmWiki, setConfirmWiki, openedWiki, memoryInput, setMemoryInput, proposal, evaluation, telemetry, deleteEvidenceId, setDeleteEvidenceId, accountDeletionConfirm, setAccountDeletionConfirm, auditEvents, busy, notice, setNotice, resourceStatus, retryResources, browserDraft, setBrowserDraft, selectedCaptureItems, setSelectedCaptureItems, latestRun, importResult, setImportResult, tasksVersion, openRunResult, handleBuildProfile, handleJob, handleSaveJob, handleCompareJobs, handleOpenJob, jobComparison, savedFilter, setSavedFilter, handleEditSavedJob, handleDeleteSavedJob, jobHistory, loadJobHistory, handleRecommendRoles, planProgress, handleProgress, handleChat, loadWikiSources, handleWikiCompile, openWiki, handleReport, handleReportRevision, handleReportDownload, handleProposal, handleDecision, handleBilibili, handleWeibo, handleBrowserCapture, handleConfirmBrowserCapture, handleMedia, handleDocument, handleEvaluation, handleExport, handleLoadAudit, handleDeleteEvidence, handleDeleteAccount, skills,
   } = useWorkspace(userId, canOperate, onDeleted);
@@ -173,6 +168,7 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
       return;
     }
     try {
+      const learningWeek = (await readPersonalCalendar(learningDay || undefined)).window.week_start;
       const ledger = await readLedger(learningWeek);
       const minutes = Math.max(30, Math.min(10_080, Math.round((step.estimated_hours || 1) * 60)));
       await activateCareerLearningToWeek({
@@ -479,9 +475,9 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
         </div>}
         {analysis && <>
           <div className="learning-activation">
-            <label>纳入周计划的周一
-              <input type="date" value={learningWeek}
-                onChange={(event) => setLearningWeek(event.target.value)} />
+            <label>纳入周计划的日期
+              <input type="date" value={learningDay || calendar?.data?.window.week_start || ""}
+                onChange={(event) => setLearningDay(event.target.value)} />
             </label>
             <label>关联目标
               <select value={learningGoalId}

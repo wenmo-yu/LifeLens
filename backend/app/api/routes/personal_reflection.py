@@ -178,6 +178,7 @@ async def export_artifact(
     owner = await personal_owner(db, authorization, "export")
     try:
         artifact = await reflection.read_artifact(db, owner, artifact_id, version)
+        await reflection.check_artifact_export(db, owner, artifact)
         content, media_type = reflection.render_artifact(artifact, export_format)
     except (LookupError, reflection.ReflectionConflict) as exc:
         raise _error(exc) from exc

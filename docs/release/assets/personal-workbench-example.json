@@ -1,0 +1,22 @@
+{
+  "messages": [
+    {
+      "id": "example-1",
+      "role": "user",
+      "create_time": "2026-01-05T01:00:00Z",
+      "content": "我学习时喜欢先读一个可运行的例子，再自己做一遍。"
+    },
+    {
+      "id": "example-2",
+      "role": "assistant",
+      "create_time": "2026-01-05T01:01:00Z",
+      "content": "可以先选一个二十分钟内能做完的小练习。"
+    },
+    {
+      "id": "example-3",
+      "role": "user",
+      "create_time": "2026-01-05T01:02:00Z",
+      "content": "这周我有两个二十分钟的空档，想把练习步骤和遇到的问题记下来。"
+    }
+  ]
+}

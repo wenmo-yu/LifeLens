@@ -22,6 +22,7 @@ from app.services.career_documents import (
     save_document,
     write_dossier,
 )
+from app.services.personal_source_review import pending_ids
 
 router = APIRouter(prefix="/career")
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -120,6 +121,10 @@ async def download_document(
     row = await db.get(CareerDocumentVersion, str(version_id))
     if row is None or row.user_id != user_id:
         raise HTTPException(404, "Document version not found")
+    if (await pending_ids(db, user_id)).get("career", set()).intersection(
+        row.input_snapshot.get("entry_ids", []),
+    ):
+        raise HTTPException(409, "文档包含待复核的职业来源，请复核后再下载")
     is_docx = format == "docx"
     media_type = (
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

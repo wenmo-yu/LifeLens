@@ -10,6 +10,7 @@ import {
   revokePersonalModel,
   runPersonalModel,
   streamPersonalModel,
+  type AdoptedExtractionCandidate,
   type PersonalModelPreview,
   type PersonalModelSelection,
   type PersonalRankingOperation,
@@ -49,23 +50,29 @@ export function usePersonalModelCapability() {
 
 const running = (status: string) => status === "running" || status === "admitted";
 
-export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: {
+export function PersonalModelTask<T>({ label, selection, recoveryKey, render, renderReceipts, requireCurrentSelection }: {
   label: string;
   selection: PersonalModelSelection | null;
   recoveryKey?: string;
-  render: (task: string, result: T, finish: () => void, selection?: PersonalModelSelection) => ReactNode;
+  requireCurrentSelection?: boolean;
+  render: (task: string, result: T, finish: () => void, selection: PersonalModelSelection | undefined,
+    receipts: AdoptedExtractionCandidate[]) => ReactNode;
+  renderReceipts?: (receipts: AdoptedExtractionCandidate[]) => ReactNode;
 }) {
-  const [preview, setPreview] = useState<{
+  const [preparedPreview, setPreview] = useState<{
     data: PersonalModelPreview; selection: PersonalModelSelection;
   } | null>(null);
+  // Editable selections must not retain a send button for a superseded preview.
+  const preview = !requireCurrentSelection || preparedPreview?.selection === selection ? preparedPreview : null;
   const [task, setTask] = useState<string | null>(null);
   const [result, setResult] = useState<{ value: T; selection?: PersonalModelSelection } | null>(null);
   const [status, setStatus] = useState("");
   const [savedPlan, setSavedPlan] = useState<{ id: string; week?: string }>();
+  const [receipts, setReceipts] = useState<AdoptedExtractionCandidate[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ key: string; fingerprint: string } | null>(null);
   const active = useRef<AbortController | null>(null);
 
   function clear() {
@@ -74,6 +81,7 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: 
     setPreview(null);
     setPending(null);
     setSavedPlan(undefined);
+    setReceipts([]);
     setStatus("");
     if (recoveryKey) window.sessionStorage.removeItem(recoveryKey);
   }
@@ -87,6 +95,7 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: 
       setPreview(null);
       setPending(null);
       setSavedPlan(undefined);
+      setReceipts([]);
       setStatus("");
       setError("");
       setMessage("");
@@ -121,6 +130,7 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: 
       }
       if (signal.aborted) return;
       setStatus(state.status);
+      setReceipts(state.adopted_candidates ?? []);
       if (state.plan_id) setSavedPlan({ id: state.plan_id, week: state.plan_week });
       if (state.result !== undefined) setResult({ value: state.result, selection: state.selection });
     }).catch((cause: unknown) => {
@@ -169,8 +179,9 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: 
 
   function send() {
     if (!preview) return;
-    const key = pending ?? crypto.randomUUID();
-    setPending(key);
+    const fingerprint = preview.data.fingerprint;
+    const key = pending?.fingerprint === fingerprint ? pending.key : crypto.randomUUID();
+    setPending({ key, fingerprint });
     void request(async (signal) => {
       if (recoveryKey) window.sessionStorage.setItem(recoveryKey, key);
       const grant = await authorizePersonalModel(preview.selection, preview.data.fingerprint, key, signal);
@@ -203,6 +214,7 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: 
       const attempt = await recoverPersonalModel<T>(id, signal).catch(() => null);
       if (attempt?.result !== undefined && !signal.aborted) {
         setStatus(attempt.status);
+        setReceipts(attempt.adopted_candidates ?? []);
         setResult({ value: attempt.result, selection: attempt.selection });
         return;
       }
@@ -246,7 +258,8 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: 
       </div>
     </> : task ? <>
       {busy && <p role="status">{status === "admitted" ? "模型正在处理已授权的资料…" : "正在读取任务状态…"}</p>}
-      {result && render(task, result.value, clear, result.selection)}
+      {result && render(task, result.value, clear, result.selection, receipts)}
+      {!result && !!receipts.length && renderReceipts?.(receipts)}
       {!busy && status === "ready" && <button type="button" onClick={() => void request((signal) => run(task, signal))}>
         继续已确认的发送
       </button>}
@@ -255,6 +268,9 @@ export function PersonalModelTask<T>({ label, selection, recoveryKey, render }: 
       </p>}
       {!busy && !result && ["failed", "revoked", "expired"].includes(status) &&
         <p role="status">本次任务已结束，可以重新预览。</p>}
+      {!busy && status === "unknown" && <p role="status">
+        服务中断，无法确认模型是否完成。提供者可能已收到请求或计费，系统不会自动重发。
+      </p>}
       <div className={styles.actions}>
         {!savedPlan && <button type="button" className="secondary" onClick={() => void revoke()}>撤回本次模型授权</button>}
         {!busy && recoveryKey && !result && status !== "ready" && <button type="button" className="secondary"

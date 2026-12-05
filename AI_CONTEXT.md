@@ -19,5 +19,8 @@ S0 基线继承自 CareerLens 第六轮固定提交。LifeLens 的新业务从 S
 | S3 目标、决策与共享资源账本 | frontend/app/planning/、backend/app/api/routes/personal_planning.py、backend/app/services/personal_planning.py、backend/app/models/personal_planning.py、docs/contracts/personal-planning-v3.md |
 | S4 复盘、产物与选择性迁移 | frontend/app/review/、backend/app/api/routes/personal_reflection.py、backend/app/services/personal_reflection.py、backend/app/models/personal_reflection.py、docs/contracts/personal-review-v4.md |
 | S5 发布候选材料 | docs/release/、README.md、CHANGELOG.md、本地交付/S5（工作区外） |
+| 第二轮选材与运行级授权 | docs/contracts/personal-source-selection-v6.md、backend/app/runtime/agent/personal_tools.py、backend/app/api/routes/personal_sources.py、frontend/app/agent/personal-briefing.tsx |
+| 第二轮整改 Q 矩阵 | docs/release/SECOND_AUDIT_Q_MATRIX.md、backend/tests/test_second_audit_t21.py、backend/tests/test_second_agent_selection.py、backend/tests/test_second_audit_t22.py、backend/tests/test_second_audit_t23.py |
+| 第三轮整改 Z 矩阵 | docs/release/THIRD_AUDIT_Z_MATRIX.md、backend/tests/test_third_audit_t31.py、backend/tests/test_third_audit_t31_stream.py、backend/tests/test_third_audit_t32.py、backend/tests/test_third_audit_t32_history.py、backend/tests/test_third_audit_b308.py、backend/tests/test_third_audit_b309.py、backend/tests/test_third_audit_t33.py、backend/tests/test_third_audit_t34.py |
 
 历史技术文档、教程和样例在 docs、tutorials 和 examples。默认排除依赖、缓存、测试产物和数据库。

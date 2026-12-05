@@ -3,27 +3,26 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { PersonalModelTask, usePersonalModelCapabilities } from "@/components/personal-model-task";
-import { usePersonalSessionRevision } from "@/lib/use-personal-session";
+import { PlanningClaims } from "@/components/planning-claims";
 import {
-  adoptModelPlan, listGoals, listPersonalRecords,
+  briefingLimits, claimVersions, PersonalSourcePicker, SourceCheckbox, sourceIds, type SourceChoice,
+} from "@/components/personal-source-picker";
+import { usePersonalSessionRevision } from "@/lib/use-personal-session";
+import { usePersonalCalendar } from "@/lib/personal-calendar";
+import {
+  adoptModelPlan, listGoals, listPendingSources, listPersonalRecords,
   type PersonalBrief, type PersonalGoal, type PersonalModelSelection, type PersonalRankingOperation,
   type PersonalRecord, type PlanningOptions,
 } from "@/lib/api";
 import { desktopServer } from "@/lib/desktop";
 import styles from "../records/records.module.css";
 
-function monday(date: Date) {
-  const value = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  value.setUTCDate(value.getUTCDate() - ((value.getUTCDay() + 6) % 7));
-  return value.toISOString().slice(0, 10);
-}
-
 export function PersonalBriefing({ userId }: { userId: string }) {
   const { available, ranking } = usePersonalModelCapabilities();
   const revision = usePersonalSessionRevision();
   const recovery = JSON.stringify(["lifelens-personal-assistant", desktopServer(), userId]);
-  return available || ranking.length ? <BriefingLoader key={`${recovery}:${revision}`}
-    recovery={recovery} available={available} ranking={ranking} /> : null;
+  return <BriefingLoader key={`${recovery}:${revision}`}
+    recovery={recovery} available={available} ranking={ranking} />;
 }
 
 type AssistantSettings = { recovery: string; available: boolean; ranking: PersonalRankingOperation[] };
@@ -32,26 +31,42 @@ function BriefingLoader(settings: AssistantSettings) {
   const [open, setOpen] = useState(false);
   return <details className={styles.panel} id="personal-assistant" open={open}
     onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>{settings.available ? "个人助理简报" : "记录语义排序"}</summary>
-    {open && <BriefingForm {...settings} />}
+    <summary>个人助手</summary>
+    {open && (settings.available || settings.ranking.length
+      ? <BriefingForm {...settings} />
+      : <div className={styles.extra}>
+        <p>模型尚未配置，不会自动发送资料。你仍可先导入记录、核对个人档案和手工安排计划。</p>
+        <div className={styles.actions}>
+          <Link href="/import">导入资料</Link>
+          <Link href="/profile">查看个人档案</Link>
+          <Link href="/planning">手工计划</Link>
+          <Link href="/settings">模型设置</Link>
+        </div>
+      </div>)}
   </details>;
 }
 
 function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
+  const [weekDay, setWeekDay] = useState("");
+  const calendar = usePersonalCalendar(weekDay || undefined);
   const [records, setRecords] = useState<PersonalRecord[]>([]);
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
+  const [selected, setSelected] = useState<SourceChoice[]>([]);
   const [error, setError] = useState("");
   const [selection, setSelection] = useState<PersonalModelSelection | null>(null);
-  const [planning, setPlanning] = useState<PersonalModelSelection | null>(null);
+  const [planning, setPlanning] = useState<Extract<PersonalModelSelection, { operation: "plan_options" }> | null>(null);
+  const [planningClaims, setPlanningClaims] = useState<SourceChoice[]>([]);
   const [rankSelection, setRankSelection] = useState<PersonalModelSelection | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([
       listPersonalRecords(0, 20, controller.signal), listGoals(controller.signal),
-    ]).then(([recent, targets]) => {
+      listPendingSources(controller.signal),
+    ]).then(([recent, targets, pending]) => {
       if (controller.signal.aborted) return;
-      setRecords(recent);
-      setGoals(targets);
+      const blocked = new Set(pending.map((item) => item.id));
+      setRecords(recent.filter((item) => !blocked.has(item.id)));
+      setGoals(targets.filter((item) => !blocked.has(item.id)));
     }).catch((cause) => {
       if (!controller.signal.aborted) {
         setError(cause instanceof Error ? cause.message : "读取可选资料失败。");
@@ -60,11 +75,20 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
     return () => controller.abort();
   }, []);
 
+  function changeSources(items: SourceChoice[]) {
+    setSelected(items);
+    setSelection(null);
+    setRankSelection(null);
+  }
+
   function select(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const recordIds = form.getAll("records").map(String);
-    const goalIds = form.getAll("goals").map(String);
+    const recordIds = sourceIds(selected, "record");
+    const goalIds = sourceIds(selected, "goal");
+    const claimIds = sourceIds(selected, "claim");
+    const decisionIds = sourceIds(selected, "decision");
+    const careerIds = sourceIds(selected, "career");
     const question = String(form.get("question")).trim();
     const sender = (event.nativeEvent as SubmitEvent).submitter;
     const mode = sender instanceof HTMLButtonElement ? sender.value : "";
@@ -77,41 +101,44 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
       setRankSelection({ operation: mode, query: question, record_ids: recordIds });
       return;
     }
-    if (recordIds.length > 5 || goalIds.length > 6) {
-      setError("最多选择 5 条记录和 6 个目标。");
-      return;
-    }
+    if (!calendar?.data) return;
     setError("");
     setSelection({
-      operation: "personal_briefing", week: String(form.get("week")),
-      record_ids: recordIds, goal_ids: goalIds, question: question || undefined,
+      operation: "personal_briefing", week: calendar.data.window.week_start,
+      record_ids: recordIds, goal_ids: goalIds,
+      claim_ids: claimIds, claim_versions: claimVersions(selected),
+      decision_ids: decisionIds, career_entry_ids: careerIds,
+      question: question || undefined,
     });
   }
 
   return <div className={styles.extra}>
-    {available && <p>选择要放入对话的资料。每轮发送前会预览所选记录、目标、周账本和要续用的对话。</p>}
-    <form className={styles.form} onSubmit={select} onChange={() => {
+      {available && <p>先本地检索，再选择要放入对话的资料。发送前会预览来源、目标、周账本和要续用的对话。</p>}
+    <PersonalSourcePicker purpose="self" limits={available ? briefingLimits : { record: 5 }}
+      selected={selected} onChange={changeSources} />
+    <form className={styles.form} onSubmit={(event) => { void select(event); }} onChange={() => {
       setSelection(null);
       setRankSelection(null);
     }}>
-      {available && <label>周窗口（周一）<input type="date" name="week" defaultValue={monday(new Date())} required /></label>}
+      {available && <label>周窗口<input type="date" name="week" required
+        value={weekDay || calendar?.data?.window.week_start || ""}
+        onChange={(event) => setWeekDay(event.target.value)} /></label>}
+      {available && calendar?.error && <p role="alert">{calendar.error}</p>}
       {records.length > 0 && <fieldset>
         <legend>最近记录</legend>
-        {records.map((item) => <div className={styles.choice} key={item.id}>
-          <input type="checkbox" id={`brief-record-${item.id}`} name="records" value={item.id} />
-          <label htmlFor={`brief-record-${item.id}`}>{item.body.slice(0, 100)}</label>
-        </div>)}
+        {records.map((item) => <SourceCheckbox key={item.id}
+          item={{ kind: "record", id: item.id, text: item.body.slice(0, 100) }}
+          selected={selected} limits={briefingLimits} onChange={changeSources} />)}
       </fieldset>}
       {available && goals.length > 0 && <fieldset>
         <legend>我的目标</legend>
-        {goals.map((item) => <div className={styles.choice} key={item.id}>
-          <input type="checkbox" id={`brief-goal-${item.id}`} name="goals" value={item.id} />
-          <label htmlFor={`brief-goal-${item.id}`}>{item.title}</label>
-        </div>)}
+        {goals.map((item) => <SourceCheckbox key={item.id}
+          item={{ kind: "goal", id: item.id, text: item.title }}
+          selected={selected} limits={briefingLimits} onChange={changeSources} />)}
       </fieldset>}
       <label>{available ? "想讨论的问题（选填）" : "检索查询"}<textarea name="question" rows={2} maxLength={700} /></label>
       <div className={styles.actions}>
-        {available && <button type="submit">确认资料选择</button>}
+        {available && <button type="submit" disabled={!calendar?.data}>确认资料选择</button>}
         {ranking.map((operation) => <button className="secondary" key={operation} type="submit" value={operation}>
           {operation === "personal_embedding" ? "按语义距离排序" : "按相关性重排"}
         </button>)}
@@ -126,7 +153,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
         </li>)}</ol>
       </>} />}
     {available && <PersonalModelTask<PersonalBrief> recoveryKey={`${recovery}:brief`}
-      selection={selection} label="预览个人助理资料" render={(task, result, finish, confirmed) => <>
+      selection={selection} requireCurrentSelection label="预览个人助理资料" render={(task, result, finish, confirmed) => <>
         <h3>个人助理简报</h3>
         {!!result.history?.length && <details className={styles.extra}>
           <summary>之前的对话（{result.history.length} 轮）</summary>
@@ -141,10 +168,17 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
         <ul>{result.observations.map((item, index) => <li key={index}>
           {item.text}
           <ul>{item.source_ids.map((id) => <li key={id}>
-            {id === "ledger" ? <Link href="/planning">周资源账本</Link>
+            {id === "ledger" ? <Link href={confirmed?.operation === "personal_briefing"
+              ? `/planning?week=${confirmed.week}` : "/planning"}>周资源账本</Link>
               : confirmed?.operation === "personal_briefing" && confirmed.record_ids.includes(id)
                 ? <Link href={`/records?record=${id}`}>查看原记录</Link>
-                : <Link href={`/planning#goal-${id}`}>查看原目标</Link>}
+                : confirmed?.operation === "personal_briefing" && confirmed.claim_ids?.includes(id)
+                  ? <Link href={`/profile?claim=${id}`}>查看个人陈述</Link>
+                  : confirmed?.operation === "personal_briefing" && confirmed.decision_ids?.includes(id)
+                    ? <Link href={`/planning#decision-${id}`}>查看原决策</Link>
+                    : confirmed?.operation === "personal_briefing" && confirmed.career_entry_ids?.includes(id)
+                      ? <Link href="/workspace">查看职业条目</Link>
+                      : <Link href={`/planning#goal-${id}`}>查看原目标</Link>}
           </li>)}</ul>
         </li>)}</ul>
         {!!result.next_steps.length && <>
@@ -164,7 +198,12 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
           </form> : <p>本次对话已达到五轮。可以用当前资料开启新对话。</p>}
           <div className={styles.actions}>
             {confirmed.goal_ids.length > 0 && <button type="button" className="secondary" onClick={() => {
-              setPlanning({ operation: "plan_options", week: confirmed.week, goal_ids: confirmed.goal_ids });
+              setPlanningClaims([]);
+              setPlanning({
+                operation: "plan_options", week: confirmed.week, goal_ids: confirmed.goal_ids,
+                decision_ids: confirmed.decision_ids,
+                career_entry_ids: confirmed.career_entry_ids,
+              });
             }}>用所选目标比较方案</button>}
             <button type="button" className="secondary" onClick={() => {
               setSelection(null);
@@ -173,8 +212,12 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
           </div>
         </>}
       </>} />}
+    {planning && <PlanningClaims selected={planningClaims} onChange={setPlanningClaims} />}
     {available && <PersonalModelTask<PlanningOptions> recoveryKey={`${recovery}:plan`}
-      selection={planning} label="预览助理规划资料" render={(task, result) =>
+      key={JSON.stringify([planning, claimVersions(planningClaims)])}
+      selection={planning && { ...planning, claim_ids: sourceIds(planningClaims, "claim"),
+        claim_versions: claimVersions(planningClaims) }}
+      label="预览助理规划资料" render={(task, result) =>
         <AgentPlanApproval task={task} result={result} />} />}
   </div>;
 }

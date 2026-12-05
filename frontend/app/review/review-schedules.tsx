@@ -2,13 +2,18 @@
 
 import { usePersonalModelCapability } from "@/components/personal-model-task";
 import {
-  listReviewSchedules, previewReviewScheduleModel, revokeReviewScheduleModel, saveReviewSchedule,
+  listReviewSchedules, previewReviewScheduleModel, readPersonalCalendar, revokeReviewScheduleModel, saveReviewSchedule,
   saveReviewScheduleModel, type PersonalReviewSchedule, type ReviewScheduleModelPreview,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 
 const periods = { week: "每周", month: "每月", year: "每年" };
+const taskStatus: Record<string, string> = {
+  ready: "等待处理", running: "正在核对授权", admitted: "模型处理中",
+  completed: "建议已保存", failed: "本次处理失败", revoked: "授权已撤回", expired: "等待超期",
+  unknown: "处理结果未知，可能已计费。系统不会自动重试。",
+};
 const fieldLabels: Record<string, string> = {
   insufficient_data: "资料是否不足", plan_count: "计划数", action_count: "行动数",
   completed_action_count: "完成数", known_actual_minutes: "已知投入分钟",
@@ -31,13 +36,17 @@ export function ReviewSchedules({ defaultStart, onRevoke }: {
     });
     return () => controller.abort();
   }, []);
-  async function save(data: Omit<PersonalReviewSchedule, "id">) {
+  async function save(data: Omit<PersonalReviewSchedule, "id">, align = false) {
     if (busy) return;
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const saved = await saveReviewSchedule(data);
+      const day = data.period_start;
+      const periodStart = !align ? day : data.period_type === "week"
+        ? (await readPersonalCalendar(day)).window.week_start
+        : data.period_type === "month" ? `${day.slice(0, 7)}-01` : `${day.slice(0, 4)}-01-01`;
+      const saved = await saveReviewSchedule({ ...data, period_start: periodStart });
       if (!saved.model_authorized_until) onRevoke(saved.id);
       setItems((current) => [...current.filter((item) => item.id !== saved.id), saved]);
       setMessage(saved.status === "active" ? "排程已启用。" : "排程已暂停。");
@@ -53,7 +62,7 @@ export function ReviewSchedules({ defaultStart, onRevoke }: {
     void save({
       period_type: data.get("period") as PersonalReviewSchedule["period_type"],
       period_start: String(data.get("start")), status: "active",
-    });
+    }, true);
   }
   return <details className={styles.extra}>
     <summary>自动生成复盘草稿</summary>
@@ -62,11 +71,12 @@ export function ReviewSchedules({ defaultStart, onRevoke }: {
       <label>排程周期<select name="period">
         {Object.entries(periods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
-      <label>首个周期起始日<input name="start" type="date" required defaultValue={defaultStart} /></label>
+      <label>首个周期内日期<input name="start" type="date" required defaultValue={defaultStart} /></label>
       <button type="submit" disabled={busy}>保存并启用排程</button>
     </form>
     <ul className={styles.list}>{items.map((item) => <li key={item.id}>
       {periods[item.period_type]} · 下次周期起始 {item.period_start} · {item.status === "active" ? "已启用" : "已暂停"}
+      {item.latest_model_status && <p>最近一次模型任务 · {taskStatus[item.latest_model_status]}</p>}
       <button type="button" className="secondary" disabled={busy} onClick={() => void save({
         period_type: item.period_type, period_start: item.period_start,
         status: item.status === "active" ? "paused" : "active",

@@ -1,6 +1,6 @@
 """S2 personal profile, specification and controlled context endpoints."""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -9,7 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.personal_records import PrivateJSONResponse, personal_owner
 from app.core.database import get_session
-from app.schemas.personal_profile import ClaimDecision, ClaimDraft, ClaimRead, ContextRead, SpecRead
+from app.schemas.personal_profile import (
+    ClaimDecision,
+    ClaimDraft,
+    ClaimRead,
+    ClaimUseUpdate,
+    ContextRead,
+    SpecRead,
+)
 from app.services import personal_profile as profile
 
 router = APIRouter(prefix="/personal/profile", default_response_class=PrivateJSONResponse)
@@ -29,8 +36,12 @@ async def list_claims(
     known_at: datetime | None = None,
 ) -> list[ClaimRead]:
     owner = await personal_owner(db, authorization, "read")
+    effective_valid_at = valid_at
+    if effective_valid_at is None:
+        from app.services import personal_calendar as calendar
+        effective_valid_at = (await calendar.load(db, owner)).today(datetime.now(UTC))
     return await profile.list_claims(
-        db, owner, valid_at, known_at, strict_history=valid_at is not None
+        db, owner, effective_valid_at, known_at, strict_history=valid_at is not None
     )
 
 
@@ -76,7 +87,27 @@ async def decide_claim(
     owner = await personal_owner(db, authorization, "write")
     try:
         claim = await profile.decide_claim(
-            db, owner, str(claim_id), payload.revision, payload.decision
+            db, owner, str(claim_id), payload.revision, payload.decision, payload.entity_revision,
+        )
+        await db.commit()
+    except (LookupError, profile.ClaimError) as exc:
+        raise _error(exc) from exc
+    return claim
+
+
+@router.patch("/claims/{claim_id}/use", response_model=ClaimRead)
+async def update_claim_use(
+    claim_id: UUID,
+    payload: ClaimUseUpdate,
+    db: Session,
+    authorization: Auth = None,
+) -> ClaimRead:
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        claim = await profile.update_claim_use(
+            db, owner, str(claim_id), payload.revision,
+            privacy_scope=payload.privacy_scope,
+            allowed_purposes=payload.allowed_purposes,
         )
         await db.commit()
     except (LookupError, profile.ClaimError) as exc:
@@ -102,7 +133,9 @@ async def forget_claim(
 @router.get("/spec", response_model=SpecRead)
 async def read_spec(db: Session, authorization: Auth = None) -> SpecRead:
     owner = await personal_owner(db, authorization, "read")
-    return await profile.spec_view(db, owner)
+    from app.services import personal_calendar as calendar
+    today = (await calendar.load(db, owner)).today(datetime.now(UTC))
+    return await profile.spec_view(db, owner, today)
 
 
 @router.get("/context", response_model=ContextRead)
@@ -113,12 +146,19 @@ async def read_context(
     valid_at: date | None = None,
     known_at: datetime | None = None,
     budget_chars: Annotated[int | None, Query(ge=200, le=20_000)] = None,
-    cursor: str | None = None,
+    cursor: Annotated[str | None, Query(max_length=320)] = None,
 ) -> ContextRead:
     owner = await personal_owner(db, authorization, "read")
+    # B306/Z11：默认“今天”统一用账户业务时钟；显式历史查询启用 strict_history，
+    # 不把未知起始的陈述伪装成历史时点的已知事实。
+    effective_valid_at = valid_at
+    if effective_valid_at is None:
+        from app.services import personal_calendar as calendar
+        effective_valid_at = (await calendar.load(db, owner)).today(datetime.now(UTC))
     try:
         return await profile.context_view(
-            db, owner, purpose, valid_at, known_at, budget_chars, cursor
+            db, owner, purpose, effective_valid_at, known_at, budget_chars, cursor,
+            strict_history=valid_at is not None,
         )
     except profile.ClaimError as exc:
         raise _error(exc) from exc

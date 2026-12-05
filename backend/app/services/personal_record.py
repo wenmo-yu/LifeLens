@@ -1,12 +1,12 @@
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
-from sqlalchemy import and_, delete, select, update
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
-from app.models.personal_week import PersonalWeekVersion
+from app.models.personal_week import PersonalWeek, PersonalWeekVersion
 from app.runtime.store import check_write_scope, scope
 from app.schemas.personal_record import RecordInput, RecordRead, RecordUpdate
 
@@ -61,13 +61,8 @@ async def read_record(
     return record_view(*result)
 
 
-async def list_records(
-    session: AsyncSession,
-    user_id: str,
-    limit: int,
-    offset: int,
-) -> list[RecordRead]:
-    query = (
+def _current_records(user_id: str):
+    return (
         owned_records(user_id)
         .add_columns(PersonalRecordVersion)
         .join(
@@ -77,11 +72,48 @@ async def list_records(
                 PersonalRecordVersion.revision == PersonalRecord.revision,
             ),
         )
-        .order_by(PersonalRecord.recorded_at.desc(), PersonalRecord.id.desc())
     )
+
+
+def _record_order(query):
+    return query.order_by(PersonalRecord.recorded_at.desc(), PersonalRecord.id.desc())
+
+
+async def list_records(
+    session: AsyncSession, user_id: str, limit: int, offset: int,
+) -> list[RecordRead]:
+    query = _record_order(_current_records(user_id))
     return [
         record_view(*result) for result in await session.execute(query.limit(limit).offset(offset))
     ]
+
+
+async def search_records(
+    session: AsyncSession, user_id: str, query: str, offset: int, limit: int, *,
+    since: date | None = None, until: date | None = None,
+    ids: list[str] | None = None, excluded: set[str] | None = None,
+) -> tuple[list[RecordRead], int]:
+    statement = _current_records(user_id)
+    if ids is not None:
+        statement = statement.where(PersonalRecord.id.in_(ids))
+    if excluded:
+        statement = statement.where(PersonalRecord.id.not_in(excluded))
+    if query and query not in "个人记录":
+        statement = statement.where(PersonalRecordVersion.body.icontains(query, autoescape=True))
+    event_day = func.coalesce(
+        PersonalRecordVersion.event_date, func.date(PersonalRecord.recorded_at),
+    )
+    if since is not None:
+        statement = statement.where(event_day >= since)
+    if until is not None:
+        statement = statement.where(event_day <= until)
+    total = await session.scalar(
+        statement.with_only_columns(func.count(PersonalRecord.id), maintain_column_froms=True),
+    ) or 0
+    if offset >= total or limit <= 0:
+        return [], total
+    rows = await session.execute(_record_order(statement).offset(offset).limit(limit))
+    return [record_view(*row) for row in rows], total
 
 
 async def create_record(
@@ -174,28 +206,25 @@ async def forget_record(
     row = await _current_for_write(session, user_id, record_id, revision)
     row.deleted_at = datetime.now(UTC)
     row.request_hash = None
-    related = await session.execute(select(
-        PersonalWeekVersion, PersonalRecordVersion.body,
-    ).join(PersonalRecordVersion, (
-        PersonalWeekVersion.source_record_id == PersonalRecordVersion.record_id
-    ) & (
-        PersonalWeekVersion.source_record_revision == PersonalRecordVersion.revision
-    )).where(
+    related = await session.scalars(select(PersonalWeekVersion).where(
         PersonalWeekVersion.user_id == user_id,
         PersonalWeekVersion.source_record_id == record_id,
     ))
-    for week_version, body in related:
-        if week_version.goal and week_version.goal in body:
-            week_version.goal = ""
+    affected_weeks = set()
+    for week_version in related:
+        affected_weeks.add(week_version.week_start)
+        # A week-level legacy reference does not distinguish which text came from its
+        # source. Scrub that version's text and retain the ledger's action IDs and minutes.
+        week_version.goal = "来源已撤回，请重新确认周目标"
         week_version.actions = [
-            {**action, "title": "已撤回来源的行动"}
-            if action.get("title") and action["title"] in body else action
+            {**action, "title": "来源已撤回，请重新确认行动"}
             for action in week_version.actions
         ]
-    await session.execute(update(PersonalWeekVersion).where(
-        PersonalWeekVersion.user_id == user_id,
-        PersonalWeekVersion.source_record_id == record_id,
-    ).values(source_record_id=None, source_record_revision=None))
+        week_version.source_record_id = week_version.source_record_revision = None
+    if affected_weeks:
+        await session.execute(update(PersonalWeek).where(
+            PersonalWeek.user_id == user_id, PersonalWeek.week_start.in_(affected_weeks),
+        ).values(revision=PersonalWeek.revision + 1))
     await session.execute(
         delete(PersonalRecordVersion).where(
             PersonalRecordVersion.record_id == record_id,

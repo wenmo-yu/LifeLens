@@ -20,6 +20,7 @@ from app.schemas.personal_planning import (
     DecisionModelTaskRead,
 )
 from app.security.auth import Principal, load_run_token
+from app.services.personal_source_review import pending_ids
 
 TASK_TTL = timedelta(minutes=5)
 POLICY_VERSION = "personal-decision-1"
@@ -95,6 +96,8 @@ async def _request(db: AsyncSession, owner: str, decision_id: str) -> DecisionRe
     decision = await db.get(PersonalDecision, decision_id, populate_existing=True)
     if decision is None or decision.user_id != owner or decision.deleted_at is not None:
         raise LookupError("找不到该决策")
+    if decision_id in (await pending_ids(db, owner)).get("decision", set()):
+        raise DecisionTaskConflict("决策的来源已变化，请先重新核对")
     if decision.selected_option is not None:
         raise DecisionTaskConflict("该决策已确认，无法继续生成候选")
     target = model_target()

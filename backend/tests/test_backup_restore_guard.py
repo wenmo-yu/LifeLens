@@ -1,9 +1,12 @@
 """用户发起的恢复必须先预览被删除资料和凭证。"""
 
+import json
 import sqlite3
 from contextlib import closing
 
-from app.runtime.backup import backup, main, preview_restore, restore_snapshot
+import pytest
+
+from app.runtime.backup import BackupError, backup, main, preview_restore, restore_snapshot
 
 
 def make_database(path):
@@ -143,3 +146,52 @@ def test_desktop_snapshots_cannot_restore_ready_model_authorizations(tmp_path):
     target = tmp_path / "restored.db"
     restore_snapshot(target, source)
     assert states(target) == states(snapshot)
+
+
+def test_restore_preserves_disclosure_and_pending_review(tmp_path):
+    workspace = tmp_path / "workspace.db"
+    make_blank_database(workspace)
+    url = f"sqlite:///{workspace.as_posix()}"
+    with closing(sqlite3.connect(workspace)) as db:
+        db.execute("CREATE TABLE personal_claims (user_id, id, revision, privacy_scope, "
+                   "allowed_purposes, deleted_at)")
+        db.execute("INSERT INTO personal_claims VALUES ('owner', 'claim', 1, 'personal', ?, NULL)",
+                   (json.dumps(["self", "export"]),))
+        db.execute("CREATE TABLE personal_decision_model_tasks "
+                   "(user_id, id, operation, status, authorization)")
+        receipt = {"kind": "goal", "id": "goal", "source_item": "answer"}
+        db.execute(
+            "INSERT INTO personal_decision_model_tasks VALUES ('owner', 'task', "
+            "'interview_extract', 'applied', ?)", (json.dumps({"applied_targets": [receipt]}),),
+        )
+        db.execute("CREATE TABLE agent_runs "
+                   "(id, status, lease_owner, lease_until, payload, error_code)")
+        db.execute("INSERT INTO agent_runs VALUES ('private', 'queued', NULL, NULL, ?, NULL)",
+                   (json.dumps({"personal_selection": {"claim_ids": ["claim"]}}),))
+        db.commit()
+    old = backup(url, tmp_path / "old")
+    with closing(sqlite3.connect(workspace)) as db:
+        db.execute("UPDATE personal_claims SET revision = 2, allowed_purposes = ?",
+                   (json.dumps(["self"]),))
+        receipt.update(source_status="stale", source_review_key="corrected-answer")
+        db.execute(
+            "UPDATE personal_decision_model_tasks SET authorization = ?",
+            (json.dumps({"applied_targets": [receipt], "saved_result": "old model result"}),),
+        )
+        db.commit()
+    report = preview_restore(old, workspace)
+    assert report["disclosure_conflicts"] == {"claim_uses": 1, "pending_review": 1}
+    assert main(["--database-url", url, "--restore", str(old), "--allow-deleted"]) == 2
+    with pytest.raises(BackupError, match="披露权限"):
+        restore_snapshot(workspace, old)
+
+    current = backup(url, tmp_path / "current")
+    restored = tmp_path / "restored.db"
+    restore_snapshot(restored, current)
+    with closing(sqlite3.connect(restored)) as db:
+        uses, = db.execute("SELECT allowed_purposes FROM personal_claims").fetchone()
+        assert json.loads(uses) == ["self"]
+        stored, = db.execute("SELECT authorization FROM personal_decision_model_tasks").fetchone()
+        assert json.loads(stored) == {"applied_targets": [receipt]}
+        status = db.execute("SELECT status, payload FROM agent_runs").fetchone()
+        assert status == ("cancelled", "{}")

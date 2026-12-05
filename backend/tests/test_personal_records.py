@@ -301,6 +301,8 @@ async def test_week_keeps_actuals_revisions_and_sources(client, private_desktop)
     assert retained["source_record"] is None and retained["capacity_minutes"] == 240
     archived = await client.get("/api/v1/privacy/record-owner/export", headers=owner)
     assert source_id not in archived.text
+    assert inputs["goal"] not in archived.text
+    assert '"title":"学习"' not in archived.text
     assert archived.json()["personal_weeks"][0]["current"]["logs"][0]["actual_minutes"] == 90
 
 

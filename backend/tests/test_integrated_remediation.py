@@ -3,7 +3,7 @@
 import asyncio
 import os
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -14,6 +14,9 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from app.core.config import get_settings
 from app.core.database import Base, get_session
 from app.main import app
+from app.models.personal_planning import PersonalDecisionModelTask
+from app.schemas.personal_interview import InterviewAnswerInput, InterviewInput
+from app.services import personal_interview
 
 WEEK = date(2026, 12, 7)
 GOALS = "/api/v1/personal/goals"
@@ -48,7 +51,7 @@ async def register(client, user_id):
 
 
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
-async def concurrent_client(tmp_path, request):
+async def concurrent_sessions(tmp_path, request):
     admin = None
     if request.param == "postgres":
         url = os.environ.get("LIFELENS_AGENT_TEST_POSTGRES_URL")
@@ -62,26 +65,33 @@ async def concurrent_client(tmp_path, request):
         engine = create_async_engine(f"sqlite+aiosqlite:///{database}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def session():
-        async with sessions() as db:
-            yield db
-
     try:
         if admin is not None:
             async with admin.begin() as connection:
                 await connection.execute(CreateSchema(schema))
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
-        app.dependency_overrides[get_session] = session
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
-            yield http
+        yield sessions
     finally:
-        app.dependency_overrides.pop(get_session, None)
         await engine.dispose()
         if admin is not None:
             async with admin.begin() as connection:
                 await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
             await admin.dispose()
+
+
+@pytest_asyncio.fixture
+async def concurrent_client(concurrent_sessions):
+    async def session():
+        async with concurrent_sessions() as db:
+            yield db
+
+    try:
+        app.dependency_overrides[get_session] = session
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            yield http
+    finally:
+        app.dependency_overrides.pop(get_session, None)
 
 
 async def new_goal(client, headers, title):
@@ -305,6 +315,74 @@ async def status_change(client, headers, plan, status, ledger_revision):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def test_pending_source_preserves_active_plan_and_actuals(
+    concurrent_client, concurrent_sessions, private_desktop,
+):
+    client = concurrent_client
+    user = "planning-source-review"
+    owner = await register(client, user)
+    await capacity(client, owner, 600)
+    goal = await new_goal(client, owner, "保留实际投入")
+    active_draft = await draft(client, owner, goal, minutes=200)
+    next_draft = await draft(client, owner, goal, minutes=200)
+    activated = await client.post(f"{PLANS}/{active_draft['id']}/activate", headers=owner,
+                                  json=activate_body(active_draft, 0))
+    assert activated.status_code == 200
+    active = activated.json()
+    async with concurrent_sessions.begin() as db:
+        interview = await personal_interview.create_interview(db, user, InterviewInput(
+            request_key=uuid.uuid4(), topic="目标来源", questions=["要练习什么？"],
+        ))
+        question = interview.questions[0].id
+        interview = await personal_interview.answer_question(
+            db, user, interview.id, InterviewAnswerInput(
+                request_key=uuid.uuid4(), revision=interview.revision,
+                question_id=question, answer="原答案",
+            ),
+        )
+        now = datetime.now(UTC)
+        db.add(PersonalDecisionModelTask(
+            user_id=user, id=key(), actor_token_id=key(), decision_id=interview.id,
+            decision_revision=interview.revision, fingerprint="b" * 64, status="applied",
+            created_at=now, expires_at=now, operation="interview_extract",
+            authorization={"applied_targets": [
+                {"kind": "goal", "id": goal["id"], "source_item": question},
+            ]},
+        ))
+        await db.flush()
+        await personal_interview.answer_question(db, user, interview.id, InterviewAnswerInput(
+            request_key=uuid.uuid4(), revision=interview.revision,
+            question_id=question, answer="已修正",
+        ))
+    recorded = await progress(client, owner, active, active["actions"][0]["id"], 35)
+    assert recorded["status"] == "active" and recorded["spent_minutes"] == 35
+    blocked = await client.post(
+        f"{PLANS}/{next_draft['id']}/activate", headers=owner,
+        json=activate_body(next_draft, recorded["ledger_revision"]),
+    )
+    assert blocked.status_code == 409 and "复核" in blocked.json()["detail"]
+    cancelled = await status_change(
+        client, owner, recorded, "cancelled", recorded["ledger_revision"],
+    )
+    assert cancelled["spent_minutes"] == 35 and cancelled["reserved_minutes"] == 0
+    pending = (await client.get("/api/v1/personal/sources/pending-review", headers=owner)).json()
+    confirm_url = f"/api/v1/personal/sources/pending-review/goal/{goal['id']}"
+    activation_url = f"{PLANS}/{next_draft['id']}/activate"
+    activation_payload = activate_body(next_draft, cancelled["ledger_revision"])
+    reviewed, activation = await asyncio.gather(
+        client.post(confirm_url, headers=owner,
+                    json={"revision": goal["revision"], "token": pending[0]["token"]}),
+        client.post(activation_url, headers=owner, json=activation_payload),
+    )
+    assert reviewed.status_code == 204, reviewed.text
+    if activation.status_code == 409:
+        assert "复核" in activation.json()["detail"]
+        activation = await client.post(activation_url, headers=owner, json=activation_payload)
+    assert activation.status_code == 200, activation.text
+    ledger = (await client.get(f"{PLANS}/ledger/{WEEK}", headers=owner)).json()
+    assert ledger["spent_minutes"] == 35 and ledger["reserved_minutes"] == 200
 
 
 async def test_paused_progress_is_versioned_without_reactivating_plan(client, private_desktop):

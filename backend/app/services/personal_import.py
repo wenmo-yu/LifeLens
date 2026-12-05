@@ -19,7 +19,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_profile import PersonalImportBatch, PersonalImportMessage
-from app.runtime.store import check_write_scope, scope
+from app.runtime.store import check_write_scope, dialect_insert, scope
 from app.schemas.personal_import import (
     ImportBatchRead,
     ImportCommit,
@@ -31,7 +31,8 @@ from app.schemas.personal_import import (
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
 MAX_ZIP_BYTES = 50 * 1024 * 1024
 MAX_ZIP_ENTRIES = 200
-MAX_MESSAGES = 5_000
+MAX_MESSAGES = 10_000
+INSERT_BATCH_SIZE = 80
 PERSONAL_IMPORT_DELETION = "personal-import-deletion"
 
 SECRET_PATTERNS = (
@@ -43,6 +44,11 @@ SECRET_PATTERNS = (
 
 class ImportError(ValueError):
     pass
+
+
+def _check_count(count: int) -> None:
+    if count > MAX_MESSAGES:
+        raise ImportError(f"单次最多导入 {MAX_MESSAGES} 条消息，请拆分文件后重新导入")
 
 
 @dataclass
@@ -153,8 +159,9 @@ def _parse_chatgpt(data: object, source_hash: str) -> ParsedSource:
     conversations = data.get("conversations") if isinstance(data, dict) else None
     if not isinstance(conversations, list):
         raise ImportError("未识别的 ChatGPT 导出格式，请提供包含 conversations 的 JSON")
+    _check_count(len(conversations))
     parsed = ParsedSource("chat", source_hash, len(conversations))
-    for conversation in conversations[:MAX_MESSAGES]:
+    for conversation in conversations:
         if not isinstance(conversation, dict):
             parsed.unsupported.append("跳过非对象会话")
             continue
@@ -186,9 +193,6 @@ def _parse_chatgpt(data: object, source_hash: str) -> ParsedSource:
                     primary.add(node)
                     node = mapping[node].get("parent")
         for key, entry in mapping.items():
-            if len(parsed.messages) >= MAX_MESSAGES:
-                parsed.unsupported.append("消息数量超过上限，已截断")
-                break
             if not isinstance(entry, dict):
                 continue
             message = entry.get("message")
@@ -197,6 +201,7 @@ def _parse_chatgpt(data: object, source_hash: str) -> ParsedSource:
             content = _parts_text(message.get("content"))
             if not content.strip():
                 continue
+            _check_count(len(parsed.messages) + 1)
             role = _role(message.get("author"))
             parsed.messages.append(_message(
                 conversation=conv_id,
@@ -218,8 +223,9 @@ def _parse_generic_messages(data: object, source_hash: str) -> ParsedSource:
         items = data
     if not isinstance(items, list):
         raise ImportError("JSON 需为消息数组或包含 conversations 的导出")
+    _check_count(len(items))
     parsed = ParsedSource("json", source_hash, 1)
-    for item in items[:MAX_MESSAGES]:
+    for item in items:
         if not isinstance(item, dict):
             parsed.unsupported.append("跳过非对象消息")
             continue
@@ -255,6 +261,7 @@ def _parse_markdown(text: str, source_hash: str) -> ParsedSource:
     def flush() -> None:
         content = "\n".join(lines).strip()
         if content:
+            _check_count(len(parsed.messages) + 1)
             parsed.messages.append(_message(
                 conversation="markdown", message_id=None, parent_id=None, role=role,
                 content=content, occurred_at=None, branch="default", primary=True,
@@ -450,41 +457,40 @@ async def commit_source(
     await session.flush()
 
     saved = 0
-    duplicates = 0
     proposal_ids: list[str] = []
-    for item in parsed.messages:
-        exists = await session.scalar(
-            select(PersonalImportMessage).where(
-                PersonalImportMessage.user_id == user_id,
-                PersonalImportMessage.identity == item.identity,
-                PersonalImportMessage.content_version == item.content_version,
-            )
-        )
-        if exists is not None:
-            duplicates += 1
+    for offset in range(0, len(parsed.messages), INSERT_BATCH_SIZE):
+        rows = [{
+            "id": str(uuid4()), "user_id": user_id, "batch_id": batch.id,
+            "identity": item.identity, "content_version": item.content_version,
+            "message_id": item.message_id, "parent_id": item.parent_id, "role": item.role,
+            "branch": item.branch, "occurred_at": item.occurred_at, "content": item.content,
+            "primary_branch": item.primary_branch,
+        } for item in parsed.messages[offset:offset + INSERT_BATCH_SIZE]]
+        inserted = set(await session.scalars(
+            dialect_insert(session, PersonalImportMessage).values(rows)
+            .on_conflict_do_nothing(index_elements=["user_id", "identity", "content_version"])
+            .returning(PersonalImportMessage.id)
+        ))
+        saved += len(inserted)
+        if not draft.create_proposals:
             continue
-        row = PersonalImportMessage(
-            id=str(uuid4()), user_id=user_id, batch_id=batch.id,
-            identity=item.identity, content_version=item.content_version,
-            message_id=item.message_id, parent_id=item.parent_id, role=item.role,
-            branch=item.branch, occurred_at=item.occurred_at, content=item.content,
-            primary_branch=item.primary_branch,
-        )
-        session.add(row)
-        saved += 1
-        if draft.create_proposals and item.role in {"user", "human", "我"} and item.primary_branch:
-            await session.flush()
+        for row in rows:
+            if (
+                row["id"] not in inserted or row["role"] not in {"user", "human", "我"}
+                or not row["primary_branch"]
+            ):
+                continue
             claim = await create_claim(session, user_id, {
                 "subject_key": "self_report.import",
                 "kind": "self_report",
-                "value": {"text": item.content[:2000]},
+                "value": {"text": row["content"][:2000]},
                 "date_precision": "unknown",
                 "privacy_scope": "sensitive",
-                "source_refs": [f"import:{batch.id}:{item.identity}"],
+                "source_refs": [f"import:{batch.id}:{row['identity']}"],
             }, approved=False)
             proposal_ids.append(claim.id)
     batch.summary = {**batch.summary, "proposal_ids": proposal_ids}
-    return batch_view(batch), saved, duplicates, proposal_ids
+    return batch_view(batch), saved, len(parsed.messages) - saved, proposal_ids
 
 
 async def purge_batches(session: AsyncSession, user_id: str) -> None:

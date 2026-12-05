@@ -29,6 +29,17 @@ class PersonalGoal(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class PersonalGoalVersion(Base):
+    __tablename__ = "personal_goal_versions"
+    __table_args__ = (Index("ix_personal_goal_versions_owner", "user_id", "known_at"),)
+
+    goal_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    known_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
 class PersonalDecision(Base):
     __tablename__ = "personal_decisions"
     __table_args__ = (

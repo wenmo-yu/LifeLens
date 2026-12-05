@@ -370,7 +370,9 @@ async def run_turn(
     pending_delegation: dict | None = None,
 ) -> None:
     state = _Run(run, list(messages), len(messages))
-    definitions = tool_registry.definitions()
+    definitions = tool_registry.definitions(
+        personal_read_enabled=bool(run.get("personal_read_enabled"))
+    )
     max_turns = min(get_settings().agent_max_turns, int(run.get("max_turns") or 12))
     start_turn = 0
 
@@ -573,6 +575,7 @@ async def serve(*, warm: bool) -> int:
                 "attempt": int(params.get("attempt", 1)),
                 "runtime_generation": bound["runtime_generation"],
                 "max_turns": params.get("max_turns", 12),
+                "personal_read_enabled": params.get("personal_read_enabled") is True,
             }
             respond(request_id, ok=True, result={"accepted": True})
             task = start_task(

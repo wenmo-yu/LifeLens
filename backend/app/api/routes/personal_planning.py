@@ -1,6 +1,6 @@
 """S3 目标、决策与多目标计划的私有工作区接口。"""
 
-from datetime import date, timedelta
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
@@ -35,6 +35,7 @@ from app.schemas.personal_planning import (
     PlanRead,
     PlanStatusInput,
 )
+from app.services import personal_calendar as calendar
 from app.services import personal_decision_model as decision_model
 from app.services import personal_planning as planning
 
@@ -44,6 +45,8 @@ router = APIRouter(prefix="/personal", default_response_class=PrivateJSONRespons
 def _error(exc: Exception) -> HTTPException:
     if isinstance(exc, LookupError):
         return HTTPException(404, str(exc))
+    if isinstance(exc, calendar.InvalidWeek):
+        return HTTPException(422, str(exc))
     return HTTPException(409, str(exc))
 
 
@@ -54,12 +57,6 @@ async def _save(db, command, owner: str, *args):
         return result
     except (planning.PlanConflict, ValueError, LookupError) as exc:
         raise _error(exc) from exc
-
-
-def _week(week: date) -> date:
-    if week.weekday() != 0 or week > date.max - timedelta(days=14):
-        raise HTTPException(422, "请选择这一周的星期一")
-    return week
 
 
 @router.get("/goals", response_model=list[GoalRead])
@@ -199,7 +196,12 @@ async def list_plans(
     week: Annotated[date | None, Query()] = None,
 ):
     owner = await personal_owner(db, authorization, "read")
-    return await planning.list_plans(db, owner, week=_week(week) if week else None)
+    try:
+        if week is not None:
+            await calendar.require_start(db, owner, week)
+        return await planning.list_plans(db, owner, week=week)
+    except calendar.InvalidWeek as exc:
+        raise _error(exc) from exc
 
 
 @router.get("/plans/{plan_id}", response_model=PlanRead)
@@ -213,7 +215,6 @@ async def read_plan(plan_id: str, db: Session, authorization: Auth = None):
 
 @router.post("/plans", status_code=201, response_model=PlanRead)
 async def save_plan_draft(payload: PlanInput, db: Session, authorization: Auth = None):
-    _week(payload.week_start)
     return await _save(
         db, planning.save_draft, await personal_owner(db, authorization, "write"), payload,
     )
@@ -230,7 +231,6 @@ async def update_plan_draft(payload: PlanDraftUpdate, db: Session, authorization
 async def activate_career_learning(
     payload: CareerActivation, db: Session, authorization: Auth = None,
 ):
-    _week(payload.week_start)
     return await _save(
         db, planning.activate_career_learning,
         await personal_owner(db, authorization, "write"), payload,
@@ -309,6 +309,8 @@ async def adopt_learning(
 
 @router.get("/plans/ledger/{week}")
 async def read_ledger(week: date, db: Session, authorization: Auth = None):
-    _week(week)
     owner = await personal_owner(db, authorization, "read")
-    return await planning.week_ledger_summary(db, owner, week)
+    try:
+        return await planning.week_ledger_summary(db, owner, week)
+    except calendar.InvalidWeek as exc:
+        raise _error(exc) from exc

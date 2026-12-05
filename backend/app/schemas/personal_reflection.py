@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.personal_profile import ClaimVersions
+
 PeriodType = Literal["week", "month", "year"]
 ArtifactType = Literal[
     "review_report", "personal_manual", "life_plan", "decision_memo", "context_pack"
@@ -37,6 +39,7 @@ class ReviewScheduleRead(BaseModel):
     period_start: date
     status: str
     model_authorized_until: datetime | None = None
+    latest_model_status: str | None = None
 
 
 class ReviewRevision(_Strict):
@@ -63,6 +66,7 @@ class ReviewRead(BaseModel):
 
 class ContextSelection(_Strict):
     claim_ids: list[str] = Field(default_factory=list, max_length=50)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
     goal_ids: list[str] = Field(default_factory=list, max_length=50)
     decision_ids: list[str] = Field(default_factory=list, max_length=50)
     review_id: str | None = None

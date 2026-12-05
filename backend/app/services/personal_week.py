@@ -1,10 +1,11 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.personal_calendar import PersonalCalendarRule
 from app.models.personal_week import PersonalWeek, PersonalWeekLog, PersonalWeekVersion
 from app.runtime.store import check_write_scope
 from app.schemas.personal_week import (
@@ -18,6 +19,7 @@ from app.schemas.personal_week import (
     WeekSource,
     WeekVersionRead,
 )
+from app.services import personal_calendar as calendar
 from app.services.personal_record import RecordConflict, read_record
 
 
@@ -71,15 +73,18 @@ async def read_week(
     week: date,
     revision: int | None = None,
 ) -> WeekRead:
+    window = await calendar.require_start(db, user_id, week)
     current = await db.get(PersonalWeek, (user_id, week))
     if current is None:
         if revision is not None:
             raise LookupError("找不到该周计划版本")
-        return WeekRead(week_start=week, revision=0)
+        return WeekRead(week_start=week, week_end=window.week_end, revision=0)
     effective = current.revision if revision is None else revision
     if effective > current.revision:
         raise LookupError("找不到该周计划版本")
-    view = WeekRead(week_start=week, revision=effective, time_zone=current.time_zone)
+    view = WeekRead(
+        week_start=week, week_end=window.week_end, revision=effective, time_zone=current.time_zone,
+    )
     if revision is None:
         view.draft_goal = current.draft_goal
         view.draft_source_revision = current.draft_source_revision
@@ -141,6 +146,7 @@ async def _for_write(
     revision: int,
 ) -> PersonalWeek | None:
     await check_write_scope(db, user_id)
+    await calendar.require_start(db, user_id, week)
     current = await db.get(PersonalWeek, (user_id, week))
     if (current.revision if current else 0) != revision:
         raise RecordConflict("本周数据已更新，请重新读取后再提交")
@@ -194,7 +200,9 @@ async def set_capacity(db: AsyncSession, owner: str, week: date, data: WeekCapac
         record = await read_record(db, owner, str(data.source_record_id))
         source = (str(record.id), record.revision)
     snapshot = await _latest_version(db, owner, week, current.revision) if current else None
-    current = current or _new_week(db, owner, week, data.time_zone)
+    rule = (await calendar.load(db, owner)).rule_for(week)
+    time_zone = data.time_zone if rule == calendar.LEGACY else rule.time_zone
+    current = current or _new_week(db, owner, week, time_zone)
     if current.draft_goal == data.goal:
         current.draft_goal = None
         current.draft_source_revision = None
@@ -295,7 +303,7 @@ async def log_action(db: AsyncSession, owner: str, week: date, data: WeekActual)
         action["id"] == str(data.action_id) for action in snapshot.actions
     ):
         raise LookupError("找不到本周行动")
-    if not week <= data.occurred_on < week + timedelta(days=7):
+    if not week <= data.occurred_on < (await calendar.require_start(db, owner, week)).week_end:
         raise ValueError("投入日期须在该周内")
     if data.occurred_on > datetime.now(ZoneInfo(current.time_zone)).date():
         raise ValueError("实际投入日期不能晚于今天")
@@ -330,9 +338,12 @@ async def save_adjustment(
     view = await read_week(db, owner, week, data.revision)
     if not view.logs:
         raise RecordConflict("请先记录本周投入")
-    following = week + timedelta(days=7)
+    rules = await calendar.load(db, owner)
+    following = rules.require_start(week).week_end
     draft = await db.get(PersonalWeek, (owner, following))
-    draft = draft or _new_week(db, owner, following, current.time_zone)
+    rule = rules.rule_for(following)
+    time_zone = current.time_zone if rule == calendar.LEGACY else rule.time_zone
+    draft = draft or _new_week(db, owner, following, time_zone)
     if draft.draft_goal == data.goal and draft.draft_source_revision == data.revision:
         return await read_week(db, owner, following)
     draft.revision += 1
@@ -373,5 +384,5 @@ async def export_week_data(db: AsyncSession, user_id: str) -> list[dict]:
 
 
 async def purge_weeks(db: AsyncSession, user_id: str) -> None:
-    for model in (PersonalWeekLog, PersonalWeekVersion, PersonalWeek):
+    for model in (PersonalWeekLog, PersonalWeekVersion, PersonalWeek, PersonalCalendarRule):
         await db.execute(delete(model).where(model.user_id == user_id))

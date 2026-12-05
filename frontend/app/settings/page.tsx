@@ -1,5 +1,7 @@
 "use client";
 
+import { PersonalCalendarSettings } from "./personal-calendar-settings";
+
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import {
   connectDesktopServer,
@@ -263,16 +265,7 @@ export default function SettingsPage() {
             </p>
           </div>
 
-          <div className="input-panel">
-            <div className="panel-title">
-              <h3>范围说明</h3>
-              <span>LOCAL</span>
-            </div>
-            <p>
-              以上设置都只作用于本机，不写业务库、不同步到其他设备。Agent 的工具权限、审批与
-              数据访问仍由服务端 scope 与工具账本决定，不受这里的开关影响。
-            </p>
-          </div>
+          <PersonalCalendarSettings />
         </div>
       </section>
       <SiteFooter />

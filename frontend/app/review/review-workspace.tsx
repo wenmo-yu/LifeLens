@@ -2,36 +2,19 @@
 
 import { SiteHeader } from "@/components/site-chrome";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
+import { claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   adoptModelReview, commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
-  generateArtifact, listArtifacts, listDecisions, listGoals, listMigrations, listReviews,
-  previewContextPack, previewMigration, readPersonalSpec, readReviewFreshness, reviseReview,
+  generateArtifact, listArtifacts, listMigrations, listReviews,
+  previewContextPack, previewMigration, readPersonalCalendar, readReviewFreshness, reviseReview,
   type ContextSelection, type MigrationBatch, type ModelReview, type PeriodicReview, type PersonalArtifact,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
+import { usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
 import disclosure from "./context-pack.module.css";
 import { ReviewSchedules } from "./review-schedules";
-
-const contextCategories = [
-  ["claim_ids", "已确认陈述"],
-  ["goal_ids", "目标"],
-  ["decision_ids", "决策"],
-] as const;
-
-function today() {
-  const now = new Date();
-  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-    .map((part) => String(part).padStart(2, "0")).join("-");
-}
-
-function mondayOf(day: string) {
-  const date = new Date(`${day}T12:00:00Z`);
-  const weekday = date.getUTCDay();
-  date.setUTCDate(date.getUTCDate() - ((weekday + 6) % 7));
-  return date.toISOString().slice(0, 10);
-}
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -43,6 +26,25 @@ function reviewAdvice(review: PeriodicReview) {
   const suggestion = value as { observations?: unknown[]; next_steps?: unknown[] };
   return [...(suggestion.observations ?? []), ...(suggestion.next_steps ?? [])]
     .filter((item): item is string => typeof item === "string");
+}
+
+function ReviewGoalSnapshot({ review }: { review: PeriodicReview }) {
+  const goals = review.input_snapshot.goals as
+    Array<{ id: string; title: string; status: string; revision: number }> | undefined;
+  const historical = Boolean(review.input_snapshot.goal_state_known_before);
+  const unknown = Number(review.summary.goal_state_unknown_count ?? 0);
+  if (!goals?.length && !unknown) return null;
+  const labels: Record<string, string> = {
+    draft: "草稿", active: "进行中", paused: "已暂停", completed: "已完成", archived: "已归档",
+  };
+  return <details>
+    <summary>{historical ? "周期目标快照" : "旧版复盘保存的目标"}</summary>
+    {!historical && <p>这份复盘采用生成时的目标状态。</p>}
+    {unknown > 0 && <p>{unknown} 个目标缺少当时的版本记录，历史状态待确认。</p>}
+    <ul>{goals?.map((goal) => <li key={goal.id}>
+      {goal.title} · {labels[goal.status] ?? goal.status} · 版本 {goal.revision}
+    </li>)}</ul>
+  </details>;
 }
 
 export function ReviewWorkspace() {
@@ -58,12 +60,15 @@ export function ReviewWorkspace() {
 
 function ReviewBody() {
   const modelAvailable = usePersonalModelCapability();
+  const calendar = usePersonalCalendar()?.data;
   const [reviews, setReviews] = useState<PeriodicReview[]>([]);
   const [artifacts, setArtifacts] = useState<PersonalArtifact[]>([]);
   const [migrations, setMigrations] = useState<MigrationBatch[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [reviewDate, setReviewDate] = useState<string | null>(null);
+  const reviewDay = reviewDate ?? calendar?.today ?? "";
   const [reportReviewId, setReportReviewId] = useState("");
   const [freshness, setFreshness] = useState<Record<string, boolean>>({});
 
@@ -101,10 +106,10 @@ function ReviewBody() {
     const values = new FormData(form);
     const type = String(values.get("period"));
     const start = String(values.get("start"));
-    const aligned = type === "week" ? mondayOf(start)
-      : type === "month" ? `${start.slice(0, 7)}-01`
-        : `${start.slice(0, 4)}-01-01`;
     await run(async () => {
+      const aligned = type === "week" ? (await readPersonalCalendar(start)).window.week_start
+        : type === "month" ? `${start.slice(0, 7)}-01`
+          : `${start.slice(0, 4)}-01-01`;
       await createReview({
         request_key: crypto.randomUUID(),
         period_type: type as "week" | "month" | "year",
@@ -114,6 +119,7 @@ function ReviewBody() {
         status: "confirmed",
       });
       form.reset();
+      setReviewDate(null);
     }, "周期复盘已生成，数字来自权威记录。");
   }
 
@@ -153,12 +159,13 @@ function ReviewBody() {
           <label>周期<select name="period" defaultValue="week">
             <option value="week">周</option><option value="month">月</option><option value="year">年</option>
           </select></label>
-          <label>起始日期<input name="start" type="date" required defaultValue={today()} /></label>
+          <label>周期内日期<input name="start" type="date" required value={reviewDay}
+            onChange={(event) => setReviewDate(event.target.value)} /></label>
           <label>观察与依据<textarea name="findings" rows={3} required maxLength={6000} /></label>
           <label>下周调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
-          <button type="submit">生成复盘</button>
+          <button type="submit" disabled={!reviewDay}>生成复盘</button>
         </form>
-        <ReviewSchedules defaultStart={mondayOf(today())} onRevoke={(schedule) => {
+        {calendar && <ReviewSchedules defaultStart={calendar.window.week_start} onRevoke={(schedule) => {
           setReviews((current) => current.map((row) => {
             const advice = row.input_snapshot.model_advice as { schedule_id?: string } | undefined;
             return advice?.schedule_id === schedule
@@ -166,13 +173,17 @@ function ReviewBody() {
               : row;
           }));
           setRefresh((version) => version + 1);
-        }} />
+        }} />}
         <ul className={styles.list}>{reviews.map((review) => <li key={review.id} id={`review-${review.id}`}>
           {review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
           {review.status === "superseded" && " · 历史版本"}
-          <p>计划 {review.summary.plan_count ?? 0} 份 · 行动 {review.summary.action_count ?? 0} 项
-            {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟</p>
+          <p>计划版本 {review.summary.plan_count ?? 0} 份 · 排定行动 {review.summary.scheduled_action_count ?? 0} 项
+            {" · "}有日志的行动 {review.summary.recorded_action_count ?? "旧版本未单列"}
+            {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟
+            {" · "}未知投入 {review.summary.unknown_actual_entries ?? 0} 条</p>
+          {typeof review.summary.count_basis === "string" && <p>{review.summary.count_basis}</p>}
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
+          <ReviewGoalSnapshot review={review} />
           <p className={styles.content}>{review.findings}</p>
           {!!reviewAdvice(review).length && <details>
             <summary>排程模型生成的建议</summary>
@@ -204,6 +215,7 @@ function ReviewBody() {
 
       <section className={styles.panel} aria-label="产物中心">
         <h2>产物中心</h2>
+        <p>说明书、规划报告和决策备忘录根据已保存资料生成结构化草稿，可编辑后导出。</p>
         <label className={styles.form}>复盘报告使用的周期
           <select value={reportReviewId} onChange={(event) => setReportReviewId(event.target.value)}>
             <option value="">使用近期统计</option>
@@ -224,10 +236,10 @@ function ReviewBody() {
               }), `${label}草稿已生成，可编辑后再导出。`);
             }}>生成{label}</button>)}
         </div>
-        {modelAvailable && reportReviewId && reviews.some((item) => (
-          item.id === reportReviewId && item.status === "confirmed"
-        )) && <PersonalModelTask<ModelReview> key={reportReviewId} label="预览 AI 复盘资料"
-          selection={{ operation: "review_analysis", source_id: reportReviewId }}
+        {modelAvailable && <PersonalModelTask<ModelReview> key={reportReviewId} label="预览 AI 复盘资料"
+          recoveryKey="lifelens:review-analysis"
+          selection={reviews.some((item) => item.id === reportReviewId && item.status === "confirmed")
+            ? { operation: "review_analysis", source_id: reportReviewId } : null}
           render={(task, result, finish) => <>
             <h3>AI 观察与建议</h3>
             <ul>{[...result.observations, ...result.next_steps].map((item, index) => <li key={index}>{item}</li>)}</ul>
@@ -266,48 +278,30 @@ function ContextPackForm({ reviews, onSaved }: {
   reviews: PeriodicReview[];
   onSaved: () => void;
 }) {
-  const [inputs, setInputs] = useState<Array<{ field: string; id: string; label: string }>>([]);
+  const [sources, setSources] = useState<SourceChoice[]>([]);
+  const [reviewId, setReviewId] = useState("");
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [selectedCount, setSelectedCount] = useState(0);
   const [preview, setPreview] = useState<{
     selection: ContextSelection; markdown: string; preview_hash: string;
   } | null>(null);
 
-  async function open() {
-    setBusy(true);
+  function open() {
     setMessage("");
-    try {
-      const [spec, goals, decisions] = await Promise.all([
-        readPersonalSpec(), listGoals(), listDecisions(),
-      ]);
-      setInputs([
-        ...[...spec.confirmed, ...spec.unknown_start]
-          .filter((claim) => claim.privacy_scope === "personal")
-          .map((claim) => ({ field: "claim_ids", id: claim.id, label: claim.excerpt })),
-        ...goals.map((goal) => ({ field: "goal_ids", id: goal.id, label: goal.title })),
-        ...decisions.map((decision) => ({
-          field: "decision_ids", id: decision.id, label: decision.question,
-        })),
-      ]);
-      setOpened(true);
-      setSelectedCount(0);
-    } catch (error) {
-      setMessage(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+    setSources([]);
+    setReviewId("");
+    setOpened(true);
   }
 
   async function renderPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
     const selection = {
-      claim_ids: data.getAll("claim_ids").map(String),
-      goal_ids: data.getAll("goal_ids").map(String),
-      decision_ids: data.getAll("decision_ids").map(String),
-      review_id: String(data.get("review_id") ?? "") || null,
+      claim_ids: sourceIds(sources, "claim"),
+      claim_versions: claimVersions(sources),
+      goal_ids: sourceIds(sources, "goal"),
+      decision_ids: sourceIds(sources, "decision"),
+      review_id: reviewId || null,
     };
     setBusy(true);
     setMessage("");
@@ -345,30 +339,13 @@ function ContextPackForm({ reviews, onSaved }: {
   return <div className={styles.form}>
     {message && <p role="status">{message}</p>}
     {opened ? <>
-      <form className={styles.form} onSubmit={(event) => { void renderPreview(event); }}
-        onChange={(event) => {
-          const selection = new FormData(event.currentTarget);
-          const count = contextCategories.reduce(
-            (sum, [field]) => sum + selection.getAll(field).length, 0,
-          );
-          setSelectedCount(count + Number(Boolean(selection.get("review_id"))));
-          setPreview(null);
-        }}>
+      <form className={styles.form} onSubmit={(event) => { void renderPreview(event); }}>
         <fieldset className={disclosure.choices} disabled={busy}>
           <legend>选择要放入上下文包的内容</legend>
-          {contextCategories.map(([field, label]) => {
-            const options = inputs.filter((item) => item.field === field);
-            if (!options.length) return null;
-            return <fieldset key={field}>
-              <legend>{label}</legend>
-              {options.map((item) => <label className={disclosure.choice} key={item.id}>
-                <input type="checkbox" name={field} value={item.id} />
-                <span>{item.label}</span>
-              </label>)}
-            </fieldset>;
-          })}
+          <PersonalSourcePicker purpose="export" limits={{ claim: 50, goal: 50, decision: 50 }}
+            selected={sources} initialSearch onChange={(items) => { setSources(items); setPreview(null); }} />
           <label>复盘观察
-            <select name="review_id">
+            <select value={reviewId} onChange={(event) => { setReviewId(event.target.value); setPreview(null); }}>
               <option value="">不包含</option>
               {reviews.filter((review) => review.status === "confirmed").map((review) =>
                 <option key={review.id} value={review.id}>{review.period_start} 至 {review.period_end}</option>,
@@ -377,7 +354,7 @@ function ContextPackForm({ reviews, onSaved }: {
           </label>
         </fieldset>
         <div className={styles.actions}>
-          <button type="submit" className="secondary" disabled={busy || !selectedCount}>预览实际正文</button>
+          <button type="submit" className="secondary" disabled={busy || (!sources.length && !reviewId)}>预览实际正文</button>
           <button type="button" className="secondary" disabled={busy} onClick={() => {
             setPreview(null);
             setOpened(false);
@@ -389,7 +366,7 @@ function ContextPackForm({ reviews, onSaved }: {
         <button type="button" disabled={busy} onClick={() => { void save(); }}>确认并保存</button>
       </>}
     </> : <button type="button" className="secondary" disabled={busy}
-      onClick={() => { void open(); }}>选择上下文包内容</button>}
+      onClick={open}>选择上下文包内容</button>}
   </div>;
 }
 
