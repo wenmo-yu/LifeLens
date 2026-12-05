@@ -18,6 +18,8 @@ LifeLens 是本地优先的开源个人成长工作台。整理经历和个人�
 
 可以从日常记录开始，设置本周容量、安排目标并记一次实际投入，再从复盘导出结果。配置受支持的模型后，手工任务可预览、授权与撤回。排程可单独授权发送周期统计，AI 建议由用户核对。模型质量和费用以所配置的服务为准。[合成资料演示](docs/release/SYNTHETIC_DEMO.md)
 
+个人说明书、规划报告和决策备忘录当前提供可编辑的结构化事实汇总。可选的 AI 复盘建议使用独立授权，周期统计以工作区记录为准。
+
 ## Windows 桌面和自托管 Web
 
 Windows 桌面和自托管 Web 使用同一套业务服务。桌面默认使用本机工作区，也可以连接已有的 Web 服务。Web 生产构建已通过登录态个人工作台验收。生产环境隔离、模型评测和安装候选状态见发布材料。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
@@ -52,4 +54,4 @@ LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。通�
 
 ## 发布候选状态
 
-候选版本、安装与升级、隐私数据流和逐项验收结果见发布文档。[发布候选文档](docs/release/README.md) · [场景矩阵](docs/release/SCENARIO_MATRIX.md) · [第二轮组合验收](docs/release/SECOND_AUDIT_Q_MATRIX.md)
+候选版本、安装与升级、隐私数据流和逐项验收结果见发布文档。[发布候选文档](docs/release/README.md) · [场景矩阵](docs/release/SCENARIO_MATRIX.md) · [第二轮组合验收](docs/release/SECOND_AUDIT_Q_MATRIX.md) · [第三轮组合验收](docs/release/THIRD_AUDIT_Z_MATRIX.md)
