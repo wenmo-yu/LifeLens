@@ -61,6 +61,43 @@ test("signed-in Agent sends the reviewed cross-page selection to the real runtim
   await expect(history).toContainText("合成跨页资料 12");
   await expect(history).toContainText("合成跨页资料 01");
   await expect(history).not.toContainText("合成跨页资料 11");
+
+  const claimPath = `${api}/personal/profile/claims`;
+  async function addClaim(text: string, dates: { valid_from?: string; valid_to?: string }) {
+    const created = await request.post(claimPath, {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: { subject_key: "reflection.note", kind: "reflection", value: { text },
+        source_refs: ["manual:profile"], allowed_purposes: ["self"], ...dates },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const { id, revision } = await created.json();
+    const confirmed = await request.post(`${claimPath}/${id}/decision`, {
+      headers, data: { revision, decision: "confirm" },
+    });
+    expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
+    return confirmed.json();
+  }
+  const historical = await addClaim("合成档案：过去的偏好", { valid_from: "2020-01-01", valid_to: "2022-01-01" });
+  const fresh = await addClaim("合成档案：现在的偏好", {});
+  await page.goto(`/profile?claim=${fresh.id}`);
+  await page.locator(`#claim-${fresh.id}`).getByRole("link", { name: "用本条陈述提问" }).click();
+  await page.getByLabel("会话标题").fill("历史资料预览验收");
+  await page.getByRole("button", { name: "新建会话" }).click();
+  await page.getByRole("button", { name: "加入档案中的陈述" }).click();
+  await expect(selected).toContainText("现在的偏好");
+  await expect(preview).toHaveCount(0);
+  await selected.getByRole("button", { name: /移除.*现在的偏好/ }).click();
+  await panel.getByLabel("本地检索").fill("过去的偏好");
+  await panel.getByLabel("起始日期").fill("2021-01-01");
+  await panel.getByLabel("结束日期").fill("2021-12-31");
+  await panel.getByRole("button", { name: "搜索我的资料" }).click();
+  await panel.getByRole("checkbox", { name: "合成档案：过去的偏好" }).check();
+  const sent = page.waitForRequest((message) => message.url().endsWith("/personal/sources/agent-preview"));
+  await panel.getByRole("button", { name: "预览本轮授权资料" }).click();
+  expect((await sent).postDataJSON().claim_versions).toEqual({ [historical.id]: historical.revision });
+  await expect(preview).toHaveValue(/过去的偏好/);
+  await expect(preview).toHaveValue(/2022-01-01/);
+  await expect(preview).not.toHaveValue(/现在的偏好/);
 });
 
 test("calendar preference survives reload and determines future planning windows", async ({ page }) => {

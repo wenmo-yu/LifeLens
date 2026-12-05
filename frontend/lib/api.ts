@@ -588,6 +588,8 @@ export type ClaimPurpose = "self" | "planning" | "export";
 export type ProfileClaim = {
   id: string;
   revision: number;
+  entity_revision?: number;
+  version_revision?: number;
   subject_key: string;
   kind: string;
   value: Record<string, unknown>;
@@ -672,8 +674,9 @@ export async function listProfileClaims(signal?: AbortSignal) {
   return (await localPersonalFetch("/profile/claims", { signal })).json() as Promise<ProfileClaim[]>;
 }
 
-export async function readProfileClaim(id: string, signal?: AbortSignal) {
-  return (await localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}`, { signal })).json() as Promise<ProfileClaim>;
+export async function readProfileClaim(id: string, signal?: AbortSignal, revision?: number) {
+  const version = revision === undefined ? "" : `?revision=${revision}`;
+  return (await localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}${version}`, { signal })).json() as Promise<ProfileClaim>;
 }
 
 export type PersonalSourceCandidate = {
@@ -682,6 +685,7 @@ export type PersonalSourceCandidate = {
   revision: number;
   time_basis: string;
   valid_at: string | null;
+  valid_to?: string | null;
   known_at: string | null;
   purpose: string;
   privacy_scope: string;
@@ -692,6 +696,7 @@ export type PersonalSourceCandidate = {
 export type PersonalAgentSelection = {
   purpose: ClaimPurpose;
   record_ids?: string[]; claim_ids?: string[]; goal_ids?: string[];
+  claim_versions?: Record<string, number>;
   decision_ids?: string[]; career_entry_ids?: string[]; ledger_week?: string;
 };
 
@@ -742,9 +747,9 @@ export function createProfileClaim(input: ProfileDraft, key: string) {
   }).then((response) => response.json() as Promise<ProfileClaim>);
 }
 
-export function decideProfileClaim(id: string, revision: number, decision: "confirm" | "reject") {
+export function decideProfileClaim(id: string, revision: number, decision: "confirm" | "reject", entityRevision?: number) {
   return localPersonalFetch(`/profile/claims/${encodeURIComponent(id)}/decision`, {
-    method: "POST", body: JSON.stringify({ revision, decision }),
+    method: "POST", body: JSON.stringify({ revision, decision, entity_revision: entityRevision }),
   }).then((response) => response.json() as Promise<ProfileClaim>);
 }
 
@@ -2102,9 +2107,9 @@ export type PersonalModelSelection =
   | { operation: "interview_followup" | "interview_extract"; source_id: string; question_ids: string[] }
   | { operation: "import_extract"; source_id: string; message_ids: string[] }
   | { operation: "plan_options"; week: string; goal_ids: string[]; plan_id?: string;
-    claim_ids?: string[]; decision_ids?: string[]; career_entry_ids?: string[] }
+    claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[]; career_entry_ids?: string[] }
   | { operation: "personal_briefing"; week: string; record_ids: string[]; goal_ids: string[];
-    claim_ids?: string[]; decision_ids?: string[]; career_entry_ids?: string[];
+    claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[]; career_entry_ids?: string[];
     question?: string; history_ids?: string[] }
   | { operation: PersonalRankingOperation; query: string; record_ids: string[] }
   | { operation: "review_analysis"; source_id: string };
@@ -2424,6 +2429,7 @@ export function listPersonalTimeline(query: URLSearchParams, signal?: AbortSigna
 }
 export type ContextSelection = {
   claim_ids: string[]; goal_ids: string[]; decision_ids: string[]; review_id: string | null;
+  claim_versions?: Record<string, number>;
 };
 export function previewContextPack(selection: ContextSelection) {
   return request<{ markdown: string; preview_hash: string }>("/personal/artifacts/context-preview", {

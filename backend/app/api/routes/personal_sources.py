@@ -46,11 +46,7 @@ async def search(
 async def preview_agent(payload: PersonalSourceSelection, db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "write")
     try:
-        selection = payload.model_dump(mode="json")
-        snapshot = await personal_tools.selection_snapshot(db, owner, selection)
-        target = personal_tools.agent_target()
-        fingerprint = personal_tools.snapshot_fingerprint(snapshot, target)
-        return {"snapshot": snapshot, "fingerprint": fingerprint, "target": target}
+        return await personal_tools.preview_selection(db, owner, payload.model_dump(mode="json"))
     except (LookupError, ValueError, execution.InvalidExecutionSpec) as exc:
         raise HTTPException(409, str(exc)) from exc
 

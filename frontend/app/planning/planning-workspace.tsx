@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { PersonalModelTask } from "@/components/personal-model-task";
 import { PlanningClaims } from "@/components/planning-claims";
+import { claimVersions, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { SourceReview, usePendingSources } from "@/components/source-review";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
@@ -89,7 +90,9 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [editingPlan, setEditingPlan] = useState<PersonalPlan | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [claimIds, setClaimIds] = useState<string[]>([]);
+  const [claims, setClaims] = useState<SourceChoice[]>([]);
+  const claimIds = sourceIds(claims, "claim");
+  const versions = claimVersions(claims);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -280,14 +283,15 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
     {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
       <h2>AI 方案比较</h2>
       <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
-      <PlanningClaims selected={claimIds} onChange={setClaimIds} />
+      <PlanningClaims selected={claims} onChange={setClaims} />
       <PersonalModelTask<PlanningOptions>
-        key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}:${claimIds.join(",")}`}
+        key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}:${JSON.stringify(versions)}`}
         recoveryKey={`lifelens:planning:${week}`}
         label="预览规划资料"
         selection={ledger && selected.length >= 1 && selected.length <= 6
           && selected.every((id) => !sourceReview.find("goal", id))
-          ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id, claim_ids: claimIds } : null}
+          ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id,
+            claim_ids: claimIds, claim_versions: versions } : null}
         render={(task, result, finish) => <>
           {!!result.pinned_actions.length && <p>保留已有投入的行动及其前置{" "}
             {result.pinned_actions.map((item) => item.title).join("、")}
@@ -329,6 +333,12 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
           <strong>{goal.title}</strong> · 优先级 {goal.priority} · {statusLabels[goal.status] ?? goal.status}
           <SourceReview source={sourceReview.find("goal", goal.id)} revision={goal.revision}
             disabled={busy} onConfirmed={sourceReview.clear} />
+          {sourceReview.find("goal", goal.id) && plans.some((plan) => plan.goal_ids.includes(goal.id)) &&
+            <ul className={styles.list} aria-label="本周关联计划">
+              {plans.filter((plan) => plan.goal_ids.includes(goal.id)).map((plan) => <li key={plan.id}>
+                <Link href={`#plan-${plan.id}`}>{plan.week_start} · 版本 {plan.revision} · {statusLabels[plan.status]}</Link>
+              </li>)}
+            </ul>}
           <details key={goal.revision}>
             <summary>编辑目标</summary>
             <form className={styles.form} onSubmit={(event) => {

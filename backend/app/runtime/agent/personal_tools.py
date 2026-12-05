@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -17,6 +17,7 @@ from app.services import personal_source_review as review
 
 MAX_SEARCH = 50
 MAX_SELECTED = 10
+PERSONAL_SELECTION_TTL = timedelta(minutes=15)
 _PURPOSE = {"self", "planning", "export"}
 SELECTION_FIELDS = {
     "record": "record_ids", "claim": "claim_ids", "goal": "goal_ids",
@@ -24,8 +25,9 @@ SELECTION_FIELDS = {
 }
 
 
-def _purpose(args: dict) -> str:
-    purpose = args.get("purpose", "self")
+def _purpose(args: dict, context=None) -> str:
+    selection = getattr(context, "personal_selection", None) or {}
+    purpose = args.get("purpose", selection.get("purpose", "self"))
     if purpose not in _PURPOSE:
         raise ValueError("未知的选材用途")
     return purpose
@@ -68,7 +70,7 @@ def _item(
 async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
     """Local, paginated source recall across the implemented personal domains."""
     query = str(args.get("query") or "").strip().casefold()
-    purpose = _purpose(args)
+    purpose = _purpose(args, _context)
     offset = args.get("offset", 0)
     limit = args.get("limit", 20)
     if (
@@ -86,12 +88,16 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
     if since is not None and until is not None and since > until:
         raise ValueError("起始日期不得晚于结束日期")
     pending = await review.pending_ids(db, owner)
+    selection = getattr(_context, "personal_selection", None)
 
     items: list[dict] = []
     if "claim" in allowed_types:
         # B307/Z12：按有效区间重叠检索历史陈述，已结束但落在查询窗口内的
         # 偏好也可被发现；无事件日期者按录入日检索并标注 date_basis。
-        claims = await profile.search_claims_overlapping(db, owner, since, until)
+        if selection is None:
+            claims = await profile.search_claims_overlapping(db, owner, since, until)
+        else:
+            claims = await _selected_claims(db, owner, selection, purpose)
         for row in claims:
             if not profile.allows_purpose(row, purpose):
                 continue
@@ -104,7 +110,8 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
                 privacy_scope=row.privacy_scope, excerpt=row.excerpt or str(row.value),
                 label=row.subject_key,
             )
-            entry["_date_matched"] = True  # interval overlap already applied
+            entry["valid_to"] = row.valid_to.isoformat() if row.valid_to else None
+            entry["_date_matched"] = selection is None  # interval overlap already applied
             items.append(entry)
     if "goal" in allowed_types:
         for row in await planning.list_goals(db, owner):
@@ -136,7 +143,6 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
                 label=str(row.get("title") or "职业条目"),
             ))
 
-    selection = getattr(_context, "personal_selection", None)
     if selection is not None:
         items = [
             item for item in items
@@ -161,7 +167,7 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
         )
 
     items = [item for item in items if matches(item)]
-    items.sort(key=lambda item: (item["source_type"], item["id"]))
+    items.sort(key=lambda item: (item["source_type"], item["id"], item["revision"]))
     page = items[offset:offset + limit]
     total = len(items)
     if "record" in allowed_types:
@@ -191,22 +197,24 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
 
 async def list_personal_claims(db, owner: str, args: dict, _context) -> dict:
     """Read explicitly selected confirmed claims with purpose/privacy enforcement."""
-    purpose = _purpose(args)
+    purpose = _purpose(args, _context)
     identifiers = _ids(args, "claim_ids")
-    if not identifiers:
-        return {"claims": []}
-    current = {
-        claim.id: claim for claim in await profile.list_claims(db, owner, claim_ids=identifiers)
-    }
-    result = []
-    for identifier in identifiers:
-        claim = current.get(identifier)
-        if claim is None or (
-            claim.approval_status != "confirmed" or not profile.allows_purpose(claim, purpose)
-        ):
-            raise LookupError("所选陈述不属于该用途")
-        result.append(profile.for_context(claim).model_dump(mode="json"))
-    return {"claims": result}
+    selection = getattr(_context, "personal_selection", None)
+    versions = (selection or args).get("claim_versions", {})
+    if selection is not None:
+        versions = {
+            identifier: versions[identifier] for identifier in identifiers if identifier in versions
+        }
+    claims = await _selected_claims(
+        db, owner, {"claim_ids": identifiers, "claim_versions": versions}, purpose,
+    )
+    return {"claims": [profile.for_context(item).model_dump(mode="json") for item in claims]}
+
+
+async def _selected_claims(db, owner: str, selection: dict, purpose: str):
+    return await profile.selected_claims(
+        db, owner, _ids(selection, "claim_ids"), purpose, selection.get("claim_versions"),
+    )
 
 
 async def read_personal_decisions(db, owner: str, args: dict, _context) -> dict:
@@ -232,7 +240,7 @@ async def read_career_entries(db, owner: str, args: dict, _context) -> dict:
 
 
 async def get_personal_context(db, owner: str, args: dict, _context) -> dict:
-    purpose = _purpose(args)
+    purpose = _purpose(args, _context)
     snapshot: dict = {}
     if "record_ids" in args:
         await review.require_current(db, owner, "record", _ids(args, "record_ids", 5))
@@ -242,7 +250,9 @@ async def get_personal_context(db, owner: str, args: dict, _context) -> dict:
         ]
         snapshot["records"] = [item.model_dump(mode="json") for item in items]
     if "claim_ids" in args:
-        snapshot.update(await list_personal_claims(db, owner, {**args, "purpose": purpose}, None))
+        snapshot.update(await list_personal_claims(
+            db, owner, {**args, "purpose": purpose}, _context,
+        ))
     if "goal_ids" in args:
         snapshot.update(await list_personal_goals(db, owner, args, None))
     if "decision_ids" in args:
@@ -272,8 +282,12 @@ async def get_resource_ledger(db, owner: str, args: dict, _context) -> dict:
 
 async def selection_snapshot(db, owner: str, selection: dict) -> dict:
     selected = {
-        field: selection[field] for field in SELECTION_FIELDS.values() if selection.get(field)
+        field: sorted(selection[field])
+        for field in SELECTION_FIELDS.values() if selection.get(field)
     }
+    if selection.get("claim_versions"):
+        selected.setdefault("claim_ids", [])
+        selected["claim_versions"] = selection["claim_versions"]
     snapshot = {}
     if selected:
         snapshot = await get_personal_context(
@@ -300,10 +314,39 @@ def agent_target() -> dict:
     return {"provider": provider, "model": model, "endpoint": endpoint}
 
 
-def snapshot_fingerprint(snapshot: dict, target: dict) -> str:
-    serialized = json.dumps([snapshot, target], ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+async def preview_selection(db, owner: str, selection: dict) -> dict:
+    snapshot = await selection_snapshot(db, owner, selection)
+    target = agent_target()
+    scope = {
+        "owner": owner, "purpose": _purpose(selection),
+        "source_types": sorted(set(selection.get("source_types", []))),
+        "claim_versions": selection.get("claim_versions", {}),
+    }
+    serialized = json.dumps(
+        [scope, snapshot, target], ensure_ascii=False, sort_keys=True, default=str,
+    )
+    return {
+        "snapshot": snapshot, "target": target,
+        "fingerprint": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
+    }
 
 
 async def selection_fingerprint(db, owner: str, selection: dict) -> str:
-    return snapshot_fingerprint(await selection_snapshot(db, owner, selection), agent_target())
+    return (await preview_selection(db, owner, selection))["fingerprint"]
+
+
+async def current_selection(db, run) -> bool:
+    state = run.payload or {}
+    selection = state.get("personal_selection")
+    expected = state.get("personal_snapshot")
+    if not selection or not expected:
+        return False
+    created = run.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    if datetime.now(UTC) - created >= PERSONAL_SELECTION_TTL:
+        return False
+    try:
+        return expected == await selection_fingerprint(db, run.user_id, selection)
+    except (LookupError, ValueError):
+        return False

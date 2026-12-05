@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AgentMessageBody } from "@/components/agent-message-body";
-import { briefingLimits, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
+import { briefingLimits, claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { PersonalBriefing } from "./personal-briefing";
@@ -32,6 +32,7 @@ import {
   markAgentNotificationsRead,
   previewAgentApproval,
   previewAgentSources,
+  readProfileClaim,
   retryAgentTask,
   searchAgentFacts,
   streamRun,
@@ -205,6 +206,7 @@ function AgentPersonalSources({ sources, includeLedger, preview, busy, onSources
     <button type="button" className="secondary" disabled={!sources.length && !includeLedger}
       onClick={() => onPreview({
         purpose: "self", record_ids: sourceIds(sources, "record"), claim_ids: sourceIds(sources, "claim"),
+        claim_versions: claimVersions(sources),
         goal_ids: sourceIds(sources, "goal"), decision_ids: sourceIds(sources, "decision"),
         career_entry_ids: sourceIds(sources, "career"), ledger_week: includeLedger ? week : undefined,
       })}>预览本轮授权资料</button>
@@ -222,6 +224,8 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
   const [input, setInput] = useState("");
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [selected, setSelected] = useState("");
+  const selectedRef = useRef("");
+  const [linkedClaim, setLinkedClaim] = useState<{ id: string; revision: number } | null>(null);
   const [personalOpen, setPersonalOpen] = useState(false);
   const [personalSources, setPersonalSources] = useState<SourceChoice[]>([]);
   const [includeLedger, setIncludeLedger] = useState(false);
@@ -229,6 +233,7 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
   const currentSelection: PersonalAgentSelection = {
     purpose: "self", record_ids: sourceIds(personalSources, "record"),
     claim_ids: sourceIds(personalSources, "claim"), goal_ids: sourceIds(personalSources, "goal"),
+    claim_versions: claimVersions(personalSources),
     decision_ids: sourceIds(personalSources, "decision"),
     career_entry_ids: sourceIds(personalSources, "career"),
     ledger_week: includeLedger ? workbenchWeek : undefined,
@@ -488,6 +493,7 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
 
   function select(id: string) {
     if (id === selected) return;
+    selectedRef.current = id;
     followHistory.current = true;
     scrollAnchor.current = null;
     setSelected(id);
@@ -502,6 +508,41 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
     setPersonalSources([]);
     setIncludeLedger(false);
     setSourcePreview(null);
+    const params = new URLSearchParams(window.location.search);
+    const claim = params.get("claim");
+    const version = Number(params.get("revision"));
+    if (signedIn && claim && /^[\da-f-]{36}$/i.test(claim) && Number.isSafeInteger(version) && version > 0) {
+      setLinkedClaim({ id: claim, revision: version });
+      setPersonalOpen(true);
+    }
+  }
+
+  async function addLinkedClaim() {
+    if (!linkedClaim || busy) return;
+    const signal = workspaceRequestSignal();
+    const sessionId = selected;
+    setBusy(true);
+    setError("");
+    try {
+      const claim = await readProfileClaim(linkedClaim.id, signal, linkedClaim.revision);
+      if (signal.aborted || selectedRef.current !== sessionId) return;
+      if (claim.approval_status !== "confirmed" || claim.known_to ||
+        (claim.allowed_purposes && !claim.allowed_purposes.includes("self"))) {
+        setError("档案中的陈述或用途已变化，请重新选材。");
+        return;
+      }
+      setPersonalSources((items) => [...items.filter((item) => item.kind !== "claim" || item.id !== claim.id), {
+        kind: "claim", id: claim.id, revision: linkedClaim.revision, text: claim.excerpt,
+      }]);
+      setLinkedClaim(null);
+      setSourcePreview(null);
+    } catch (caught) {
+      if (!signal.aborted && selectedRef.current === sessionId) {
+        setError(describeError(caught, "无法读取档案中的陈述。"));
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -787,6 +828,10 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
         {selected && <form className="agent-form" onSubmit={send}>
           {signedIn && <details open={personalOpen} onToggle={(event) => setPersonalOpen(event.currentTarget.open)}>
             <summary>为本轮选择个人资料</summary>
+            {personalOpen && linkedClaim && <button type="button" className="secondary"
+              disabled={busy || (!personalSources.some((item) => item.kind === "claim" && item.id === linkedClaim.id)
+                && sourceIds(personalSources, "claim").length >= (briefingLimits.claim ?? 0))}
+              onClick={() => void addLinkedClaim()}>加入档案中的陈述</button>}
             {personalOpen && <AgentPersonalSources key={selected} sources={personalSources} includeLedger={includeLedger}
               preview={sourcePreview} busy={busy}
               onSources={(value) => { setPersonalSources(value); setSourcePreview(null); }}

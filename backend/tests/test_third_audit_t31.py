@@ -8,10 +8,14 @@ be rejected too. The ordinary no-selection path stays compatible.
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
+from test_integrated_remediation import concurrent_sessions  # noqa: F401
 
+from app.models.run import RunEvent
 from app.runtime.agent import personal_tools, store
+from app.schemas.personal_profile import ClaimDraft
 from app.schemas.personal_record import RecordInput
-from app.services import personal_record
+from app.services import personal_profile, personal_record
 
 
 @pytest.mark.asyncio
@@ -83,3 +87,58 @@ async def test_ordinary_turn_without_selection_stays_compatible(session_factory)
             text="普通问题", request_key=str(uuid4()),
         )
         assert created and run.payload.get("personal_snapshot") is None
+
+
+async def test_fingerprint_binds_owner_and_purpose_with_identical_ledger(session_factory):
+    async with session_factory.begin() as db:
+        selected = {"ledger_week": "2026-12-07"}
+        original = await personal_tools.preview_selection(db, "owner", selected)
+        other_owner = await personal_tools.preview_selection(db, "other", selected)
+        other_purpose = await personal_tools.preview_selection(
+            db, "owner", {**selected, "purpose": "planning"},
+        )
+        assert original["snapshot"] == other_owner["snapshot"] == other_purpose["snapshot"]
+        assert len({item["fingerprint"] for item in (original, other_owner, other_purpose)}) == 3
+
+
+async def test_revoked_then_regranted_claim_cannot_settle_or_replay_draft(concurrent_sessions):  # noqa: F811
+    owner = "final-commit-owner"
+    async with concurrent_sessions.begin() as db:
+        session = await store.create_session(db, user_id=owner, title="受控会话")
+        claim = await personal_profile.create_claim(db, owner, ClaimDraft(
+            subject_key="reflection.note", kind="reflection", value={"text": "合成资料"},
+            allowed_purposes=["self"], source_refs=["manual:profile"],
+        ), approved=True)
+        selection = {"claim_ids": [claim.id], "claim_versions": {claim.id: claim.revision}}
+        fingerprint = await personal_tools.selection_fingerprint(db, owner, selection)
+        run, _ = await store.submit_turn(
+            db, user_id=owner, session_id=session.id, token_id=None, text="已预览",
+            request_key=str(uuid4()), personal_selection=selection,
+            personal_fingerprint=fingerprint,
+        )
+    async with concurrent_sessions.begin() as db:
+        running = await store.claim_agent_run(db, owner="synthetic-scheduler", max_running=1)
+        assert running is not None and running.run_id == run.id
+        generation = await store.bind_generation(db, claim=running)
+        await store.acknowledge(db, claim=running, generation=generation, slot_id="test")
+        await store.append_event(db, claim=running, generation=generation,
+                                 kind="message.delta", data={"text": "部分私密草稿"})
+    async with concurrent_sessions.begin() as db:
+        updated = await personal_profile.update_claim_use(
+            db, owner, claim.id, claim.entity_revision, allowed_purposes=[],
+        )
+        await personal_profile.update_claim_use(
+            db, owner, claim.id, updated.entity_revision, allowed_purposes=["self"],
+        )
+    async with concurrent_sessions.begin() as db:
+        settled = await store.settle(
+            db, claim=running, generation=generation, stop_reason="completed",
+            text="已过期的私密回答", usage={"input_tokens": 40},
+        )
+        assert (settled.status, settled.error_code) == ("failed", "personal_selection_changed")
+        assert settled.result["message"] == ""
+        assert settled.result["usage"] == {"input_tokens": 40}
+        messages = await store.read_messages(db, user_id=owner, session_id=session.id)
+        assert not any(item.role == "assistant" for item in messages)
+        events = await db.scalars(select(RunEvent).where(RunEvent.run_id == run.id))
+        assert not any(event.event_type == "message.delta" for event in events)

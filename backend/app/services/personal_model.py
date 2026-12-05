@@ -192,6 +192,10 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
         if any(ids.intersection(fields.get(personal_tools.SELECTION_FIELDS[kind], []))
                for kind, ids in pending.items()):
             raise Conflict("所选资料的来源已变化，请先回到原条目重新核对")
+    if isinstance(selection, (PlanSelection, BriefSelection)) and not (
+        selection.claim_versions.keys() <= set(_ids(selection.claim_ids))
+    ):
+        raise Conflict("陈述版本必须对应已选陈述")
     if isinstance(selection, InterviewSelection):
         current = await interview.read_interview(db, owner, str(selection.source_id))
         followup = selection.operation == "interview_followup"
@@ -242,6 +246,7 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
                 "career_entry_ids": _ids(selection.career_entry_ids),
             },
             run_id="personal-planning", selected_personal_read=True,
+            personal_selection={"purpose": "planning", "claim_versions": selection.claim_versions},
         )
         inputs.update(personal)
         if selection.plan_id is not None:
@@ -263,6 +268,7 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
             result = await tools.invoke(
                 db, user_id=owner, name=name, args=args, run_id="personal-briefing",
                 selected_personal_read=True,
+                personal_selection={"claim_versions": selection.claim_versions},
             )
             if name == "get_resource_ledger":
                 snapshot["ledger"] = result
@@ -616,7 +622,7 @@ async def recover(db: AsyncSession, actor: Principal, task_id: str) -> dict:
         state["adopted_candidates"] = [
             AdoptedCandidate.model_validate(target).model_dump()
             for target in task.authorization.get("applied_targets", [])
-            if "index" in target and target.get("source_status") != "stale"
+            if "index" in target and target.get("source_status") not in {"stale", "withdrawn"}
         ]
     current_status = public_status(task)
     if task.status in ACTIVE_TASK_STATUSES and current_status != task.status:
@@ -661,6 +667,11 @@ async def forget_recoverable_source(
     rows = list(await db.scalars(select(Task).where(
         Task.user_id == owner, Task.operation.in_((*RECOVERABLE_OPERATIONS, *ranking.OPERATIONS)),
     )))
+    target_kinds = {
+        "record_ids": {"event", "capacity_source"}, "goal_ids": {"goal"},
+        "decision_ids": {"decision"}, "career_entry_ids": {"career"},
+        "claim_ids": {"preference", "reflection"},
+    }.get(selection_field, set())
     affected = {
         task.id for task in rows
         if ids.intersection((task.selection or {}).get(selection_field, []))
@@ -675,6 +686,21 @@ async def forget_recoverable_source(
         affected.update(next_turns)
     for task in rows:
         if task.id not in affected:
+            receipts = task.authorization.get("applied_targets", [])
+            if any(item.get("kind") in target_kinds and item.get("id") in ids for item in receipts):
+                task.authorization = {
+                    **{key: value for key, value in task.authorization.items()
+                       if key not in {"saved_result", "source_snapshot"}},
+                    "applied_targets": [
+                        {**{key: item[key] for key in ("index", "approval_digest", "source_item")
+                            if key in item},
+                         "source_status": "withdrawn"}
+                        if item.get("kind") in target_kinds and item.get("id") in ids else item
+                        for item in receipts
+                    ],
+                }
+                if task.status == "completed":
+                    task.status = "revoked"
             continue
         if task.operation == "plan_options" and task.authorization.get("applied_plan"):
             await planning.withdraw_model_plan(
@@ -806,7 +832,9 @@ async def adopt_extraction(
     digests = {entry.index: _digest(entry.model_dump(mode="json")) for entry in data.selected}
     for index in set(receipts) & digests.keys():
         receipt = receipts[index]
-        if receipt["approval_digest"] != digests[index] or receipt.get("source_status") == "stale":
+        if receipt["approval_digest"] != digests[index] or receipt.get("source_status") in {
+            "stale", "withdrawn",
+        }:
             raise Conflict("候选已按其他内容确认，或来源已变化")
     pending = [entry for entry in data.selected if entry.index not in receipts]
     if not pending:
@@ -861,7 +889,9 @@ async def mark_source_stale(
                 "source_review_key": str(uuid4()),
                 "stale_reason": "来源已修正，请用户复核后再保留",
             }
-            if source_item is None or target.get("source_item") == source_item
+            if target.get("source_status") != "withdrawn" and (
+                source_item is None or target.get("source_item") == source_item
+            )
             else target
             for target in targets
         ]
@@ -883,12 +913,16 @@ async def forget_source(
     for task in rows:
         targets = task.authorization.get("applied_targets", [])
         for target in targets:
-            if source_item is None or target["source_item"] == source_item:
+            if target.get("source_status") != "withdrawn" and (
+                source_item is None or target.get("source_item") == source_item
+            ):
                 await adoption.forget_candidate(db, owner, target)
         if source_item is None:
             await db.delete(task)
         elif targets:
             task.authorization = {
                 **task.authorization,
-                "applied_targets": [item for item in targets if item["source_item"] != source_item],
+                "applied_targets": [
+                    item for item in targets if item.get("source_item") != source_item
+                ],
             }

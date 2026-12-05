@@ -87,7 +87,7 @@ async def decide_claim(
     owner = await personal_owner(db, authorization, "write")
     try:
         claim = await profile.decide_claim(
-            db, owner, str(claim_id), payload.revision, payload.decision
+            db, owner, str(claim_id), payload.revision, payload.decision, payload.entity_revision,
         )
         await db.commit()
     except (LookupError, profile.ClaimError) as exc:

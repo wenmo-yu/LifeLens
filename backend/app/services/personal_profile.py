@@ -72,6 +72,8 @@ def _view(row: PersonalClaim, version: PersonalClaimVersion) -> ClaimRead:
     return ClaimRead(
         id=version.claim_id,
         revision=version.revision,
+        entity_revision=row.revision,
+        version_revision=version.revision,
         subject_key=version.subject_key,
         kind=row.kind,  # type: ignore[arg-type]
         value=version.value,
@@ -312,6 +314,7 @@ async def _supersede(
             ):
                 preserved.append((new_valid_to, version.valid_to))
         if not preserved:
+            claim.revision += 1
             continue
         latest = await session.scalar(
             select(PersonalClaimVersion.revision)
@@ -319,7 +322,7 @@ async def _supersede(
             .order_by(PersonalClaimVersion.revision.desc())
             .limit(1)
         )
-        revision = latest or 0
+        revision = max(claim.revision, latest or 0)
         for valid_from, valid_to in preserved:
             revision += 1
             session.add(PersonalClaimVersion(
@@ -401,25 +404,17 @@ async def search_claims_overlapping(
     values when the search window intersects their valid interval, and labels
     the date basis for values without an event date.
     """
+    if since is None and until is None:
+        claims = await list_claims(session, user_id)
+        return [item for item in claims if item.approval_status == "confirmed"]
     result: list[ClaimRead] = []
-    latest_by_claim: dict[str, tuple[PersonalClaim, PersonalClaimVersion]] = {}
     for row, version in await _versions(session, user_id):
-        # Historical recall intentionally includes ended values: take the
-        # currently-known (not superseded) version of each claim.
         if version.approval_status != "confirmed" or version.known_to is not None:
             continue
-        prior = latest_by_claim.get(row.id)
-        if prior is None or version.revision > prior[1].revision:
-            latest_by_claim[row.id] = (row, version)
-    for row, version in latest_by_claim.values():
-        if version.valid_from is not None and version.valid_to is not None:
-            start, end = version.valid_from, version.valid_to
-        elif version.valid_from is not None:
-            start, end = version.valid_from, date.max
-        else:
-            # No event date: fall back to the recording date, explicitly labelled.
-            start = end = _utc(version.known_from).date()
-        if since is not None and end <= since:
+        if since is not None and version.valid_to is not None and version.valid_to <= since:
+            continue
+        start = version.valid_from or _utc(version.known_from).date()
+        if version.valid_from is None and since is not None and start < since:
             continue
         if until is not None and start > until:
             continue
@@ -436,7 +431,10 @@ async def list_claims(
     strict_history: bool = False,
     claim_ids: list[str] | None = None,
 ) -> list[ClaimRead]:
-    valid_at = valid_at or date.today()
+    if valid_at is None:
+        from app.services.personal_calendar import load
+
+        valid_at = (await load(session, user_id)).today(datetime.now(UTC))
     known_at = _utc(known_at) if known_at else datetime.now(UTC)
     items = await _versions(session, user_id, claim_ids)
     matched = _matching(items, valid_at, known_at, strict_history=strict_history)
@@ -473,12 +471,36 @@ async def read_claim(
     return _view(row, selected)
 
 
+async def selected_claims(
+    session: AsyncSession, user_id: str, identifiers: list[str], purpose: str,
+    versions: dict[str, int] | None = None,
+) -> list[ClaimRead]:
+    """Resolve exact knowledge fragments for explicit selections; older clients use today's view."""
+    versions = versions or {}
+    if not versions.keys() <= set(identifiers):
+        raise ClaimError("陈述版本必须对应已选陈述")
+    unpinned = [identifier for identifier in identifiers if identifier not in versions]
+    current = {
+        item.id: item for item in await list_claims(session, user_id, claim_ids=unpinned)
+    } if unpinned else {}
+    result = []
+    for identifier in identifiers:
+        item = (await read_claim(session, user_id, identifier, versions[identifier])
+                if identifier in versions else current.get(identifier))
+        if (item is None or item.known_to is not None or item.approval_status != "confirmed"
+                or not allows_purpose(item, purpose)):
+            raise LookupError("所选陈述版本或用途已变化，请重新选择")
+        result.append(item)
+    return result
+
+
 async def decide_claim(
     session: AsyncSession,
     user_id: str,
     claim_id: str,
     revision: int,
     decision: str,
+    entity_revision: int | None = None,
 ) -> ClaimRead:
     await check_write_scope(session, user_id)
     row = await session.scalar(
@@ -496,7 +518,7 @@ async def decide_claim(
             PersonalClaimVersion.revision == revision,
         )
     )
-    if current is None:
+    if current is None or current.known_to is not None:
         raise ClaimError("陈述版本不存在")
     latest = await session.scalar(
         select(PersonalClaimVersion.revision)
@@ -504,7 +526,9 @@ async def decide_claim(
         .order_by(PersonalClaimVersion.revision.desc())
         .limit(1)
     )
-    if revision != latest:
+    if (entity_revision is None and revision != latest) or (
+        entity_revision is not None and row.revision != entity_revision
+    ):
         raise ClaimError("陈述已在其他窗口处理，请重新读取")
     now = datetime.now(UTC)
     current.known_to = now
@@ -518,7 +542,7 @@ async def decide_claim(
         .order_by(PersonalClaimVersion.revision.desc())
         .limit(1)
     )
-    row.revision = (latest_revision or 0) + 1
+    row.revision = max(row.revision, latest_revision or 0) + 1
     version = PersonalClaimVersion(
         claim_id=row.id, revision=row.revision, user_id=user_id,
         subject_key=row.subject_key, value=current.value,
@@ -717,14 +741,9 @@ async def _withdraw_claims(
 
 
 async def spec_view(session: AsyncSession, user_id: str, today: date | None = None) -> SpecRead:
-    # B306：允许调用方传入账户业务时钟下的“今天”，默认仍用服务器日期以兼容
-    # 既有调用；路由层统一使用账户时区。
-    today = today or date.today()
-    # S08：说明书与 context 共用 _matching，避免“当前有效”在两个投影中含义不同。
-    matched = _matching(await _versions(session, user_id), today, datetime.now(UTC))
     confirmed = [
-        _view(row, version) for row, version in matched
-        if version.approval_status == "confirmed"
+        item for item in await list_claims(session, user_id, today)
+        if item.approval_status == "confirmed"
     ]
     unknown = [item for item in confirmed if item.valid_from is None]
     refs = {ref for item in confirmed for ref in item.source_refs}

@@ -4,6 +4,7 @@ export type SelectionLike = {
   purpose?: string;
   record_ids?: string[];
   claim_ids?: string[];
+  claim_versions?: Record<string, number>;
   goal_ids?: string[];
   decision_ids?: string[];
   career_entry_ids?: string[];
@@ -19,6 +20,7 @@ export function selectionKey(selection: SelectionLike): string {
   const normalized = {
     purpose: selection.purpose ?? "self",
     ledger_week: selection.ledger_week ?? null,
+    claim_versions: Object.entries(selection.claim_versions ?? {}).sort(([a], [b]) => a.localeCompare(b)),
     ids: Object.fromEntries(ID_FIELDS.map((field) => [
       field, [...new Set(selection[field] ?? [])].sort(),
     ])),

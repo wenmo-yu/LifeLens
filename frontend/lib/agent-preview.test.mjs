@@ -13,6 +13,10 @@ test("selectionKey changes when purpose, ids or ledger change", () => {
   assert.notEqual(selectionKey(base), selectionKey({ ...base, purpose: "planning" }));
   assert.notEqual(selectionKey(base), selectionKey({ ...base, record_ids: ["b"] }));
   assert.notEqual(selectionKey(base), selectionKey({ ...base, ledger_week: "2026-11-30" }));
+  assert.notEqual(
+    selectionKey({ claim_ids: ["a"], claim_versions: { a: 1 } }),
+    selectionKey({ claim_ids: ["a"], claim_versions: { a: 2 } }),
+  );
 });
 
 test("preview expires on session, account, selection change or TTL", () => {

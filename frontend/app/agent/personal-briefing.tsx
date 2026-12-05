@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PersonalModelTask, usePersonalModelCapabilities } from "@/components/personal-model-task";
 import { PlanningClaims } from "@/components/planning-claims";
 import {
-  briefingLimits, PersonalSourcePicker, SourceCheckbox, sourceIds, type SourceChoice,
+  briefingLimits, claimVersions, PersonalSourcePicker, SourceCheckbox, sourceIds, type SourceChoice,
 } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
@@ -55,7 +55,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
   const [error, setError] = useState("");
   const [selection, setSelection] = useState<PersonalModelSelection | null>(null);
   const [planning, setPlanning] = useState<Extract<PersonalModelSelection, { operation: "plan_options" }> | null>(null);
-  const [planningClaims, setPlanningClaims] = useState<string[]>([]);
+  const [planningClaims, setPlanningClaims] = useState<SourceChoice[]>([]);
   const [rankSelection, setRankSelection] = useState<PersonalModelSelection | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -106,7 +106,8 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
     setSelection({
       operation: "personal_briefing", week: calendar.data.window.week_start,
       record_ids: recordIds, goal_ids: goalIds,
-      claim_ids: claimIds, decision_ids: decisionIds, career_entry_ids: careerIds,
+      claim_ids: claimIds, claim_versions: claimVersions(selected),
+      decision_ids: decisionIds, career_entry_ids: careerIds,
       question: question || undefined,
     });
   }
@@ -213,7 +214,9 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
       </>} />}
     {planning && <PlanningClaims selected={planningClaims} onChange={setPlanningClaims} />}
     {available && <PersonalModelTask<PlanningOptions> recoveryKey={`${recovery}:plan`}
-      selection={planning && { ...planning, claim_ids: planningClaims }}
+      key={JSON.stringify([planning, claimVersions(planningClaims)])}
+      selection={planning && { ...planning, claim_ids: sourceIds(planningClaims, "claim"),
+        claim_versions: claimVersions(planningClaims) }}
       label="预览助理规划资料" render={(task, result) =>
         <AgentPlanApproval task={task} result={result} />} />}
   </div>;

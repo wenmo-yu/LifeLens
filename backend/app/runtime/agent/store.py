@@ -24,7 +24,7 @@ from app.models.agent import AgentApproval, AgentMessage, AgentSession
 from app.models.evidence import Evidence
 from app.models.multi import AgentTask
 from app.models.run import TERMINAL, AgentRun, RunEvent
-from app.runtime.agent import context, continuation, execution
+from app.runtime.agent import context, continuation, execution, personal_tools
 from app.runtime.agent.capability import Capability
 from app.runtime.store import (
     ACTIVE_QUEUE,
@@ -259,8 +259,6 @@ async def submit_turn(
         "session_id": session_id, "text": text, "user_input_pending": True, "retry_failures": 0,
     }
     if personal_selection:
-        from app.runtime.agent import personal_tools
-
         # B301/Z01：选材存在时必须先预览并携带匹配的指纹。服务端不再静默
         # 为省略指纹的调用方生成指纹，否则绕过「先预览、后发送」契约。
         if not personal_fingerprint:
@@ -639,6 +637,11 @@ async def append_event(
     run, _ = await require_active_execution(session, claim, generation=generation, lock=True)
     if generation != (run.result or {}).get("acknowledged", {}).get("runtime_generation"):
         raise StaleClaim("runtime_generation does not match the acknowledged bind")
+    private_turn = (run.payload or {}).get("personal_selection")
+    if private_turn and kind in {"message.delta", "message.completed"}:
+        # The user can replay persisted SSE events even after a failed run. Publish
+        # selected-source answers only through the authorization-checked commit.
+        return run.event_seq
     return await _append(session, run, claim, kind, data, generation=generation)
 
 
@@ -661,6 +664,12 @@ async def settle(
         raise StaleClaim("Cannot settle a run from a stale runtime generation")
     model_state = run.payload or {}
     usage = model_state.get("model_usage") or usage
+    if model_state.get("personal_selection"):
+        current = await personal_tools.current_selection(session, run)
+        if not current:
+            stop_reason, error, text, citations = "failed", "personal_selection_changed", "", []
+        if not usage and model_state.get("model_calls"):
+            usage = {"usage_known": False}
     role = (run.payload or {}).get("role") or {}
     schema = role.get("output_schema") or {}
     if stop_reason == "completed" and not execution.valid_output(schema, text):

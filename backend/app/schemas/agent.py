@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.personal_profile import ClaimVersions
+
 
 class SessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -51,6 +53,7 @@ class PersonalSourceSelection(BaseModel):
     )
     record_ids: list[str] = Field(default_factory=list, max_length=5)
     claim_ids: list[str] = Field(default_factory=list, max_length=10)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
     goal_ids: list[str] = Field(default_factory=list, max_length=6)
     decision_ids: list[str] = Field(default_factory=list, max_length=10)
     career_entry_ids: list[str] = Field(default_factory=list, max_length=10)

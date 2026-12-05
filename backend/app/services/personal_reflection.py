@@ -16,7 +16,7 @@ from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_planning import PersonalDecisionModelTask, PersonalPlan, PersonalPlanLog
-from app.models.personal_profile import PersonalClaim
+from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.models.personal_record import PersonalRecord
 from app.models.personal_reflection import (
     PersonalArtifact,
@@ -91,7 +91,8 @@ async def _snapshot(
     goals = [item for item in goals if item["id"] not in unverified_goals]
     decisions = [
         item for item in await planning.list_decisions(db, user_id)
-        if item.created_at.date() <= end and item.id not in pending.get("decision", set())
+        if item.created_at.astimezone(ZoneInfo(time_zone)).date() <= end
+        and item.id not in pending.get("decision", set())
     ]
     week_starts = rules.intersecting(start, end)
     first_week = week_starts[0]
@@ -121,20 +122,24 @@ async def _snapshot(
     # 的陈述不得混入历史。当前状态单列，历史不虚构快照。
     pending_claims = pending.get("claim", set())
     claim_views = await profile.list_claims(db, user_id, valid_at=end, known_at=cutoff)
-    claims = [
-        {
+    historical = end < rules.today(_now())
+    unknown_claims = 0
+    claims = []
+    for item in claim_views:
+        if (item.privacy_scope != "personal" or item.approval_status != "confirmed"
+                or item.id in pending_claims):
+            continue
+        if historical and item.valid_from is None:
+            unknown_claims += 1
+            continue
+        claims.append({
             "id": item.id,
             "revision": item.revision,
             "subject_key": item.subject_key,
             "excerpt": item.excerpt,
             "valid_from": item.valid_from.isoformat() if item.valid_from else None,
             "known_from": item.known_from.isoformat(),
-        }
-        for item in claim_views
-        if item.privacy_scope == "personal"
-        and item.approval_status == "confirmed"
-        and item.id not in pending_claims
-    ]
+        })
     logs = await db.scalars(select(PersonalPlanLog).join(
         PersonalPlan, PersonalPlan.id == PersonalPlanLog.plan_id,
     ).where(
@@ -147,14 +152,16 @@ async def _snapshot(
     # S12/Q14：只有曾激活的计划版本代表真实排期；从未激活的草稿行动不能进入
     # 执行率和行动数量。真实投入仍以日志为准，不因计划状态改变而消失。
     activated_plans = [plan for plan in in_period if plan.was_activated]
-    action_ids = {
+    scheduled_ids = {
         ("plan", action["id"]) for plan in activated_plans for action in plan.actions
     }
+    scheduled_ids.update(("week", str(action.id)) for week in week_views for action in week.actions)
+    recorded_ids = set()
     completed_ids = set()
     known_minutes = unknown_entries = 0
     for log in logs:
         identity = ("plan", log.action_id)
-        action_ids.add(identity)
+        recorded_ids.add(identity)
         if log.completed:
             completed_ids.add(identity)
         known_minutes += log.actual_minutes or 0
@@ -164,7 +171,7 @@ async def _snapshot(
             if not start <= log.occurred_on <= end:
                 continue
             identity = ("week", str(log.action_id))
-            action_ids.add(identity)
+            recorded_ids.add(identity)
             if log.completed:
                 completed_ids.add(identity)
             known_minutes += log.actual_minutes or 0
@@ -187,22 +194,24 @@ async def _snapshot(
         "plan_count": len(in_period),
         "status_basis": "目标按截止时已知版本；决策为当前状态；投入按发生日统计",
         "activated_plan_count": len(activated_plans),
+        "scheduled_plan_count": len({plan.logical_key for plan in activated_plans}),
         "draft_plan_count": len(in_period) - len(activated_plans),
         "active_plan_count": sum(1 for plan in activated_plans if plan.status == "active"),
-        "scheduled_action_count": sum(len(plan.actions) for plan in activated_plans),
-        "action_count": len(action_ids),
+        "scheduled_action_count": len(scheduled_ids),
+        "recorded_action_count": len(recorded_ids),
+        "action_count": len(scheduled_ids | recorded_ids),
         "completed_action_count": len(completed_ids),
         "known_actual_minutes": known_minutes,
         "unknown_actual_entries": unknown_entries,
         "count_basis": (
-            "plan_count 含草稿与历史版本；scheduled_action_count 仅计曾激活计划的排定行动；"
-            "action_count 含仅有真实日志的普通周行动，跨周按相交周去重；未知分钟不计为 0，"
-            "因此这些数字不构成精确期间执行率"
+            "排定行动取相交周的普通周计划与曾激活计划，按行动身份去重。"
+            "有投入的行动与完成数按周期内日志计算，未知分钟单列。"
         ),
         "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
         "capacity_basis": "相交周窗口的整周容量之和",
         "needs_replan_weeks": sum(1 for item in ledgers if item["needs_replan"]),
         "claim_count": len(claims),
+        "claim_unknown_start_count": unknown_claims,
     }
     return {
         "schema_version": SCHEMA_VERSION,
@@ -429,6 +438,7 @@ async def _generate_content(
              if not goal_ids.intersection(item.goal_ids)]
     if review:
         await require_review_sources(db, user_id, review)
+        await _require_exportable_claims(db, user_id, _review_claim_ids(review.input_snapshot))
         snapshot = dict(review.input_snapshot)
     else:
         rules = await calendar.load(db, user_id)
@@ -518,11 +528,15 @@ async def _generate_content(
         source_refs = [item.id for item in decisions]
     elif artifact_type == "review_report":
         summary = snapshot.get("summary", {})
+        recorded = (
+            f"有日志的行动 {summary['recorded_action_count']} 项"
+            if "recorded_action_count" in summary else f"行动 {summary.get('action_count', 0)} 项"
+        )
         lines.extend([
             f"周期：{snapshot.get('period_start')} 至 {snapshot.get('period_end')}",
             f"计划版本 {summary.get('plan_count', 0)} 份（含草稿与历史版本）· "
             f"正式排定行动 {summary.get('scheduled_action_count', 0)} 项 · "
-            f"记录到的行动 {summary.get('action_count', 0)} 项 · "
+            f"{recorded} · "
             f"已完成 {summary.get('completed_action_count', 0)} 项",
             f"已知实际投入 {summary.get('known_actual_minutes', 0)} 分钟 · "
             f"未知投入 {summary.get('unknown_actual_entries', 0)} 条（不计为 0）",
@@ -539,7 +553,7 @@ async def _generate_content(
         if review:
             source_refs.append(review.id)
         manifest["inputs"] = [
-            {"type": category, "id": item["id"], "revision": item.get("revision")}
+            {"type": category[:-1], "id": item["id"], "revision": item.get("revision")}
             for category in ("claims", "goals", "decisions", "plans")
             for item in snapshot.get(category, [])
         ]
@@ -556,18 +570,24 @@ async def preview_context_pack(
     if (pending.get("goal", set()).intersection(selection.goal_ids)
         or pending.get("decision", set()).intersection(selection.decision_ids)):
         raise ReflectionConflict("所选资料待复核，请打开原条目核对后再导出")
-    if selection.claim_ids:
-        spec = await profile.spec_view(db, user_id)
-        claims = {
-            item.id: item for item in spec.confirmed if _exportable_claim(item)
-        }
-        for claim_id in dict.fromkeys(selection.claim_ids):
-            item = claims.get(claim_id)
-            if item is None:
+    if selection.claim_ids or selection.claim_versions:
+        try:
+            claims = await profile.selected_claims(
+                db, user_id, list(dict.fromkeys(selection.claim_ids)), "export",
+                selection.claim_versions,
+            )
+        except (LookupError, profile.ClaimError) as exc:
+            raise ReflectionConflict("所选陈述已不可用于上下文包") from exc
+        for item in claims:
+            if not _exportable_claim(item):
                 raise ReflectionConflict("所选陈述已不可用于上下文包")
             category = {"hypothesis": " · 假设", "intention": " · 意向"}.get(item.kind, "")
-            lines.extend([f"## 个人陈述{category}", item.excerpt, ""])
-            inputs.append({"type": "claim", "id": item.id, "revision": item.revision})
+            period = f"有效期：{item.valid_from or '起始未知'} 至 {item.valid_to or '无结束日期'}"
+            lines.extend([f"## 个人陈述{category}", item.excerpt, period, ""])
+            inputs.append({
+                "type": "claim", "id": item.id, "revision": item.revision,
+                "entity_revision": item.entity_revision, "known_from": item.known_from.isoformat(),
+            })
     for goal_id in dict.fromkeys(selection.goal_ids):
         goal = await planning.read_goal(db, user_id, goal_id)
         lines.extend(["## 目标", f"{goal.title}（{goal.status}）", ""])
@@ -585,6 +605,7 @@ async def preview_context_pack(
         if review.status != "confirmed":
             raise ReflectionConflict("请选择已确认的复盘")
         await require_review_sources(db, user_id, review)
+        await _require_exportable_claims(db, user_id, _review_claim_ids(review.input_snapshot))
         lines.extend(["## 复盘观察", review.findings, ""])
         inputs.append({"type": "review", "id": review.id, "revision": review.revision})
     if not inputs:
@@ -717,12 +738,37 @@ def _exportable_claim(claim) -> bool:
     return claim.privacy_scope == "personal" and profile.allows_purpose(claim, "export")
 
 
+def _review_claim_ids(snapshot: dict) -> set[str]:
+    return {str(item["id"]) for item in snapshot.get("claims", [])
+            if isinstance(item, dict) and "id" in item}
+
+
+async def _require_exportable_claims(db, owner: str, required: set[str], legacy_refs=()) -> None:
+    reference_ids = required | set(legacy_refs)
+    if not reference_ids:
+        return
+    claims = (await db.scalars(select(PersonalClaim).where(
+        PersonalClaim.user_id == owner, PersonalClaim.id.in_(reference_ids),
+        PersonalClaim.deleted_at.is_(None),
+    ))).all()
+    if not required <= {claim.id for claim in claims} or any(
+        not _exportable_claim(claim) for claim in claims
+    ):
+        raise ReflectionConflict("此版本含不可导出的陈述，请用当前资料重新生成")
+    pending = await db.scalar(select(PersonalClaimVersion.claim_id).where(
+        PersonalClaimVersion.user_id == owner, PersonalClaimVersion.claim_id.in_(reference_ids),
+        PersonalClaimVersion.known_to.is_(None), PersonalClaimVersion.approval_status == "proposed",
+    ).limit(1))
+    if pending is not None:
+        raise ReflectionConflict("该版本包含待复核陈述，请核对来源或重新生成")
+
+
 async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> None:
     """B309/Z15/Z16: verify the *current* disclosure of every dependency.
 
     Historical text may be kept, but re-export must walk typed dependencies
     recursively (review -> claims/goals/decisions/records), not only direct IDs.
-    Old artifacts missing references stay viewable but refuse to re-export.
+    Legacy source references are checked when their entity type can be resolved.
     """
     inputs = [
         item for item in artifact.input_manifest.get("inputs", [])
@@ -730,13 +776,18 @@ async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> Non
     ]
     typed: dict[str, set[str]] = {}
     for item in inputs:
-        typed.setdefault(str(item.get("type") or "unknown"), set()).add(str(item["id"]))
+        kind = str(item.get("type") or "unknown")
+        if kind in {"claims", "goals", "decisions", "plans"}:
+            kind = kind[:-1]
+        typed.setdefault(kind, set()).add(str(item["id"]))
     for identifier in artifact.source_refs or []:
         typed.setdefault("unknown", set()).add(str(identifier))
 
     pending = await source_review.pending_ids(db, user_id)
     claim_ids: set[str] = set(typed.get("claim", set()))
     review_ids = set(typed.get("review", set()))
+    if review_id := artifact.input_manifest.get("review_id"):
+        review_ids.add(str(review_id))
 
     # Expand selected reviews into their authoritative snapshot dependencies.
     for review_id in review_ids:
@@ -752,8 +803,7 @@ async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> Non
                 if isinstance(item, dict) and "id" in item:
                     key = "claim" if category == "claims" else category[:-1]
                     typed.setdefault(key, set()).add(str(item["id"]))
-        claim_ids |= {str(item["id"]) for item in snapshot.get("claims", [])
-                      if isinstance(item, dict) and "id" in item}
+        claim_ids |= _review_claim_ids(snapshot)
 
     # Every pending dependency blocks re-export, after expansion.
     for kind, ids in typed.items():
@@ -769,16 +819,7 @@ async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> Non
     # This also catches legacy artifacts whose manifest omits a claim but whose
     # source_refs were extended; review/plan/decision ids never match the claim
     # table, so they are safely ignored here.
-    reference_ids = set(claim_ids) | set(artifact.source_refs or [])
-    if reference_ids:
-        claims = (await db.scalars(select(PersonalClaim).where(
-            PersonalClaim.user_id == user_id, PersonalClaim.id.in_(reference_ids),
-            PersonalClaim.deleted_at.is_(None),
-        ))).all()
-        real_claims = {claim.id for claim in claims}
-        exportable = {claim.id for claim in claims if _exportable_claim(claim)}
-        if exportable != real_claims:
-            raise ReflectionConflict("此版本含不可导出的陈述，请用当前资料重新生成")
+    await _require_exportable_claims(db, user_id, claim_ids, artifact.source_refs)
 
 
 def render_artifact(artifact, export_format: str) -> tuple[str, str]:

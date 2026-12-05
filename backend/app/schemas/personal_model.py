@@ -17,6 +17,7 @@ from app.schemas.personal_profile import (
     ClaimKind,
     ClaimPurpose,
     ClaimUse,
+    ClaimVersions,
     DatePrecision,
     SubjectKey,
 )
@@ -46,6 +47,7 @@ class PlanSelection(_Strict):
     goal_ids: list[UUID] = Field(min_length=1, max_length=6)
     plan_id: UUID | None = None
     claim_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
     decision_ids: list[UUID] = Field(default_factory=list, max_length=5)
     career_entry_ids: list[UUID] = Field(default_factory=list, max_length=5)
 
@@ -61,6 +63,7 @@ class BriefSelection(_Strict):
     record_ids: list[UUID] = Field(default_factory=list, max_length=5)
     goal_ids: list[UUID] = Field(default_factory=list, max_length=6)
     claim_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
     decision_ids: list[UUID] = Field(default_factory=list, max_length=5)
     career_entry_ids: list[UUID] = Field(default_factory=list, max_length=5)
     question: Note | None = None

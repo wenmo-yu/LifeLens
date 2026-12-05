@@ -18,6 +18,7 @@ ClaimKind = Literal[
 DatePrecision = Literal["day", "month", "year", "unknown"]
 PrivacyScope = Literal["personal", "sensitive"]
 ClaimPurpose = Literal["self", "planning", "export"]
+ClaimVersions = Annotated[dict[str, Annotated[int, Field(ge=1, strict=True)]], Field(max_length=50)]
 SubjectKey = Annotated[
     str, StringConstraints(min_length=3, max_length=120, pattern=r"^[a-z][a-z0-9_.+-]*$"),
 ]
@@ -67,6 +68,8 @@ class ClaimDraft(ClaimUse):
 class ClaimRead(BaseModel):
     id: str
     revision: int
+    entity_revision: int
+    version_revision: int
     subject_key: str
     kind: ClaimKind
     value: dict[str, object]
@@ -88,6 +91,7 @@ class ClaimDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     revision: int = Field(ge=1)
+    entity_revision: int | None = Field(default=None, ge=1)
     decision: Literal["confirm", "reject"]
 
 

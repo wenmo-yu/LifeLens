@@ -2,7 +2,7 @@
 
 import { SiteHeader } from "@/components/site-chrome";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
-import { PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
+import { claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   adoptModelReview, commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
@@ -177,8 +177,11 @@ function ReviewBody() {
         <ul className={styles.list}>{reviews.map((review) => <li key={review.id} id={`review-${review.id}`}>
           {review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
           {review.status === "superseded" && " · 历史版本"}
-          <p>计划 {review.summary.plan_count ?? 0} 份 · 行动 {review.summary.action_count ?? 0} 项
-            {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟</p>
+          <p>计划版本 {review.summary.plan_count ?? 0} 份 · 排定行动 {review.summary.scheduled_action_count ?? 0} 项
+            {" · "}有日志的行动 {review.summary.recorded_action_count ?? "旧版本未单列"}
+            {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟
+            {" · "}未知投入 {review.summary.unknown_actual_entries ?? 0} 条</p>
+          {typeof review.summary.count_basis === "string" && <p>{review.summary.count_basis}</p>}
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <ReviewGoalSnapshot review={review} />
           <p className={styles.content}>{review.findings}</p>
@@ -212,6 +215,7 @@ function ReviewBody() {
 
       <section className={styles.panel} aria-label="产物中心">
         <h2>产物中心</h2>
+        <p>说明书、规划报告和决策备忘录根据已保存资料生成结构化草稿，可编辑后导出。</p>
         <label className={styles.form}>复盘报告使用的周期
           <select value={reportReviewId} onChange={(event) => setReportReviewId(event.target.value)}>
             <option value="">使用近期统计</option>
@@ -294,6 +298,7 @@ function ContextPackForm({ reviews, onSaved }: {
     event.preventDefault();
     const selection = {
       claim_ids: sourceIds(sources, "claim"),
+      claim_versions: claimVersions(sources),
       goal_ids: sourceIds(sources, "goal"),
       decision_ids: sourceIds(sources, "decision"),
       review_id: reviewId || null,

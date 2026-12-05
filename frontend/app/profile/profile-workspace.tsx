@@ -47,14 +47,14 @@ const allPurposes = ["self", "planning", "export"] as const;
 function UseEditor({ claim, onDone, onError }: {
   claim: ProfileClaim; onDone: (note: string) => void; onError: (note: string) => void;
 }) {
-  const [purposes, setPurposes] = useState<string[]>(claim.allowed_purposes ?? []);
+  const [purposes, setPurposes] = useState<string[]>(claim.allowed_purposes ?? [...allPurposes]);
   const [sensitive, setSensitive] = useState(claim.privacy_scope === "sensitive");
   const [busy, setBusy] = useState(false);
   const effective = sensitive ? purposes.filter((item) => item === "self") : purposes;
   async function save() {
     setBusy(true);
     try {
-      const updated = await updateProfileClaimUse(claim.id, claim.revision, {
+      const updated = await updateProfileClaimUse(claim.id, claim.entity_revision ?? claim.revision, {
         privacy_scope: sensitive ? "sensitive" : "personal",
         allowed_purposes: [...effective],
       });
@@ -300,7 +300,7 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
                     <span>生效 {claim.valid_from ?? "起始未知"}</span>
                     <span>{claim.privacy_scope === "sensitive" ? "敏感" : "一般"}</span>
                   </div>
-                  <details>
+                  <details key={claim.entity_revision ?? claim.revision}>
                     <summary>版本与来源</summary>
                     {claim.allowed_purposes && <p>允许用途 · {claim.allowed_purposes.length
                       ? claim.allowed_purposes.map((use) => useTitles[use]).join("、") : "仅在档案查看"}</p>}
@@ -312,19 +312,34 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
                       onError={setError} />}
                   </details>
                   <div className={styles.actions}>
+                    {claim.approval_status === "confirmed" && !claim.known_to &&
+                      (claim.allowed_purposes === null || claim.allowed_purposes?.includes("self")) &&
+                      <Link href={`/agent?claim=${encodeURIComponent(claim.id)}&revision=${claim.version_revision ?? claim.revision}`}>
+                        用本条陈述提问
+                      </Link>}
                     {claim.approval_status === "proposed" && <>
                       <button className={styles.button} disabled={busy}
-                        onClick={() => void run(() => decideProfileClaim(claim.id, claim.revision, "confirm"), "已确认陈述。")}>
+                        onClick={() => void run(() => decideProfileClaim(
+                          claim.id, claim.version_revision ?? claim.revision, "confirm", claim.entity_revision,
+                        ), "已确认陈述。")}>
                         确认
                       </button>
                       <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
-                        onClick={() => void run(() => decideProfileClaim(claim.id, claim.revision, "reject"), "已拒绝候选。")}>
+                        onClick={() => void run(() => decideProfileClaim(
+                          claim.id, claim.version_revision ?? claim.revision, "reject", claim.entity_revision,
+                        ), "已拒绝候选。")}>
                         拒绝
                       </button>
                     </>}
                     <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
-                      onClick={() => void run(() => deleteProfileClaim(claim.id, claim.revision), "陈述已撤回。")}>
-                      撤回
+                      onClick={() => {
+                        if (window.confirm("撤回该陈述及其所有有效区间和关联产物？")) {
+                          void run(() => deleteProfileClaim(
+                            claim.id, claim.entity_revision ?? claim.revision,
+                          ), "陈述已撤回。");
+                        }
+                      }}>
+                      撤回整条陈述
                     </button>
                   </div>
                 </div>

@@ -9,7 +9,6 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from anyio import CancelScope
@@ -36,36 +35,17 @@ from app.runtime.agent import (
     mcp_execution,
     model,
     multi,
-    personal_tools,
     roles,
     store,
     tools,
 )
 from app.runtime.agent import context as agent_context
+from app.runtime.agent.personal_tools import current_selection as _current_personal_selection
 
 router = APIRouter()
 Session = Annotated[AsyncSession, Depends(get_session)]
 CapabilityHeader = Annotated[str | None, Header(alias="X-Agent-Capability")]
 MAX_STORED_TOOL_RESULT_BYTES = 4_000_000
-PERSONAL_SELECTION_TTL = timedelta(minutes=15)
-
-
-async def _current_personal_selection(session: AsyncSession, run: AgentRun) -> bool:
-    payload = run.payload or {}
-    expected = payload.get("personal_snapshot")
-    selection = payload.get("personal_selection")
-    if not expected or not selection:
-        return False
-    created = run.created_at
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
-    if datetime.now(UTC) - created >= PERSONAL_SELECTION_TTL:
-        return False
-    try:
-        current = await personal_tools.selection_fingerprint(session, run.user_id, selection)
-        return expected == current
-    except (LookupError, ValueError):
-        return False
 
 
 class ModelMessage(BaseModel):
@@ -417,6 +397,11 @@ async def complete(
             model_settings = settings.model_copy(update={
                 "agent_model_max_tokens": grant, "agent_model_name": model_name,
             })
+            if personal_selection:
+                _, active, _, _ = await _capability(session, capability)
+                if not await _current_personal_selection(session, active):
+                    raise HTTPException(409, "Personal sources changed before dispatch")
+                await session.rollback()
             upstream = model.stream_provider(
                 messages, offered, provider=provider, settings=model_settings,
             )
