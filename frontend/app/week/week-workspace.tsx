@@ -1,32 +1,17 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   listPersonalRecords, readPersonalRecord, readPersonalWeek, saveWeekActual, saveWeekAdjustment,
   saveWeekCapacity, saveWeekPlan, type PersonalRecord, type WeekPlan,
 } from "@/lib/api";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
 
 type DraftAction = { key: string; id: string | null; title: string; minutes: number; locked: boolean };
-
-function localDay() {
-  const date = new Date();
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, "0")).join("-");
-}
-
-function shiftDay(day: string, offset: number) {
-  const date = new Date(day + "T12:00:00Z");
-  date.setUTCDate(date.getUTCDate() + offset);
-  return date.toISOString().slice(0, 10);
-}
-
-function mondayOf(day: string) {
-  const weekday = new Date(day + "T12:00:00Z").getUTCDay();
-  return shiftDay(day, -((weekday + 6) % 7));
-}
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -48,24 +33,31 @@ export function WeekWorkspace() {
 
 function WeekRoute() {
   const fromWeek = useSearchParams().get("week") ?? "";
-  const date = new Date(`${fromWeek}T12:00:00Z`);
-  const monday = /^\d{4}-\d{2}-\d{2}$/.test(fromWeek) && Number.isFinite(date.getTime())
-    ? mondayOf(fromWeek) : mondayOf(localDay());
-  return <WeekNavigation key={monday} initialWeek={monday} />;
+  return <WeekNavigation key={fromWeek} initialDay={fromWeek} />;
 }
 
-function WeekNavigation({ initialWeek }: { initialWeek: string }) {
-  const [monday, setMonday] = useState(initialWeek);
+function WeekNavigation({ initialDay }: { initialDay: string }) {
+  const [day, setDay] = useState(initialDay);
+  const result = usePersonalCalendar(day || undefined);
+  const window = result?.data?.window;
   return <>
-    <label>选择一周 <input type="date" value={monday} onChange={(event) => {
-      if (event.target.value) setMonday(mondayOf(event.target.value));
+    <label>选择一周 <input type="date" value={day || window?.week_start || ""} onChange={(event) => {
+      setDay(event.target.value);
     }} /></label>
-    <p>从 {monday} 至 {shiftDay(monday, 6)}</p>
-    <WeekPageContent key={monday} monday={monday} onOpenNext={() => setMonday(shiftDay(monday, 7))} />
+    {result?.error && <p role="alert" className={styles.error}>{result.error}</p>}
+    {!result && <p role="status">正在读取周历…</p>}
+    {window && <>
+      <p>从 {window.week_start} 至 {shiftCalendarDay(window.week_end, -1)} · {window.time_zone}</p>
+      <Link href="/settings#personal-calendar">时区与周起始设置</Link>
+      <WeekPageContent key={window.week_start} weekStart={window.week_start}
+        timeZone={window.time_zone} onOpenNext={() => setDay(window.week_end)} />
+    </>}
   </>;
 }
 
-function WeekPageContent({ monday, onOpenNext }: { monday: string; onOpenNext: () => void }) {
+function WeekPageContent({ weekStart, timeZone, onOpenNext }: {
+  weekStart: string; timeZone: string; onOpenNext: () => void;
+}) {
   const [week, setWeek] = useState<WeekPlan | null>(null);
   const [sources, setSources] = useState<PersonalRecord[]>([]);
   const [refresh, setRefresh] = useState(0);
@@ -74,7 +66,7 @@ function WeekPageContent({ monday, onOpenNext }: { monday: string; onOpenNext: (
 
   useEffect(() => {
     const controller = new AbortController();
-    void Promise.all([readPersonalWeek(monday, undefined, controller.signal),
+    void Promise.all([readPersonalWeek(weekStart, undefined, controller.signal),
       listPersonalRecords(0, 50, controller.signal)]).then(([current, records]) => {
       if (controller.signal.aborted) return;
       setWeek(current);
@@ -84,7 +76,7 @@ function WeekPageContent({ monday, onOpenNext }: { monday: string; onOpenNext: (
       if (!controller.signal.aborted) setError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [monday, refresh]);
+  }, [weekStart, refresh]);
 
   return <>
     <div className={styles.actions}>
@@ -93,14 +85,14 @@ function WeekPageContent({ monday, onOpenNext }: { monday: string; onOpenNext: (
     </div>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {week && <WeekForms key={week.revision} week={week} sources={sources} onSaved={setWeek}
+    {week && <WeekForms key={week.revision} week={week} timeZone={timeZone} sources={sources} onSaved={setWeek}
       onNotice={setNotice}
       onOpenNext={onOpenNext} onRefresh={() => setRefresh((value) => value + 1)} />}
   </>;
 }
 
-function WeekForms({ week, sources, onSaved, onNotice, onOpenNext, onRefresh }: {
-  week: WeekPlan; sources: PersonalRecord[]; onSaved: (week: WeekPlan) => void;
+function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onRefresh }: {
+  week: WeekPlan; timeZone: string; sources: PersonalRecord[]; onSaved: (week: WeekPlan) => void;
   onNotice: (message: string) => void; onOpenNext: () => void; onRefresh: () => void;
 }) {
   const monday = week.week_start;
@@ -166,8 +158,8 @@ function WeekForms({ week, sources, onSaved, onNotice, onOpenNext, onRefresh }: 
     }
   }
 
-  const today = localDay();
-  const end = shiftDay(monday, 6);
+  const today = todayInZone(week.time_zone ?? timeZone);
+  const end = shiftCalendarDay(week.week_end, -1);
   const defaultDate = today >= monday && today <= end ? today : monday;
 
   return <>
@@ -177,7 +169,7 @@ function WeekForms({ week, sources, onSaved, onNotice, onOpenNext, onRefresh }: 
         <h2>本周容量和目标</h2>
         {week.draft_goal && <p>从上周保存的调整草稿：{week.draft_goal}</p>}
         <form className={styles.form} onSubmit={(event) => { void submit(event, (values) => saveWeekCapacity(monday, {
-          revision: week.revision, time_zone: week.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+          revision: week.revision, time_zone: week.time_zone ?? timeZone,
           capacity_minutes: Number(values.get("capacity")), goal: String(values.get("goal")),
           source_record_id: String(values.get("source") ?? "") || null,
         }), "已保存本周容量和目标。"); }}>

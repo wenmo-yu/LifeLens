@@ -1,12 +1,15 @@
 import asyncio
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import httpx
 import pytest
+from sqlalchemy import select
+from test_integrated_remediation import concurrent_sessions  # noqa: F401
 
 from app.core.config import get_settings
+from app.models.personal_planning import PersonalDecisionModelTask
 from app.schemas.personal_planning import DecisionModelConsent
 from app.schemas.personal_reflection import ReviewScheduleInput
 from app.security.auth import Principal, create_access_token
@@ -546,6 +549,74 @@ async def test_recurring_review_requires_model_consent_and_clears_draft_advice(
         drafts = await reflection.list_reviews(db, owner)
         latest = next(item for item in drafts if item.period_start == date(2026, 12, 7))
         assert "model_advice" not in latest.input_snapshot
+
+
+async def test_q22_competing_schedulers_fence_model_switch_and_abandoned_send(
+    concurrent_sessions, personal_model_output, monkeypatch,  # noqa: F811
+):
+    output, calls = personal_model_output
+    output.update(observations=["合成观察"], next_steps=["校对"])
+    owner = "competing-review-workers"
+    async with concurrent_sessions() as db:
+        token, _ = await create_access_token(db, user_id=owner, name="owner", scopes=["manage"])
+        actor = Principal(owner, token.id, tuple(token.scopes))
+        schedule = await reflection.save_review_schedule(db, owner, ReviewScheduleInput(
+            period_type="week", period_start=date(2026, 11, 23), status="active",
+        ))
+        preview = await scheduled_model.preview(db, owner, schedule.id, 30)
+        await scheduled_model.change_grant(db, actor, schedule.id, 30, DecisionModelConsent(
+            request_key=key(), confirmed=True, fingerprint=preview["fingerprint"],
+        ))
+        await reflection.trigger_due_reviews(db, today=date(2026, 11, 30))
+        await db.commit()
+
+    provider_factory = decision_model._provider
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+
+    def delayed(target):
+        provider = provider_factory(target)
+        send = provider.generate_json_with_usage
+
+        async def wait_after_send(**kwargs):
+            result = await send(**kwargs)
+            arrived.set()
+            await release.wait()
+            return result
+
+        provider.generate_json_with_usage = wait_after_send
+        return provider
+
+    monkeypatch.setattr(decision_model, "_provider", delayed)
+    workers = [
+        asyncio.create_task(scheduled_model.process_one(concurrent_sessions)) for _ in range(2)
+    ]
+    try:
+        await asyncio.wait_for(arrived.wait(), 10)
+        done, _ = await asyncio.wait(workers, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        assert len(done) == 1 and len(calls) == 1
+        monkeypatch.setenv("AI_MODEL", "replacement-scheduled-model")
+        get_settings.cache_clear()
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*workers), 10)
+    async with concurrent_sessions() as db:
+        reviews = await reflection.list_reviews(db, owner)
+        assert len(reviews) == 1 and "model_advice" not in reviews[0].input_snapshot
+        task = await db.scalar(select(PersonalDecisionModelTask).where(
+            PersonalDecisionModelTask.user_id == owner,
+            PersonalDecisionModelTask.operation == scheduled_model.OPERATION,
+        ))
+        assert task.status == "failed"
+        # Simulate an orphaned admitted row after a Worker exits without committing.
+        task.status = "admitted"
+        task.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await db.commit()
+    assert not await scheduled_model.process_one(concurrent_sessions)
+    assert len(calls) == 1
+    async with concurrent_sessions() as db:
+        schedules = await reflection.list_review_schedules(db, owner)
+        assert schedules[0].latest_model_status == "unknown"
 
 
 async def test_decision_private_data_has_no_dispatch_without_task_consent(

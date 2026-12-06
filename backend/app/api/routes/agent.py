@@ -166,6 +166,11 @@ async def submit_turn(
 ):
     principal = await _authorize(session, payload.user_id, authorization, "write")
     settings = get_settings()
+    if payload.personal_selection is not None and (
+        principal.token_id is None or not {"read", "manage"}.intersection(principal.scopes)
+        or not (settings.personal_workspace_enabled or settings.desktop_user_id)
+    ):
+        raise HTTPException(403, "个人资料选材需要已认证的读写工作区")
     unavailable_sandbox = (
         settings.agent_sandbox == "appcontainer" and not settings.agent_sandbox_runtime
     )
@@ -181,6 +186,11 @@ async def submit_turn(
             user_id=payload.user_id,
             session_id=session_id,
             text=payload.text,
+            personal_selection=(
+                payload.personal_selection.model_dump(mode="json")
+                if payload.personal_selection is not None else None
+            ),
+            personal_fingerprint=payload.personal_fingerprint,
             token_id=principal.token_id,
             request_key=idempotency_key or str(uuid4()),
             accept_new=accept_new,

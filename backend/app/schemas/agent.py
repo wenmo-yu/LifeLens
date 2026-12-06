@@ -1,7 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.personal_profile import ClaimVersions
 
 
 class SessionCreate(BaseModel):
@@ -40,11 +42,31 @@ class MessageRead(BaseModel):
     created_at: datetime
 
 
+class PersonalSourceSelection(BaseModel):
+    """Explicit, run-scoped personal source authorization submitted by the user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    purpose: Literal["self", "planning", "export"] = "self"
+    source_types: list[Literal["record", "claim", "goal", "decision", "career"]] = Field(
+        default_factory=list, max_length=5,
+    )
+    record_ids: list[str] = Field(default_factory=list, max_length=5)
+    claim_ids: list[str] = Field(default_factory=list, max_length=10)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
+    goal_ids: list[str] = Field(default_factory=list, max_length=6)
+    decision_ids: list[str] = Field(default_factory=list, max_length=10)
+    career_entry_ids: list[str] = Field(default_factory=list, max_length=10)
+    ledger_week: date | None = None
+
+
 class TurnCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_id: str = Field(min_length=1, max_length=128)
     text: str = Field(min_length=1, max_length=20_000)
+    personal_selection: PersonalSourceSelection | None = None
+    personal_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class ApprovalRead(BaseModel):

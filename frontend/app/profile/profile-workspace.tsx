@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  createProfileClaim, decideProfileClaim, deleteProfileClaim,
-  listProfileClaims, readControlledContext, readPersonalSpec,
+  ApiError, createProfileClaim, decideProfileClaim, deleteProfileClaim,
+  listProfileClaims, readControlledContext, readPersonalSpec, readProfileClaim, updateProfileClaimUse,
   type ControlledContext, type PersonalSpec, type ProfileClaim,
 } from "@/lib/api";
 import { claimStatus, claimText, groupClaims, specHighlights } from "@/lib/profile-s2";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
-import { useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "./s2.module.css";
 
 const subjects = [
@@ -30,18 +31,66 @@ const subjectTitles: Record<string, string> = {
 const categoryTitles: Record<string, string> = {
   self_report: "个人经历与自述", preferences: "兴趣与偏好", reflection: "反思", custom: "自述与提取陈述",
 };
+const useTitles = { self: "个人助手", planning: "AI 规划", export: "选择性上下文包" };
+const kindTitles: Record<string, string> = {
+  fact: "事实", self_report: "自述", preference: "偏好", reflection: "反思", hypothesis: "假设", intention: "意向",
+};
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+const contextBudget = 2400;
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
 }
 
-export function ProfileWorkspace() {
-  return <ProfileBody key={usePersonalSessionRevision()} />;
+const allPurposes = ["self", "planning", "export"] as const;
+
+function UseEditor({ claim, onDone, onError }: {
+  claim: ProfileClaim; onDone: (note: string) => void; onError: (note: string) => void;
+}) {
+  const [purposes, setPurposes] = useState<string[]>(claim.allowed_purposes ?? [...allPurposes]);
+  const [sensitive, setSensitive] = useState(claim.privacy_scope === "sensitive");
+  const [busy, setBusy] = useState(false);
+  const effective = sensitive ? purposes.filter((item) => item === "self") : purposes;
+  async function save() {
+    setBusy(true);
+    try {
+      const updated = await updateProfileClaimUse(claim.id, claim.entity_revision ?? claim.revision, {
+        privacy_scope: sensitive ? "sensitive" : "personal",
+        allowed_purposes: [...effective],
+      });
+      onDone(`已更新用途，新版本 ${updated.revision}`);
+    } catch (cause) {
+      onError(message(cause));
+    } finally { setBusy(false); }
+  }
+  return <div className={styles.actions}>
+    {allPurposes.map((use) => <label key={use}>
+      <input type="checkbox" checked={effective.includes(use)} disabled={busy || (sensitive && use !== "self")}
+        onChange={(event) => setPurposes((items) => event.target.checked
+          ? [...items, use] : items.filter((item) => item !== use))} />
+      {useTitles[use]}
+    </label>)}
+    <label><input type="checkbox" checked={sensitive} disabled={busy}
+      onChange={(event) => setSensitive(event.target.checked)} />敏感范围（仅个人助手）</label>
+    <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
+      onClick={() => void save()}>保存用途</button>
+  </div>;
 }
 
-function ProfileBody() {
+export function ProfileWorkspace() {
+  return <Suspense fallback={<p role="status">正在读取个人档案…</p>}>
+    <ProfileRoute key={usePersonalSessionRevision()} />
+  </Suspense>;
+}
+
+function ProfileRoute() {
+  const claimId = useSearchParams().get("claim");
+  return <ProfileBody key={claimId ?? "current"} claimId={claimId} />;
+}
+
+function ProfileBody({ claimId }: { claimId: string | null }) {
   const [claims, setClaims] = useState<ProfileClaim[]>([]);
+  const [linkedClaim, setLinkedClaim] = useState<ProfileClaim | null>(null);
   const [spec, setSpec] = useState<PersonalSpec | null>(null);
   const [context, setContext] = useState<ControlledContext | null>(null);
   const [purpose, setPurpose] = useState("self");
@@ -53,30 +102,62 @@ function ProfileBody() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [category, setCategory] = useState("");
+  const contextRequest = useRef<AbortController | null>(null);
+  const [paging, setPaging] = useState(false);
+
+  async function pageContext(cursor?: string) {
+    contextRequest.current?.abort();
+    const controller = new AbortController();
+    contextRequest.current = controller;
+    const { signal } = controller;
+    setPaging(true);
+    setError("");
+    try {
+      setContext(await readControlledContext(purpose, { budget: contextBudget, cursor, signal }));
+    } catch (failure) {
+      if (!signal.aborted) {
+        if (failure instanceof ApiError && failure.status === 409) setContext(null);
+        setError(message(failure));
+      }
+    } finally {
+      if (!signal.aborted) setPaging(false);
+    }
+  }
 
   async function load() {
     const [nextClaims, nextSpec, nextContext] = await Promise.all([
-      listProfileClaims(), readPersonalSpec(), readControlledContext(purpose),
+      listProfileClaims(), readPersonalSpec(), readControlledContext(purpose, { budget: contextBudget }),
     ]);
     setClaims(nextClaims);
     setSpec(nextSpec);
     setContext(nextContext);
+    if (claimId) setLinkedClaim(await readProfileClaim(claimId).catch(() => null));
   }
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     void Promise.all([
-      listProfileClaims(), readPersonalSpec(), readControlledContext(purpose),
-    ]).then(([nextClaims, nextSpec, nextContext]) => {
-      if (!active) return;
+      listProfileClaims(signal), readPersonalSpec(), readControlledContext(purpose, { budget: contextBudget, signal }),
+      claimId ? readProfileClaim(claimId, signal).catch(() => null) : Promise.resolve(null),
+    ]).then(([nextClaims, nextSpec, nextContext, linked]) => {
+      if (signal.aborted) return;
       setClaims(nextClaims);
       setSpec(nextSpec);
       setContext(nextContext);
+      setLinkedClaim(linked);
     }, (failure) => {
-      if (active) setError(message(failure));
+      if (!signal.aborted) setError(message(failure));
     });
-    return () => { active = false; };
-  }, [purpose]);
+    return () => {
+      controller.abort();
+      contextRequest.current?.abort();
+    };
+  }, [purpose, claimId]);
+
+  useEffect(() => {
+    if (linkedClaim) document.getElementById(`claim-${linkedClaim.id}`)?.scrollIntoView();
+  }, [linkedClaim]);
 
   async function run(action: () => Promise<unknown>, ok: string) {
     setBusy(true);
@@ -114,7 +195,8 @@ function ProfileBody() {
     setValidFrom("");
   }
 
-  const groups = groupClaims(claims);
+  const groups = groupClaims(linkedClaim && !claims.some((item) => item.id === linkedClaim.id)
+    ? [...claims, linkedClaim] : claims);
   const categories = [...new Set(groups.map((group) => group.key.split(".")[0]))];
 
   return (
@@ -169,15 +251,28 @@ function ProfileBody() {
             </p>
             <label className={styles.form}>
               受控上下文用途
-              <select className={styles.select} value={purpose} onChange={(event) => setPurpose(event.target.value)}>
-                <option value="self">自我查看</option>
+              <select className={styles.select} value={purpose} onChange={(event) => {
+                setContext(null);
+                setPaging(false);
+                setPurpose(event.target.value);
+              }}>
+                <option value="self">个人助手</option>
                 <option value="planning">计划</option>
                 <option value="export">导出</option>
               </select>
             </label>
-            {context && <p className={styles.muted}>
-              策略 {context.policy_version} · 选中 {context.claims.length} 条 · 排除 {context.excluded_count} 条
-            </p>}
+            {context && <>
+              <p className={styles.muted}>本页 {context.claims.length} 条 · 排除 {context.excluded_count} 条</p>
+              <ul>{context.claims.map((item) => <li key={item.id}>
+                <Link href={`/profile?claim=${item.id}#claim-${item.id}`}>{item.excerpt}</Link>
+              </li>)}</ul>
+            </>}
+            <div className={styles.actions}>
+              <button type="button" className={styles.button} disabled={paging}
+                onClick={() => void pageContext()}>重新读取第一页</button>
+              {context?.cursor && <button type="button" className={styles.button} disabled={paging}
+                onClick={() => void pageContext(context.cursor!)}>下一页上下文</button>}
+            </div>
           </section>
         </div>
 
@@ -201,29 +296,50 @@ function ProfileBody() {
                   <p className={styles.itemText}>{claimText(claim)}</p>
                   <div className={styles.meta}>
                     <span>{claimStatus(claim)}</span>
+                    {kindTitles[claim.kind] && <span>{kindTitles[claim.kind]}</span>}
                     <span>生效 {claim.valid_from ?? "起始未知"}</span>
                     <span>{claim.privacy_scope === "sensitive" ? "敏感" : "一般"}</span>
                   </div>
-                  <details>
+                  <details key={claim.entity_revision ?? claim.revision}>
                     <summary>版本与来源</summary>
+                    {claim.allowed_purposes && <p>允许用途 · {claim.allowed_purposes.length
+                      ? claim.allowed_purposes.map((use) => useTitles[use]).join("、") : "仅在档案查看"}</p>}
                     <p>{group.key} · 版本 {claim.revision} · 记录于 {timestamp.format(new Date(claim.known_from))}</p>
                     {claim.valid_to && <p>有效至 {claim.valid_to}</p>}
                     {claim.source_refs.map((ref) => <p key={ref}>{ref}</p>)}
+                    {claim.approval_status === "confirmed" && <UseEditor claim={claim}
+                      onDone={(note) => { setNotice(note); void load(); }}
+                      onError={setError} />}
                   </details>
                   <div className={styles.actions}>
+                    {claim.approval_status === "confirmed" && !claim.known_to &&
+                      (claim.allowed_purposes === null || claim.allowed_purposes?.includes("self")) &&
+                      <Link href={`/agent?claim=${encodeURIComponent(claim.id)}&revision=${claim.version_revision ?? claim.revision}`}>
+                        用本条陈述提问
+                      </Link>}
                     {claim.approval_status === "proposed" && <>
                       <button className={styles.button} disabled={busy}
-                        onClick={() => void run(() => decideProfileClaim(claim.id, claim.revision, "confirm"), "已确认陈述。")}>
+                        onClick={() => void run(() => decideProfileClaim(
+                          claim.id, claim.version_revision ?? claim.revision, "confirm", claim.entity_revision,
+                        ), "已确认陈述。")}>
                         确认
                       </button>
                       <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
-                        onClick={() => void run(() => decideProfileClaim(claim.id, claim.revision, "reject"), "已拒绝候选。")}>
+                        onClick={() => void run(() => decideProfileClaim(
+                          claim.id, claim.version_revision ?? claim.revision, "reject", claim.entity_revision,
+                        ), "已拒绝候选。")}>
                         拒绝
                       </button>
                     </>}
                     <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
-                      onClick={() => void run(() => deleteProfileClaim(claim.id, claim.revision), "陈述已撤回。")}>
-                      撤回
+                      onClick={() => {
+                        if (window.confirm("撤回该陈述及其所有有效区间和关联产物？")) {
+                          void run(() => deleteProfileClaim(
+                            claim.id, claim.entity_revision ?? claim.revision,
+                          ), "陈述已撤回。");
+                        }
+                      }}>
+                      撤回整条陈述
                     </button>
                   </div>
                 </div>

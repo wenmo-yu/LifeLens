@@ -143,6 +143,7 @@ class PlanActionInput(_Strict):
     week_start: date | None = None
     depends_on: list[str] = Field(default_factory=list, max_length=20)
     due_date: date | None = None
+    expected_outcome: str = Field(default="", max_length=500)
     origin: Literal["manual", "career_learning"] = "manual"
 
     @field_validator("goal_ids", "depends_on")
@@ -161,6 +162,7 @@ class PlanActionRead(BaseModel):
     week_start: date
     depends_on: list[str]
     due_date: date | None
+    expected_outcome: str = ""
     origin: str
     actual_minutes: int = 0
     unknown_entries: int = 0
@@ -182,6 +184,7 @@ class PlanDraftUpdate(_Strict):
     goal_ids: list[str] = Field(default_factory=list, max_length=20)
     actions: list[PlanActionInput] = Field(default_factory=list, max_length=50)
     revisions: PlanRevisions
+    retired_action_ids: list[str] = Field(default_factory=list, max_length=50)
 
 
 class PlanActivate(_Strict):
@@ -234,6 +237,8 @@ class PlanRead(BaseModel):
     id: str
     logical_key: str
     week_start: date
+    week_end: date
+    time_zone: str
     revision: int
     status: str
     feasibility: str

@@ -66,6 +66,19 @@ def demo_turn(messages: list[dict], tools: list[dict]) -> ModelTurn:
     available = {tool["name"] for tool in tools}
     payloads = _tool_payloads(messages)
     user_text = _last_user_text(messages)
+    if "search_personal_sources" in available:
+        if not payloads:
+            return ModelTurn(tool_calls=[{
+                "id": "demo-personal-sources", "name": "search_personal_sources", "args": {},
+            }], stop_reason="tool_calls")
+        excerpts = [
+            f"- {item['label']} · {item['source_excerpt']}"
+            for payload in payloads for item in payload.get("items", [])
+            if item.get("source_type")
+        ]
+        if excerpts:
+            return ModelTurn(text="已选资料摘要\n" + "\n".join(excerpts))
+        return ModelTurn(text="当前已选资料中没有可读取的条目。")
     if not payloads and "delegate_experts" in available and "专家协作" in user_text:
         return ModelTurn(
             tool_calls=[{

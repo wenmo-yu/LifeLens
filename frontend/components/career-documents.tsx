@@ -1,5 +1,7 @@
 "use client";
 
+import { SourceReview, usePendingSources } from "@/components/source-review";
+
 import { useEffect, useRef, useState } from "react";
 import {
   deleteCareerDocument, downloadCareerDocument, draftCareerDocument, getCareerDocuments,
@@ -58,6 +60,7 @@ export function CareerDocuments({ userId, evidence, analysisId, onDossierSaved }
   onDossierSaved: () => void;
 }) {
   const [dossier, setDossier] = useState<CareerDossier | null>(null);
+  const sourceReview = usePendingSources(dossier?.revision);
   const [dirty, setDirty] = useState(false);
   const [versions, setVersions] = useState<CareerDocumentVersion[]>([]);
   const [section, setSection] = useState<DossierEntry["section"]>("project");
@@ -236,6 +239,8 @@ export function CareerDocuments({ userId, evidence, analysisId, onDossierSaved }
         </fieldset>
         {dossier.entries.map((entry, index) => <fieldset key={entry.id} id={`dossier-entry-${entry.id}`} disabled={busy}>
           <legend>{SECTIONS[entry.section]} · {entry.title || "新经历"}</legend>
+          <SourceReview source={sourceReview.find("career", entry.id)} revision={dossier.revision}
+            disabled={dirty || busy} onConfirmed={sourceReview.clear} />
           {ENTRY_FIELDS.map(([key, label]) => <label key={key}>{label}<input maxLength={160}
             required={key === "title"} value={entry[key]}
             onChange={(event) => editEntry(entry.id, { [key]: event.target.value })} /></label>)}
@@ -277,13 +282,18 @@ export function CareerDocuments({ userId, evidence, analysisId, onDossierSaved }
           使用已配置模型建议措辞</label>
         {polish && <small>会向模型发送少量所选经历的短句。请核对建议中的事实，再决定是否采用。</small>}
         {dossier.entries.map((entry) => <label key={entry.id}>
-          <input type="checkbox" checked={selected?.includes(entry.id) ?? true} onChange={(event) => {
-            const ids = selected ?? dossier.entries.map((item) => item.id);
+          <input type="checkbox" disabled={Boolean(sourceReview.find("career", entry.id))}
+            checked={!sourceReview.find("career", entry.id) && (selected?.includes(entry.id) ?? true)}
+            onChange={(event) => {
+            const ids = selected ?? dossier.entries.filter((item) => !sourceReview.find("career", item.id))
+              .map((item) => item.id);
             setSelected(event.target.checked ? [...ids, entry.id] : ids.filter((id) => id !== entry.id));
           }} />{SECTIONS[entry.section]} · {entry.title}
+          {sourceReview.find("career", entry.id) && " · 待复核"}
         </label>)}
         <button disabled={busy || dirty} onClick={() => void act(async () => {
-          const entryIds = selected?.filter((id) => dossier.entries.some((entry) => entry.id === id));
+          const entryIds = selected?.filter((id) =>
+            dossier.entries.some((entry) => entry.id === id) && !sourceReview.find("career", id));
           editDraft(await draftCareerDocument(userId, {
             kind, language, purpose, max_chars: maxChars, entry_ids: entryIds ?? null,
             analysis_id: tailored ? analysisId ?? null : null,

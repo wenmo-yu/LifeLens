@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
+import { SourceReview, usePendingSources } from "@/components/source-review";
 import {
   ApiError, createPersonalRecord, deletePersonalRecord, downloadPersonalRecords,
   editPersonalRecord, listPersonalRecords, readPersonalRecord, type PersonalRecord,
@@ -32,6 +33,7 @@ function RecordsBody({ source }: { source: string | null }) {
   const [listError, setListError] = useState("");
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
+  const sourceReview = usePendingSources(refresh);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [opened, setOpened] = useState<PersonalRecord | null>(null);
   const [history, setHistory] = useState<PersonalRecord | null>(null);
@@ -292,6 +294,8 @@ function RecordsBody({ source }: { source: string | null }) {
           </form>}
           {error && <p role="alert" className={styles.error}>{error}</p>}
           {status && <p role="status">{status}</p>}
+          {opened && <SourceReview source={sourceReview.find("record", opened.id)}
+            revision={opened.revision} disabled={busy} onConfirmed={sourceReview.clear} />}
           {opened && opened.revision > 1 && <details className={styles.extra}>
             <summary>历史版本</summary>
             <label>查看第几版<input type="number" min={1} max={opened.revision - 1}

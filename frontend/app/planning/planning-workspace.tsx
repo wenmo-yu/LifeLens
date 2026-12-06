@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { PersonalModelTask } from "@/components/personal-model-task";
+import { PlanningClaims } from "@/components/planning-claims";
+import { claimVersions, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
+import { SourceReview, usePendingSources } from "@/components/source-review";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
+import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   activatePlan, adoptModelPlan, amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal,
@@ -18,23 +22,6 @@ import styles from "../records/records.module.css";
 import layout from "./planning.module.css";
 import { DecisionModelConsent } from "./decision-model-consent";
 import { PlanVersionComparison } from "./plan-version-comparison";
-
-function localDay() {
-  const now = new Date();
-  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-    .map((part) => String(part).padStart(2, "0")).join("-");
-}
-
-function shiftDay(day: string, offset: number) {
-  const date = new Date(`${day}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + offset);
-  return date.toISOString().slice(0, 10);
-}
-
-function mondayOf(day: string) {
-  const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
-  return shiftDay(day, -((weekday + 6) % 7));
-}
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -71,16 +58,27 @@ function revisions(plan: PersonalPlan | null, goals: PersonalGoal[], ledger: {
 
 function PlanningRoute() {
   const params = useSearchParams();
-  const fromWeek = params.get("week") ?? "";
-  const date = new Date(`${fromWeek}T12:00:00Z`);
-  const week = /^\d{4}-\d{2}-\d{2}$/.test(fromWeek) && Number.isFinite(date.getTime())
-    ? mondayOf(fromWeek) : mondayOf(localDay());
-  const linkedPlan = params.get("plan");
-  return <PlanningBody key={`${week}:${linkedPlan}`} initialWeek={week} linkedPlan={linkedPlan} />;
+  const initialDay = params.get("week") ?? "";
+  return <PlanningCalendar key={initialDay} initialDay={initialDay} linkedPlan={params.get("plan")} />;
 }
 
-function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linkedPlan: string | null }) {
-  const [week, setWeek] = useState(initialWeek);
+function PlanningCalendar({ initialDay, linkedPlan }: { initialDay: string; linkedPlan: string | null }) {
+  const [day, setDay] = useState(initialDay);
+  const result = usePersonalCalendar(day || undefined);
+  const window = result?.data?.window;
+  return <>
+    <label>规划周 <input type="date" value={day || window?.week_start || ""}
+      onChange={(event) => setDay(event.target.value)} /></label>
+    {result?.error && <p role="alert" className={styles.error}>{result.error}</p>}
+    {!result && <p role="status">正在读取周历…</p>}
+    {window && <PlanningBody key={`${window.week_start}:${linkedPlan}`}
+      week={window.week_start} weekEnd={window.week_end} linkedPlan={linkedPlan} />}
+  </>;
+}
+
+function PlanningBody({ week, weekEnd, linkedPlan }: {
+  week: string; weekEnd: string; linkedPlan: string | null;
+}) {
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [decisions, setDecisions] = useState<Awaited<ReturnType<typeof listDecisions>>>([]);
   const [plans, setPlans] = useState<PersonalPlan[]>([]);
@@ -92,9 +90,13 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [editingPlan, setEditingPlan] = useState<PersonalPlan | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [claims, setClaims] = useState<SourceChoice[]>([]);
+  const claimIds = sourceIds(claims, "claim");
+  const versions = claimVersions(claims);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const sourceReview = usePendingSources(refresh);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const receiveModelCandidate = useCallback((id: string, candidate: DecisionCandidate | null) => {
@@ -114,7 +116,7 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
       readDecisionCandidateCapability(controller.signal)
         .catch(() => ({ offline_demo: false, task_consent: false })),
     ]).then(async ([goalList, decisionList, planList, ledgerView, capability]) => {
-      if (linkedPlan && initialWeek === week && !planList.some((plan) => plan.id === linkedPlan)) {
+      if (linkedPlan && !planList.some((plan) => plan.id === linkedPlan)) {
         const source = await readPlan(linkedPlan).catch(() => null);
         if (source?.week_start === week) planList.push(source);
       }
@@ -131,7 +133,7 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
       if (!controller.signal.aborted) setError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [week, refresh, initialWeek, linkedPlan]);
+  }, [week, refresh, linkedPlan]);
 
   async function run(action: () => Promise<unknown>, message: string) {
     if (running.current) return false;
@@ -222,7 +224,9 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
       actions: rows.map((row): PlanActionInput => ({
         ...row.previous, id: row.previous?.id ?? null, title: row.title, goal_ids: row.goalIds,
         planned_minutes: row.minutes, week_start: week, depends_on: row.previous?.depends_on ?? [],
-        due_date: row.previous?.due_date ?? null, origin: row.previous?.origin ?? "manual",
+        due_date: row.previous?.due_date ?? null,
+        expected_outcome: row.previous?.expected_outcome ?? "",
+        origin: row.previous?.origin ?? "manual",
       })),
       revisions: revisions(null, goals, ledger),
     };
@@ -262,16 +266,7 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
     <section className={layout.budget} aria-label="本周资源账本">
       <div className={layout.budgetTop}>
         <div>
-          <label>规划周 <input type="date" value={week} disabled={busy} onChange={(event) => {
-            if (event.target.value) {
-              setWeek(mondayOf(event.target.value));
-              setLedger(null);
-              setPlans([]);
-              setNotice("");
-              clearPlanEditor();
-            }
-          }} /></label>
-          <p>{week} 至 {shiftDay(week, 6)}</p>
+          <p>{week} 至 {shiftCalendarDay(weekEnd, -1)}</p>
         </div>
         <Link href={`/week?week=${week}`}>设置本周容量与目标 ↗</Link>
       </div>
@@ -288,11 +283,15 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
     {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
       <h2>AI 方案比较</h2>
       <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
+      <PlanningClaims selected={claims} onChange={setClaims} />
       <PersonalModelTask<PlanningOptions>
-        key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}`}
+        key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}:${JSON.stringify(versions)}`}
+        recoveryKey={`lifelens:planning:${week}`}
         label="预览规划资料"
         selection={ledger && selected.length >= 1 && selected.length <= 6
-          ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id } : null}
+          && selected.every((id) => !sourceReview.find("goal", id))
+          ? { operation: "plan_options", week, goal_ids: selected, plan_id: editingPlan?.id,
+            claim_ids: claimIds, claim_versions: versions } : null}
         render={(task, result, finish) => <>
           {!!result.pinned_actions.length && <p>保留已有投入的行动及其前置{" "}
             {result.pinned_actions.map((item) => item.title).join("、")}
@@ -332,6 +331,14 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
         <h2>我的目标</h2>
         <ul className={styles.list}>{goals.map((goal) => <li key={goal.id} id={`goal-${goal.id}`}>
           <strong>{goal.title}</strong> · 优先级 {goal.priority} · {statusLabels[goal.status] ?? goal.status}
+          <SourceReview source={sourceReview.find("goal", goal.id)} revision={goal.revision}
+            disabled={busy} onConfirmed={sourceReview.clear} />
+          {sourceReview.find("goal", goal.id) && plans.some((plan) => plan.goal_ids.includes(goal.id)) &&
+            <ul className={styles.list} aria-label="本周关联计划">
+              {plans.filter((plan) => plan.goal_ids.includes(goal.id)).map((plan) => <li key={plan.id}>
+                <Link href={`#plan-${plan.id}`}>{plan.week_start} · 版本 {plan.revision} · {statusLabels[plan.status]}</Link>
+              </li>)}
+            </ul>}
           <details key={goal.revision}>
             <summary>编辑目标</summary>
             <form className={styles.form} onSubmit={(event) => {
@@ -382,6 +389,8 @@ function PlanningBody({ initialWeek, linkedPlan }: { initialWeek: string; linked
         <ul className={styles.list}>{decisions.map((decision) => <li key={decision.id}
           id={`decision-${decision.id}`}>
           <strong>{decision.question}</strong>
+          <SourceReview source={sourceReview.find("decision", decision.id)} revision={decision.revision}
+            disabled={busy} onConfirmed={sourceReview.clear} />
           <div>{decision.options.join(" / ")}</div>
           {decision.selected_option
             ? <p>已决定：{decision.selected_option}（{decision.rationale || "未填写理由"}）</p>
@@ -530,9 +539,9 @@ function ProgressForm({ plan, goals, ledger, onRun }: {
   const keyRef = useRef<{ payload: string; key: string } | null>(null);
   const [pending, setPending] = useState(false);
   const historical = plan.status !== "active";
-  const lastDay = shiftDay(plan.week_start, 6);
-  const defaultDate = localDay() >= plan.week_start && localDay() <= lastDay
-    ? localDay() : plan.week_start;
+  const lastDay = shiftCalendarDay(plan.week_end, -1);
+  const today = todayInZone(plan.time_zone);
+  const defaultDate = today >= plan.week_start && today <= lastDay ? today : plan.week_start;
   return <details className={styles.extra}>
     <summary>{historical ? "补记历史投入" : "记录实际投入"}</summary>
     {historical && <p>补记会更新这一周的实际投入。计划保留当前状态。</p>}
@@ -639,7 +648,7 @@ function ProgressHistory({ plan, opened, onRun, refresh }: {
           void amend(log, progressFields(new FormData(event.currentTarget)));
         }}>
           <label>投入日期<input name="date" type="date" required
-            min={plan.week_start} max={shiftDay(plan.week_start, 6)} defaultValue={log.occurred_on} /></label>
+            min={plan.week_start} max={shiftCalendarDay(plan.week_end, -1)} defaultValue={log.occurred_on} /></label>
           <label>实际分钟<input name="minutes" type="number" min={0} max={60000} defaultValue={log.actual_minutes ?? ""} /></label>
           <label>结果备注<textarea name="outcome" maxLength={2000} defaultValue={log.outcome} /></label>
           <label className={layout.choice}>

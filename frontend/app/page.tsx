@@ -2,10 +2,12 @@ import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 
 const activities = [
-  { title: "记录与导入", copy: "记录日常经历，或导入支持的聊天记录，保留原文和来源。", href: "/records" },
-  { title: "整理个人档案", copy: "审核候选陈述，了解当前有效的偏好、约束和历史变化。", href: "/profile" },
-  { title: "安排目标与行动", copy: "比较目标优先级，按一周可用时间安排任务并记录实际投入。", href: "/planning" },
-  { title: "复盘与导出", copy: "回顾已完成的行动，保存个人说明书、复盘报告或选定的上下文。", href: "/review" },
+  { title: "1 · 记录与导入", copy: "记录日常经历，或导入支持的聊天记录，保留原文和来源。", href: "/records" },
+  { title: "2 · 整理个人档案", copy: "批量核对候选陈述，查看当前有效的偏好、约束和时间线。", href: "/profile" },
+  { title: "3 · 认识自己", copy: "查看个人说明书；在 Agent 页向助手提问并回看资料来源。", href: "/agent" },
+  { title: "4 · 安排目标与行动", copy: "按目标期限和资源账本安排行动，保存草稿并激活当前计划。", href: "/planning" },
+  { title: "5 · 执行与复盘", copy: "记录实际投入，按周、月、年复盘并调整下一步。", href: "/review" },
+  { title: "6 · 选择性导出", copy: "生成说明书、人生规划、决策备忘或受控上下文；随时撤回与删除。", href: "/review" },
 ];
 
 export default function Home() {
@@ -16,7 +18,7 @@ export default function Home() {
         <div className="landing-hero-grid">
           <div className="landing-hero-copy">
             <h1>记录经历，<br /><em>安排下一步。</em></h1>
-            <p>LifeLens 是本地优先的个人成长工作台。整理日常记录与个人档案，用真实可用时间安排目标，并根据实际投入复盘。</p>
+            <p>LifeLens 是本地优先的个人成长工作台：回顾过去、认识当下、规划未来。按下面的路径从导入走到复盘；未配置模型时仍可使用手工记录、档案和计划。</p>
             <div className="landing-actions">
               <Link className="site-button site-button-dark" href="/records">开始记录 <span>↗</span></Link>
               <Link className="site-button site-button-outline" href="/timeline">打开人生时间线</Link>

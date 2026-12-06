@@ -38,6 +38,7 @@ from app.services.learning_progress import (
     read_progress,
     save_progress,
 )
+from app.services.personal_source_review import pending_ids, pending_projection_ids
 from app.services.profile_state import read_build_status
 from app.services.profile_updates import draft_changes_with_diagnostics
 from app.services.reports import draft_report, persist_report, report_inputs
@@ -55,6 +56,8 @@ def text_arg(args: dict, key: str, maximum: int) -> str:
 
 async def get_evidence(session, user_id, args, _context):
     evidence_id = text_arg(args, "evidence_id", 36)
+    if evidence_id in await pending_projection_ids(session, user_id):
+        raise ValueError("该证据的来源待复核")
     item = await session.scalar(select(Evidence).where(
         Evidence.id == evidence_id, Evidence.user_id == user_id,
     ))
@@ -226,7 +229,8 @@ async def get_career_report(session, user_id, args, _context):
 async def get_career_dossier(session, user_id, args, _context):
     source = dossier_view(await session.get(CareerDossier, user_id))
     offset = args.get("offset", 0)
-    entries = source["entries"]
+    pending = (await pending_ids(session, user_id)).get("career", set())
+    entries = [item for item in source["entries"] if item["id"] not in pending]
     end = offset + 5
     return {
         "revision": source["revision"],
@@ -343,8 +347,6 @@ async def activate_career_learning(session, user_id, args, context):
     if type(minutes) is not int or not 1 <= minutes <= 10_080:
         raise ValueError("planned_minutes must be between 1 and 10080")
     week = date.fromisoformat(text_arg(args, "week_start", 10))
-    if week.weekday() != 0:
-        raise ValueError("week_start must be a Monday")
     revisions = PlanRevisions.model_validate(args.get("revisions"))
     request_key = uuid5(
         NAMESPACE_URL, f"lifelens:agent-activation:{user_id}:{context.invocation_id}",

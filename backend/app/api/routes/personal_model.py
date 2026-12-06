@@ -83,7 +83,7 @@ async def stream(task_id: UUID, request: Request, db: Session, authorization: Au
             try:
                 principal = await personal_principal(db, authorization, "manage")
                 task = await model.recoverable_task(db, principal, identifier)
-                status = task.status
+                status = model.public_status(task)
             except (HTTPException, LookupError):
                 return
             finally:
@@ -161,15 +161,16 @@ async def import_messages(
 ):
     actor: Principal = await personal_principal(db, authorization, "manage")
     try:
-        rows = await model.import_messages(
-            db, actor.user_id, str(batch_id), offset=offset, limit=limit + 1,
+        rows, total = await model.import_message_page(
+            db, actor.user_id, str(batch_id), offset, limit,
         )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     return {
         "items": [
             {"id": row.id, "content": row.content, "occurred_at": row.occurred_at}
-            for row in rows[:limit]
+            for row in rows
         ],
-        "next_offset": offset + limit if len(rows) > limit else None,
+        "total": total,
+        "next_offset": offset + limit if offset + limit < total else None,
     }

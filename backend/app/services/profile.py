@@ -7,13 +7,16 @@ from app.models.profile import ProfileItem
 from app.models.profile_suppression import ProfileSuppression
 from app.profile.llm_extractor import extract_profile_with_fallback
 from app.runtime.store import check_write_scope, read_scope
+from app.services.personal_source_review import pending_projection_ids
 from app.services.profile_state import writable_build_state
 
 
 async def rebuild_profile(session: AsyncSession, user_id: str) -> list[ProfileItem]:
     source_epoch = await read_scope(session, user_id)
+    blocked = await pending_projection_ids(session, user_id)
     evidence_result = await session.scalars(
-        select(Evidence).where(Evidence.user_id == user_id).order_by(Evidence.created_at)
+        select(Evidence).where(Evidence.user_id == user_id, Evidence.id.not_in(blocked))
+        .order_by(Evidence.created_at)
     )
     evidence = list(evidence_result)
     if not evidence:
@@ -38,6 +41,7 @@ async def rebuild_profile(session: AsyncSession, user_id: str) -> list[ProfileIt
         }
         for item in confirmed_result
         if item.details.get("source") == "confirmed_user_update"
+        and not blocked.intersection(item.evidence_ids)
     ]
     by_key = {(item["category"], item["name"].lower()): item for item in extracted}
     for item in confirmed:
@@ -84,4 +88,5 @@ async def read_profile(session: AsyncSession, user_id: str) -> list[ProfileItem]
         .where(ProfileItem.user_id == user_id)
         .order_by(ProfileItem.category, ProfileItem.confidence.desc(), ProfileItem.name)
     )
-    return list(result)
+    blocked = await pending_projection_ids(session, user_id)
+    return [item for item in result if not blocked.intersection(item.evidence_ids)]

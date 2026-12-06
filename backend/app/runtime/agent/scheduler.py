@@ -519,6 +519,8 @@ class AgentScheduler:
                     payload.get("agent_limits") or {}, get_settings(),
                 )["max_turns"],
             }
+            if payload.get("personal_selection"):
+                start_params["personal_read_enabled"] = True
             if recovering:
                 start_params["pending_tool"] = pending_tool
                 start_params["pending_turn"] = pending_turn
@@ -847,7 +849,14 @@ class AgentScheduler:
         async with self.factory() as session:
             epoch = await read_scope(session, claim.user_id, DELETION)
             identity = await store.get_session(session, claim.user_id, claim.session_id)
-            state = identity.context_memory if identity else None
+            private_snapshot = claim.payload.get("personal_snapshot")
+            state = identity.context_memory if identity and not private_snapshot else None
+            if state and await session.scalar(select(AgentRun.id).where(
+                AgentRun.user_id == claim.user_id, AgentRun.session_id == claim.session_id,
+                AgentRun.payload["personal_snapshot"].as_string().is_not(None),
+                AgentRun.payload["personal_history_confined"].as_boolean().is_distinct_from(True),
+            ).limit(1)):
+                state = None
             memory = agent_context.memory_message(state, epoch=epoch)
             rows = await store.read_messages(
                 session,
@@ -856,6 +865,8 @@ class AgentScheduler:
                 limit=self.config.history_limit + 40,
                 latest=True,
                 through_seq=through_seq,
+                model_run_id=claim.run_id,
+                model_personal_snapshot=private_snapshot,
             )
             if epoch:
                 sources = {row.run_id for row in rows if row.run_id}

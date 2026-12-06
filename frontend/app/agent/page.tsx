@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { AgentMessageBody } from "@/components/agent-message-body";
+import { briefingLimits, claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
+import { usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { PersonalBriefing } from "./personal-briefing";
 import {
@@ -29,6 +31,8 @@ import {
   listTeamTasks,
   markAgentNotificationsRead,
   previewAgentApproval,
+  previewAgentSources,
+  readProfileClaim,
   retryAgentTask,
   searchAgentFacts,
   streamRun,
@@ -46,10 +50,12 @@ import {
   type BackgroundRun,
   type EvidenceItem,
   type FileEffect,
+  type PersonalAgentSelection,
   type RunEvent,
 } from "@/lib/api";
 import { desktopServer, notify } from "@/lib/desktop";
 import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
+import { previewStillValid, selectionKey } from "@/lib/agent-preview";
 import { RunEventProtocolError } from "@/lib/run-events";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
@@ -162,7 +168,7 @@ export default function AgentPage() {
     <section className="workspace agent-workspace" aria-label="Agent 工作台">
       {identity && <PersonalBriefing userId={identity} />}
       <div className="section-heading light">
-        <div><h2>职业 Agent</h2></div>
+        <div><h2>Agent 对话</h2></div>
         <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>
       </div>
       {demo && <details className="agent-demouser">
@@ -172,17 +178,71 @@ export default function AgentPage() {
       </details>}
       {error && <p role="alert">{error} <Link href="/workspace">打开工作台</Link></p>}
       {!userId && !error && !demo && <p role="status">正在确认工作区身份…</p>}
-      {userId && <Workbench key={revision + ":" + userId} userId={userId} />}
+      {userId && <Workbench key={revision + ":" + userId} userId={userId} signedIn={Boolean(identity)} />}
     </section>
     <SiteFooter />
   </main>;
 }
 
-function Workbench({ userId }: { userId: string }) {
+type AgentSelectionPreview = Awaited<ReturnType<typeof previewAgentSources>> & {
+  selection: PersonalAgentSelection; sessionId: string; userId: string;
+  selectionKey: string; createdAt: number;
+};
+
+function AgentPersonalSources({ sources, includeLedger, preview, busy, onSources, onLedger, onPreview }: {
+  sources: SourceChoice[]; includeLedger: boolean; preview: AgentSelectionPreview | null;
+  busy: boolean; onSources: (sources: SourceChoice[]) => void;
+  onLedger: (include: boolean) => void; onPreview: (selection: PersonalAgentSelection) => void;
+}) {
+  const calendar = usePersonalCalendar();
+  const week = calendar?.data?.window.week_start;
+  return <fieldset disabled={busy} className="input-panel">
+    <legend>本轮资料与授权</legend>
+    <p>核对预览后提交。Agent 只能读取所列资料，并只续用同一组资料版本的对话。</p>
+    <p className="muted">更换资料、模型或周账本会切换上下文：新会话不会自动继承之前选材下说过的内容。需要沿用旧结论时，请重新预览并授权相关产物。</p>
+    <PersonalSourcePicker purpose="self" limits={briefingLimits} selected={sources} onChange={onSources} />
+    {week && <label><input type="checkbox" checked={includeLedger}
+      onChange={(event) => onLedger(event.target.checked)} /> 包含 {week} 的周资源账本</label>}
+    <button type="button" className="secondary" disabled={!sources.length && !includeLedger}
+      onClick={() => onPreview({
+        purpose: "self", record_ids: sourceIds(sources, "record"), claim_ids: sourceIds(sources, "claim"),
+        claim_versions: claimVersions(sources),
+        goal_ids: sourceIds(sources, "goal"), decision_ids: sourceIds(sources, "decision"),
+        career_entry_ids: sourceIds(sources, "career"), ledger_week: includeLedger ? week : undefined,
+      })}>预览本轮授权资料</button>
+    {preview && <label>本轮可读取的资料 · {preview.target.model || preview.target.provider}
+      {preview.target.endpoint && <small>{preview.target.endpoint}</small>}
+      <textarea value={JSON.stringify(preview.snapshot, null, 2)} readOnly rows={8} />
+    </label>}
+  </fieldset>;
+}
+
+function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) {
+  const workbenchCalendar = usePersonalCalendar();
+  const workbenchWeek = workbenchCalendar?.data?.window.week_start;
   const [title, setTitle] = useState("");
   const [input, setInput] = useState("");
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [selected, setSelected] = useState("");
+  const selectedRef = useRef("");
+  const [linkedClaim, setLinkedClaim] = useState<{ id: string; revision: number } | null>(null);
+  const [personalOpen, setPersonalOpen] = useState(false);
+  const [personalSources, setPersonalSources] = useState<SourceChoice[]>([]);
+  const [includeLedger, setIncludeLedger] = useState(false);
+  const [storedPreview, setSourcePreview] = useState<AgentSelectionPreview | null>(null);
+  const currentSelection: PersonalAgentSelection = {
+    purpose: "self", record_ids: sourceIds(personalSources, "record"),
+    claim_ids: sourceIds(personalSources, "claim"), goal_ids: sourceIds(personalSources, "goal"),
+    claim_versions: claimVersions(personalSources),
+    decision_ids: sourceIds(personalSources, "decision"),
+    career_entry_ids: sourceIds(personalSources, "career"),
+    ledger_week: includeLedger ? workbenchWeek : undefined,
+  };
+  // B303/Z07：预览必须随会话、账号、选材内容与时效一起失效，过时的异步
+  // 预览不得覆盖当前状态，也不能被用于提交旧资料。
+  const sourcePreview = previewStillValid(storedPreview, {
+    sessionId: selected, userId, selection: currentSelection,
+  }) ? storedPreview : null;
   const [history, setHistory] = useState<{
     key: string; messages: AgentMessage[]; older: boolean;
   } | null>(null);
@@ -433,6 +493,7 @@ function Workbench({ userId }: { userId: string }) {
 
   function select(id: string) {
     if (id === selected) return;
+    selectedRef.current = id;
     followHistory.current = true;
     scrollAnchor.current = null;
     setSelected(id);
@@ -444,6 +505,44 @@ function Workbench({ userId }: { userId: string }) {
     setRuns([]);
     setInput("");
     setAttachment(null);
+    setPersonalSources([]);
+    setIncludeLedger(false);
+    setSourcePreview(null);
+    const params = new URLSearchParams(window.location.search);
+    const claim = params.get("claim");
+    const version = Number(params.get("revision"));
+    if (signedIn && claim && /^[\da-f-]{36}$/i.test(claim) && Number.isSafeInteger(version) && version > 0) {
+      setLinkedClaim({ id: claim, revision: version });
+      setPersonalOpen(true);
+    }
+  }
+
+  async function addLinkedClaim() {
+    if (!linkedClaim || busy) return;
+    const signal = workspaceRequestSignal();
+    const sessionId = selected;
+    setBusy(true);
+    setError("");
+    try {
+      const claim = await readProfileClaim(linkedClaim.id, signal, linkedClaim.revision);
+      if (signal.aborted || selectedRef.current !== sessionId) return;
+      if (claim.approval_status !== "confirmed" || claim.known_to ||
+        (claim.allowed_purposes && !claim.allowed_purposes.includes("self"))) {
+        setError("档案中的陈述或用途已变化，请重新选材。");
+        return;
+      }
+      setPersonalSources((items) => [...items.filter((item) => item.kind !== "claim" || item.id !== claim.id), {
+        kind: "claim", id: claim.id, revision: linkedClaim.revision, text: claim.excerpt,
+      }]);
+      setLinkedClaim(null);
+      setSourcePreview(null);
+    } catch (caught) {
+      if (!signal.aborted && selectedRef.current === sessionId) {
+        setError(describeError(caught, "无法读取档案中的陈述。"));
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -464,17 +563,23 @@ function Workbench({ userId }: { userId: string }) {
     event.preventDefault();
     const text = input.trim();
     if (!runtime.ready || !selected || !text || busy || submitting.current) return;
+    if ((personalSources.length || includeLedger) && !sourcePreview) {
+      setError("请预览所选资料，再提交本轮对话。");
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setError("");
     setNotice("");
     const signal = workspaceRequestSignal();
     try {
-      const submission = await submissionSlot(userId, selected, text);
+      const identity = sourcePreview ? JSON.stringify([text, sourcePreview.fingerprint]) : text;
+      const submission = await submissionSlot(userId, selected, identity);
       signal.throwIfAborted();
-      const run = await submitAgentTurn(userId, selected, text, submission.key);
+      const run = await submitAgentTurn(userId, selected, text, submission.key, sourcePreview ?? undefined);
       submission.clear();
       setInput("");
+      setSourcePreview(null);
       setTeamOverride("");
       setManualRun(run.id);
       setNotice("消息已提交。可关闭窗口，稍后查看进度。");
@@ -483,6 +588,28 @@ function Workbench({ userId }: { userId: string }) {
         ? caught.message
         : "尚未确认提交结果。保留当前消息重试可找回同一提交。");
     } finally { setBusy(false); submitting.current = false; }
+  }
+
+  async function previewSources(selection: PersonalAgentSelection) {
+    setBusy(true);
+    setError("");
+    const signal = workspaceRequestSignal();
+    const previewSession = selected;
+    const previewUser = userId;
+    const previewKey = selectionKey(selection);
+    try {
+      const result = await previewAgentSources(selection, signal);
+      // Z07：账号、会话或选材在异步预览期间变化后，旧响应不得覆盖当前状态。
+      if (signal.aborted || selected !== previewSession || userId !== previewUser) return;
+      setSourcePreview({
+        selection, sessionId: previewSession, userId: previewUser,
+        selectionKey: previewKey, createdAt: Date.now(), ...result,
+      });
+    } catch (cause) {
+      if (!signal.aborted) setError(describeError(cause, "无法预览本轮资料。"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function importAttachment() {
@@ -699,6 +826,18 @@ function Workbench({ userId }: { userId: string }) {
           </article>}
         </div>}
         {selected && <form className="agent-form" onSubmit={send}>
+          {signedIn && <details open={personalOpen} onToggle={(event) => setPersonalOpen(event.currentTarget.open)}>
+            <summary>为本轮选择个人资料</summary>
+            {personalOpen && linkedClaim && <button type="button" className="secondary"
+              disabled={busy || (!personalSources.some((item) => item.kind === "claim" && item.id === linkedClaim.id)
+                && sourceIds(personalSources, "claim").length >= (briefingLimits.claim ?? 0))}
+              onClick={() => void addLinkedClaim()}>加入档案中的陈述</button>}
+            {personalOpen && <AgentPersonalSources key={selected} sources={personalSources} includeLedger={includeLedger}
+              preview={sourcePreview} busy={busy}
+              onSources={(value) => { setPersonalSources(value); setSourcePreview(null); }}
+              onLedger={(value) => { setIncludeLedger(value); setSourcePreview(null); }}
+              onPreview={(selection) => { void previewSources(selection); }} />}
+          </details>}
           {!input && <div className="agent-shortcuts" aria-label="常用任务">
             <button type="button" className="secondary" onClick={() =>
               setInput("从我的经历中找出适合写进简历的项目证据，并列出需要补充的细节。")
@@ -715,7 +854,8 @@ function Workbench({ userId }: { userId: string }) {
                 event.currentTarget.form?.requestSubmit();
               }
             }} placeholder="例如，找出我能写进项目经历的三条证据" /></label>
-          <button type="submit" disabled={busy || !runtime.ready || !input.trim()}>提交一轮</button>
+          <button type="submit" disabled={busy || !runtime.ready || !input.trim()
+            || ((personalSources.length > 0 || includeLedger) && !sourcePreview)}>提交一轮</button>
           <details>
             <summary>导入附件</summary>
             <label>选择简历或项目文档<input type="file" accept=".pdf,.docx,.txt,.md,.html,.xlsx,.csv"

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { ExtractionCandidates } from "@/components/model-extraction";
+import { ExtractionCandidates, ExtractionReceipts } from "@/components/model-extraction";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
+import { SelectedItems } from "@/components/personal-source-picker";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   commitPersonalImport, deletePersonalImport, listModelImportMessages, listPersonalImports,
@@ -14,6 +15,8 @@ import { useEffect, useState } from "react";
 import styles from "../profile/s2.module.css";
 
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+type ImportSelection = { offset: number; selected: { key: string; label: string }[] };
+const emptySelection: ImportSelection = { offset: 0, selected: [] };
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -44,6 +47,7 @@ function ImportBody() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [modelBatch, setModelBatch] = useState<string | null>(null);
+  const [modelSelections, setModelSelections] = useState<Record<string, ImportSelection>>({});
 
   async function loadBatches() {
     setBatches(await listPersonalImports());
@@ -187,9 +191,13 @@ function ImportBody() {
               {modelAvailable && <button type="button" className="secondary" disabled={busy}
                 aria-expanded={modelBatch === batch.id}
                 onClick={() => setModelBatch((current) => current === batch.id ? null : batch.id)}>
-                选取消息进行 AI 提取
+                {modelBatch === batch.id ? "收起提取面板，稍后继续" : "选取消息进行 AI 提取"}
               </button>}
-              {modelAvailable && modelBatch === batch.id && <ImportModel key={batch.id} id={batch.id} />}
+              {modelAvailable && modelBatch === batch.id && <ImportModel key={batch.id} id={batch.id}
+                selection={modelSelections[batch.id] ?? emptySelection}
+                onSelection={(change) => setModelSelections(
+                  (current) => ({ ...current, [batch.id]: change }),
+                )} />}
             </div>
           ))}
         </section>
@@ -198,11 +206,15 @@ function ImportBody() {
   );
 }
 
-function ImportModel({ id }: { id: string }) {
+function ImportModel({ id, selection, onSelection }: {
+  id: string; selection: ImportSelection; onSelection: (change: ImportSelection) => void;
+}) {
+  const pageSize = 20;
   const [page, setPage] = useState<Awaited<ReturnType<typeof listModelImportMessages>> | null>(null);
-  const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState<string[]>([]);
+  const { offset, selected } = selection;
+  const ids = selected.map((item) => item.key);
   const [error, setError] = useState("");
+  const [pageInput, setPageInput] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     void listModelImportMessages(id, offset, controller.signal).then((items) => {
@@ -213,36 +225,53 @@ function ImportModel({ id }: { id: string }) {
     return () => controller.abort();
   }, [id, offset]);
   function turnPage(next: number) {
-    setSelected([]);
+    if (next === offset) return;
     setPage(null);
     setError("");
-    setOffset(next);
+    onSelection({ selected, offset: next });
   }
-  if (error) return <p role="alert">{error}</p>;
-  if (!page) return <p role="status">正在读取本批次消息…</p>;
   return <section className={styles.form} aria-label="选择要发送给模型的聊天消息">
-    {page.items.length ? <fieldset>
-      <legend>选择最多 8 条本人主分支消息</legend>
+    {error && <p role="alert">{error}</p>}
+    {!page && !error && <p role="status">正在读取本批次消息…</p>}
+    {page && (page.items.length ? <fieldset>
+      <legend>本人主分支消息 {offset + 1}–{offset + page.items.length} / {page.total}</legend>
       {page.items.map((item) => <div className={styles.item} key={item.id}>
         <label>
-          <input type="checkbox" checked={selected.includes(item.id)}
-            disabled={selected.length >= 8 && !selected.includes(item.id)} onChange={(event) => {
-              setSelected((current) => event.target.checked
-                ? [...current, item.id] : current.filter((key) => key !== item.id));
+          <input type="checkbox" checked={ids.includes(item.id)}
+            disabled={selected.length >= 8 && !ids.includes(item.id)} onChange={(event) => {
+              onSelection({ offset, selected: event.target.checked
+                ? [...selected, { key: item.id, label: item.content.slice(0, 100) }]
+                : selected.filter((value) => value.key !== item.id) });
             }} />
           {" "}{item.content}
         </label>
       </div>)}
-    </fieldset> : <p>本批次没有可选的本人主分支消息。</p>}
+    </fieldset> : <p>本批次没有可选的本人主分支消息。</p>)}
+    <p>已选 {selected.length}/8 条，可跨页勾选。</p>
+    <SelectedItems items={selected} announce={false}
+      onRemove={(key) => onSelection({ offset, selected: selected.filter((item) => item.key !== key) })} />
     <div className={styles.actions}>
-      {offset > 0 && <button type="button" className="secondary"
-        onClick={() => turnPage(Math.max(0, offset - 20))}>上一批消息</button>}
-      {page.next_offset !== null && <button type="button" className="secondary"
+      {page && offset > 0 && <button type="button" className="secondary"
+        onClick={() => turnPage(Math.max(0, offset - pageSize))}>上一批消息</button>}
+      {page && page.next_offset !== null && <button type="button" className="secondary"
         onClick={() => turnPage(page.next_offset!)}>下一批消息</button>}
+      {selected.length > 0 && <button type="button" className="secondary"
+        onClick={() => onSelection({ offset, selected: [] })}>清空已选消息</button>}
     </div>
-    <PersonalModelTask<ModelExtraction> key={selected.join(",")} label="预览本次 AI 提取资料"
-      selection={selected.length ? { operation: "import_extract", source_id: id, message_ids: selected } : null}
-      render={(task, output) => <ExtractionCandidates task={task} extraction={output} />}
+    {page && page.total > pageSize && <form className={styles.actions} onSubmit={(event) => {
+      event.preventDefault();
+      turnPage((Number(pageInput) - 1) * pageSize);
+    }}>
+      <label>跳到页码<input type="number" min={1} max={Math.ceil(page.total / pageSize)} required
+        value={pageInput} onChange={(event) => setPageInput(event.target.value)} /></label>
+      <button type="submit" className="secondary">跳转</button>
+    </form>}
+    <PersonalModelTask<ModelExtraction> key={ids.join(",")} label="预览本次 AI 提取资料"
+      recoveryKey={`lifelens:extract:import:${id}`}
+      selection={ids.length ? { operation: "import_extract", source_id: id, message_ids: ids } : null}
+      render={(task, output, finish, _selection, receipts) =>
+        <ExtractionCandidates task={task} extraction={output} receipts={receipts} finish={finish} />}
+      renderReceipts={(saved) => <ExtractionReceipts saved={saved} />}
     />
   </section>;
 }

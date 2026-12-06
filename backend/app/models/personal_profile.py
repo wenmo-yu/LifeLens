@@ -63,6 +63,7 @@ class PersonalClaim(Base):
     subject_key: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(32))
     privacy_scope: Mapped[str] = mapped_column(String(32))
+    allowed_purposes: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
     revision: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
