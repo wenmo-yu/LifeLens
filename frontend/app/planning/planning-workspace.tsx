@@ -10,12 +10,13 @@ import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  activatePlan, adoptModelPlan, amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal,
-  deleteDecision, deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress,
-  proposeDecisionCandidate,
+  activatePlan, adoptModelPlan, adoptModelStagePlan, amendPlanProgress, changePlanStatus,
+  chooseDecision, createDecision, createGoal, deleteDecision, deleteGoal, listDecisions, listGoals,
+  listPlanProgress, listPlans, logPlanProgress, proposeDecisionCandidate,
   readDecisionCandidateCapability, readLedger, readPlan, savePlanDraft, updateGoal, updatePlanDraft,
   type DecisionCandidate, type PersonalGoal, type PersonalPlan, type PlanActionInput,
   type PlanningOptions, type PlanProgressEntry, type PlanProgressFields, type PlanRevisions,
+  type StagePlanResult,
 } from "@/lib/api";
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
@@ -283,6 +284,37 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
     {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
       <h2>AI 方案比较</h2>
       <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
+      <h3>阶段路线（4–12 周）</h3>
+      <p>未来周只作为条件建议；只有采纳的「本周行动」会进入现有账本校验。</p>
+      <PersonalModelTask<StagePlanResult>
+        key={`stage:${week}:${selected.join(",")}:${JSON.stringify(versions)}`}
+        recoveryKey={`lifelens:stage-plan:${week}`}
+        label="预览阶段规划资料"
+        selection={ledger && selected.length >= 1 && selected.length <= 6
+          && selected.every((id) => !sourceReview.find("goal", id))
+          ? { operation: "stage_plan_analysis", week, horizon_weeks: 8, goal_ids: selected,
+            claim_ids: claimIds, claim_versions: versions } : null}
+        render={(task, result, finish) => <>
+          <ol className={styles.list}>
+            {result.options.map((option, index) => <li key={index}>
+              <strong>{option.title}</strong> · 当前周校验：{option.feasibility ?? "needs_input"}
+              <p>重点：{option.focus}</p>
+              <p>取舍：{option.tradeoff}</p>
+              <ul>{option.milestones.map((milestone, position) => <li key={position}>
+                里程碑 {milestone.due_week ?? "待定"}：{milestone.title}
+              </li>)}</ul>
+              <ul>{option.first_week_actions.map((action, position) => <li key={position}>
+                本周候选：{action.title} · {action.minutes} 分钟
+              </li>)}</ul>
+              {!!option.conflicts?.length && <p>{option.conflicts.join("；")}</p>}
+              <button type="button" className="secondary" disabled={busy || option.feasibility !== "feasible"}
+                onClick={() => void run(() => adoptModelStagePlan(task, result, index),
+                  "路线已保存为产物，本周行动已生成草稿。").then((saved) => {
+                  if (saved) { finish(); clearPlanEditor(); }
+                })}>采纳为阶段路线并生成本周草稿</button>
+            </li>)}
+          </ol>
+        </>} />
       <PlanningClaims selected={claims} onChange={setClaims} />
       <PersonalModelTask<PlanningOptions>
         key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}:${JSON.stringify(versions)}`}

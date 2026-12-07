@@ -215,15 +215,27 @@ function ImportModel({ id, selection, onSelection }: {
   const ids = selected.map((item) => item.key);
   const [error, setError] = useState("");
   const [pageInput, setPageInput] = useState("");
+  const [branchFilter, setBranchFilter] = useState("");
+  const [queryFilter, setQueryFilter] = useState("");
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [onlyUnprocessed, setOnlyUnprocessed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void listModelImportMessages(id, offset, controller.signal).then((items) => {
+    void listModelImportMessages(id, offset, controller.signal, {
+      branch: branchFilter || undefined, query: queryFilter || undefined,
+      since: since || undefined, until: until || undefined, onlyUnprocessed,
+    }).then((items) => {
       if (!controller.signal.aborted) setPage(items);
     }).catch((cause) => {
       if (!controller.signal.aborted) setError(message(cause));
     });
     return () => controller.abort();
-  }, [id, offset]);
+  }, [id, offset, branchFilter, queryFilter, since, until, onlyUnprocessed]);
+  function resetFilters(change: () => void) {
+    change();
+    if (offset !== 0) onSelection({ selected, offset: 0 });
+  }
   function turnPage(next: number) {
     if (next === offset) return;
     setPage(null);
@@ -232,6 +244,20 @@ function ImportModel({ id, selection, onSelection }: {
   }
   return <section className={styles.form} aria-label="选择要发送给模型的聊天消息">
     {error && <p role="alert">{error}</p>}
+    <div className={styles.actions}>
+      <label>会话<input className={styles.input} value={branchFilter}
+        onChange={(event) => resetFilters(() => setBranchFilter(event.target.value))} /></label>
+      <label>关键词<input className={styles.input} value={queryFilter}
+        onChange={(event) => resetFilters(() => setQueryFilter(event.target.value))} /></label>
+      <label>起始<input className={styles.input} type="date" value={since}
+        onChange={(event) => resetFilters(() => setSince(event.target.value))} /></label>
+      <label>结束<input className={styles.input} type="date" value={until}
+        onChange={(event) => resetFilters(() => setUntil(event.target.value))} /></label>
+      <label><input type="checkbox" checked={onlyUnprocessed}
+        onChange={(event) => resetFilters(() => setOnlyUnprocessed(event.target.checked))} />
+        只看未处理</label>
+    </div>
+    {page && <p className={styles.muted}>本批共 {page.summary.total} 条 · 已整理 {page.summary.processed} 条 · 待整理 {page.summary.unprocessed} 条 · 当前筛选 {page.summary.filtered} 条</p>}
     {!page && !error && <p role="status">正在读取本批次消息…</p>}
     {page && (page.items.length ? <fieldset>
       <legend>本人主分支消息 {offset + 1}–{offset + page.items.length} / {page.total}</legend>

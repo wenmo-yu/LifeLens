@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  ApiError, createProfileClaim, decideProfileClaim, deleteProfileClaim,
+  ApiError, adoptModelManualAnalysis, createProfileClaim, decideProfileClaim, deleteProfileClaim,
   listProfileClaims, readControlledContext, readPersonalSpec, readProfileClaim, updateProfileClaimUse,
-  type ControlledContext, type PersonalSpec, type ProfileClaim,
+  type ControlledContext, type ManualAnalysisResult, type PersonalSpec, type ProfileClaim,
 } from "@/lib/api";
+import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import { claimStatus, claimText, groupClaims, specHighlights } from "@/lib/profile-s2";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
@@ -81,6 +82,39 @@ export function ProfileWorkspace() {
   return <Suspense fallback={<p role="status">正在读取个人档案…</p>}>
     <ProfileRoute key={usePersonalSessionRevision()} />
   </Suspense>;
+}
+
+function ManualAnalysis({ claims }: { claims: ProfileClaim[] }) {
+  const available = usePersonalModelCapability();
+  const selection = {
+    operation: "manual_analysis" as const,
+    week: new Date().toISOString().slice(0, 10),
+    claim_ids: claims.filter((item) => item.approval_status === "confirmed" && !item.known_to)
+      .map((item) => item.id),
+    claim_versions: Object.fromEntries(claims
+      .filter((item) => item.approval_status === "confirmed" && !item.known_to)
+      .map((item) => [item.id, item.version_revision ?? item.revision])),
+  };
+  if (!available || selection.claim_ids.length === 0) return null;
+  return <PersonalModelTask<ManualAnalysisResult> key={selection.claim_ids.join(",")}
+    selection={selection} label="预览 AI 个人说明书资料" render={(task, result, finish) => <>
+      <h3>AI 个人说明书草稿</h3>
+      <h4>已确认事实</h4>
+      <ul>{result.facts.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      <h4>洞察与假设</h4>
+      <ul>{result.insights.map((item, index) => <li key={index}>
+        <strong>[{item.kind}] {item.text}</strong>
+        <div>依据：{item.source_ids.join("、") || "未指定"} · 推理：{item.rationale}</div>
+        <div>不确定：{item.uncertainty}</div>
+        {item.suggested_action && <div>下一步：{item.suggested_action}</div>}
+      </li>)}</ul>
+      <h4>待补充</h4>
+      <ul>{result.unknowns.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      <button type="button" className={styles.button} onClick={() => {
+        void adoptModelManualAnalysis(task, result).then(() => finish()).catch(() => undefined);
+      }}>保存为产物草稿</button>
+      <p className={styles.muted}>保存只生成草稿；洞察不会自动写入个人陈述。</p>
+    </>} />;
 }
 
 function ProfileRoute() {
@@ -273,6 +307,7 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
               {context?.cursor && <button type="button" className={styles.button} disabled={paging}
                 onClick={() => void pageContext(context.cursor!)}>下一页上下文</button>}
             </div>
+            <ManualAnalysis claims={claims} />
           </section>
         </div>
 

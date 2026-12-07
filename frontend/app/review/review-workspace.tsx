@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import { claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
@@ -376,21 +377,64 @@ function ArtifactCard({ artifact, onRun, onDownload }: {
   onDownload: (artifact: PersonalArtifact, format: "md" | "json") => Promise<void>;
 }) {
   const [draft, setDraft] = useState(artifact.content.markdown ?? "");
+  const [mode, setMode] = useState<"read" | "edit">("read");
+  const saved = artifact.content.markdown ?? "";
+  const changed = draft !== saved;
+  const structured = artifact.content.structured as {
+    facts?: string[]; insights?: { kind: string; text: string; source_ids: string[];
+      uncertainty: string }[]; options?: { title: string; feasibility?: string }[];
+    paths?: { title: string }[]; unknowns?: string[];
+  } | undefined;
+  const inputs = (artifact.input_manifest.inputs ?? []) as {
+    type: string; id: string; revision?: number; label?: string;
+  }[];
+  function sourceHref(item: { type: string; id: string }) {
+    if (item.type === "claim") return `/profile?claim=${encodeURIComponent(item.id)}`;
+    if (item.type === "record") return `/records?record=${encodeURIComponent(item.id)}`;
+    if (item.type === "goal" || item.type === "ledger") return "/planning";
+    if (item.type === "decision") return "/planning";
+    return "/workspace";
+  }
   return <li>
     <strong>{artifact.title}</strong> · {artifact.artifact_type} · 版本 {artifact.version}
-    <textarea value={draft} rows={5} maxLength={20000}
-      onChange={(event) => setDraft(event.target.value)} aria-label={`${artifact.title}正文`} />
+    {" "}{artifact.input_manifest.generated_at
+      ? <span className={styles.muted}>生成于 {new Date(String(artifact.input_manifest.generated_at)).toLocaleString("zh-CN")}</span>
+      : null}
+    {mode === "read" ? <pre className={styles.content}>{saved}</pre> : <textarea value={draft}
+      rows={8} maxLength={20000} onChange={(event) => setDraft(event.target.value)}
+      aria-label={`${artifact.title}正文`} />}
+    {structured?.facts && structured.facts.length > 0 && <p className={styles.muted}>
+      已确认事实 {structured.facts.length} 条 · 洞察 {structured.insights?.length ?? 0} 条
+    </p>}
+    {structured?.insights?.map((item, index) => <p key={index}>
+      [{item.kind}] {item.text}（不确定：{item.uncertainty}）
+    </p>)}
+    {structured?.unknowns && structured.unknowns.length > 0 && <p className={styles.muted}>
+      待补充：{structured.unknowns.join("；")}
+    </p>}
+    <details className={styles.extra}>
+      <summary>输入来源与覆盖范围（{inputs.length}）</summary>
+      <ul>{inputs.map((item) => <li key={`${item.type}-${item.id}`}>
+        <Link href={sourceHref(item)}>{item.label || item.type} {item.id}</Link>
+        {item.revision ? ` · 版本 ${item.revision}` : ""}
+      </li>)}</ul>
+      <p className={styles.muted}>AI 辅助：{artifact.input_manifest.model_assisted ? "是" : "否"}</p>
+    </details>
     <div className={styles.actions}>
-      <button type="button" className="secondary" onClick={() => {
+      <button type="button" className="secondary" onClick={() => setMode(mode === "read" ? "edit" : "read")}>
+        {mode === "read" ? "编辑正文" : "返回阅读"}
+      </button>
+      {mode === "edit" && <button type="button" className="secondary" onClick={() => {
         void onRun(() => editArtifact(artifact.id, {
           content: { markdown: draft }, title: artifact.title,
         }), "编辑已保存为新版本，原始事实未改变。");
-      }}>保存编辑</button>
-      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "md"); }}>下载 Markdown</button>
-      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "json"); }}>下载 JSON</button>
+      }}>保存编辑为新版本</button>}
+      {changed && <span className={styles.muted}>有未保存编辑；下载仍使用已保存版本。</span>}
+      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "md"); }}>下载已保存版 Markdown</button>
+      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "json"); }}>下载已保存版 JSON</button>
       <button type="button" className="secondary" onClick={() => {
         void onRun(() => deleteArtifact(artifact.id), "产物及其历史版本已删除。");
-      }}>删除</button>
+      }}>删除全部版本</button>
     </div>
   </li>;
 }

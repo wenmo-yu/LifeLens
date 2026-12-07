@@ -180,8 +180,23 @@ async def edit_record(
 ) -> RecordRead:
     row = await _current_for_write(session, user_id, record_id, payload.revision)
     current = await read_record(session, user_id, record_id)
-    if current.body == payload.body and current.event_date == payload.event_date:
+    if (
+        current.body == payload.body and current.event_date == payload.event_date
+        and not payload.correction
+    ):
         return current
+    if payload.correction:
+        # B403：事实纠正与补写表达不同。保留旧版本和历史引用，但把当前
+        # 派生陈述/模型回执转待复核；隐私删除仍走 forget_record 的强清理。
+        from app.services.personal_model import mark_source_stale
+        from app.services.personal_profile import flag_source_claims
+
+        await flag_source_claims(session, user_id, f"record:{record_id}")
+        await mark_source_stale(
+            session, user_id, str(record_id), ("interview_extract",),
+            source_item=str(record_id),
+        )
+        await check_write_scope(session, user_id, bump=True)
     row.revision += 1
     version = PersonalRecordVersion(
         record_id=row.id,

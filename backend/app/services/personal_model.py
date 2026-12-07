@@ -13,17 +13,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.llm.provider import ModelUnavailable, json_messages
 from app.models.personal_planning import PersonalDecisionModelTask as Task
-from app.models.personal_profile import PersonalImportBatch, PersonalImportMessage
+from app.models.personal_profile import (
+    PersonalClaimVersion,
+    PersonalImportBatch,
+    PersonalImportMessage,
+)
 from app.runtime.agent import personal_tools, tools
 from app.schemas.personal_model import (
     AdoptedCandidate,
     BriefOutput,
     BriefSelection,
+    DecisionAnalysisAdoption,
+    DecisionAnalysisOutput,
+    DecisionAnalysisSelection,
     ExtractAdoption,
     ExtractOutput,
     FollowupOutput,
     ImportSelection,
     InterviewSelection,
+    ManualAnalysisAdoption,
+    ManualAnalysisOutput,
+    ManualAnalysisSelection,
     ModelConsent,
     ModelPreview,
     ModelSelection,
@@ -33,6 +43,9 @@ from app.schemas.personal_model import (
     RankSelection,
     ReviewOutput,
     ReviewSelection,
+    StagePlanAdoption,
+    StagePlanOutput,
+    StagePlanSelection,
 )
 from app.schemas.personal_planning import (
     DecisionModelTaskRead,
@@ -56,6 +69,7 @@ _SELECTION = TypeAdapter(ModelSelection)
 RECOVERABLE_OPERATIONS = (
     "personal_briefing", "plan_options", "import_extract",
     "interview_extract", "interview_followup", "review_analysis",
+    "manual_analysis", "stage_plan_analysis", "decision_analysis",
 )
 RANK_MESSAGES = {"personal_embedding": "按语义距离排序记录", "personal_rerank": "按相关性重排记录"}
 ACTIVE_TASK_STATUSES = {"running", "admitted"}
@@ -93,6 +107,26 @@ _OPERATIONS: dict[str, tuple[str, str, type[BaseModel]]] = {
         "账本使用 'ledger'，其余引用原有 id。资料不足时留空。若有 question，请回答本轮问题。"
         "history 仅用于理解前文，其中的回答不是证据。",
         BriefOutput,
+    ),
+    "manual_analysis": (
+        "生成有依据的个人说明书",
+        "把事实区与洞察区分开。facts 只复述输入中的确定性信息；每条洞察必须给出 source_ids、"
+        "rationale、uncertainty，kind 只能为 observation/hypothesis/suggestion。"
+        "不要诊断人格、不要给人生总分、不要编造经历或把意向写成事实。资料不足时写入 unknowns。",
+        ManualAnalysisOutput,
+    ),
+    "stage_plan_analysis": (
+        "比较阶段性发展路线",
+        "给出两套或以上实质不同的路线，包含里程碑、取舍、前提、风险、缺失信息和第一周行动。"
+        "第一周行动必须引用输入中的真实 goal_id 和整数分钟；未来周只作条件建议，"
+        "不得声称已锁定容量。资料不足时降低结论强度。",
+        StagePlanOutput,
+    ),
+    "decision_analysis": (
+        "比较单条决策的路径",
+        "只分析用户选定的决策及已选资料。逐条给出收益、代价、前提、风险、可逆性、"
+        "机会成本、适用条件和可验证下一步。没有可靠依据时允许无推荐，不得默认第一项。",
+        DecisionAnalysisOutput,
     ),
 }
 
@@ -143,15 +177,61 @@ async def import_messages(
     return [rows[identifier] for identifier in selected]
 
 
+async def _import_processed_identities(
+    db: AsyncSession, owner: str, batch_id: str,
+) -> set[str]:
+    prefix = f"import:{batch_id}:"
+    rows = await db.scalars(select(PersonalClaimVersion.source_refs).where(
+        PersonalClaimVersion.user_id == owner,
+    ))
+    identities: set[str] = set()
+    for refs in rows:
+        for ref in refs or []:
+            if isinstance(ref, str) and ref.startswith(prefix):
+                identities.add(ref[len(prefix):])
+    return identities
+
+
 async def import_message_page(
     db: AsyncSession, owner: str, batch_id: str, offset: int, limit: int,
-) -> tuple[list[PersonalImportMessage], int]:
-    query = await _import_message_query(db, owner, batch_id)
-    total = await db.scalar(query.with_only_columns(func.count(PersonalImportMessage.id)))
-    rows = await db.scalars(query.order_by(
+    *, role: str | None = None, branch: str | None = None, query: str | None = None,
+    since: date | None = None, until: date | None = None, only_unprocessed: bool = False,
+) -> tuple[list[PersonalImportMessage], int, dict]:
+    """V402：按会话/日期/关键词浏览，并给出本批实际处理进度。"""
+    statement = await _import_message_query(db, owner, batch_id)
+    if role:
+        statement = statement.where(PersonalImportMessage.role == role)
+    if branch:
+        statement = statement.where(PersonalImportMessage.branch == branch)
+    if query:
+        statement = statement.where(PersonalImportMessage.content.ilike(f"%{query}%"))
+    if since:
+        statement = statement.where(PersonalImportMessage.occurred_at >= datetime.combine(
+            since, datetime.min.time(), tzinfo=UTC,
+        ))
+    if until:
+        statement = statement.where(PersonalImportMessage.occurred_at < datetime.combine(
+            until + timedelta(days=1), datetime.min.time(), tzinfo=UTC,
+        ))
+    processed = await _import_processed_identities(db, owner, batch_id)
+    if only_unprocessed and processed:
+        statement = statement.where(PersonalImportMessage.identity.notin_(sorted(processed)))
+    total = await db.scalar(statement.with_only_columns(func.count(PersonalImportMessage.id)))
+    rows = await db.scalars(statement.order_by(
         PersonalImportMessage.occurred_at.asc().nulls_last(), PersonalImportMessage.id,
     ).offset(offset).limit(limit))
-    return list(rows), total or 0
+    all_identities = await db.scalars(
+        (await _import_message_query(db, owner, batch_id))
+        .with_only_columns(PersonalImportMessage.identity)
+    )
+    identities = set(all_identities)
+    summary = {
+        "total": len(identities),
+        "processed": len(processed & identities),
+        "unprocessed": len(identities - processed),
+        "filtered": total or 0,
+    }
+    return list(rows), total or 0, summary
 
 
 async def _adjustment(db: AsyncSession, owner: str, selection: PlanSelection) -> dict:
@@ -275,6 +355,46 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
             else:
                 snapshot.update(result)
         return snapshot, snapshot["ledger"]["revision"]
+    if isinstance(
+        selection, (ManualAnalysisSelection, StagePlanSelection, DecisionAnalysisSelection)
+    ):
+        purpose = "planning" if isinstance(selection, StagePlanSelection) else "self"
+        snapshot: dict = {}
+        context_args = {
+            "purpose": purpose,
+            "record_ids": _ids(selection.record_ids) if hasattr(selection, "record_ids") else [],
+            "claim_ids": _ids(selection.claim_ids),
+            "decision_ids": (
+                [str(selection.decision_id)]
+                if isinstance(selection, DecisionAnalysisSelection)
+                else _ids(selection.decision_ids)
+                if hasattr(selection, "decision_ids") else []
+            ),
+            "career_entry_ids": (
+                _ids(selection.career_entry_ids)
+                if hasattr(selection, "career_entry_ids") else []
+            ),
+        }
+        jobs = [("get_personal_context", context_args)]
+        if hasattr(selection, "goal_ids") and selection.goal_ids:
+            jobs.append(("list_personal_goals", {"goal_ids": _ids(selection.goal_ids)}))
+        jobs.append(("get_resource_ledger", {"week": selection.week.isoformat()}))
+        for name, args in jobs:
+            result = await tools.invoke(
+                db, user_id=owner, name=name, args=args, run_id="personal-analysis",
+                selected_personal_read=True,
+                personal_selection={"purpose": purpose,
+                                    "claim_versions": selection.claim_versions},
+            )
+            if name == "get_resource_ledger":
+                snapshot["ledger"] = result
+            else:
+                snapshot.update(result)
+        if isinstance(selection, DecisionAnalysisSelection) and not snapshot.get("decisions"):
+            raise Conflict("所选决策已撤回或不可用于当前用途")
+        if isinstance(selection, StagePlanSelection):
+            snapshot["horizon_weeks"] = selection.horizon_weeks
+        return snapshot, snapshot["ledger"]["revision"]
     if isinstance(selection, RankSelection):
         result = await tools.invoke(
             db, user_id=owner, name="get_personal_context",
@@ -283,7 +403,7 @@ async def _inputs(db: AsyncSession, owner: str, selection: ModelSelection) -> tu
         )
         return {"query": selection.query, **result}, 1
     review = await reflection.read_review(db, owner, str(selection.source_id))
-    await reflection.require_review_sources(db, owner, review)
+    await reflection.require_review_disclosure(db, owner, review)
     if review.status != "confirmed":
         raise Conflict("请先选择已确认的当前复盘")
     return {
@@ -486,6 +606,63 @@ async def _plan_result(
     answer["pinned_actions"] = pinned
 
 
+def _input_sources(inputs: dict) -> set[str]:
+    sources = {"ledger"}
+    for field in ("records", "goals", "claims", "decisions", "career"):
+        sources |= {
+            str(item["id"]) for item in inputs.get(field, [])
+            if isinstance(item, dict) and "id" in item
+        }
+    return sources
+
+
+async def _stage_result(
+    db: AsyncSession, owner: str, task: Task, inputs: dict, answer: dict,
+) -> None:
+    """V405：只在当前周做程序可行性校验，未来阶段保留假设与未知。"""
+    selection = StagePlanSelection.model_validate(task.selection)
+    goals = {item["id"]: item["revision"] for item in inputs["goals"]}
+    ledger = inputs["ledger"]
+    revisions = PlanRevisions(
+        goal_revisions=goals, ledger_revision=ledger["revision"],
+        capacity_revision=ledger["capacity_revision"],
+    )
+    signatures = set()
+    for option in answer["options"]:
+        actions = option["first_week_actions"]
+        signature = tuple(sorted(
+            (item["goal_id"], item["title"].strip(), item["minutes"]) for item in actions
+        ))
+        if not signature or signature in signatures or any(
+            goal_id not in goals or not title for goal_id, title, _ in signature
+        ):
+            raise Conflict("阶段路线没有给出不同且关联有效目标的本周行动")
+        signatures.add(signature)
+        normalized = await planning._normalize_actions(
+            [PlanActionInput(
+                title=item["title"], goal_ids=[item["goal_id"]],
+                planned_minutes=item["minutes"],
+                expected_outcome=item.get("expected_outcome", ""),
+                depends_on=list(item.get("depends_on") or []),
+                due_date=(
+                    date.fromisoformat(item["due_date"])
+                    if isinstance(item.get("due_date"), str) else item.get("due_date")
+                ),
+            ) for item in actions],
+            selection.week, list(goals), task.id,
+        )
+        feasibility, conflicts, _ = await planning._validate(
+            db, owner, selection.week, normalized, list(goals), revisions, [],
+        )
+        option["feasibility"] = feasibility
+        option["conflicts"] = conflicts
+    answer["week"] = ledger["week_start"]
+    answer["revisions"] = revisions.model_dump()
+    answer["feasibility"] = {
+        item["title"]: item["feasibility"] for item in answer["options"]
+    }
+
+
 async def _result(db: AsyncSession, owner: str, task: Task, request: Request, value: dict) -> dict:
     if request.result_type is None:
         return {"record_ids": [task.selection["record_ids"][index] for index in value["indices"]]}
@@ -512,14 +689,20 @@ async def _result(db: AsyncSession, owner: str, task: Task, request: Request, va
     if isinstance(result, PlanOutput):
         await _plan_result(db, owner, task, inputs, answer)
     if isinstance(result, BriefOutput):
-        sources = {"ledger"}
-        for field in ("records", "goals", "claims", "decisions", "career"):
-            sources |= {
-                str(item["id"]) for item in inputs.get(field, [])
-                if isinstance(item, dict) and "id" in item
-            }
+        sources = _input_sources(inputs)
         if any(set(item.source_ids) - sources for item in result.observations):
             raise Conflict("助理结果引用了本次未授权的资料")
+    if isinstance(result, ManualAnalysisOutput):
+        sources = _input_sources(inputs)
+        if any(set(item.source_ids) - sources for item in result.insights):
+            raise Conflict("说明书洞察引用了本次未授权的资料")
+        if not result.facts and not result.insights and not result.unknowns:
+            raise Conflict("资料不足时请明确写出未知项，不要返回空报告")
+    if isinstance(result, StagePlanOutput):
+        await _stage_result(db, owner, task, inputs, answer)
+    if isinstance(result, DecisionAnalysisOutput):
+        if not result.paths and not result.unknowns:
+            raise Conflict("决策资料不足时请明确写出未知项")
     return answer
 
 
@@ -802,6 +985,117 @@ async def adopt_review(db: AsyncSession, actor: Principal, task_id: str, data: R
         request_key=task.id, artifact_type="review_report", title="复盘报告与 AI 建议",
         review_id=str(selection.source_id),
     ), model_notes=data)
+    task.status = "applied"
+    task.authorization = {
+        key: value for key, value in task.authorization.items() if key != "saved_result"
+    } | {"applied_artifact": artifact.id}
+    await db.commit()
+    return artifact
+
+
+async def adopt_manual_analysis(
+    db: AsyncSession, actor: Principal, task_id: str, data: ManualAnalysisAdoption,
+):
+    await consent._lock_actor(db, actor)
+    result = data.result.model_dump(mode="json")
+    previous = await recoverable_task(db, actor, task_id)
+    if previous.status == "applied" and previous.authorization.get("applied_artifact"):
+        _require_output(previous, "manual_analysis", result)
+        return await reflection.read_artifact(
+            db, actor.user_id, previous.authorization["applied_artifact"],
+        )
+    task, request, _ = await _checked(db, actor, task_id, "completed")
+    _require_output(task, "manual_analysis", result)
+    artifact = await reflection.create_analysis_artifact(
+        db, actor.user_id, request_key=task.id, artifact_type="ai_personal_manual",
+        title="AI 个人说明书", result=result, inputs=request.preview.inputs,
+    )
+    task.status = "applied"
+    task.authorization = {
+        key: value for key, value in task.authorization.items() if key != "saved_result"
+    } | {"applied_artifact": artifact.id}
+    await db.commit()
+    return artifact
+
+
+async def adopt_stage_plan(
+    db: AsyncSession, actor: Principal, task_id: str, data: StagePlanAdoption,
+):
+    await consent._lock_actor(db, actor)
+    result = data.result.model_dump(mode="json")
+    previous = await recoverable_task(db, actor, task_id)
+    if previous.status == "applied" and previous.authorization.get("applied_artifact"):
+        _require_output(previous, "stage_plan_analysis", result)
+        if previous.authorization.get("applied_option") != data.option:
+            raise Conflict("本次审批已用于另一条路线")
+        return {
+            "artifact": await reflection.read_artifact(
+                db, actor.user_id, previous.authorization["applied_artifact"],
+            ),
+            "plan": await planning.read_plan(
+                db, actor.user_id, previous.authorization["applied_plan"],
+            ),
+        }
+    task, request, selection = await _checked(db, actor, task_id, "completed")
+    _require_output(task, "stage_plan_analysis", result)
+    assert isinstance(selection, StagePlanSelection)
+    options = result["options"]
+    if data.option >= len(options) or options[data.option].get("feasibility") != "feasible":
+        raise Conflict("请选择当前周已通过账本校验的路线")
+    chosen = options[data.option]
+    artifact = await reflection.create_analysis_artifact(
+        db, actor.user_id, request_key=task.id, artifact_type="stage_plan",
+        title="阶段性发展路线", result=result, inputs=request.preview.inputs,
+    )
+    revisions = PlanRevisions.model_validate(result["revisions"])
+    actions = [
+        PlanActionInput(
+            title=item["title"], goal_ids=[item["goal_id"]],
+            planned_minutes=item["minutes"],
+            expected_outcome=item.get("expected_outcome", ""),
+            depends_on=list(item.get("depends_on") or []),
+            due_date=(
+                date.fromisoformat(item["due_date"])
+                if isinstance(item.get("due_date"), str) else item.get("due_date")
+            ),
+        )
+        for item in chosen["first_week_actions"]
+    ]
+    draft = await planning.save_draft(db, actor.user_id, PlanInput(
+        request_key=task.id, week_start=selection.week,
+        goal_ids=[str(key) for key in selection.goal_ids],
+        actions=actions, revisions=revisions,
+    ))
+    if draft.feasibility != "feasible":
+        raise Conflict("账本或目标已变化，请重新校验阶段路线")
+    task.status = "applied"
+    task.authorization = {
+        key: value for key, value in task.authorization.items() if key != "saved_result"
+    } | {
+        "applied_artifact": artifact.id, "applied_option": data.option,
+        "applied_plan": draft.id,
+    }
+    await db.commit()
+    return {"artifact": artifact, "plan": draft}
+
+
+async def adopt_decision_analysis(
+    db: AsyncSession, actor: Principal, task_id: str, data: DecisionAnalysisAdoption,
+):
+    await consent._lock_actor(db, actor)
+    result = data.result.model_dump(mode="json")
+    previous = await recoverable_task(db, actor, task_id)
+    if previous.status == "applied" and previous.authorization.get("applied_artifact"):
+        _require_output(previous, "decision_analysis", result)
+        return await reflection.read_artifact(
+            db, actor.user_id, previous.authorization["applied_artifact"],
+        )
+    task, request, _ = await _checked(db, actor, task_id, "completed")
+    _require_output(task, "decision_analysis", result)
+    artifact = await reflection.create_analysis_artifact(
+        db, actor.user_id, request_key=task.id, artifact_type="decision_analysis",
+        title="决策路径分析", result=result, inputs=request.preview.inputs,
+    )
     task.status = "applied"
     task.authorization = {
         key: value for key, value in task.authorization.items() if key != "saved_result"

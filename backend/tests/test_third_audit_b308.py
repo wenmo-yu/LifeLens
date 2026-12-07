@@ -53,13 +53,13 @@ async def test_claim_purpose_can_be_updated_in_place(client, private_desktop):
 
     # CAS: a stale revision is refused.
     stale = await client.patch(f"{CLAIMS}/{claim_id}/use", headers=owner, json={
-        "revision": claim["revision"], "allowed_purposes": ["self"],
+        "revision": claim["entity_revision"], "allowed_purposes": ["self"],
     })
     assert stale.status_code == 409
 
     # Sensitive facts may not be widened beyond self.
     widened = await client.patch(f"{CLAIMS}/{claim_id}/use", headers=owner, json={
-        "revision": updated.json()["revision"], "privacy_scope": "sensitive",
+        "revision": updated.json()["entity_revision"], "privacy_scope": "sensitive",
         "allowed_purposes": ["self", "export"],
     })
     assert widened.status_code in (409, 422)

@@ -2112,7 +2112,15 @@ export type PersonalModelSelection =
     claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[]; career_entry_ids?: string[];
     question?: string; history_ids?: string[] }
   | { operation: PersonalRankingOperation; query: string; record_ids: string[] }
-  | { operation: "review_analysis"; source_id: string };
+  | { operation: "review_analysis"; source_id: string }
+  | { operation: "manual_analysis"; week: string; claim_ids?: string[];
+    claim_versions?: Record<string, number>; record_ids?: string[]; goal_ids?: string[];
+    decision_ids?: string[]; career_entry_ids?: string[] }
+  | { operation: "stage_plan_analysis"; week: string; horizon_weeks: number; goal_ids: string[];
+    claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[];
+    record_ids?: string[] }
+  | { operation: "decision_analysis"; decision_id: string; claim_ids?: string[];
+    claim_versions?: Record<string, number>; record_ids?: string[] };
 
 export type PersonalModelPreview = {
   fingerprint: string;
@@ -2135,6 +2143,25 @@ export type ExtractedCandidate = {
   source_id: string; quote: string; text: string; kind: string; uncertainty: string;
 };
 export type ModelExtraction = { candidates: ExtractedCandidate[] };
+export type ManualAnalysisResult = {
+  facts: string[];
+  insights: { text: string; kind: "observation" | "hypothesis" | "suggestion";
+    source_ids: string[]; rationale: string; uncertainty: string;
+    suggested_action?: string | null }[];
+  unknowns: string[];
+};
+export type StagePlanResult = {
+  horizon_weeks: number; week?: string; revisions?: PlanRevisions;
+  feasibility?: Record<string, string>; unknowns: string[];
+  options: {
+    title: string; focus: string;
+    milestones: { title: string; due_week?: string | null; outcome: string }[];
+    tradeoff: string; assumptions: string[]; risks: string[];
+    first_week_actions: { title: string; goal_id: string; minutes: number;
+      expected_outcome?: string; depends_on?: string[]; due_date?: string | null }[];
+    unknowns: string[]; feasibility?: string; conflicts?: string[];
+  }[];
+};
 export type PlanningOptions = {
   week: string;
   revisions: PlanRevisions;
@@ -2224,6 +2251,19 @@ export function adoptModelReview(id: string, result: ModelReview) {
   });
 }
 
+export function adoptModelManualAnalysis(id: string, result: ManualAnalysisResult) {
+  return request<PersonalArtifact>(`/personal/model-tasks/${id}/manual-analysis`, {
+    method: "POST", body: JSON.stringify({ result }),
+  });
+}
+
+export function adoptModelStagePlan(id: string, result: StagePlanResult, option: number) {
+  return request<{ artifact: PersonalArtifact; plan: PersonalPlan }>(
+    `/personal/model-tasks/${id}/stage-plan`,
+    { method: "POST", body: JSON.stringify({ result, option }) },
+  );
+}
+
 export type ExtractionApproval = {
   index: number; text: string; event_date?: string; decision_options?: string[];
   claim?: {
@@ -2244,12 +2284,22 @@ export function adoptModelExtraction(
   });
 }
 
-export function listModelImportMessages(batchId: string, offset: number, signal: AbortSignal) {
+export function listModelImportMessages(batchId: string, offset: number, signal: AbortSignal,
+  filters: { branch?: string; query?: string; since?: string; until?: string;
+    onlyUnprocessed?: boolean } = {}) {
+  const params = new URLSearchParams({ offset: String(offset) });
+  if (filters.branch) params.set("branch", filters.branch);
+  if (filters.query) params.set("query", filters.query);
+  if (filters.since) params.set("since", filters.since);
+  if (filters.until) params.set("until", filters.until);
+  if (filters.onlyUnprocessed) params.set("only_unprocessed", "true");
   return request<{
-    items: { id: string; content: string; occurred_at: string | null }[];
+    items: { id: string; content: string; occurred_at: string | null;
+      role: string; branch: string; identity: string }[];
     total: number;
     next_offset: number | null;
-  }>(`/personal/model-imports/${encodeURIComponent(batchId)}/messages?offset=${offset}`, { signal });
+    summary: { total: number; processed: number; unprocessed: number; filtered: number };
+  }>(`/personal/model-imports/${encodeURIComponent(batchId)}/messages?${params}`, { signal });
 }
 
 export function listPlans(week?: string, signal?: AbortSignal) {
@@ -2347,8 +2397,12 @@ export type PeriodicReview = {
 };
 export type PersonalArtifact = {
   id: string; artifact_type: string; title: string; version: number;
-  content: { markdown?: string; sections?: string };
-  input_manifest: Record<string, unknown>; source_refs: string[];
+  content: { markdown?: string; sections?: string; structured?: Record<string, unknown> };
+  input_manifest: Record<string, unknown> & {
+    inputs?: { type: string; id: string; revision?: number; label?: string }[];
+    generated_at?: string; model_assisted?: boolean;
+  };
+  source_refs: string[];
   privacy_scope: string; status: string; created_at: string;
 };
 export type MigrationBatch = {

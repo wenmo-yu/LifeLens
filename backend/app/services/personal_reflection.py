@@ -424,6 +424,19 @@ async def require_review_sources(db: AsyncSession, owner: str, review: ReviewRea
             raise ReflectionConflict("该复盘包含待复核来源，请核对来源或生成新版本")
 
 
+async def require_review_disclosure(db: AsyncSession, owner: str, review: ReviewRead) -> None:
+    """B407：复盘正文与 AI 请求的共同外发门禁。
+
+    复盘中的 findings/next_adjustment 可能来自已撤回用途的陈述；任何把复盘
+    交给模型或重新生成产物的入口都先核对当前披露政策，而不是只在下载时检查。
+    """
+    await require_review_sources(db, owner, review)
+    try:
+        await _require_exportable_claims(db, owner, _review_claim_ids(review.input_snapshot))
+    except ReflectionConflict as exc:
+        raise ReflectionConflict("该复盘含当前不可披露的陈述，请核对来源或重新生成") from exc
+
+
 async def _generate_content(
     db: AsyncSession, user_id: str, artifact_type: str, review, privacy_scope: str,
 ) -> tuple[dict, dict, list[str]]:
@@ -437,8 +450,7 @@ async def _generate_content(
     plans = [item for item in await planning.list_plans(db, user_id, limit=20)
              if not goal_ids.intersection(item.goal_ids)]
     if review:
-        await require_review_sources(db, user_id, review)
-        await _require_exportable_claims(db, user_id, _review_claim_ids(review.input_snapshot))
+        await require_review_disclosure(db, user_id, review)
         snapshot = dict(review.input_snapshot)
     else:
         rules = await calendar.load(db, user_id)
@@ -673,6 +685,113 @@ async def generate_artifact(
         privacy_scope=data.privacy_scope,
         status="draft",
         created_at=_now(),
+    )
+    db.add(row)
+    await db.flush()
+    return _artifact_view(row)
+
+
+def _analysis_markdown(artifact_type: str, title: str, result: dict) -> dict:
+    lines = [f"# {title}", ""]
+    if artifact_type == "ai_personal_manual":
+        lines += ["## 已知事实", ""]
+        lines += [f"- {item}" for item in result.get("facts", [])] or ["- 暂无可确认事实"]
+        lines += ["", "## 有依据的洞察", ""]
+        for item in result.get("insights", []):
+            lines.append(f"- [{item.get('kind', 'observation')}] {item.get('text', '')}")
+            lines.append(f"  - 依据：{'、'.join(item.get('source_ids', [])) or '未指定'}")
+            lines.append(f"  - 推理：{item.get('rationale', '')}")
+            lines.append(f"  - 不确定：{item.get('uncertainty', '')}")
+            if item.get("suggested_action"):
+                lines.append(f"  - 下一步：{item['suggested_action']}")
+        lines += ["", "## 待补充", ""]
+        lines += [f"- {item}" for item in result.get("unknowns", [])] or ["- 暂无单列未知项"]
+        return {"markdown": "\n".join(lines), "sections": artifact_type, "structured": result}
+    elif artifact_type == "stage_plan":
+        for option in result.get("options", []):
+            lines += ["", f"## {option.get('title', '未命名路线')}", ""]
+            lines.append(f"重点：{option.get('focus', '')}")
+            for milestone in option.get("milestones", []):
+                when = milestone.get("due_week") or "时间待定"
+                title = milestone.get("title", "")
+                outcome = milestone.get("outcome", "")
+                lines.append(f"- 里程碑（{when}）：{title} · {outcome}")
+            lines.append(f"取舍：{option.get('tradeoff', '')}")
+            lines.append(f"假设：{'；'.join(option.get('assumptions', [])) or '未列明'}")
+            lines.append(f"风险：{'；'.join(option.get('risks', [])) or '未列明'}")
+            lines.append(f"当前周校验：{option.get('feasibility', 'needs_input')}")
+            for action in option.get("first_week_actions", []):
+                title = action.get("title", "")
+                minutes = action.get("minutes", 0)
+                lines.append(f"- 本周候选：{title} · {minutes} 分钟")
+            lines.append(f"未知：{'；'.join(option.get('unknowns', [])) or '未列明'}")
+    else:
+        for path in result.get("paths", []):
+            lines += ["", f"## {path.get('title', '未命名路径')}", ""]
+            for key, label in (
+                ("benefits", "收益"), ("costs", "代价"), ("reversibility", "可逆性"),
+                ("opportunity_cost", "机会成本"), ("next_step", "下一步"),
+            ):
+                if path.get(key):
+                    lines.append(f"- {label}：{path[key]}")
+            for field in ("preconditions", "risks", "missing_info"):
+                if path.get(field):
+                    lines.append(f"- {field}：{'；'.join(path[field])}")
+        if result.get("recommendation"):
+            lines += ["", "## 说明", result["recommendation"]]
+    lines += ["", "## 待补充", ""]
+    lines += [f"- {item}" for item in result.get("unknowns", [])] or ["- 暂无单列未知项"]
+    return {"markdown": "\n".join(lines), "sections": artifact_type, "structured": result}
+
+
+async def create_analysis_artifact(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    request_key: str,
+    artifact_type: str,
+    title: str,
+    result: dict,
+    inputs: dict,
+    privacy_scope: str = "personal",
+):
+    """B407/T43：把模型结构化结果保存为带 typed 依赖的版本化产物。"""
+    await check_write_scope(db, user_id)
+    existing = await db.scalar(select(PersonalArtifact).where(
+        PersonalArtifact.user_id == user_id, PersonalArtifact.id == request_key,
+    ))
+    if existing is not None:
+        raise ReflectionConflict("该产物已存在，请通过编辑创建新版本")
+    typed: list[dict] = []
+    for field, kind in (("records", "record"), ("claims", "claim"), ("goals", "goal"),
+                        ("decisions", "decision"), ("career", "career")):
+        for item in inputs.get(field, []):
+            if isinstance(item, dict) and "id" in item:
+                typed.append({
+                    "type": kind, "id": str(item["id"]),
+                    "revision": item.get("revision"), "purpose": item.get("purpose"),
+                    "label": str(item.get("label") or ""),
+                })
+    ledger = inputs.get("ledger") or {}
+    if ledger:
+        typed.append({"type": "ledger", "id": "ledger", "revision": ledger.get("revision")})
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "artifact_type": artifact_type,
+        "generated_at": _now().isoformat(),
+        "inputs": typed,
+        "source_ref_count": len(typed),
+        "model_assisted": True,
+        "unknowns": list(result.get("unknowns") or []),
+        "coverage": {kind: sum(1 for item in typed if item["type"] == kind)
+                     for kind in {item["type"] for item in typed}},
+    }
+    row = PersonalArtifact(
+        version_id=str(uuid4()), id=request_key, user_id=user_id,
+        artifact_type=artifact_type, title=title, version=1,
+        content=_analysis_markdown(artifact_type, title, result),
+        input_manifest=manifest, source_refs=[item["id"] for item in typed],
+        privacy_scope=privacy_scope, status="draft", created_at=_now(),
     )
     db.add(row)
     await db.flush()

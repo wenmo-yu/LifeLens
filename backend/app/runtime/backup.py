@@ -13,6 +13,7 @@ clear refusal. Use the managed snapshot or ``pg_dump`` there.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sqlite3
 import sys
@@ -148,11 +149,31 @@ def verify(path: Path) -> dict:
     }
 
 
-def restore_snapshot(database: Path, snapshot: Path, *, migration_rollback: bool = False) -> None:
+def _fingerprint(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def restore_snapshot(
+    database: Path,
+    snapshot: Path,
+    *,
+    migration_rollback: bool = False,
+    expected_target_fingerprint: str | None = None,
+) -> None:
     """Restore a verified SQLite snapshot before supervised services start."""
     expected = verify(snapshot)
     if not expected["ok"]:
         raise BackupError("Cannot restore an invalid SQLite snapshot")
+    # B405：预览与写入之间目标可能变化；写入前必须重检，避免覆盖新资料或旧权限。
+    if (expected_target_fingerprint is not None
+            and _fingerprint(database) != expected_target_fingerprint):
+        raise BackupError("目标数据库在预览后已变化，请重新预览后再恢复")
     # Let SQLite replace the pages using its own locking and WAL protocol.
     with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as source:
         with closing(sqlite3.connect(database)) as destination:
@@ -298,7 +319,9 @@ def preview_restore(snapshot: Path, target: Path | None = None) -> dict:
         "ok": not reasons,
         "detail": "preview ok" if not reasons else "；".join(reasons),
         "snapshot": str(snapshot),
+        "snapshot_fingerprint": _fingerprint(snapshot),
         "target": str(target) if target else None,
+        "target_fingerprint": _fingerprint(target) if target else None,
         "deleted_rows": deleted_rows,
         "sensitive": sensitive,
         "disclosure_conflicts": disclosure_conflicts,
@@ -315,7 +338,9 @@ def main(argv: list[str] | None = None) -> int:
         "--restore", default=None, help="restore a snapshot into the target database"
     )
     parser.add_argument("--allow-deleted", action="store_true",
-                        help="explicitly confirm reintroduction of deleted facts and credentials")
+                        help="explicitly confirm reintroduction of deleted personal facts")
+    parser.add_argument("--allow-sensitive", action="store_true",
+                        help="separately confirm restoring tokens, sessions, leases or schedules")
     args = parser.parse_args(argv)
 
     if args.verify:
@@ -334,11 +359,19 @@ def main(argv: list[str] | None = None) -> int:
         snapshot = Path(args.preview or args.restore)
         report = preview_restore(snapshot, target_path)
         print(json.dumps(report, ensure_ascii=False))
-        if report.get("disclosure_conflicts") or (not report["ok"] and not args.allow_deleted):
+        blocked = (
+            report.get("disclosure_conflicts")
+            or (report.get("deleted_rows") and not args.allow_deleted)
+            or (report.get("sensitive") and not args.allow_sensitive)
+        )
+        if blocked:
             return 2
         if args.restore:
             try:
-                restore_snapshot(target_path, snapshot)
+                restore_snapshot(
+                    target_path, snapshot,
+                    expected_target_fingerprint=report["target_fingerprint"],
+                )
             except BackupError as exc:
                 print(f"restore refused: {exc}", file=sys.stderr)
                 return 2

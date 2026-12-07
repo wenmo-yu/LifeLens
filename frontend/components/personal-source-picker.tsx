@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  searchPersonalSources, type ClaimPurpose, type PersonalSourceCandidate,
+  SESSION_CHANGE, searchPersonalSources, type ClaimPurpose, type PersonalSourceCandidate,
 } from "@/lib/api";
 import { useEffect, useId, useState } from "react";
 import styles from "@/app/records/records.module.css";
@@ -72,6 +72,26 @@ export function PersonalSourcePicker({
   const [error, setError] = useState("");
   const configuredTypes = (Object.keys(limits) as Kind[]);
   const typesKey = configuredTypes.join(",");
+  const reuseKey = `lifelens:pick:${purpose}`;
+  const [reusable, setReusable] = useState<SourceChoice[]>([]);
+
+  useEffect(() => {
+    function load() {
+      try {
+        const raw = window.sessionStorage.getItem(reuseKey);
+        const parsed = raw ? JSON.parse(raw) as SourceChoice[] : [];
+        setReusable(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        setReusable([]);
+      }
+    }
+    load();
+    window.addEventListener(SESSION_CHANGE, load);
+    return () => window.removeEventListener(SESSION_CHANGE, load);
+  }, [reuseKey]);
+  useEffect(() => {
+    if (selected.length) window.sessionStorage.setItem(reuseKey, JSON.stringify(selected));
+  }, [selected, reuseKey]);
 
   useEffect(() => {
     if (!criteria) return;
@@ -116,11 +136,16 @@ export function PersonalSourcePicker({
       <button type="button" className="secondary" onClick={() => move({ ...input, offset: 0 })}>
         {searchLabel}
       </button>
+      {reusable.length > 0 && <button type="button" className="secondary"
+        onClick={() => onChange(reusable.filter((item) => configuredTypes.includes(item.kind)))}>
+        复用最近选材（{reusable.length}）
+      </button>}
     </div>
     {error && <p role="alert">{error}</p>}
     {criteria && !page && !error && <p role="status">正在读取资料…</p>}
     {page && <fieldset>
       <legend>检索结果（{page.total} 条）</legend>
+      <p className="muted">同一陈述本次只选择一个片段；选择另一片段会替换当前选择。历史比较请使用两次独立分析。</p>
       {page.items.length === 0 && <p>没有匹配的可用资料。</p>}
       {page.items.map((item) => <SourceCheckbox key={`${item.source_type}:${item.id}:${item.revision}`}
         item={{ kind: item.source_type, id: item.id, text: item.source_excerpt || item.label,

@@ -18,10 +18,11 @@
 | [场景矩阵](SCENARIO_MATRIX.md) | 蓝图 A01–H16 共 91 项场景的逐项状态 |
 | [第二轮组合验收](SECOND_AUDIT_Q_MATRIX.md) | Q01–Q28 修复、证据与真实环境门禁 |
 | [第三轮组合验收](THIRD_AUDIT_Z_MATRIX.md) | Z01–Z28 的契约修复与验证范围 |
+| [第四轮产品价值验收](FOURTH_AUDIT_W_MATRIX.md) | W01–W40 的产品价值链、隐私边界与真实环境状态 |
 | [版本记录](RELEASE_NOTES_0.1.0-rc.2-candidate.md) | 候选范围、变更与已知边界 |
 | [第三方说明](THIRD_PARTY_NOTICES.md) | 许可证与依赖清单的真实来源 |
 | [合成演示](SYNTHETIC_DEMO.md) | 不使用真实个人资料的演示路径 |
 
 ## 门禁结论口径
 
-生产 Web 登录态与合成模型流程的验收范围见 Q、Z 矩阵。GitHub Quality Gate 和 Desktop Host 的结果按对应提交核查。正式发行仍需完成真实提供者评测、目标部署、安装资产和新手使用验收。[PR #15](https://github.com/wenmo-yu/LifeLens/pull/15)
+生产 Web 登录态与合成模型流程的验收范围见 Q、Z、W 矩阵。第三轮 PR #15 已合并到 `0eb401b` 并发布预发行候选；第四轮整改尚未推送或发行。正式发行仍需完成商业模型真实账单与语义评测、目标部署、第四轮安装资产和独立新手使用验收。
