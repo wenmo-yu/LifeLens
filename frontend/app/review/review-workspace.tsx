@@ -76,6 +76,24 @@ function ReviewGoalSnapshot({ review }: { review: PeriodicReview }) {
   </details>;
 }
 
+function ReviewChatInsights({ review }: { review: PeriodicReview }) {
+  const items = review.input_snapshot.chat_insights as
+    Array<{ id: string; kind: string; statement: string; limitation: string; claim_id: string }> | undefined;
+  if (!items?.length) return null;
+  const labels: Record<string, string> = {
+    experience: "经历", preference: "偏好", interest: "兴趣", goal: "目标",
+    learning: "学习", constraint: "约束", observation: "观察",
+  };
+  return <details>
+    <summary>本周期相关的已确认认知（{items.length}）</summary>
+    <ul>{items.map((item) => <li key={item.id}>
+      [{labels[item.kind] ?? item.kind}] {item.statement}
+      <span className={styles.muted}> · {item.limitation}</span>
+      <Link href={`/profile?claim=${encodeURIComponent(item.claim_id)}`}> · 查看档案陈述</Link>
+    </li>)}</ul>
+  </details>;
+}
+
 export function ReviewWorkspace() {
   const sessionRevision = usePersonalSessionRevision();
   return <main className="site-page">
@@ -216,6 +234,7 @@ function ReviewBody() {
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <ReviewGoalSnapshot review={review} />
           <ReviewEvidence review={review} />
+          <ReviewChatInsights review={review} />
           <p className={styles.content}>{review.findings}</p>
           {!!reviewAdvice(review).length && <details>
             <summary>排程模型生成的建议</summary>

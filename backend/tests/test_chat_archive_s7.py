@@ -477,3 +477,90 @@ async def test_literal_stance_check_and_sentence_boundary():
     positive = chat_analysis._preference_stance("preference", "我喜欢跑步。")
     negative = chat_analysis._preference_stance("preference", "我不喜欢跑步。")
     assert positive[0] == negative[0] and positive[1] != negative[1]
+
+
+async def test_topic_stance_and_support_check_are_conservative():
+    from app.services import personal_reflection as reflection
+
+    intent = chat_analysis._preference_stance("goal", "我想上午处理复杂的事情。")
+    constraint = chat_analysis._preference_stance("constraint", "我无法上午处理复杂的事情。")
+    assert intent[0] == constraint[0] and intent[1] != constraint[1]
+    interest = chat_analysis._preference_stance("interest", "我对天文摄影很感兴趣。")
+    assert interest[0] and interest[1] == "positive"
+    assert chat_analysis._preference_stance("experience", "我参加了读书会。") == (None, None)
+    assert "待核对" in chat_analysis._support_limitation("experience", "我更喜欢上午学习。")
+    assert "待核对" not in chat_analysis._support_limitation("preference", "我更喜欢上午学习。")
+    assert reflection._review_claim_ids({"chat_insights": [{"claim_id": "claim-1"}]}) == {"claim-1"}
+
+
+async def test_related_surfaces_conflicting_open_topics_across_kinds(client, executor, monkeypatch):
+    csv = (
+        "conversation_id,title,kind,message_id,sender_id,sender_name,occurred_at,message_type,text\n"
+        "direct-1,时段,direct,m1,self,我,2026-06-20T09:05:00+08:00,text,我想上午处理复杂的事情。\n"
+        "direct-1,时段,direct,m2,self,我,2026-06-20T15:05:00+08:00,text,我无法上午处理复杂的事情。\n"
+    )
+    auth = await owner(client)
+    await import_archive(client, auth, await scan_archive(client, auth, csv=csv, selection="时段"))
+    session = (await client.get(ROOT + "/conversations", headers=auth)).json()[0]
+    listed = await client.get(f"{ROOT}/conversations/{session['id']}/messages", headers=auth)
+    messages = listed.json()["items"]
+    assert len(messages) == 2
+    selected = {"session_id": session["id"], "time_zone": "Asia/Shanghai", "budget": 12_000}
+    preview = await client.post(ROOT + "/analysis/preview", headers=auth, json=selected)
+    assert preview.status_code == 200, preview.text
+    started = await client.post(ROOT + "/analysis/runs", headers=auth, json={
+        "selection": selected, "confirmed": True, "request_key": str(uuid4()),
+        "fingerprint": preview.json()["fingerprint"],
+    })
+    assert started.status_code == 201, started.text
+    class Provider:
+        async def generate_json_with_usage(self, *, before_dispatch, messages, **kwargs):
+            await before_dispatch()
+            sources = json.loads(messages[1]["content"])
+            candidates = [
+                {"kind": "goal" if "我想" in item["text"] else "constraint",
+                 "message_id": item["id"], "quote": item["text"]}
+                for item in sources
+            ]
+            return {"candidates": candidates}, {"input_tokens": 80, "output_tokens": 30}
+
+    monkeypatch.setattr(gateway, "_provider", lambda _: Provider())
+    assert await chat_analysis.process_one(executor)
+    assert await chat_analysis.process_one(executor)
+    insights = (await client.get(ROOT + "/insights", headers=auth)).json()
+    assert {item["kind"] for item in insights} == {"goal", "constraint"}
+    for item in insights:
+        related = (await client.get(f"{ROOT}/insights/{item['id']}/related", headers=auth)).json()
+        assert [row["kind"] for row in related if "kind" in row] or related
+        assert any(row["id"] != item["id"] for row in related)
+
+
+async def test_review_links_confirmed_exportable_chat_insight(client, executor, monkeypatch):
+    auth = await owner(client)
+    await import_archive(client, auth, await scan_archive(client, auth))
+    session = (await client.get(ROOT + "/conversations", headers=auth)).json()[0]
+    message_id, _ = await begin_run(client, auth, session["id"])
+
+    class Provider:
+        async def generate_json_with_usage(self, *, before_dispatch, **kwargs):
+            await before_dispatch()
+            return {"candidates": [{
+                "kind": "preference", "message_id": message_id,
+                "quote": "我喜欢早晨学习。",
+            }]}, {"input_tokens": 80, "output_tokens": 25}
+
+    monkeypatch.setattr(gateway, "_provider", lambda _: Provider())
+    assert await chat_analysis.process_one(executor)
+    insight = (await client.get(ROOT + "/insights", headers=auth)).json()[0]
+    confirmed = await client.post(f"{ROOT}/insights/{insight['id']}/decision", headers=auth, json={
+        "revision": 1, "status": "confirmed", "purposes": ["self", "export"],
+    })
+    assert confirmed.status_code == 200, confirmed.text
+    review = await client.post(ROOT + "/reviews", headers=auth, json={
+        "request_key": str(uuid4()), "period_type": "week", "period_start": "2026-06-15",
+        "findings": "本周确认了一条聊天认知。",
+    })
+    assert review.status_code == 201, review.text
+    snapshot = review.json()["input_snapshot"]
+    assert [item["statement"] for item in snapshot["chat_insights"]] == ["我喜欢早晨学习。"]
+    assert snapshot["chat_insights"][0]["claim_id"]

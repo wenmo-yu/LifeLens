@@ -114,6 +114,58 @@ async def _record_evidence(
     } for row in rows]
 
 
+async def _chat_insight_snapshot(
+    db: AsyncSession, user_id: str, start: date, end: date, time_zone: str | None,
+) -> list[dict]:
+    """Expose confirmed, exportable conversation insights observed in the period.
+
+    Only statements already confirmed by the user and backed by non-forgotten
+    messages are included. Raw chat text is never copied into a review snapshot.
+    """
+    from app.models.chat_archive import ChatArchiveMessage, ChatInsight, ChatInsightCitation
+
+    rows = await db.scalars(
+        select(ChatInsight)
+        .where(
+            ChatInsight.user_id == user_id,
+            ChatInsight.status == "confirmed",
+            ChatInsight.claim_id.isnot(None),
+        )
+        .order_by(ChatInsight.created_at.desc(), ChatInsight.id)
+        .limit(48)
+    )
+    zone = ZoneInfo(time_zone or "Asia/Shanghai")
+    result: list[dict] = []
+    for row in rows:
+        claim = await db.get(PersonalClaim, row.claim_id)
+        if claim is None or claim.deleted_at is not None or not _exportable_claim(claim):
+            continue
+        times = await db.scalars(
+            select(ChatArchiveMessage.occurred_at)
+            .join(ChatInsightCitation, ChatInsightCitation.message_id == ChatArchiveMessage.id)
+            .where(
+                ChatInsightCitation.insight_id == row.id,
+                ChatArchiveMessage.forgotten.is_(False),
+            )
+            .limit(50)
+        )
+        if not any(
+            value is not None and start <= value.astimezone(zone).date() <= end
+            for value in times
+        ):
+            continue
+        result.append({
+            "id": row.id,
+            "kind": row.kind,
+            "statement": row.statement,
+            "limitation": row.limitation,
+            "claim_id": row.claim_id,
+        })
+        if len(result) >= 12:
+            break
+    return result
+
+
 async def _snapshot(
     db: AsyncSession, user_id: str, start: date, end: date, time_zone: str | None = None,
 ) -> dict:
@@ -291,6 +343,7 @@ async def _snapshot(
         "claims": claims,
         "record_evidence": records,
         "outcome_evidence": results[:12],
+        "chat_insights": await _chat_insight_snapshot(db, user_id, start, end, time_zone),
         "summary": summary,
     }
 
@@ -946,8 +999,13 @@ def _exportable_claim(claim) -> bool:
 
 
 def _review_claim_ids(snapshot: dict) -> set[str]:
-    return {str(item["id"]) for item in snapshot.get("claims", [])
-            if isinstance(item, dict) and "id" in item}
+    ids = {str(item["id"]) for item in snapshot.get("claims", [])
+           if isinstance(item, dict) and "id" in item}
+    ids |= {
+        str(item["claim_id"]) for item in snapshot.get("chat_insights", [])
+        if isinstance(item, dict) and item.get("claim_id")
+    }
+    return ids
 
 
 async def _require_exportable_claims(db, owner: str, required: set[str], legacy_refs=()) -> None:

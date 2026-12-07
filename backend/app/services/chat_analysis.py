@@ -50,18 +50,64 @@ SENSITIVE = re.compile(
 
 
 PREFERENCE = re.compile(r"^(?:我)?(不太喜欢|不喜欢|不偏好|更喜欢|喜欢|偏好)(.+?)[。！!？?]?$")
+INTEREST = re.compile(r"^(?:我)?对(.+?)(?:一直|很|非常)?感兴趣[。！!？?]?$")
+INTENT = re.compile(r"^(?:我)?(想|打算|计划|希望|准备)(.+?)[。！!？?]?$")
+CONSTRAINT = re.compile(r"^(?:我)?(需要|必须|无法|不能)(.+?)[。！!？?]?$")
+LEARNING = re.compile(r"^(?:我)?(?:正在|在)?(练习|学习|研究)(.+?)[。！!？?]?$")
+
+# 分类必须由原文中明确的措辞支撑；模型可以自由分类，但程序决定能否作为确定结论。
+SUPPORT_MARKERS = {
+    "experience": (
+        "已经", "完成", "提交", "做过", "参加", "负责",
+        "获得", "通过", "上线", "结题", "入职", "毕业",
+    ),
+    "preference": ("喜欢", "偏好", "倾向"),
+    "interest": ("感兴趣", "关注", "爱好", "喜欢"),
+    "goal": ("想", "打算", "计划", "希望", "准备", "目标"),
+    "learning": ("学习", "练习", "研究", "课程", "在读"),
+    "constraint": ("需要", "必须", "无法", "不能", "没时间", "不方便"),
+}
+
+
+def _subject(value: str) -> str:
+    return re.sub(r"[\s，。！!？?、；;：:]+$", "", value.strip()).casefold()
 
 
 def _preference_stance(kind: str, quote: str) -> tuple[str | None, str | None]:
-    if kind not in ("interest", "preference"):
-        return None, None
-    match = PREFERENCE.fullmatch("".join(quote.split()))
-    if not match:
-        return None, None
-    attitude, subject = match.groups()
-    return digest("exact-preference-topic", subject), "negative" if attitude.startswith(
-        "不"
-    ) else "positive"
+    """Derive a conservative topic key and stance from explicit self-report wording."""
+    text = "".join(quote.split())
+    patterns = {
+        "preference": (PREFERENCE,),
+        "interest": (INTEREST, PREFERENCE),
+        "goal": (INTENT,),
+        "constraint": (CONSTRAINT,),
+        "learning": (LEARNING,),
+    }.get(kind, ())
+    for pattern in patterns:
+        match = pattern.fullmatch(text)
+        if match is None:
+            continue
+        groups = match.groups()
+        if pattern is INTEREST:
+            subject, stance = groups[0], "positive"
+        elif pattern is PREFERENCE:
+            subject = groups[1]
+            stance = "negative" if groups[0].startswith("不") else "positive"
+        else:
+            subject = groups[1]
+            stance = "negative" if groups[0] in ("无法", "不能") else "positive"
+        return digest("exact-preference-topic", _subject(subject)), stance
+    return None, None
+
+
+def _support_limitation(kind: str, quote: str) -> str:
+    markers = SUPPORT_MARKERS.get(kind)
+    if markers and not any(marker in quote for marker in markers):
+        return (
+            f"模型将这句话归为「{kind}」，但原文没有对应措辞；"
+            "仅作待核对观察，不作为已确认事实或稳定规律。"
+        )
+    return "引句为本人原话。分类和适用场景待审核，未验证长期规律。"
 
 
 class Candidate(BaseModel):
@@ -461,7 +507,7 @@ async def _store_candidates(
                 topic_key=topic,
                 stance=stance,
                 statement=quote,
-                limitation="引句为本人原话。分类和适用场景待审核，未验证长期规律。",
+                limitation=_support_limitation(entry.kind, quote),
                 status="needs_review",
                 revision=1,
                 history=[],
