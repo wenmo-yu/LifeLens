@@ -562,7 +562,9 @@ function localPersonalFetch(path: string, init: RequestInit = {}) {
 async function personalWorkspaceFetch(path: string, init: RequestInit): Promise<Response> {
   const scope = requestScope.signal;
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const localToken = await desktopSessionToken();
   scope.throwIfAborted();
   if (localToken) {
@@ -2600,4 +2602,9 @@ export function listMigrations() {
 }
 export function commitMigration(id: string) {
   return request<MigrationBatch>(`/personal/migrations/${id}/commit`, { method: "POST" });
+}
+
+export async function personalArchiveRequest<T>(path: string, options?: RequestInit) {
+  const response = await localPersonalFetch(path, options);
+  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }

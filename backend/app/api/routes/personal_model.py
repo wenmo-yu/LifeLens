@@ -206,6 +206,8 @@ async def import_messages(
         )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return {
         "items": [
             {"id": row.id, "content": row.content, "occurred_at": row.occurred_at,

@@ -48,7 +48,7 @@ from app.runtime.store import (
     read_scope,
     scope,
 )
-from app.services import personal_reflection, personal_review_model
+from app.services import chat_analysis, personal_reflection, personal_review_model
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -346,6 +346,7 @@ class AgentScheduler:
     async def _review_model_once(self) -> None:
         try:
             await personal_review_model.process_one(self.factory)
+            await chat_analysis.process_one(self.factory)
         except SQLAlchemyError:
             LOG.exception("Scheduled personal model job failed")
 

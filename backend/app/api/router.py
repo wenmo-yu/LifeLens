@@ -12,6 +12,7 @@ from app.api.routes import (
     career_documents,
     catalog,
     chat,
+    chat_archive,
     connectors,
     evaluation,
     evidence,
@@ -62,6 +63,7 @@ router.include_router(personal_records.router, tags=["personal"])
 router.include_router(personal_weeks.router, tags=["personal"])
 router.include_router(personal_profile.router, tags=["personal"])
 router.include_router(personal_imports.router, tags=["personal"])
+router.include_router(chat_archive.router, tags=["personal"])
 router.include_router(personal_interview.router, tags=["personal"])
 router.include_router(personal_model.router, tags=["personal"])
 router.include_router(personal_planning.router, tags=["personal"])

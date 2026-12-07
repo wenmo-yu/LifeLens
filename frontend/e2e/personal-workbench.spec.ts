@@ -453,3 +453,60 @@ test("home, manual analysis and decision analysis use the signed-in workspace", 
   await expect(page.getByText(`主页决策验收 ${stamp}`)).toBeVisible();
   await expect(page.getByText("分析这条决策的路径").first()).toBeVisible();
 });
+
+test("WeChat archive scopes storage and previews model authorization separately", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated workspace.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `wechat-${suffix}`, name: "微信导入验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/import/wechat");
+  await page.getByLabel("本地账号标签").fill("合成微信");
+  await page.getByLabel("来源时区").fill("Asia/Shanghai");
+  await page.getByLabel("选择聊天文件").setInputFiles({
+    name: "chat.csv", mimeType: "text/csv",
+    buffer: Buffer.from([
+      "conversation_id,title,kind,message_id,sender_id,sender_name,occurred_at,message_type,text",
+      "a,演示会话,direct,1,my-id,同昵称,2026-06-10T00:05:00+08:00,text,我喜欢早晨练习",
+      "a,演示会话,direct,2,their-id,同昵称,2026-06-10T23:30:00+08:00,text,我是另一位发送者",
+      "b,未选会话,direct,3,my-id,同昵称,2026-06-10T12:00:00+08:00,text,不应进入资料库",
+    ].join("\n")),
+  });
+  await page.getByRole("button", { name: "扫描所选资料" }).click();
+  await page.getByRole("checkbox", { name: /演示会话/ }).check();
+  await page.getByLabel("演示会话 的本人发送者").selectOption("my-id");
+  await page.getByLabel("开始日期").fill("2026-06-10");
+  await page.getByLabel("结束日期").fill("2026-06-10");
+  await page.getByRole("button", { name: "预览所选范围" }).click();
+  await expect(page.getByRole("region", { name: "导入预览" }).getByText(/选中 2 条/)).toBeVisible();
+  await page.getByRole("button", { name: "确认归档" }).click();
+  await expect(page.getByRole("heading", { name: "聊天资料已归档" })).toBeVisible();
+  await page.getByRole("link", { name: "浏览会话和安排分析" }).click();
+  await expect(page.getByRole("button", { name: /未选会话/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /演示会话/ }).click();
+  await expect(page.getByRole("button", { name: /我喜欢早晨练习/ })).toBeVisible();
+
+  await page.getByText("安排后台分析", { exact: true }).click();
+  await page.getByRole("button", { name: "预览分析授权" }).click();
+  const preview = page.getByRole("region", { name: "模型发送预览" });
+  await expect(preview.getByText("我喜欢早晨练习")).toBeVisible();
+  await expect(preview.getByText("我是另一位发送者")).toHaveCount(0);
+  const runs = await request.get(api + "/personal/analysis/runs", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(await runs.json()).toEqual([]);
+
+  await page.getByRole("button", { name: "查看撤回影响" }).click();
+  await expect(page.getByText(/将移除 2 条/)).toBeVisible();
+  await page.getByRole("button", { name: "确认撤回此来源" }).click();
+  await expect(page.getByRole("button", { name: /我喜欢早晨练习/ })).toHaveCount(0);
+});

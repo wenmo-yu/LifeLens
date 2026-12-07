@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   createPersonalRecord, getPersonalWorkspaceSession, listGoals, listPlans, listProfileClaims,
-  readLedger, readPersonalWeek, type PersonalCalendar,
+  readLedger, readPersonalCalendar, readPersonalWeek, type PersonalCalendar,
 } from "@/lib/api";
 import { shiftCalendarDay, usePersonalCalendar } from "@/lib/personal-calendar";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
@@ -13,9 +13,9 @@ import styles from "../records/records.module.css";
 import layout from "./home.module.css";
 
 type HomeData = {
-  ledger: Awaited<ReturnType<typeof readLedger>>;
+  ledger: Awaited<ReturnType<typeof readLedger>> | null;
   plans: Awaited<ReturnType<typeof listPlans>>;
-  week: Awaited<ReturnType<typeof readPersonalWeek>>;
+  week: Awaited<ReturnType<typeof readPersonalWeek>> | null;
   goals: Awaited<ReturnType<typeof listGoals>>;
   claims: Awaited<ReturnType<typeof listProfileClaims>>;
 };
@@ -61,20 +61,27 @@ function Today() {
 function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
   const week = calendar.window.week_start;
   const [data, setData] = useState<HomeData>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string[]>([]);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    void Promise.all([
+    void Promise.allSettled([
       readLedger(week), listPlans(week, controller.signal), readPersonalWeek(week, undefined, controller.signal),
       listGoals(controller.signal), listProfileClaims(),
     ]).then(([ledger, plans, current, goals, claims]) => {
       if (!controller.signal.aborted) {
-        setData({ ledger, plans, week: current, goals, claims });
-        setFailed(false);
+        setData({
+          ledger: ledger.status === "fulfilled" ? ledger.value : null,
+          plans: plans.status === "fulfilled" ? plans.value : [],
+          week: current.status === "fulfilled" ? current.value : null,
+          goals: goals.status === "fulfilled" ? goals.value : [],
+          claims: claims.status === "fulfilled" ? claims.value : [],
+        });
+        const labels = ["周预算", "多目标行动", "普通周行动", "发展目标", "待核对资料"];
+        setFailed([ledger, plans, current, goals, claims].flatMap(
+          (result, index) => result.status === "rejected" ? [labels[index]] : [],
+        ));
       }
-    }, () => {
-      if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
   }, [week, refresh]);
@@ -89,8 +96,8 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
         href: planHref + "&action=" + action.id + "#plan-" + plan.id,
         blocked: action.depends_on.some((id) => !plan.actions.find((item) => item.id === id)?.completed),
       }))),
-    ...data.week.actions.filter((action) => !action.completed).map((action) => ({
-      ...action, due_date: null, goal: data.week.goal ?? "", expected_outcome: "",
+    ...(data.week?.actions ?? []).filter((action) => !action.completed).map((action) => ({
+      ...action, due_date: null, goal: data.week?.goal ?? "", expected_outcome: "",
       href: weekHref + "&action=" + action.id + "#week-progress", blocked: false,
     })),
   ] : [];
@@ -109,8 +116,8 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
     <div className={layout.dashboard}>
       <section className={styles.panel}>
         <h2>本周行动</h2>
-        {!data && !failed && <p role="status">正在读取行动和时间预算…</p>}
-        {failed && <p role="alert">读取工作台失败。 <button type="button" className="secondary"
+        {!data && <p role="status">正在读取行动和时间预算…</p>}
+        {failed.length > 0 && <p role="alert">暂时无法读取{failed.join("、")}。 <button type="button" className="secondary"
           onClick={() => setRefresh((value) => value + 1)}>重试</button></p>}
         {data && <>
           <p>{week} 至 {shiftCalendarDay(calendar.window.week_end, -1)}</p>
@@ -118,27 +125,62 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
           <ActionList items={due} empty="今天没有到期或逾期的行动。" />
           <h3>本周其他行动</h3>
           <ActionList items={later} empty="本周没有其他待执行行动。" />
-          {!actions.length && <Link href={planHref}>从发展目标安排下一步</Link>}
+          {!actions.length && !failed.length && <Link href={planHref}>从发展目标安排下一步</Link>}
         </>}
+        <Carryover previousDay={shiftCalendarDay(week, -1)} planHref={planHref} />
       </section>
       <div className={layout.aside}>
         <QuickRecord today={calendar.today} />
         {data && <section className={styles.panel}>
           <h2>本周剩余时间</h2>
-          <p>{data.ledger.available_minutes === null ? "尚未设置周容量" : `${data.ledger.available_minutes} 分钟可安排`}</p>
-          {data.ledger.needs_replan && <p role="status">投入和预留超过周容量，请调整本周计划。</p>}
-          {data.week.day_minutes?.[calendar.today] !== undefined &&
-            <p>今天预算 {data.week.day_minutes[calendar.today]} 分钟</p>}
+          <p>{!data.ledger ? "周预算暂不可用" : data.ledger.available_minutes === null ? "尚未设置周容量" : `${data.ledger.available_minutes} 分钟可安排`}</p>
+          {data.ledger?.needs_replan && <p role="status">投入和预留超过周容量，请调整本周计划。</p>}
+          {data.week?.day_minutes?.[calendar.today] !== undefined &&
+            <p>今天预算 {data.week?.day_minutes?.[calendar.today]} 分钟</p>}
           <Link href={weekHref}>查看周预算</Link>
           {claims > 0 && <p><Link href="/profile">{claims} 条个人资料待确认</Link></p>}
           <h3>当前发展目标</h3>
           {goals.length ? <ul className={styles.list}>{goals.map((goal) => <li key={goal.id}>
             <Link href={`/planning#goal-${goal.id}`}>{goal.title}</Link>
-          </li>)}</ul> : <Link href="/planning">建立一个目标</Link>}
+          </li>)}</ul> : !failed.includes("发展目标") && <Link href="/planning">建立一个目标</Link>}
           <p><Link href="/review">回顾实际成果</Link></p>
         </section>}
       </div>
     </div>
+  </>;
+}
+
+function Carryover({ previousDay, planHref }: { previousDay: string; planHref: string }) {
+  const [carryover, setCarryover] = useState<{ title: string; href: string }[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void readPersonalCalendar(previousDay, controller.signal).then(async ({ window }) => {
+      const week = window.week_start;
+      const [plans, ordinary] = await Promise.allSettled([
+        listPlans(week, controller.signal), readPersonalWeek(week, undefined, controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
+      setFailed(plans.status === "rejected" || ordinary.status === "rejected");
+      setCarryover([
+        ...(plans.status === "fulfilled" ? plans.value : []).filter((plan) => plan.status === "active")
+          .flatMap((plan) => plan.actions.filter((item) => !item.completed).map((item) => ({
+            title: item.title, href: `/planning?week=${week}&plan=${plan.id}&action=${item.id}#plan-${plan.id}`,
+          }))),
+        ...(ordinary.status === "fulfilled" ? ordinary.value.actions : []).filter((item) => !item.completed)
+          .map((item) => ({ title: item.title, href: `/week?week=${week}&action=${item.id}#week-progress` })),
+      ]);
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [previousDay]);
+
+  return <>
+    {failed && <p role="status">上周部分行动暂时无法读取。</p>}
+    {carryover.length > 0 && <details className={styles.extra}>
+      <summary>上周未完成 · {carryover.length} 项</summary>
+      <ul>{carryover.map((item) => <li key={item.href}><Link href={item.href}>{item.title}</Link></li>)}</ul>
+      <Link href={planHref}>在本周规划重新安排</Link>
+    </details>}
   </>;
 }
 

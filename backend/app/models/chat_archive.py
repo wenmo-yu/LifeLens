@@ -1,0 +1,148 @@
+"""Account-owned conversation archives and evidence-backed analysis."""
+
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+
+
+class ChatArchiveBatch(Base):
+    __tablename__ = "chat_archive_batches"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    request_key: Mapped[str] = mapped_column(String(36))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    account: Mapped[str] = mapped_column(String(120))
+    time_zone: Mapped[str] = mapped_column(String(128))
+    filenames: Mapped[list] = mapped_column(JSON)
+    summary: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChatArchiveSession(Base):
+    __tablename__ = "chat_archive_sessions"
+    __table_args__ = (UniqueConstraint("user_id", "account", "source_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    account: Mapped[str] = mapped_column(String(120))
+    source_key: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(16))
+    platform: Mapped[str] = mapped_column(String(32))
+    participants: Mapped[dict] = mapped_column(JSON)
+    self_sender: Mapped[str | None] = mapped_column(String(200))
+    revision: Mapped[int]
+
+
+class ChatArchiveMessage(Base):
+    __tablename__ = "chat_archive_messages"
+    __table_args__ = (
+        UniqueConstraint("session_id", "source_key"),
+        Index("ix_chat_archive_message_window", "session_id", "occurred_at", "id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("chat_archive_sessions.id"))
+    source_key: Mapped[str] = mapped_column(String(64))
+    sender: Mapped[str | None] = mapped_column(String(200))
+    sender_name: Mapped[str | None] = mapped_column(String(200))
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    text: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(16))
+    stable_id: Mapped[bool]
+    content_hash: Mapped[str] = mapped_column(String(64))
+    forgotten: Mapped[bool] = mapped_column(default=False, index=True)
+
+
+class ChatArchiveLink(Base):
+    __tablename__ = "chat_archive_links"
+
+    batch_id: Mapped[str] = mapped_column(ForeignKey("chat_archive_batches.id"), primary_key=True)
+    message_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_archive_messages.id"),
+        primary_key=True,
+        index=True,
+    )
+    locator: Mapped[str] = mapped_column(String(255))
+
+
+class ChatAnalysisRun(Base):
+    __tablename__ = "chat_analysis_runs"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    token_id: Mapped[str | None] = mapped_column(String(36))
+    session_id: Mapped[str] = mapped_column(ForeignKey("chat_archive_sessions.id"), index=True)
+    request_key: Mapped[str] = mapped_column(String(36))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    target: Mapped[dict] = mapped_column(JSON)
+    selection: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    budget: Mapped[int]
+    charged: Mapped[int]
+    prompt_tokens: Mapped[int]
+    completion_tokens: Mapped[int]
+    unknown_usage: Mapped[int]
+    shard_count: Mapped[int]
+    error: Mapped[str | None] = mapped_column(String(250))
+
+
+class ChatAnalysisShard(Base):
+    __tablename__ = "chat_analysis_shards"
+    __table_args__ = (Index("ix_chat_analysis_queue", "run_id", "status", "position"),)
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("chat_analysis_runs.id"), primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    message_ids: Mapped[list] = mapped_column(JSON)
+    reserve: Mapped[int]
+    status: Mapped[str] = mapped_column(String(20))
+    attempts: Mapped[int]
+    lease: Mapped[str | None] = mapped_column(String(36))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(String(250))
+
+
+class ChatInsight(Base):
+    __tablename__ = "chat_insights"
+    __table_args__ = (
+        UniqueConstraint("user_id", "identity"),
+        Index("ix_chat_insight_review", "user_id", "status", "created_at", "id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128))
+    run_id: Mapped[str] = mapped_column(ForeignKey("chat_analysis_runs.id"), index=True)
+    identity: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(24))
+    topic_key: Mapped[str | None] = mapped_column(String(64), index=True)
+    stance: Mapped[str | None] = mapped_column(String(12))
+    statement: Mapped[str] = mapped_column(Text)
+    limitation: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20))
+    revision: Mapped[int]
+    claim_id: Mapped[str | None] = mapped_column(String(36))
+    targets: Mapped[list | None] = mapped_column(JSON)
+    history: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ChatInsightCitation(Base):
+    __tablename__ = "chat_insight_citations"
+
+    insight_id: Mapped[str] = mapped_column(ForeignKey("chat_insights.id"), primary_key=True)
+    message_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_archive_messages.id"),
+        primary_key=True,
+        index=True,
+    )
+    start: Mapped[int]
+    end: Mapped[int]

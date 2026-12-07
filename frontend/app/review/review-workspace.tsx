@@ -38,7 +38,7 @@ function ReviewEvidence({ review }: { review: PeriodicReview }) {
   if (!records || !outcomes) return null;
   return <details>
     <summary>成果依据 · {Number(review.summary.reported_outcome_count ?? 0)} 条结果备注 · {Number(review.summary.record_count ?? 0)} 条记录</summary>
-    <p>每类展示最多 12 条。请打开原文核对成果与目标的成功标准。</p>
+    <p>记录依据使用当前保存的版本回看此周期。每类展示最近至多 12 条；计数包括其余匹配资料。</p>
     {!records.length && !outcomes.length && <p>本周期没有可回看的成果依据。</p>}
     <ul>{outcomes.map((item) => <li key={item.id}>
       <Link href={item.kind === "week" ? `/week?week=${item.week}#week-log-${item.revision}`

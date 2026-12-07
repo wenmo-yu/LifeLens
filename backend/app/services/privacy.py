@@ -33,6 +33,7 @@ from app.runtime.store import DELETION, INPUT, scope
 from app.security import Principal
 from app.security.auth import DELETED_ACCOUNT
 from app.services.audit import add_audit_event
+from app.services.chat_archive import purge as purge_chat_archive
 from app.services.personal_calendar import export_rules
 from app.services.personal_import import purge_batches
 from app.services.personal_interview import export_interview_data, purge_interviews
@@ -803,6 +804,7 @@ async def delete_user_account(
     await purge_records(session, user_id)
     await purge_claims(session, user_id)
     await purge_batches(session, user_id)
+    await purge_chat_archive(session, user_id)
     await purge_planning(session, user_id)
     await purge_interviews(session, user_id)
     await purge_reflection(session, user_id)

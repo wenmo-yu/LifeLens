@@ -107,6 +107,9 @@ function ImportBody() {
           <h1>资料导入</h1>
           <span className={styles.muted}>在当前工作区解析 · 原文可撤回</span>
         </div>
+        <div className={styles.actions}>
+          <Link href="/import/wechat">导入微信聊天</Link><Link href="/conversations">会话与聊天来源</Link>
+        </div>
         {error && <p role="alert" className={styles.error}>{error}</p>}
         {notice && <p role="status" className={styles.notice}>{notice}</p>}
 

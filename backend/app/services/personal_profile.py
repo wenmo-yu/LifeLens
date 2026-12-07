@@ -139,6 +139,17 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
             exists = await session.scalar(query.limit(1))
             if exists is not None:
                 continue
+        if kind == "chat-insight" and source_id and not version:
+            from app.models.chat_archive import ChatInsight, ChatInsightCitation
+
+            item = await session.scalar(select(ChatInsight.id).join(
+                ChatInsightCitation, ChatInsightCitation.insight_id == ChatInsight.id,
+            ).where(
+                ChatInsight.id == source_id, ChatInsight.user_id == user_id,
+                ChatInsight.status == "confirmed",
+            ).limit(1))
+            if item is not None:
+                continue
         if kind == "interview" and source_id and version:
             row = await session.get(PersonalInterview, source_id, populate_existing=True)
             if row is not None and row.user_id == user_id and row.deleted_at is None:

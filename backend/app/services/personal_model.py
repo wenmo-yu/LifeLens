@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import func, select
@@ -58,6 +59,7 @@ from app.schemas.personal_planning import (
 )
 from app.schemas.personal_reflection import ArtifactGenerate
 from app.security.auth import Principal
+from app.services import personal_calendar as calendar
 from app.services import personal_decision_model as consent
 from app.services import personal_interview as interview
 from app.services import personal_model_adoption as adoption
@@ -233,7 +235,7 @@ async def _import_progress(
             identity = identity_of.get(str(target.get("source_item", "")))
             if identity and target.get("source_status") not in {"stale", "withdrawn"}:
                 adopted.add(identity)
-    processed = adopted | {item for item in analyzed if item not in pending | failed}
+    processed = adopted | analyzed
     summary = {
         "total": len(all_ids),
         "processed": len(processed),
@@ -241,7 +243,7 @@ async def _import_progress(
         "adopted": len(adopted),
         "analyzed": len(analyzed - adopted),
         "pending": len(pending - adopted),
-        "failed": len(failed - adopted),
+        "failed": len(failed - processed),
     }
     return processed, summary
 
@@ -259,14 +261,21 @@ async def import_message_page(
         statement = statement.where(PersonalImportMessage.branch == branch)
     if query:
         statement = statement.where(PersonalImportMessage.content.ilike(f"%{query}%"))
-    if since:
-        statement = statement.where(PersonalImportMessage.occurred_at >= datetime.combine(
-            since, datetime.min.time(), tzinfo=UTC,
-        ))
-    if until:
-        statement = statement.where(PersonalImportMessage.occurred_at < datetime.combine(
-            until + timedelta(days=1), datetime.min.time(), tzinfo=UTC,
-        ))
+    if since and until and since > until:
+        raise ValueError("开始日期不能晚于结束日期")
+    if since or until:
+        rules = await calendar.load(db, owner)
+        if since:
+            zone = ZoneInfo(rules.rule_for(since).time_zone)
+            statement = statement.where(PersonalImportMessage.occurred_at >= datetime.combine(
+                since, datetime.min.time(), tzinfo=zone,
+            ).astimezone(UTC))
+        if until and until < date.max:
+            next_day = until + timedelta(days=1)
+            zone = ZoneInfo(rules.rule_for(until).time_zone)
+            statement = statement.where(PersonalImportMessage.occurred_at < datetime.combine(
+                next_day, datetime.min.time(), tzinfo=zone,
+            ).astimezone(UTC))
     processed, progress = await _import_progress(db, owner, batch_id)
     if only_unprocessed and processed:
         statement = statement.where(PersonalImportMessage.identity.notin_(sorted(processed)))

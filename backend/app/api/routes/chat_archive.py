@@ -1,0 +1,393 @@
+"""Signed-in access to archives, durable analysis and reviewable observations."""
+
+import asyncio
+import io
+from datetime import date
+from pathlib import PurePath
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import TypeAdapter, ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException
+
+from app.api.routes.personal_records import (
+    Auth,
+    PrivateJSONResponse,
+    Session,
+    personal_owner,
+    personal_principal,
+)
+from app.ingestion.conversations import archive
+from app.schemas.chat_archive import (
+    AnalysisConfirm,
+    AnalysisSelection,
+    ArchiveConfirm,
+    ArchiveSelection,
+    ChatWindow,
+    InsightDecision,
+    InsightProjection,
+    Name,
+    Zone,
+)
+from app.services import chat_analysis as analysis
+from app.services import chat_archive as chats
+from app.services.personal_decision_model import DecisionTaskConflict
+from app.services.personal_profile import ClaimError
+
+router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
+Offset = Annotated[int, Query(ge=0, le=120_000)]
+Limit = Annotated[int, Query(ge=1, le=100)]
+Search = Annotated[str, Query(max_length=150)]
+
+
+def _error(exc: Exception):
+    return HTTPException(404 if isinstance(exc, LookupError) else 409, str(exc))
+
+
+@router.post("/conversations/scan")
+async def scan(request: Request, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "write")
+    limit = archive.MAX_BYTES + 1024 * 1024  # Bound multipart framing as well as the archive.
+    size = 0
+
+    async def receive():
+        nonlocal size
+        message = await request.receive()
+        size += len(message.get("body", b""))
+        if size > limit:
+            raise MultiPartException("选定资料总量超过单次导入上限")
+        return message
+
+    bounded = Request(request.scope, receive)
+    try:
+        async with bounded.form(
+            max_files=archive.MAX_ENTRIES, max_fields=8, max_part_size=300_000
+        ) as form:
+            account = TypeAdapter(Name).validate_python(form.get("account"))
+            zone = TypeAdapter(Zone).validate_python(form.get("time_zone"))
+            pasted, title = form.get("pasted", ""), form.get("title", "")
+            if (
+                not isinstance(pasted, str)
+                or not isinstance(title, str)
+                or (len(pasted) > 65_000 or len(title) > 200)
+            ):
+                raise HTTPException(422, "粘贴文本或会话名超过单次上限")
+            uploads = [value for value in form.getlist("files") if isinstance(value, UploadFile)]
+            if not uploads and not pasted.strip():
+                raise HTTPException(422, "请选择聊天文件或粘贴聊天文字")
+            if sum(file.size or 0 for file in uploads) > archive.MAX_BYTES:
+                raise HTTPException(413, "所选文件总量超过 48 MiB")
+            inputs = []
+            for file in uploads:
+                name = PurePath((file.filename or "未命名").replace(chr(92), "/")).name[:200]
+                inputs.append((name, file.file))
+            if pasted.strip():
+                inputs.append(("手动粘贴.txt", io.BytesIO(pasted.encode())))
+            result = await run_in_threadpool(chats.create_scan, owner, account, zone, inputs, title)
+        asyncio.get_running_loop().call_later(
+            chats.SCAN_TTL.total_seconds(),
+            chats.discard_scan,
+            owner,
+            result["id"],
+        )
+        return result
+    except (HTTPException, MultiPartException) as exc:
+        if size > limit:
+            raise HTTPException(413, "选定资料总量超过单次导入上限") from exc
+        raise
+    except ValidationError as exc:
+        raise HTTPException(422, "请填写本地账号标签和有效来源时区") from exc
+    except archive.ArchiveError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/conversations/scans/{identifier}/sessions")
+async def get_scan_sessions(
+    identifier: UUID,
+    db: Session,
+    authorization: Auth = None,
+    q: Search = "",
+    offset: Offset = 0,
+    limit: Limit = 20,
+    kind: Literal["", "direct", "group", "unknown"] = "",
+):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return chats.scan_sessions(chats.owned_scan(owner, str(identifier)), q, offset, limit, kind)
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/conversations/scans/{identifier}", status_code=204)
+async def discard_scan(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "write")
+    chats.discard_scan(owner, str(identifier))
+
+
+@router.post("/conversations/preview")
+async def import_preview(payload: ArchiveSelection, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        result, _, _ = await chats.preview(db, owner, payload)
+        return result
+    except (archive.ArchiveError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/conversations/imports", status_code=201)
+async def import_archive(payload: ArchiveConfirm, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        return await chats.commit(db, owner, payload)
+    except (archive.ArchiveError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/conversations/imports")
+async def list_batches(
+    db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 20
+):
+    return await chats.batches(db, await personal_owner(db, authorization, "read"), offset, limit)
+
+
+@router.get("/conversations/imports/{identifier}/withdrawal")
+async def withdrawal(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await chats.revoke_batch(db, owner, str(identifier), apply=False)
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/conversations/imports/{identifier}")
+async def withdraw_batch(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "delete")
+    try:
+        return await chats.revoke_batch(db, owner, str(identifier), apply=True)
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/conversations")
+async def list_sessions(
+    db: Session,
+    authorization: Auth = None,
+    q: Search = "",
+    offset: Offset = 0,
+    limit: Limit = 25,
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await chats.session_page(db, owner, offset, limit, q)
+
+
+@router.get("/conversations/{session_id}/messages")
+async def list_messages(
+    session_id: UUID,
+    db: Session,
+    authorization: Auth = None,
+    q: Search = "",
+    offset: Offset = 0,
+    limit: Limit = 30,
+    kind: Annotated[str, Query(max_length=16)] = "",
+    only_self: bool = False,
+    cursor: Annotated[str, Query(max_length=100)] = "",
+    include_undated: bool = True,
+    time_zone: Zone = "Asia/Shanghai",
+    since: date | None = None,
+    until: date | None = None,
+):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        session = await chats.owned_session(db, owner, str(session_id))
+        window = ChatWindow(since=since, until=until, include_undated=include_undated)
+        return await chats.message_page(
+            db,
+            session,
+            window,
+            time_zone,
+            offset=offset,
+            limit=limit,
+            query=q,
+            kind=kind,
+            only_self=only_self,
+            cursor=cursor,
+        )
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/conversations/{session_id}/messages/{message_id}")
+async def read_message(
+    session_id: UUID,
+    message_id: UUID,
+    db: Session,
+    authorization: Auth = None,
+):
+    from sqlalchemy import select
+
+    from app.models.chat_archive import ChatArchiveBatch, ChatArchiveLink, ChatArchiveMessage
+
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        session = await chats.owned_session(db, owner, str(session_id))
+        row = await db.get(ChatArchiveMessage, str(message_id))
+        if row is None or row.session_id != session.id or row.forgotten:
+            raise LookupError("找不到该消息")
+        sources = await db.execute(
+            select(
+                ChatArchiveLink.batch_id,
+                ChatArchiveLink.locator,
+                ChatArchiveBatch.created_at,
+            )
+            .join(ChatArchiveBatch, ChatArchiveBatch.id == ChatArchiveLink.batch_id)
+            .where(ChatArchiveLink.message_id == row.id)
+            .order_by(ChatArchiveBatch.created_at.desc())
+            .limit(50)
+        )
+        return {
+            **chats.message_view(row, session),
+            "sources": [dict(item._mapping) for item in sources],
+        }
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/conversations/{session_id}/messages/{message_id}", status_code=204)
+async def forget_message(
+    session_id: UUID,
+    message_id: UUID,
+    db: Session,
+    authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "delete")
+    try:
+        await chats.forget_message(db, owner, str(session_id), str(message_id))
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/analysis/preview")
+async def analysis_preview(payload: AnalysisSelection, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "manage")
+    try:
+        return (await analysis.preview(db, owner, payload)).public
+    except (archive.ArchiveError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/analysis/runs", status_code=201)
+async def start_analysis(payload: AnalysisConfirm, db: Session, authorization: Auth = None):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        result = await analysis.authorize(db, actor, payload)
+        await db.commit()
+        return result
+    except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/analysis/runs")
+async def list_analysis(
+    db: Session,
+    authorization: Auth = None,
+    offset: Offset = 0,
+    limit: Limit = 20,
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await analysis.run_page(db, owner, offset, limit)
+
+
+@router.get("/analysis/runs/{identifier}")
+async def read_analysis(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await analysis.run_view(db, await analysis.owned_run(db, owner, str(identifier)))
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/analysis/runs/{identifier}/{action}")
+async def control_analysis(
+    identifier: UUID,
+    action: Literal["pause", "resume", "cancel", "retry"],
+    db: Session,
+    authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        result = await analysis.control(db, actor, str(identifier), action)
+        await db.commit()
+        return result
+    except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/insights")
+async def list_insights(
+    db: Session,
+    authorization: Auth = None,
+    offset: Offset = 0,
+    limit: Limit = 20,
+    status: Literal["", "needs_review", "confirmed", "rejected", "withdrawn"] = "",
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await analysis.insight_page(db, owner, status, offset, limit)
+
+
+@router.get("/insights/{identifier}/evidence")
+async def read_insight_evidence(
+    identifier: UUID,
+    db: Session,
+    authorization: Auth = None,
+    offset: Offset = 0,
+    limit: Limit = 25,
+):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await analysis.evidence(db, owner, str(identifier), offset, limit)
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/insights/{identifier}/related")
+async def read_related_insights(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await analysis.related(db, owner, str(identifier))
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/insights/{identifier}/decision")
+async def decide_insight(
+    identifier: UUID,
+    payload: InsightDecision,
+    db: Session,
+    authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await analysis.decide(db, owner, str(identifier), payload)
+        await db.commit()
+        return result
+    except (archive.ArchiveError, LookupError, ClaimError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/insights/{identifier}/projection")
+async def project_insight(
+    identifier: UUID,
+    payload: InsightProjection,
+    db: Session,
+    authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "write")
+    try:
+        result = await analysis.project(db, actor, str(identifier), payload)
+        await db.commit()
+        return result
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc

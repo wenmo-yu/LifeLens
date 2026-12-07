@@ -378,7 +378,8 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
                       ? claim.allowed_purposes.map((use) => useTitles[use]).join("、") : "仅在档案查看"}</p>}
                     <p>{group.key} · 版本 {claim.revision} · 记录于 {timestamp.format(new Date(claim.known_from))}</p>
                     {claim.valid_to && <p>有效至 {claim.valid_to}</p>}
-                    {claim.source_refs.map((ref) => <p key={ref}>{ref}</p>)}
+                    {claim.source_refs.map((ref) => <p key={ref}>{ref.startsWith("chat-insight:")
+                      ? <Link href="/insights">聊天认知与原文证据</Link> : ref}</p>)}
                     {claim.approval_status === "confirmed" && <UseEditor claim={claim}
                       onDone={(note) => { setNotice(note); void load(); }}
                       onError={setError} />}

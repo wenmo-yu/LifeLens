@@ -1,0 +1,626 @@
+"""Scope previews, source attribution and revocation for local archives."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
+from threading import Lock
+from typing import BinaryIO
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, delete, func, insert, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ingestion.conversations import archive
+from app.models.chat_archive import ChatArchiveBatch as Batch
+from app.models.chat_archive import ChatArchiveLink as Link
+from app.models.chat_archive import ChatArchiveMessage as Message
+from app.models.chat_archive import ChatArchiveSession as Conversation
+from app.runtime.store import check_write_scope
+from app.schemas.chat_archive import ArchiveConfirm, ArchiveSelection, ChatWindow
+
+SCAN_TTL = timedelta(minutes=10)
+SCANS: dict[str, "Scan"] = {}
+SCAN_LOCK = Lock()
+
+
+@dataclass(slots=True)
+class Scan:
+    owner: str
+    account: str
+    zone: ZoneInfo
+    files: list[str]
+    warnings: list[dict]
+    sessions: dict[str, archive.Conversation]
+    expires: datetime
+
+
+def utc(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=UTC) if value and value.tzinfo is None else value
+
+
+def chunks(items: list, size: int = 400):
+    for index in range(0, len(items), size):
+        yield items[index : index + size]
+
+
+def clean_scans() -> None:
+    # Called under SCAN_LOCK.
+    now = datetime.now(UTC)
+    for key in [key for key, value in SCANS.items() if value.expires <= now]:
+        del SCANS[key]
+
+
+def create_scan(
+    owner: str,
+    account: str,
+    zone: str,
+    inputs: list[tuple[str, BinaryIO]],
+    title: str,
+) -> dict:
+    sessions: dict[str, archive.Conversation] = {}
+    names = []
+    warnings = []
+    total_bytes = total_messages = text_bytes = 0
+    for filename, data in inputs:
+        try:
+            total_bytes += archive.size_and_hash(data)[0]
+            if total_bytes > archive.MAX_BYTES:
+                raise archive.ArchiveError("全部文件体积超过单次导入上限")
+            parsed = archive.parse(filename, data, ZoneInfo(zone), title)
+            text_bytes += sum(len(row.text.encode()) for item in parsed for row in item.messages)
+            if text_bytes > archive.MAX_BYTES:
+                raise archive.ArchiveError("解析后正文总量超过单次导入上限")
+            total_messages += sum(len(item.messages) for item in parsed)
+            if total_messages > archive.MAX_MESSAGES:
+                raise archive.ArchiveError("全部文件消息数超过单次导入上限")
+            names.append(filename)
+            for item in parsed:
+                if not item.messages:
+                    continue
+                existing = sessions.get(item.key)
+                if existing:
+                    existing.participants.update(item.participants)
+                    existing.messages.extend(item.messages)
+                else:
+                    sessions[item.key] = item
+        except archive.ArchiveError as exc:
+            warnings.append({"file": filename, "reason": str(exc)})
+    if not sessions:
+        raise archive.ArchiveError(warnings[0]["reason"] if warnings else "未找到可以导入的聊天")
+    identifier = str(uuid4())
+    expires = datetime.now(UTC) + SCAN_TTL
+    with SCAN_LOCK:
+        clean_scans()
+        while len(SCANS) >= 2:
+            del SCANS[next(iter(SCANS))]
+        SCANS[identifier] = Scan(owner, account, ZoneInfo(zone), names, warnings, sessions, expires)
+    return {
+        "id": identifier,
+        "expires_at": expires,
+        "session_count": len(sessions),
+        "files": names,
+        "warnings": warnings,
+    }
+
+
+def owned_scan(owner: str, identifier: str) -> Scan:
+    with SCAN_LOCK:
+        clean_scans()
+        scan = SCANS.get(identifier)
+    if scan is None or scan.owner != owner:
+        raise LookupError("预览已过期或不存在，请重新选择资料")
+    return scan
+
+
+def discard_scan(owner: str, identifier: str) -> None:
+    with SCAN_LOCK:
+        scan = SCANS.get(identifier)
+        if scan and scan.owner == owner:
+            SCANS.pop(identifier)
+
+
+def scan_sessions(
+    scan: Scan,
+    query: str,
+    offset: int,
+    limit: int,
+    kind: str = "",
+) -> dict:
+    visible = [
+        item
+        for item in scan.sessions.values()
+        if query.casefold() in item.title.casefold() and (not kind or item.kind == kind)
+    ]
+    return {
+        "total": len(visible),
+        "items": [
+            {
+                "key": item.key,
+                "title": item.title,
+                "kind": item.kind,
+                "platform": item.platform,
+                "count": len(item.messages),
+                "participants": [
+                    {"id": key, "name": name} for key, name in item.participants.items()
+                ][:200],
+            }
+            for item in visible[offset : offset + limit]
+        ],
+    }
+
+
+def window_bounds(data: ChatWindow, zone: ZoneInfo):
+    start = datetime.combine(data.since, time.min, zone).astimezone(UTC) if data.since else None
+    end = (
+        datetime.combine(data.until + timedelta(days=1), time.min, zone).astimezone(UTC)
+        if data.until
+        else None
+    )
+    return start, end
+
+
+def _selected(scan: Scan, data: ArchiveSelection):
+    keys = set(data.sessions)
+    if not keys <= scan.sessions.keys() or not data.selves.keys() <= keys:
+        raise archive.ArchiveError("所选会话或身份已变化")
+    start, end = window_bounds(data, scan.zone)
+    items = {}
+    for key in sorted(keys):
+        session = scan.sessions[key]
+        if session.kind == "group" and not data.include_groups:
+            raise archive.ArchiveError("导入群聊需要单独确认")
+        sender = data.selves.get(key)
+        if sender and sender not in session.participants:
+            raise archive.ArchiveError("本人标识须来自已选会话的稳定发送者 ID")
+        items[key] = [
+            row
+            for row in session.messages
+            if (not data.kinds or row.kind in data.kinds)
+            and (
+                data.include_undated
+                if row.instant is None
+                else (start is None or row.instant >= start) and (end is None or row.instant < end)
+            )
+        ]
+    return items
+
+
+def _content(row: archive.Message) -> str:
+    return archive.digest(
+        row.sender, row.instant.isoformat() if row.instant else None, row.kind, row.text
+    )
+
+
+async def preview(
+    db: AsyncSession,
+    owner: str,
+    selection: ArchiveSelection,
+) -> tuple[dict, Scan, dict]:
+    scan = owned_scan(owner, str(selection.scan_id))
+    chosen = _selected(scan, selection)
+    existing = {
+        item.source_key: item
+        for item in await db.scalars(
+            select(Conversation).where(
+                Conversation.user_id == owner,
+                Conversation.account == scan.account,
+                Conversation.source_key.in_(sorted(chosen)),
+            )
+        )
+    }
+    sessions = {}
+    summary = {
+        "selected": 0,
+        "new": 0,
+        "duplicate": 0,
+        "blocked": 0,
+        "conflict": 0,
+        "undated": 0,
+        "unknown_sender": 0,
+        "without_stable_id": 0,
+    }
+    samples = []
+    for key, items in chosen.items():
+        current = existing.get(key)
+        sender = selection.selves.get(key)
+        if current and current.self_sender and sender and sender != current.self_sender:
+            raise archive.ArchiveError("该会话的本人标识已确认，新增来源不能变更身份")
+        prior = {}
+        if current:
+            for group in chunks(list({item.key for item in items})):
+                result = await db.execute(
+                    select(
+                        Message.source_key,
+                        Message.id,
+                        Message.forgotten,
+                        Message.content_hash,
+                    ).where(Message.session_id == current.id, Message.source_key.in_(group))
+                )
+                prior.update(
+                    {row.source_key: (row.id, row.forgotten, row.content_hash) for row in result}
+                )
+        accepted: dict[str, tuple] = {}
+        for row in items:
+            row_hash = _content(row)
+            summary["selected"] += 1
+            summary["undated"] += row.instant is None
+            summary["unknown_sender"] += row.sender is None
+            summary["without_stable_id"] += not row.stable
+            if row.key in accepted:
+                summary["duplicate" if accepted[row.key][1] == row_hash else "conflict"] += 1
+                continue
+            found = prior.get(row.key)
+            if found and found[1]:
+                summary["blocked"] += 1
+                continue
+            if found and found[2] != row_hash:
+                summary["conflict"] += 1
+                continue
+            accepted[row.key] = (row, row_hash, found[0] if found else None)
+            summary["duplicate" if found else "new"] += 1
+            if len(samples) < 12:
+                samples.append(
+                    {
+                        "conversation": scan.sessions[key].title,
+                        "sender": row.name,
+                        "kind": row.kind,
+                        "occurred_at": row.instant,
+                        "text": row.text[:280],
+                    }
+                )
+        sessions[key] = (current, accepted)
+    fingerprint = archive.digest(
+        owner,
+        selection.model_dump(mode="json"),
+        summary,
+        [(key, item.revision if item else None) for key, (item, _) in sessions.items()],
+    )
+    return (
+        {**summary, "fingerprint": fingerprint, "time_zone": scan.zone.key, "samples": samples},
+        scan,
+        sessions,
+    )
+
+
+async def commit(db: AsyncSession, owner: str, data: ArchiveConfirm) -> dict:
+    await check_write_scope(db, owner)
+    request_key = str(data.request_key)
+    prior = await db.scalar(
+        select(Batch).where(Batch.user_id == owner, Batch.request_key == request_key)
+    )
+    if prior:
+        if prior.fingerprint != data.fingerprint or prior.withdrawn_at:
+            raise archive.ArchiveError("该次导入确认已用于其他范围或已撤回")
+        return _batch(prior)
+    summary, scan, sessions = await preview(db, owner, data.selection)
+    if summary["fingerprint"] != data.fingerprint:
+        raise archive.ArchiveError("预览范围或现有消息已变化，请重新预览")
+    if not any(items for _, items in sessions.values()):
+        raise archive.ArchiveError("所选范围没有可归档的消息")
+    batch = Batch(
+        id=str(uuid4()),
+        user_id=owner,
+        request_key=request_key,
+        account=scan.account,
+        fingerprint=data.fingerprint,
+        time_zone=scan.zone.key,
+        filenames=scan.files,
+        summary={key: value for key, value in summary.items() if isinstance(value, int)},
+        created_at=datetime.now(UTC),
+    )
+    db.add(batch)
+    await db.flush()
+    for key, (current, items) in sessions.items():
+        if not items:
+            continue
+        source = scan.sessions[key]
+        selected_sender = data.selection.selves.get(key)
+        scope_changed = current is None or any(not entry[2] for entry in items.values())
+        if current is None:
+            current = Conversation(
+                id=str(uuid4()),
+                user_id=owner,
+                account=scan.account,
+                source_key=source.key,
+                title=source.title,
+                kind=source.kind,
+                platform=source.platform,
+                participants={},
+                self_sender=selected_sender,
+                revision=0,
+            )
+            db.add(current)
+        elif selected_sender and not current.self_sender:
+            current.self_sender = selected_sender
+            scope_changed = True
+        selected_senders = {row.sender for row, _, _ in items.values()}
+        current.participants = {
+            **current.participants,
+            **{key: name for key, name in source.participants.items() if key in selected_senders},
+        }
+        if scope_changed:
+            current.revision += 1
+        await db.flush()
+        for group in chunks(list(items.values())):
+            rows, links = [], []
+            for row, row_hash, existing_id in group:
+                message_id = existing_id or str(uuid4())
+                if not existing_id:
+                    rows.append(
+                        {
+                            "id": message_id,
+                            "session_id": current.id,
+                            "source_key": row.key,
+                            "sender": row.sender,
+                            "sender_name": row.name,
+                            "occurred_at": row.instant,
+                            "kind": row.kind,
+                            "text": row.text,
+                            "stable_id": row.stable,
+                            "content_hash": row_hash,
+                            "forgotten": False,
+                        }
+                    )
+                links.append(
+                    {"batch_id": batch.id, "message_id": message_id, "locator": row.locator}
+                )
+            if rows:
+                await db.execute(insert(Message), rows)
+            await db.execute(insert(Link), links)
+    await db.commit()
+    discard_scan(owner, str(data.selection.scan_id))
+    return _batch(batch)
+
+
+def _batch(row: Batch) -> dict:
+    return {
+        "id": row.id,
+        "account": row.account,
+        "time_zone": row.time_zone,
+        "files": row.filenames,
+        "created_at": utc(row.created_at),
+        "summary": row.summary,
+    }
+
+
+async def batches(db: AsyncSession, owner: str, offset: int, limit: int) -> list[dict]:
+    result = await db.scalars(
+        select(Batch)
+        .where(Batch.user_id == owner, Batch.withdrawn_at.is_(None))
+        .order_by(Batch.created_at.desc(), Batch.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [_batch(row) for row in result]
+
+
+async def owned_session(db: AsyncSession, owner: str, session_id: str) -> Conversation:
+    row = await db.get(Conversation, session_id, populate_existing=True)
+    if row is None or row.user_id != owner:
+        raise LookupError("找不到该会话")
+    return row
+
+
+async def session_page(
+    db: AsyncSession, owner: str, offset: int, limit: int, query: str
+) -> list[dict]:
+    present = (
+        select(Message.id)
+        .where(
+            Message.session_id == Conversation.id,
+            Message.forgotten.is_(False),
+        )
+        .exists()
+    )
+    rows = await db.scalars(
+        select(Conversation)
+        .where(
+            Conversation.user_id == owner,
+            present,
+            Conversation.title.icontains(query, autoescape=True),
+        )
+        .order_by(Conversation.title, Conversation.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [
+        {
+            "id": row.id,
+            "title": row.title,
+            "kind": row.kind,
+            "platform": row.platform,
+            "account": row.account,
+            "self_confirmed": bool(row.self_sender),
+            "revision": row.revision,
+        }
+        for row in rows
+    ]
+
+
+def message_view(row: Message, session: Conversation) -> dict:
+    return {
+        "id": row.id,
+        "sender": row.sender_name,
+        "kind": row.kind,
+        "text": row.text,
+        "self": bool(row.sender and row.sender == session.self_sender),
+        "occurred_at": utc(row.occurred_at),
+        "stable_id": row.stable_id,
+    }
+
+
+async def message_page(
+    db: AsyncSession,
+    session: Conversation,
+    window: ChatWindow,
+    zone: str,
+    *,
+    offset: int,
+    limit: int,
+    query: str = "",
+    kind: str = "",
+    only_self: bool = False,
+    cursor: str = "",
+) -> dict:
+    statement = select(Message).where(
+        Message.session_id == session.id, Message.forgotten.is_(False)
+    )
+    if query:
+        statement = statement.where(Message.text.icontains(query, autoescape=True))
+    if kind:
+        statement = statement.where(Message.kind == kind)
+    if only_self:
+        statement = statement.where(
+            Message.sender == session.self_sender, Message.sender.is_not(None)
+        )
+    start, end = window_bounds(window, ZoneInfo(zone))
+    if not window.include_undated:
+        statement = statement.where(Message.occurred_at.is_not(None))
+    if start:
+        statement = statement.where(
+            or_(Message.occurred_at >= start, Message.occurred_at.is_(None))
+        )
+    if end:
+        statement = statement.where(or_(Message.occurred_at < end, Message.occurred_at.is_(None)))
+    if cursor:
+        boundary, separator, message_id = cursor.partition("|")
+        try:
+            if not separator or offset:
+                raise ValueError()
+            UUID(message_id)
+            occurred_at = datetime.fromisoformat(boundary) if boundary else None
+            if occurred_at is not None and occurred_at.tzinfo is None:
+                raise ValueError()
+        except ValueError as exc:
+            raise archive.ArchiveError("消息分页标记无效") from exc
+        if occurred_at is None:
+            statement = statement.where(Message.occurred_at.is_(None), Message.id < message_id)
+        else:
+            statement = statement.where(
+                or_(
+                    Message.occurred_at < occurred_at,
+                    and_(Message.occurred_at == occurred_at, Message.id < message_id),
+                    Message.occurred_at.is_(None),
+                )
+            )
+    rows = list(
+        await db.scalars(
+            statement.order_by(
+                Message.occurred_at.desc().nulls_last(),
+                Message.id.desc(),
+            )
+            .offset(offset)
+            .limit(limit + 1)
+        )
+    )
+    next_cursor = None
+    if len(rows) > limit:
+        row = rows[limit - 1]
+        boundary = utc(row.occurred_at).isoformat() if row.occurred_at else ""
+        next_cursor = boundary + "|" + row.id
+    return {
+        "items": [message_view(row, session) for row in rows[:limit]],
+        "next_offset": offset + limit if next_cursor and not cursor else None,
+        "next_cursor": next_cursor,
+    }
+
+
+async def revoke_batch(db: AsyncSession, owner: str, identifier: str, *, apply: bool) -> dict:
+    if apply:
+        await check_write_scope(db, owner)
+    batch = await db.get(Batch, identifier, populate_existing=True)
+    if batch is None or batch.user_id != owner or batch.withdrawn_at:
+        raise LookupError("找不到该导入来源")
+    linked = select(Link.message_id).where(Link.batch_id == identifier)
+    second = select(Link.message_id).where(
+        Link.message_id == Message.id, Link.batch_id != identifier
+    )
+    lost = list(
+        await db.scalars(
+            select(Message.id).where(
+                Message.id.in_(linked),
+                ~second.exists(),
+            )
+        )
+    )
+    retained = (await db.scalar(select(func.count()).select_from(linked.subquery())) or 0) - len(
+        lost
+    )
+    if apply:
+        batch.withdrawn_at = datetime.now(UTC)
+        batch.filenames = []
+        await db.execute(delete(Link).where(Link.batch_id == identifier))
+        await _forget_messages(db, owner, lost, tombstone=False)
+        await db.commit()
+    return {"lost": len(lost), "retained": retained}
+
+
+async def forget_message(db: AsyncSession, owner: str, session_id: str, message_id: str) -> None:
+    await check_write_scope(db, owner)
+    await owned_session(db, owner, session_id)
+    row = await db.get(Message, message_id, populate_existing=True)
+    if row is None or row.session_id != session_id or row.forgotten:
+        raise LookupError("找不到该消息")
+    await _forget_messages(db, owner, [message_id], tombstone=True)
+    await db.commit()
+
+
+async def _forget_messages(
+    db: AsyncSession, owner: str, ids: list[str], *, tombstone: bool
+) -> None:
+    from app.services.chat_analysis import withdraw_evidence
+
+    for group in chunks(ids):
+        keys = select(Message.session_id).where(Message.id.in_(group))
+        await db.execute(
+            update(Conversation)
+            .where(Conversation.id.in_(keys))
+            .values(
+                revision=Conversation.revision + 1,
+            )
+        )
+        await withdraw_evidence(db, owner, group)
+        await db.execute(delete(Link).where(Link.message_id.in_(group)))
+        if tombstone:
+            await db.execute(
+                update(Message)
+                .where(Message.id.in_(group))
+                .values(
+                    forgotten=True,
+                    text="",
+                    sender=None,
+                    sender_name=None,
+                    occurred_at=None,
+                    content_hash="",
+                )
+            )
+        else:
+            await db.execute(delete(Message).where(Message.id.in_(group)))
+
+
+async def purge(db: AsyncSession, owner: str) -> None:
+    from app.models.chat_archive import (
+        ChatAnalysisRun,
+        ChatAnalysisShard,
+        ChatInsight,
+        ChatInsightCitation,
+    )
+
+    tasks = select(ChatAnalysisRun.id).where(ChatAnalysisRun.user_id == owner)
+    insights = select(ChatInsight.id).where(ChatInsight.user_id == owner)
+    sources = select(Batch.id).where(Batch.user_id == owner)
+    sessions = select(Conversation.id).where(Conversation.user_id == owner)
+    for query in (
+        delete(ChatInsightCitation).where(ChatInsightCitation.insight_id.in_(insights)),
+        delete(ChatInsight).where(ChatInsight.user_id == owner),
+        delete(ChatAnalysisShard).where(ChatAnalysisShard.run_id.in_(tasks)),
+        delete(ChatAnalysisRun).where(ChatAnalysisRun.user_id == owner),
+        delete(Link).where(Link.batch_id.in_(sources)),
+        delete(Message).where(Message.session_id.in_(sessions)),
+        delete(Batch).where(Batch.user_id == owner),
+        delete(Conversation).where(Conversation.user_id == owner),
+    ):
+        await db.execute(query)
+    with SCAN_LOCK:
+        for identifier in [key for key, scan in SCANS.items() if scan.owner == owner]:
+            SCANS.pop(identifier)
