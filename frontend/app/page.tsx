@@ -40,7 +40,7 @@ export default function Home() {
         <div className="landing-section-heading"><h2>个人工作区</h2></div>
         <div className="journey-grid">
           {activities.map((item) => (
-            <Link href={item.href} className="journey-card" key={item.href}>
+            <Link href={item.href} className="journey-card" key={item.title}>
               <h3>{item.title}</h3><p>{item.copy}</p><b aria-hidden="true">↗</b>
             </Link>
           ))}

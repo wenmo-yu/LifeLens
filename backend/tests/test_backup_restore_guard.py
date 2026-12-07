@@ -55,7 +55,8 @@ def test_preview_blocks_deleted_facts_and_credentials(tmp_path):
     connection.close()
 
     assert main([
-        "--database-url", url, "--restore", str(snapshot), "--allow-deleted",
+        "--database-url", url, "--restore", str(snapshot),
+        "--allow-deleted", "--allow-sensitive",
     ]) == 0
     connection = sqlite3.connect(database)
     assert connection.execute(
@@ -87,7 +88,8 @@ def test_blank_space_restore_drill_requires_explicit_confirmation(tmp_path):
     connection.close()
 
     assert main([
-        "--database-url", url, "--restore", str(snapshot), "--allow-deleted",
+        "--database-url", url, "--restore", str(snapshot),
+        "--allow-deleted", "--allow-sensitive",
     ]) == 0
     connection = sqlite3.connect(blank)
     assert connection.execute(

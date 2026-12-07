@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
@@ -12,13 +13,16 @@ from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, 
 from app.schemas.personal_interview import InterviewRead
 from app.schemas.personal_model import (
     AdoptedCandidate,
+    DecisionAnalysisAdoption,
     ExtractAdoption,
     FollowupOutput,
+    ManualAnalysisAdoption,
     ModelConsent,
     ModelPreview,
     ModelSelection,
     PlanAdoption,
     ReviewAdoption,
+    StagePlanAdoption,
 )
 from app.schemas.personal_planning import DecisionModelTaskRead, PlanRead
 from app.schemas.personal_reflection import ArtifactRead
@@ -143,6 +147,34 @@ async def adopt_review(
     return await _apply(model.adopt_review, db, actor, str(task_id), payload.result)
 
 
+@router.post("/model-tasks/{task_id}/manual-analysis", response_model=ArtifactRead)
+async def adopt_manual_analysis(
+    task_id: UUID, payload: ManualAnalysisAdoption, db: Session, authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "manage")
+    return await _apply(model.adopt_manual_analysis, db, actor, str(task_id), payload)
+
+
+@router.post("/model-tasks/{task_id}/stage-plan")
+async def adopt_stage_plan(
+    task_id: UUID, payload: StagePlanAdoption, db: Session, authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "manage")
+    result = await _apply(model.adopt_stage_plan, db, actor, str(task_id), payload)
+    return {
+        "artifact": ArtifactRead.model_validate(result["artifact"]),
+        "plan": PlanRead.model_validate(result["plan"]),
+    }
+
+
+@router.post("/model-tasks/{task_id}/decision-analysis", response_model=ArtifactRead)
+async def adopt_decision_analysis(
+    task_id: UUID, payload: DecisionAnalysisAdoption, db: Session, authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "manage")
+    return await _apply(model.adopt_decision_analysis, db, actor, str(task_id), payload)
+
+
 @router.post("/model-tasks/{task_id}/extraction", response_model=list[AdoptedCandidate])
 async def adopt_extraction(
     task_id: UUID, payload: ExtractAdoption, db: Session, authorization: Auth = None,
@@ -157,20 +189,30 @@ async def import_messages(
     db: Session,
     offset: Annotated[int, Query(ge=0, le=100000)] = 0,
     limit: Annotated[int, Query(ge=1, le=40)] = 20,
+    role: Annotated[str | None, Query(max_length=32)] = None,
+    branch: Annotated[str | None, Query(max_length=128)] = None,
+    query: Annotated[str | None, Query(max_length=200)] = None,
+    since: date | None = None,
+    until: date | None = None,
+    only_unprocessed: Annotated[bool, Query()] = False,
     authorization: Auth = None,
 ):
     actor: Principal = await personal_principal(db, authorization, "manage")
     try:
-        rows, total = await model.import_message_page(
+        rows, total, summary = await model.import_message_page(
             db, actor.user_id, str(batch_id), offset, limit,
+            role=role, branch=branch, query=query, since=since, until=until,
+            only_unprocessed=only_unprocessed,
         )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     return {
         "items": [
-            {"id": row.id, "content": row.content, "occurred_at": row.occurred_at}
+            {"id": row.id, "content": row.content, "occurred_at": row.occurred_at,
+             "role": row.role, "branch": row.branch, "identity": row.identity}
             for row in rows
         ],
         "total": total,
         "next_offset": offset + limit if offset + limit < total else None,
+        "summary": summary,
     }

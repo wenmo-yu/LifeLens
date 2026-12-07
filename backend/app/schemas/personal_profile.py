@@ -95,10 +95,34 @@ class ClaimDecision(BaseModel):
     decision: Literal["confirm", "reject"]
 
 
-class ClaimUseUpdate(ClaimUse):
-    """B308: update privacy scope / allowed purposes without rebuilding the fact."""
+class ClaimUseUpdate(BaseModel):
+    """B308/B406: patch use fields with explicit field-presence semantics.
+
+    ``revision`` is the legacy entity CAS field accepted from older clients;
+    new clients should send ``entity_revision``. Omitted fields keep their
+    current values, while an explicit empty list means "no purpose allowed".
+    An explicit null restores the default-purpose policy and is a deliberate
+    choice, never the result of omitting the field.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     revision: int = Field(ge=1)
+    entity_revision: int | None = Field(default=None, ge=1)
+    privacy_scope: PrivacyScope | None = None
+    allowed_purposes: list[ClaimPurpose] | None = Field(default=None, max_length=3)
+
+    @model_validator(mode="after")
+    def coherent_purposes(self):
+        if "privacy_scope" in self.model_fields_set and self.privacy_scope is None:
+            raise ValueError("隐私范围不能设为 null；请显式选择 personal 或 sensitive")
+        if "allowed_purposes" in self.model_fields_set and self.allowed_purposes is not None:
+            purposes = set(self.allowed_purposes)
+            if len(purposes) != len(self.allowed_purposes):
+                raise ValueError("陈述用途不能重复")
+            if self.privacy_scope == "sensitive" and purposes - {"self"}:
+                raise ValueError("私密陈述只可选择用于个人助手")
+        return self
 
 
 class ClaimQuery(BaseModel):

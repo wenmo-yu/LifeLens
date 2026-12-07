@@ -103,28 +103,39 @@ async def update_claim_use(
     authorization: Auth = None,
 ) -> ClaimRead:
     owner = await personal_owner(db, authorization, "write")
+    fields = payload.model_fields_set
     try:
         claim = await profile.update_claim_use(
-            db, owner, str(claim_id), payload.revision,
+            db, owner, str(claim_id),
+            payload.entity_revision or payload.revision,
             privacy_scope=payload.privacy_scope,
             allowed_purposes=payload.allowed_purposes,
+            privacy_scope_set="privacy_scope" in fields,
+            allowed_purposes_set="allowed_purposes" in fields,
         )
         await db.commit()
-    except (LookupError, profile.ClaimError) as exc:
+    except profile.ClaimError as exc:
         raise _error(exc) from exc
+    except LookupError as exc:
+        raise _error(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return claim
 
 
 @router.delete("/claims/{claim_id}", status_code=204)
 async def forget_claim(
     claim_id: UUID,
+    revision: Annotated[int, Query(ge=1)],
     db: Session,
     authorization: Auth = None,
-    revision: Annotated[int, Query(ge=1)] = 1,
+    entity_revision: Annotated[int | None, Query(ge=1)] = None,
 ) -> None:
     owner = await personal_owner(db, authorization, "delete")
     try:
-        await profile.forget_claim(db, owner, str(claim_id), revision)
+        await profile.forget_claim(
+            db, owner, str(claim_id), revision, entity_revision=entity_revision,
+        )
         await db.commit()
     except (LookupError, profile.ClaimError) as exc:
         raise _error(exc) from exc

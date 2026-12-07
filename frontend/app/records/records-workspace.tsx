@@ -13,9 +13,9 @@ import styles from "./records.module.css";
 const pageSize = 20;
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 
-type Draft = { id?: string; revision?: number; body: string; date: string };
+type Draft = { id?: string; revision?: number; body: string; date: string; correction: boolean };
 type RecordChange = { deletedId?: string };
-const emptyDraft: Draft = { body: "", date: "" };
+const emptyDraft: Draft = { body: "", date: "", correction: false };
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -24,10 +24,12 @@ function message(error: unknown) {
 export function RecordsWorkspace() {
   const params = useSearchParams();
   const source = params.get("record");
-  return <RecordsBody key={source} source={source} />;
+  const revision = Number(params.get("revision"));
+  return <RecordsBody key={`${source ?? ""}:${revision || 0}`} source={source}
+    revision={Number.isInteger(revision) && revision > 0 ? revision : undefined} />;
 }
 
-function RecordsBody({ source }: { source: string | null }) {
+function RecordsBody({ source, revision }: { source: string | null; revision?: number }) {
   const [items, setItems] = useState<PersonalRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
@@ -50,15 +52,16 @@ function RecordsBody({ source }: { source: string | null }) {
     if (!source) return;
     const controller = new AbortController();
     detailRequest.current = controller;
-    void readPersonalRecord(source, undefined, controller.signal).then((record) => {
+    void readPersonalRecord(source, revision, controller.signal).then((record) => {
       if (controller.signal.aborted) return;
       setOpened(record);
-      setDraft({ id: record.id, revision: record.revision, body: record.body, date: record.event_date ?? "" });
+      setDraft({ id: record.id, revision: record.revision, body: record.body,
+        date: record.event_date ?? "", correction: false });
     }, (failure) => {
       if (!controller.signal.aborted) setError(message(failure));
     });
     return () => controller.abort();
-  }, [source]);
+  }, [source, revision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -131,7 +134,8 @@ function RecordsBody({ source }: { source: string | null }) {
       const record = await readPersonalRecord(item.id, undefined, controller.signal);
       if (!controller.signal.aborted) {
         setOpened(record);
-        setDraft({ id: record.id, revision: record.revision, body: record.body, date: record.event_date ?? "" });
+        setDraft({ id: record.id, revision: record.revision, body: record.body,
+          date: record.event_date ?? "", correction: false });
       }
     } catch (failure) {
       if (!controller.signal.aborted) setError(message(failure));
@@ -152,9 +156,12 @@ function RecordsBody({ source }: { source: string | null }) {
     const input = { body: draft.body, event_date: draft.date || null };
     try {
       if (draft.id && draft.revision !== undefined) {
-        const record = await editPersonalRecord(draft.id, { ...input, revision: draft.revision });
+        const record = await editPersonalRecord(draft.id, {
+          ...input, revision: draft.revision, correction: draft.correction,
+        });
         setOpened(record);
-        setDraft({ id: record.id, revision: record.revision, body: record.body, date: record.event_date ?? "" });
+        setDraft({ id: record.id, revision: record.revision, body: record.body,
+          date: record.event_date ?? "", correction: false });
         resetDetails();
       } else {
         const serialized = JSON.stringify(input);
@@ -282,6 +289,9 @@ function RecordsBody({ source }: { source: string | null }) {
               onChange={(event) => setDraft({ ...draft, body: event.target.value })} required disabled={busy} /></label>
             <label>发生日期<input type="date" value={draft.date}
               onChange={(event) => setDraft({ ...draft, date: event.target.value })} disabled={busy} /></label>
+            {!!opened && <label><input type="checkbox" checked={draft.correction} disabled={busy}
+              onChange={(event) => setDraft({ ...draft, correction: event.target.checked })} />
+              这是对既有事实的纠正（旧版本保留，派生陈述与模型结果转待复核）</label>}
             <div className={styles.actions}>
               <button type="submit" disabled={busy}>{opened ? "保存修改" : "保存记录"}</button>
               {opened && <>

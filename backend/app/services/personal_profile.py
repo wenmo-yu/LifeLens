@@ -571,12 +571,14 @@ async def update_claim_use(
     *,
     privacy_scope: str | None = None,
     allowed_purposes: list[str] | None = None,
+    privacy_scope_set: bool = False,
+    allowed_purposes_set: bool = True,
 ) -> ClaimRead:
-    """B308/Z14：就地更新陈述用途，不重建事实、不改写有效期。
+    """B308/Z14/B406：就地更新陈述用途，不重建事实、不改写有效期。
 
-    带实体 CAS 与显式用户授权（由路由的 write scope 保证）。撤销用途对
-    当前外发立即生效：变更 bump 会话代际，使在途选材预览失效；历史事实
-    与已发生的知识版本继续保留，历史查询不绕过当前披露限制。
+    实体版本只用于 CAS；片段版本定位不可变知识片段。未提交的字段保持原
+    值，显式空列表表示禁止任何用途，显式 null 恢复默认用途策略。无实质
+    变化不制造新版本；有变化时实体版本取实体与片段的最大值后单调推进。
     """
     from app.schemas.personal_profile import ClaimUse as _ClaimUse
 
@@ -592,12 +594,6 @@ async def update_claim_use(
         raise LookupError("找不到这条陈述")
     if row.revision != revision:
         raise ClaimError("陈述版本已变化，请重新读取")
-    use = _ClaimUse(
-        privacy_scope=privacy_scope or row.privacy_scope,
-        allowed_purposes=allowed_purposes,
-    )
-    row.privacy_scope = use.privacy_scope
-    row.allowed_purposes = use.allowed_purposes
     current = await session.scalar(
         select(PersonalClaimVersion).where(
             PersonalClaimVersion.claim_id == claim_id,
@@ -606,14 +602,36 @@ async def update_claim_use(
     )
     if current is None:
         raise ClaimError("找不到该陈述的当前版本")
-    # Advance the entity revision so an old use token can no longer be replayed.
-    row.revision += 1
+
+    effective_scope = privacy_scope if privacy_scope_set else row.privacy_scope
+    effective_purposes = allowed_purposes if allowed_purposes_set else row.allowed_purposes
+    if effective_scope is None:
+        raise ClaimError("隐私范围不能为空")
+    use = _ClaimUse(privacy_scope=effective_scope, allowed_purposes=effective_purposes)
+    if use.privacy_scope == row.privacy_scope and use.allowed_purposes == row.allowed_purposes:
+        return _view(row, current)
+
+    row.privacy_scope = use.privacy_scope
+    row.allowed_purposes = use.allowed_purposes
+    latest = await session.scalar(
+        select(PersonalClaimVersion.revision)
+        .where(PersonalClaimVersion.claim_id == claim_id)
+        .order_by(PersonalClaimVersion.revision.desc())
+        .limit(1)
+    )
+    row.revision = max(row.revision, latest or 0) + 1
     await scope(session, user_id, bump=True)
-    view = _view(row, current)
-    return view.model_copy(update={"revision": row.revision})
+    return _view(row, current)
 
 
-async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revision: int) -> None:
+async def forget_claim(
+    session: AsyncSession,
+    user_id: str,
+    claim_id: str,
+    revision: int,
+    *,
+    entity_revision: int | None = None,
+) -> None:
     await check_write_scope(session, user_id)
     row = await session.scalar(
         select(PersonalClaim).where(
@@ -624,17 +642,12 @@ async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revis
     )
     if row is None:
         raise LookupError("找不到这条陈述")
-    # B305/Z09：列表可能展示一个较早的有效片段（version_revision），其
-    # revision 小于实体 revision。删除作用于整个 claim，因此只要提交的
-    # revision 是该 claim 真实存在的任一版本，即为有效 CAS；仍拒绝伪造版本。
-    known = await session.scalar(
-        select(PersonalClaimVersion.revision).where(
-            PersonalClaimVersion.claim_id == claim_id,
-            PersonalClaimVersion.revision == revision,
-        ).limit(1)
-    )
-    if known is None:
-        raise ClaimError("陈述版本已变化，请重新读取")
+    # B401/Z09：删除作用于整条陈述，只对当前实体版本做 CAS。旧客户端可
+    # 继续传 revision，但只有当它恰好等于当前实体版本时才接受；任意历史
+    # 片段版本不得冒充实体 CAS。
+    expected = revision if entity_revision is None else entity_revision
+    if expected != row.revision:
+        raise ClaimError("陈述版本已变化，请刷新后重新读取实体版本")
     await _withdraw_claims(session, user_id, [row])
 
 
@@ -654,7 +667,11 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
     for claim, version in rows:
         if version.approval_status != "confirmed" or version.known_to is not None:
             continue
-        if source not in (version.source_refs or []):
+        refs = version.source_refs or []
+        if not any(
+            isinstance(ref, str) and (ref == source or ref.startswith(source + ":"))
+            for ref in refs
+        ):
             continue
         todo.setdefault(claim.id, (claim, []))[1].append(version)
     for claim_id, (claim, fragments) in todo.items():
@@ -664,7 +681,8 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
             .order_by(PersonalClaimVersion.revision.desc())
             .limit(1)
         )
-        revision = latest or 0
+        # B402/Z02：实体版本与片段版本是两个独立序列；两者都只能单调前进。
+        revision = max(claim.revision, latest or 0)
         for version in fragments:
             version.known_to = now
             revision += 1

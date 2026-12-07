@@ -90,8 +90,12 @@ async def test_delete_from_older_visible_fragment_is_not_a_permanent_conflict(se
         row = await session.get(PersonalClaim, claim.id)
         assert row.revision > fragment_revision, "fixture must have entity > fragment revision"
 
-        # Deleting from what the user saw (the fragment) must not hard-fail forever.
-        await profile.forget_claim(session, "owner", claim.id, fragment_revision)
+        # B401: the old fragment revision is not an entity CAS. The client must
+        # refresh and send the current entity revision; a clear conflict is
+        # preferable to silently accepting an arbitrary historical fragment.
+        with pytest.raises(profile.ClaimError, match="刷新"):
+            await profile.forget_claim(session, "owner", claim.id, fragment_revision)
+        await profile.forget_claim(session, "owner", claim.id, row.revision)
         await session.flush()
         row = await session.get(PersonalClaim, claim.id)
         assert row.deleted_at is not None

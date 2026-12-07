@@ -7,20 +7,20 @@ type Page = "home" | "demo" | "architecture" | "start" | "workspace";
 
 const overview: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
+  { href: "/home", label: "个人主页", page: "workspace" },
   { href: "/demo", label: "案例体验", page: "demo" },
   { href: "/architecture", label: "系统设计", page: "architecture" },
   { href: "/start", label: "快速开始", page: "start" },
 ];
 
 const workspaceSections = [
-  { href: "/workspace#profile", label: "导入与画像", tag: "01" },
-  { href: "/workspace#matching", label: "岗位与学习", tag: "02" },
-  { href: "/workspace#report", label: "职业报告", tag: "03" },
-  { href: "/workspace#copilot", label: "Copilot 问答", tag: "04" },
-  { href: "/workspace#assessment", label: "自我探索", tag: "05" },
-  { href: "/workspace#quality", label: "质量与数据", tag: "06" },
-  { href: "/agent", label: "持久 Agent", tag: "07" },
-  { href: "/settings", label: "桌面设置", tag: "08" },
+  { href: "/profile", label: "个人档案与分析", tag: "01" },
+  { href: "/planning", label: "目标与阶段路线", tag: "02" },
+  { href: "/review", label: "复盘与产物", tag: "03" },
+  { href: "/week", label: "每周行动", tag: "04" },
+  { href: "/agent", label: "个人 AI 助手", tag: "05" },
+  { href: "/workspace", label: "职业发展", tag: "06" },
+  { href: "/settings", label: "桌面设置", tag: "07" },
 ];
 
 function currentPage(pathname: string): Page {
@@ -141,8 +141,8 @@ export function SiteSidebar() {
       </nav>
 
       <div className="sidebar-foot">
-        <Link className="site-button site-button-dark" href="/workspace" aria-current={active === "workspace" ? "page" : undefined}>
-          进入工作台 <span>↗</span>
+        <Link className="site-button site-button-dark" href="/home" aria-current={pathname.startsWith("/home") ? "page" : undefined}>
+          进入个人主页 <span>↗</span>
         </Link>
         <small>示例数据均为虚构 · 默认无需密钥</small>
       </div>

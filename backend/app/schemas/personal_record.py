@@ -32,6 +32,9 @@ class RecordInput(BaseModel):
 
 class RecordUpdate(RecordInput):
     revision: int = Field(ge=1, strict=True)
+    # 普通补写只保留新版本；事实纠正还需要把依赖该来源的陈述和模型回执
+    # 标记为待复核。默认 False，避免把每次文字润色都当成事实推翻。
+    correction: bool = False
 
 
 class RecordRead(BaseModel):

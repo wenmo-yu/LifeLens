@@ -7,7 +7,8 @@ import { SelectedItems } from "@/components/personal-source-picker";
 import { SiteHeader } from "@/components/site-chrome";
 import {
   commitPersonalImport, deletePersonalImport, listModelImportMessages, listPersonalImports,
-  previewPersonalImport, type ImportBatch, type ImportPreview, type ModelExtraction,
+  personalSourceScope, previewPersonalImport, type ImportBatch, type ImportPreview,
+  type ModelExtraction,
 } from "@/lib/api";
 import { previewSummary } from "@/lib/profile-s2";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
@@ -215,15 +216,47 @@ function ImportModel({ id, selection, onSelection }: {
   const ids = selected.map((item) => item.key);
   const [error, setError] = useState("");
   const [pageInput, setPageInput] = useState("");
+  const [branchFilter, setBranchFilter] = useState("");
+  const [queryFilter, setQueryFilter] = useState("");
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [onlyUnprocessed, setOnlyUnprocessed] = useState(false);
+  const queueKey = `lifelens:import-queue:${id}`;
+  const [skipped, setSkipped] = useState<string[]>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(queueKey);
+      const parsed = raw ? JSON.parse(raw) as { scope: string; skipped: string[] } : null;
+      if (parsed?.scope === personalSourceScope() && Array.isArray(parsed.skipped)) {
+        return parsed.skipped.filter((item) => typeof item === "string");
+      }
+      window.sessionStorage.removeItem(queueKey);
+    } catch {
+      // Ignore malformed local queue state.
+    }
+    return [];
+  });
+  function saveSkipped(next: string[]) {
+    setSkipped(next);
+    window.sessionStorage.setItem(queueKey, JSON.stringify({
+      scope: personalSourceScope(), skipped: next,
+    }));
+  }
   useEffect(() => {
     const controller = new AbortController();
-    void listModelImportMessages(id, offset, controller.signal).then((items) => {
+    void listModelImportMessages(id, offset, controller.signal, {
+      branch: branchFilter || undefined, query: queryFilter || undefined,
+      since: since || undefined, until: until || undefined, onlyUnprocessed,
+    }).then((items) => {
       if (!controller.signal.aborted) setPage(items);
     }).catch((cause) => {
       if (!controller.signal.aborted) setError(message(cause));
     });
     return () => controller.abort();
-  }, [id, offset]);
+  }, [id, offset, branchFilter, queryFilter, since, until, onlyUnprocessed]);
+  function resetFilters(change: () => void) {
+    change();
+    if (offset !== 0) onSelection({ selected, offset: 0 });
+  }
   function turnPage(next: number) {
     if (next === offset) return;
     setPage(null);
@@ -232,18 +265,33 @@ function ImportModel({ id, selection, onSelection }: {
   }
   return <section className={styles.form} aria-label="选择要发送给模型的聊天消息">
     {error && <p role="alert">{error}</p>}
+    <div className={styles.actions}>
+      <label>会话<input className={styles.input} value={branchFilter}
+        onChange={(event) => resetFilters(() => setBranchFilter(event.target.value))} /></label>
+      <label>关键词<input className={styles.input} value={queryFilter}
+        onChange={(event) => resetFilters(() => setQueryFilter(event.target.value))} /></label>
+      <label>起始<input className={styles.input} type="date" value={since}
+        onChange={(event) => resetFilters(() => setSince(event.target.value))} /></label>
+      <label>结束<input className={styles.input} type="date" value={until}
+        onChange={(event) => resetFilters(() => setUntil(event.target.value))} /></label>
+      <label><input type="checkbox" checked={onlyUnprocessed}
+        onChange={(event) => resetFilters(() => setOnlyUnprocessed(event.target.checked))} />
+        只看未处理</label>
+    </div>
+    {page && <p className={styles.muted}>本批共 {page.summary.total} 条 · 已采用 {page.summary.adopted} · 已分析 {page.summary.analyzed} · 待确认 {page.summary.pending} · 失败 {page.summary.failed} · 未分析 {page.summary.unprocessed} · 本次跳过 {skipped.length} · 当前筛选 {page.summary.filtered} 条</p>}
     {!page && !error && <p role="status">正在读取本批次消息…</p>}
     {page && (page.items.length ? <fieldset>
       <legend>本人主分支消息 {offset + 1}–{offset + page.items.length} / {page.total}</legend>
       {page.items.map((item) => <div className={styles.item} key={item.id}>
         <label>
           <input type="checkbox" checked={ids.includes(item.id)}
-            disabled={selected.length >= 8 && !ids.includes(item.id)} onChange={(event) => {
+            disabled={skipped.includes(item.id) || (selected.length >= 8 && !ids.includes(item.id))}
+            onChange={(event) => {
               onSelection({ offset, selected: event.target.checked
                 ? [...selected, { key: item.id, label: item.content.slice(0, 100) }]
                 : selected.filter((value) => value.key !== item.id) });
             }} />
-          {" "}{item.content}
+          {" "}{item.content}{skipped.includes(item.id) && <small> · 本次已跳过</small>}
         </label>
       </div>)}
     </fieldset> : <p>本批次没有可选的本人主分支消息。</p>)}
@@ -255,6 +303,15 @@ function ImportModel({ id, selection, onSelection }: {
         onClick={() => turnPage(Math.max(0, offset - pageSize))}>上一批消息</button>}
       {page && page.next_offset !== null && <button type="button" className="secondary"
         onClick={() => turnPage(page.next_offset!)}>下一批消息</button>}
+      <button type="button" className="secondary" onClick={() => {
+        setOnlyUnprocessed(true);
+        onSelection({ ...selection, offset: 0 });
+      }}>从下一批未处理消息继续</button>
+      {page && page.items.length > 0 && <button type="button" className="secondary" onClick={() => {
+        saveSkipped([...new Set([...skipped, ...page.items.map((item) => item.id)])]);
+        onSelection({ selected: selected.filter((item) =>
+          !page.items.some((row) => row.id === item.key)), offset: page.next_offset ?? offset });
+      }}>跳过本批（仅本次会话）</button>}
       {selected.length > 0 && <button type="button" className="secondary"
         onClick={() => onSelection({ offset, selected: [] })}>清空已选消息</button>}
     </div>

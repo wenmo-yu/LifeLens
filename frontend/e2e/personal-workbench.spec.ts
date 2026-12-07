@@ -104,7 +104,7 @@ test("calendar preference survives reload and determines future planning windows
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(`calendar-e2e-${randomUUID().slice(0, 8)}`);
+  await page.locator('input[name="user_id"]').fill(`calendar-e2e-${randomUUID().slice(0, 8)}`);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -137,7 +137,7 @@ test("interview preserves other drafts, allows skipped answers and removes priva
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(`interview-e2e-${randomUUID().slice(0, 8)}`);
+  await page.locator('input[name="user_id"]').fill(`interview-e2e-${randomUUID().slice(0, 8)}`);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -192,7 +192,7 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
 
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(user);
+  await page.locator('input[name="user_id"]').fill(user);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -315,7 +315,7 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await expect(page.getByLabel("核对上下文包正文")).not.toHaveValue(new RegExp(source));
   await page.getByRole("button", { name: "确认并保存" }).click();
   const downloadEvent = page.waitForEvent("download");
-  await page.getByRole("button", { name: "下载 Markdown" }).click();
+  await page.getByRole("button", { name: "下载已保存版 Markdown" }).click();
   const file = await (await downloadEvent).path();
   expect(file).toBeTruthy();
   const rendered = await readFile(file!, "utf8");
@@ -329,7 +329,7 @@ test("personal assistant loads pages directly and previews selections from both 
   const keyword = `分页选材 ${stamp}`;
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(`assistant-e2e-${stamp}`);
+  await page.locator('input[name="user_id"]').fill(`assistant-e2e-${stamp}`);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -391,4 +391,47 @@ test("personal assistant loads pages directly and previews selections from both 
   await search.press("Enter");
   await expect(assistant.getByRole("group", { name: "检索结果（1 条）" }).getByRole("checkbox")).toHaveCount(1);
   await expect(selected.getByRole("listitem")).toHaveCount(1);
+});
+
+test("home, manual analysis and decision analysis use the signed-in workspace", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const stamp = randomUUID().slice(0, 8);
+  const user = `home-e2e-${stamp}`;
+  const body = `主页来源验证 ${stamp}`;
+  const registration = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: user, name: "主页验收" },
+  });
+  expect(registration.ok(), await registration.text()).toBeTruthy();
+  const { token } = await registration.json();
+  const headers = { Authorization: `Bearer ${token}` };
+  const record = await request.post(api + "/personal/records", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { body },
+  });
+  expect(record.ok(), await record.text()).toBeTruthy();
+  const decision = await request.post(api + "/personal/decisions", {
+    headers,
+    data: { request_key: randomUUID(), question: `主页决策验收 ${stamp}`, options: ["A", "B"] },
+  });
+  expect(decision.ok(), await decision.text()).toBeTruthy();
+
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/home");
+  await expect(page.getByRole("heading", { name: "我的主页" })).toBeVisible();
+  await expect(page.getByText(body).first()).toBeVisible();
+  await expect(page.getByText(/分钟/).first()).toBeVisible();
+
+  await page.goto("/profile");
+  await expect(page.getByRole("heading", { name: "AI 个人说明书" })).toBeVisible();
+  await expect(page.getByText(/本次覆盖范围/)).toBeVisible();
+
+  await page.goto("/planning");
+  await expect(page.getByText(`主页决策验收 ${stamp}`)).toBeVisible();
+  await expect(page.getByText("分析这条决策的路径").first()).toBeVisible();
 });

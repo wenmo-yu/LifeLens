@@ -1,13 +1,16 @@
 "use client";
 
 import {
-  searchPersonalSources, type ClaimPurpose, type PersonalSourceCandidate,
+  SESSION_CHANGE, personalSourceScope, searchPersonalSources,
+  type ClaimPurpose, type PersonalSourceCandidate,
 } from "@/lib/api";
 import { useEffect, useId, useState } from "react";
 import styles from "@/app/records/records.module.css";
 
 type Kind = PersonalSourceCandidate["source_type"];
 export type SourceChoice = { id: string; kind: Kind; text: string; revision?: number; period?: string };
+type SourceReference = Pick<SourceChoice, "id" | "kind" | "revision">;
+type ReusePayload = { scope: string; items: SourceReference[] };
 export type SourceLimits = Partial<Record<Kind, number>>;
 export const sourceLabels: Record<Kind, string> = {
   record: "记录", claim: "陈述", goal: "目标", decision: "决策", career: "职业经历",
@@ -23,6 +26,18 @@ export function sourceIds(selected: SourceChoice[], kind: Kind) {
 export function claimVersions(selected: SourceChoice[]): Record<string, number> {
   return Object.fromEntries(selected.flatMap((item) => item.kind === "claim" && item.revision
     ? [[item.id, item.revision]] : []));
+}
+
+function choiceOf(item: PersonalSourceCandidate): SourceChoice {
+  return {
+    kind: item.source_type, id: item.id, text: item.source_excerpt || item.label,
+    revision: item.source_type === "claim" ? item.revision : undefined,
+    period: item.source_type === "claim"
+      ? item.valid_at ? `有效期 ${item.valid_at} 至 ${item.valid_to ?? "无结束日期"}`
+        : `起始未知 · 录入 ${item.known_at?.slice(0, 10) ?? "日期未知"}`
+      : item.source_type === "record" && !item.valid_at && item.known_at
+        ? `按录入日期 ${item.known_at.slice(0, 10)}` : undefined,
+  };
 }
 
 export function SourceCheckbox({ item, selected, limits, onChange }: {
@@ -72,6 +87,73 @@ export function PersonalSourcePicker({
   const [error, setError] = useState("");
   const configuredTypes = (Object.keys(limits) as Kind[]);
   const typesKey = configuredTypes.join(",");
+  const scope = personalSourceScope();
+  const reuseKey = `lifelens:pick:${scope}:${purpose}`;
+  const [reusable, setReusable] = useState<SourceReference[]>([]);
+  const [reuseBusy, setReuseBusy] = useState(false);
+
+  useEffect(() => {
+    function load() {
+      try {
+        const raw = window.sessionStorage.getItem(reuseKey);
+        const parsed = raw ? JSON.parse(raw) as ReusePayload : null;
+        if (parsed?.scope !== personalSourceScope() || !Array.isArray(parsed.items)) {
+          window.sessionStorage.removeItem(reuseKey);
+          setReusable([]);
+          return;
+        }
+        setReusable(parsed.items.filter((item) => item && typeof item.id === "string"
+          && typeof item.kind === "string"));
+      } catch {
+        setReusable([]);
+      }
+    }
+    load();
+    window.addEventListener(SESSION_CHANGE, load);
+    return () => window.removeEventListener(SESSION_CHANGE, load);
+  }, [reuseKey]);
+  useEffect(() => {
+    if (!selected.length) {
+      window.sessionStorage.removeItem(reuseKey);
+      return;
+    }
+    // F404：只保存引用，不把私人正文或摘要写入浏览器缓存。
+    const items: SourceReference[] = selected.map(({ kind, id, revision }) => ({ kind, id, revision }));
+    window.sessionStorage.setItem(reuseKey, JSON.stringify({ scope, items } satisfies ReusePayload));
+  }, [selected, reuseKey, scope]);
+
+  async function reuse() {
+    if (!reusable.length) return;
+    setReuseBusy(true);
+    setError("");
+    const controller = new AbortController();
+    try {
+      const result = await searchPersonalSources("", 0, 50, controller.signal, {
+        purpose, types: configuredTypes, ids: reusable.map((item) => item.id),
+      });
+      const byId = new Map(result.items.map((item) => [item.id, item]));
+      const restored: SourceChoice[] = [];
+      for (const reference of reusable) {
+        if (!configuredTypes.includes(reference.kind)) continue;
+        const item = byId.get(reference.id);
+        if (!item || item.source_type !== reference.kind) continue;
+        if (reference.revision && item.revision !== reference.revision) continue;
+        if (sourceIds(restored, reference.kind).length >= (limits[reference.kind] ?? 0)) continue;
+        restored.push(choiceOf(item));
+      }
+      if (!restored.length) {
+        setError("最近选材已撤回、换账号或版本变化，请重新检索后选择。");
+      } else {
+        onChange(restored);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setError(failure instanceof Error ? failure.message : "复核最近选材失败。");
+      }
+    } finally {
+      setReuseBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!criteria) return;
@@ -116,21 +198,19 @@ export function PersonalSourcePicker({
       <button type="button" className="secondary" onClick={() => move({ ...input, offset: 0 })}>
         {searchLabel}
       </button>
+      {reusable.length > 0 && <button type="button" className="secondary" disabled={reuseBusy}
+        onClick={() => void reuse()}>
+        {reuseBusy ? "正在复核…" : `复用最近选材（${reusable.length}）`}
+      </button>}
     </div>
     {error && <p role="alert">{error}</p>}
     {criteria && !page && !error && <p role="status">正在读取资料…</p>}
     {page && <fieldset>
       <legend>检索结果（{page.total} 条）</legend>
+      <p className="muted">同一陈述本次只选择一个片段；选择另一片段会替换当前选择。历史比较请使用两次独立分析。</p>
       {page.items.length === 0 && <p>没有匹配的可用资料。</p>}
       {page.items.map((item) => <SourceCheckbox key={`${item.source_type}:${item.id}:${item.revision}`}
-        item={{ kind: item.source_type, id: item.id, text: item.source_excerpt || item.label,
-          revision: item.source_type === "claim" ? item.revision : undefined,
-          period: item.source_type === "claim"
-            ? item.valid_at ? `有效期 ${item.valid_at} 至 ${item.valid_to ?? "无结束日期"}`
-              : `起始未知 · 录入 ${item.known_at?.slice(0, 10) ?? "日期未知"}`
-            : item.source_type === "record" && !item.valid_at && item.known_at
-              ? `按录入日期 ${item.known_at.slice(0, 10)}` : undefined }}
-        selected={selected} limits={limits} onChange={onChange} />)}
+        item={choiceOf(item)} selected={selected} limits={limits} onChange={onChange} />)}
       {criteria && page.offset > 0 && <button type="button" className="secondary"
         onClick={() => move({ ...criteria, offset: Math.max(0, page.offset - pageSize) })}>上一页</button>}
       {criteria && page.offset + pageSize < page.total && <button type="button" className="secondary"

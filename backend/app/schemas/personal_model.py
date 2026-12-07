@@ -76,9 +76,46 @@ class RankSelection(_Strict):
     record_ids: list[UUID] = Field(min_length=2, max_length=5)
 
 
+class ManualAnalysisSelection(_Strict):
+    """V404：有依据的个人说明书，输入仍来自显式选材。"""
+
+    operation: Literal["manual_analysis"]
+    week: date
+    claim_ids: list[UUID] = Field(default_factory=list, max_length=8)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
+    record_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    goal_ids: list[UUID] = Field(default_factory=list, max_length=8)
+    decision_ids: list[UUID] = Field(default_factory=list, max_length=8)
+    career_entry_ids: list[UUID] = Field(default_factory=list, max_length=8)
+
+
+class StagePlanSelection(_Strict):
+    """V405：阶段性路线；未来容量未知，只有当前周进入程序校验。"""
+
+    operation: Literal["stage_plan_analysis"]
+    week: date
+    horizon_weeks: int = Field(default=8, ge=4, le=12)
+    goal_ids: list[UUID] = Field(min_length=1, max_length=6)
+    claim_ids: list[UUID] = Field(default_factory=list, max_length=8)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
+    decision_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    record_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+
+class DecisionAnalysisSelection(_Strict):
+    """V406/F403：围绕一条已保存决策的路径比较，周由账户周历确定。"""
+
+    operation: Literal["decision_analysis"]
+    week: date
+    decision_id: UUID
+    claim_ids: list[UUID] = Field(default_factory=list, max_length=8)
+    claim_versions: ClaimVersions = Field(default_factory=dict)
+    record_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+
 ModelSelection = Annotated[
     InterviewSelection | ImportSelection | PlanSelection | ReviewSelection | BriefSelection
-    | RankSelection,
+    | RankSelection | ManualAnalysisSelection | StagePlanSelection | DecisionAnalysisSelection,
     Field(discriminator="operation"),
 ]
 
@@ -147,6 +184,88 @@ class PlanOutput(_Strict):
     options: list[PlanOption] = Field(min_length=2, max_length=4)
 
 
+class ManualInsight(_Strict):
+    text: Note
+    kind: Literal["observation", "hypothesis", "suggestion"]
+    source_ids: list[str] = Field(min_length=1, max_length=6)
+    rationale: Note = Field(default="依据不足，待补充", max_length=700)
+    uncertainty: Note = Field(default="尚需用户确认", max_length=700)
+    suggested_action: Note | None = None
+
+
+class ManualFact(_Strict):
+    """F402：事实由本地业务服务从授权快照构造，不由模型自由生成。"""
+
+    text: Note
+    source_id: str
+    source_type: Literal["record", "claim", "goal", "decision", "career", "ledger"]
+    label: str = Field(default="", max_length=200)
+
+
+class ManualModelOutput(_Strict):
+    """模型只产出洞察与未知项；模型给的 facts 字段一律忽略。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    insights: list[ManualInsight] = Field(default_factory=list, max_length=5)
+    unknowns: list[Note] = Field(default_factory=list, max_length=5)
+
+
+class ManualAnalysisOutput(ManualModelOutput):
+    facts: list[ManualFact] = Field(default_factory=list, max_length=12)
+
+
+class StageMilestone(_Strict):
+    title: Note
+    due_week: date | None = None
+    outcome: Note = Field(default="", max_length=500)
+
+
+class StageOption(_Strict):
+    title: Note
+    focus: Note = Field(default="", max_length=700)
+    milestones: list[StageMilestone] = Field(default_factory=list, max_length=6)
+    tradeoff: Note = Field(default="", max_length=700)
+    assumptions: list[Note] = Field(default_factory=list, max_length=5)
+    risks: list[Note] = Field(default_factory=list, max_length=5)
+    first_week_actions: list[SuggestedAction] = Field(default_factory=list, max_length=6)
+    unknowns: list[Note] = Field(default_factory=list, max_length=5)
+    feasibility: Literal["feasible", "infeasible", "needs_input"] | None = None
+    conflicts: list[str] = Field(default_factory=list, max_length=20)
+
+
+class StagePlanOutput(_Strict):
+    options: list[StageOption] = Field(min_length=2, max_length=3)
+    horizon_weeks: int = Field(default=8, ge=4, le=12)
+    week: date | None = None
+    revisions: dict = Field(default_factory=dict)
+    feasibility: dict = Field(default_factory=dict)
+    unknowns: list[Note] = Field(default_factory=list, max_length=5)
+    adopted_option: int | None = None
+    adopted_title: str | None = None
+    adopted_plan_id: str | None = None
+    adopted_week: date | None = None
+    adopted_at: str | None = None
+
+
+class DecisionPath(_Strict):
+    title: Note
+    benefits: str = Field(default="", max_length=700)
+    costs: str = Field(default="", max_length=700)
+    preconditions: list[Note] = Field(default_factory=list, max_length=5)
+    risks: list[Note] = Field(default_factory=list, max_length=5)
+    reversibility: str = Field(default="", max_length=500)
+    opportunity_cost: str = Field(default="", max_length=500)
+    missing_info: list[Note] = Field(default_factory=list, max_length=5)
+    next_step: str = Field(default="", max_length=700)
+
+
+class DecisionAnalysisOutput(_Strict):
+    paths: list[DecisionPath] = Field(default_factory=list, max_length=4)
+    unknowns: list[Note] = Field(default_factory=list, max_length=5)
+    recommendation: Note = Field(default="", max_length=700)
+
+
 class EvaluatedOption(PlanOption):
     feasibility: Literal["feasible", "infeasible", "needs_input"]
     conflicts: list[Note] = Field(max_length=20)
@@ -167,6 +286,19 @@ class PlanAdoption(_Strict):
 
 class ReviewAdoption(_Strict):
     result: ReviewOutput
+
+
+class ManualAnalysisAdoption(_Strict):
+    result: ManualAnalysisOutput
+
+
+class StagePlanAdoption(_Strict):
+    result: StagePlanOutput
+    option: int = Field(ge=0, le=2)
+
+
+class DecisionAnalysisAdoption(_Strict):
+    result: DecisionAnalysisOutput
 
 
 class ExtractClaimEdit(ClaimUse):

@@ -4,18 +4,22 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { PersonalModelTask } from "@/components/personal-model-task";
 import { PlanningClaims } from "@/components/planning-claims";
-import { claimVersions, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
+import {
+  claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice,
+} from "@/components/personal-source-picker";
 import { SourceReview, usePendingSources } from "@/components/source-review";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  activatePlan, adoptModelPlan, amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal,
-  deleteDecision, deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress,
-  proposeDecisionCandidate,
-  readDecisionCandidateCapability, readLedger, readPlan, savePlanDraft, updateGoal, updatePlanDraft,
-  type DecisionCandidate, type PersonalGoal, type PersonalPlan, type PlanActionInput,
+  activatePlan, adoptModelDecisionAnalysis, adoptModelPlan, adoptModelStagePlan,
+  amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal, deleteDecision,
+  deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress,
+  proposeDecisionCandidate, readDecisionCandidateCapability, readLedger, readPlan, savePlanDraft,
+  updateGoal, updatePlanDraft, type DecisionAnalysisResult, type DecisionCandidate,
+  type PersonalGoal, type PersonalModelSelection, type PersonalPlan, type PlanActionInput,
   type PlanningOptions, type PlanProgressEntry, type PlanProgressFields, type PlanRevisions,
+  type StagePlanResult,
 } from "@/lib/api";
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
@@ -76,6 +80,42 @@ function PlanningCalendar({ initialDay, linkedPlan }: { initialDay: string; link
   </>;
 }
 
+function DecisionAnalysisTask({ decisionId, week }: { decisionId: string; week: string }) {
+  const [selected, setSelected] = useState<SourceChoice[]>([]);
+  const [saveError, setSaveError] = useState("");
+  const limits = { claim: 5, record: 3 } as const;
+  const selection: PersonalModelSelection = {
+    operation: "decision_analysis", week, decision_id: decisionId,
+    claim_ids: sourceIds(selected, "claim"), claim_versions: claimVersions(selected),
+    record_ids: sourceIds(selected, "record"),
+  };
+  return <details>
+    <summary>分析这条决策的路径</summary>
+    <p className={styles.muted}>可选补充本人陈述或记录；分析周为账户周历中的 {week}。</p>
+    <PersonalSourcePicker selected={selected} onChange={setSelected} limits={limits}
+      purpose="self" searchLabel="检索决策补充资料" initialSearch />
+    {saveError && <p role="alert" className={styles.error}>{saveError}</p>}
+    <PersonalModelTask<DecisionAnalysisResult> selection={selection} requireCurrentSelection
+      recoveryKey={`lifelens:model:decision:${decisionId}`} label="预览决策路径分析"
+      render={(task, result, finish) => <>
+        <ul>{result.paths.map((path, index) => <li key={index}>
+          <strong>{path.title}</strong>
+          {path.benefits && <div>收益：{path.benefits}</div>}
+          {path.costs && <div>代价：{path.costs}</div>}
+          {path.next_step && <div>下一步：{path.next_step}</div>}
+        </li>)}</ul>
+        {result.recommendation && <p>{result.recommendation}</p>}
+        <button type="button" className="secondary" onClick={() => {
+          setSaveError("");
+          void adoptModelDecisionAnalysis(task, result).then(() => {
+            setSaveError("");
+            finish();
+          }, (cause: unknown) => setSaveError(errorMessage(cause)));
+        }}>保存为决策分析产物</button>
+      </>} />
+  </details>;
+}
+
 function PlanningBody({ week, weekEnd, linkedPlan }: {
   week: string; weekEnd: string; linkedPlan: string | null;
 }) {
@@ -91,6 +131,7 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
   const [editingPlan, setEditingPlan] = useState<PersonalPlan | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [claims, setClaims] = useState<SourceChoice[]>([]);
+  const [horizonWeeks, setHorizonWeeks] = useState(8);
   const claimIds = sourceIds(claims, "claim");
   const versions = claimVersions(claims);
   const [error, setError] = useState("");
@@ -283,6 +324,39 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
     {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
       <h2>AI 方案比较</h2>
       <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
+      <h3>阶段路线（4–12 周）</h3>
+      <p>未来周只作为条件建议；只有采纳的「本周行动」会进入现有账本校验。</p>
+      <label>阶段周期（周）<input type="number" min={4} max={12} required value={horizonWeeks}
+        onChange={(event) => setHorizonWeeks(Number(event.target.value) || 8)} /></label>
+      <PersonalModelTask<StagePlanResult>
+        key={`stage:${week}:${selected.join(",")}:${JSON.stringify(versions)}:${horizonWeeks}`}
+        recoveryKey={`lifelens:stage-plan:${week}`}
+        label="预览阶段规划资料"
+        selection={ledger && selected.length >= 1 && selected.length <= 6
+          && selected.every((id) => !sourceReview.find("goal", id))
+          ? { operation: "stage_plan_analysis", week, horizon_weeks: horizonWeeks, goal_ids: selected,
+            claim_ids: claimIds, claim_versions: versions } : null}
+        render={(task, result, finish) => <>
+          <ol className={styles.list}>
+            {result.options.map((option, index) => <li key={index}>
+              <strong>{option.title}</strong> · 当前周校验：{option.feasibility ?? "needs_input"}
+              <p>重点：{option.focus}</p>
+              <p>取舍：{option.tradeoff}</p>
+              <ul>{option.milestones.map((milestone, position) => <li key={position}>
+                里程碑 {milestone.due_week ?? "待定"}：{milestone.title}
+              </li>)}</ul>
+              <ul>{option.first_week_actions.map((action, position) => <li key={position}>
+                本周候选：{action.title} · {action.minutes} 分钟
+              </li>)}</ul>
+              {!!option.conflicts?.length && <p>{option.conflicts.join("；")}</p>}
+              <button type="button" className="secondary" disabled={busy || option.feasibility !== "feasible"}
+                onClick={() => void run(() => adoptModelStagePlan(task, result, index),
+                  "路线已保存为产物，本周行动已生成草稿。").then((saved) => {
+                  if (saved) { finish(); clearPlanEditor(); }
+                })}>采纳为阶段路线并生成本周草稿</button>
+            </li>)}
+          </ol>
+        </>} />
       <PlanningClaims selected={claims} onChange={setClaims} />
       <PersonalModelTask<PlanningOptions>
         key={`${week}:${editingPlan?.id}:${ledger?.revision}:${ledger?.capacity_revision}:${selected.join(",")}:${JSON.stringify(versions)}`}
@@ -430,6 +504,7 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
               void run(() => deleteDecision(decision.id, decision.revision), "决策与相关授权已删除。");
             }
           }}>删除决策</button>
+          <DecisionAnalysisTask decisionId={decision.id} week={week} />
         </li>)}</ul>
         <form className={styles.form} onSubmit={(event) => { void submitDecision(event); }}>
           <label>要决定的问题<input name="question" required maxLength={1000} /></label>

@@ -28,11 +28,12 @@ async def search(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     since: date | None = None,
     until: date | None = None,
+    ids: Annotated[list[str] | None, Query(max_length=40)] = None,
 ) -> dict:
     owner = await personal_owner(db, authorization, "read")
     args = {
         "query": query, "purpose": purpose, "offset": offset, "limit": limit,
-        "since": since, "until": until,
+        "since": since, "until": until, "ids": ids,
     }
     if source_types is not None:
         args["source_types"] = list(source_types)
