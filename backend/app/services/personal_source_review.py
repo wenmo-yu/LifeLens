@@ -18,7 +18,7 @@ _TYPES = {"record": PersonalRecord, "goal": PersonalGoal, "decision": PersonalDe
 async def _pending(db, owner: str):
     tasks = await db.scalars(select(PersonalDecisionModelTask).where(
         PersonalDecisionModelTask.user_id == owner,
-        PersonalDecisionModelTask.operation == "interview_extract",
+        PersonalDecisionModelTask.operation.in_(("interview_extract", "record_extract")),
     ))
     grouped = {}
     for task in tasks:

@@ -193,7 +193,7 @@ async def edit_record(
 
         await flag_source_claims(session, user_id, f"record:{record_id}")
         await mark_source_stale(
-            session, user_id, str(record_id), ("interview_extract",),
+            session, user_id, str(record_id), ("interview_extract", "record_extract"),
             source_item=str(record_id),
         )
         await check_write_scope(session, user_id, bump=True)
@@ -214,7 +214,7 @@ async def forget_record(
     record_id: str,
     revision: int,
 ) -> None:
-    from app.services.personal_model import forget_recoverable_source
+    from app.services.personal_model import forget_recoverable_source, forget_source
     from app.services.personal_profile import withdraw_source_claims
     from app.services.personal_reflection import (
         withdraw_migration_record,
@@ -252,6 +252,7 @@ async def forget_record(
     await withdraw_migration_record(session, user_id, record_id, row.request_key)
     # F405：直接引用普通记录的新增 AI 产物也必须随来源删除撤回。
     await withdraw_projections(session, user_id, {record_id})
+    await forget_source(session, user_id, record_id, ("record_extract",))
     await forget_recoverable_source(session, user_id, "record_ids", record_id)
     await scope(session, user_id, PERSONAL_RECORD_DELETION, bump=True)
 

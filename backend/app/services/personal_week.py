@@ -11,6 +11,7 @@ from app.runtime.store import check_write_scope
 from app.schemas.personal_week import (
     WeekActionRead,
     WeekActual,
+    WeekActualWithdrawal,
     WeekAdjustment,
     WeekCapacity,
     WeekLogRead,
@@ -100,10 +101,16 @@ async def read_week(
         )
         .order_by(PersonalWeekLog.revision)
     )
-    view.logs = [_log_view(row) for row in entries]
+    versions_by_log = list(entries)
+    superseded = {row.supersedes_revision for row in versions_by_log}
+    view.logs = [
+        _log_view(row) for row in versions_by_log
+        if not row.withdrawn and row.revision not in superseded
+    ]
     view.actions = _action_view(snapshot.actions, view.logs)
     view.goal = snapshot.goal
     view.capacity_minutes = snapshot.capacity_minutes
+    view.day_minutes = snapshot.day_minutes or {}
     if snapshot.source_record_id and snapshot.source_record_revision:
         view.source_record = WeekSource(
             id=snapshot.source_record_id, revision=snapshot.source_record_revision
@@ -170,6 +177,7 @@ async def _save_snapshot(
     *,
     goal: str,
     minutes: int,
+    day_minutes: dict[str, int],
     actions: list[dict],
     source: tuple[str | None, int | None],
 ) -> None:
@@ -183,6 +191,7 @@ async def _save_snapshot(
             known_at=datetime.now(UTC),
             goal=goal,
             capacity_minutes=minutes,
+            day_minutes=day_minutes,
             actions=actions,
             source_record_id=source[0],
             source_record_revision=source[1],
@@ -200,7 +209,17 @@ async def set_capacity(db: AsyncSession, owner: str, week: date, data: WeekCapac
         record = await read_record(db, owner, str(data.source_record_id))
         source = (str(record.id), record.revision)
     snapshot = await _latest_version(db, owner, week, current.revision) if current else None
-    rule = (await calendar.load(db, owner)).rule_for(week)
+    rules = await calendar.load(db, owner)
+    window = rules.require_start(week)
+    if data.day_minutes is None:
+        day_minutes = (snapshot.day_minutes or {}) if snapshot else {}
+    else:
+        if any(not week <= day < window.week_end for day in data.day_minutes):
+            raise ValueError("每日预算日期须在所选周内")
+        day_minutes = {day.isoformat(): value for day, value in data.day_minutes.items()}
+    if sum(day_minutes.values()) > data.capacity_minutes:
+        raise ValueError("已分配的每日预算总和超过周容量")
+    rule = rules.rule_for(week)
     time_zone = data.time_zone if rule == calendar.LEGACY else rule.time_zone
     current = current or _new_week(db, owner, week, time_zone)
     if current.draft_goal == data.goal:
@@ -211,6 +230,7 @@ async def set_capacity(db: AsyncSession, owner: str, week: date, data: WeekCapac
         current,
         goal=data.goal,
         minutes=data.capacity_minutes,
+        day_minutes=day_minutes,
         actions=snapshot.actions if snapshot else [],
         source=source,
     )
@@ -271,13 +291,17 @@ async def save_plan(db: AsyncSession, owner: str, week: date, data: WeekPlan) ->
         current,
         goal=snapshot.goal,
         minutes=snapshot.capacity_minutes,
+        day_minutes=snapshot.day_minutes or {},
         actions=actions,
         source=(snapshot.source_record_id, snapshot.source_record_revision),
     )
     return await read_week(db, owner, week)
 
 
-async def log_action(db: AsyncSession, owner: str, week: date, data: WeekActual) -> WeekRead:
+async def log_action(
+    db: AsyncSession, owner: str, week: date, data: WeekActual,
+    *, supersedes_revision: int | None = None, withdrawn: bool = False,
+) -> WeekRead:
     await check_write_scope(db, owner)
     previous = await db.scalar(
         select(PersonalWeekLog).where(
@@ -290,6 +314,8 @@ async def log_action(db: AsyncSession, owner: str, week: date, data: WeekActual)
         if (
             previous.week_start != week
             or previous.action_id != str(data.action_id)
+            or previous.supersedes_revision != supersedes_revision
+            or previous.withdrawn != withdrawn
             or any(getattr(previous, field) != getattr(data, field) for field in fields)
         ):
             raise RecordConflict("本次保存请求已用于其他行动记录")
@@ -298,6 +324,13 @@ async def log_action(db: AsyncSession, owner: str, week: date, data: WeekActual)
     current = await db.get(PersonalWeek, (owner, week))
     if current is None or current.revision != data.revision:
         raise RecordConflict("本周数据已更新，请重新读取后再提交")
+    if supersedes_revision is not None:
+        view = await read_week(db, owner, week)
+        target = next((entry for entry in view.logs if entry.revision == supersedes_revision), None)
+        if target is None:
+            raise RecordConflict("该条投入已更正或撤回，请重新读取")
+        if target.action_id != data.action_id:
+            raise ValueError("更正投入必须保留原行动")
     snapshot = await _latest_version(db, owner, week, current.revision)
     if snapshot is None or not any(
         action["id"] == str(data.action_id) for action in snapshot.actions
@@ -319,10 +352,25 @@ async def log_action(db: AsyncSession, owner: str, week: date, data: WeekActual)
             actual_minutes=data.actual_minutes,
             outcome=data.outcome,
             completed=data.completed,
+            supersedes_revision=supersedes_revision,
+            withdrawn=withdrawn,
         )
     )
     await db.flush()
     return await read_week(db, owner, week)
+
+
+async def withdraw_log(
+    db: AsyncSession, owner: str, week: date, data: WeekActualWithdrawal, *, entry: int,
+) -> WeekRead:
+    await check_write_scope(db, owner)
+    target = await db.get(PersonalWeekLog, (owner, week, entry))
+    if target is None:
+        raise LookupError("找不到这条投入")
+    return await log_action(db, owner, week, WeekActual(
+        revision=data.revision, request_key=data.request_key, action_id=target.action_id,
+        occurred_on=target.occurred_on,
+    ), supersedes_revision=entry, withdrawn=True)
 
 
 async def save_adjustment(

@@ -122,13 +122,13 @@ function ImportBody() {
                 setPreview(null);
               }} />
             </label>
-            <label>
-              文件内容（ZIP 使用 Base64）
+            {encoding === "base64" ? <p>ZIP 已读取。预览会显示能识别的对话和消息。</p> : <label>
+              文件内容
               <textarea className={styles.textarea} value={content} disabled={busy} onChange={(event) => {
                 setContent(event.target.value);
                 setPreview(null);
               }} />
-            </label>
+            </label>}
             <div className={styles.actions}>
               <button className={styles.button} disabled={busy || !filename || !content}
                 onClick={() => void run(async () => {
@@ -146,14 +146,14 @@ function ImportBody() {
                 }, "资料已保存。")}>
                 保存并生成候选
               </button>
-              {modelAvailable && <button type="button" className="secondary" disabled={busy || !preview}
+              <button type="button" className="secondary" disabled={busy || !preview}
                 onClick={() => void run(async () => {
                   await commitPersonalImport({ filename, content, encoding, create_proposals: false },
                     crypto.randomUUID());
                   setPreview(null);
-                }, "原文已保存，可从已保存批次选择 AI 提取。")}>
+                }, "原文已保存，可稍后从已保存批次继续整理。")}>
                 仅保存原文
-              </button>}
+              </button>
             </div>
             <Link href="/profile">去个人档案审核候选 ↗</Link>
           </div>
@@ -307,6 +307,11 @@ function ImportModel({ id, selection, onSelection }: {
         setOnlyUnprocessed(true);
         onSelection({ ...selection, offset: 0 });
       }}>从下一批未处理消息继续</button>
+      {onlyUnprocessed && page && page.items.some((item) => !skipped.includes(item.id)) &&
+        <button type="button" className="secondary" onClick={() => {
+          onSelection({ offset, selected: page.items.filter((item) => !skipped.includes(item.id))
+            .slice(0, 8).map((item) => ({ key: item.id, label: item.content.slice(0, 100) })) });
+        }}>选取本页前 8 条待整理消息</button>}
       {page && page.items.length > 0 && <button type="button" className="secondary" onClick={() => {
         saveSkipped([...new Set([...skipped, ...page.items.map((item) => item.id)])]);
         onSelection({ selected: selected.filter((item) =>

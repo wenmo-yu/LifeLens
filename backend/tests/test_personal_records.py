@@ -457,3 +457,77 @@ async def test_week_rejects_invalid_mutations_and_keeps_unknown_actuals(client, 
     assert removed.json()["deleted_counts"]["personal_weeks"] == 1
     assert (await client.get(path, headers=owner)).status_code == 401
     assert (await client.get(RECORDS, headers=other)).json()[0]["body"] == "他人资料"
+
+async def test_week_log_correction_and_withdrawal_keep_history(client, private_desktop):
+    owner = await register(client, "record-owner")
+    other = await register(client, "other")
+    prefix = "/api/v1/personal"
+    week = "2026-11-23"
+    path = f"{prefix}/weeks/{week}"
+    response = await client.put(f"{path}/capacity", headers=owner, json={
+        "revision": 0, "time_zone": "Asia/Shanghai", "goal": "完成一份记录",
+        "capacity_minutes": 180, "day_minutes": {week: 60},
+    })
+    assert response.status_code == 200, response.text
+    response = await client.put(f"{path}/plan", headers=owner, json={
+        "revision": response.json()["revision"],
+        "actions": [{"title": "练习", "planned_minutes": 60}],
+    })
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert plan["day_minutes"] == {week: 60}
+    fields = {
+        "action_id": plan["actions"][0]["id"], "occurred_on": week,
+        "actual_minutes": 20, "outcome": "实际完成了第一步", "completed": True,
+        "revision": plan["revision"], "request_key": str(uuid4()),
+    }
+    response = await client.post(f"{path}/actual", headers=owner, json=fields)
+    assert response.status_code == 200, response.text
+    original = response.json()
+    entry = original["logs"][0]["revision"]
+    amend = f"{path}/actual/{entry}"
+    correction = {
+        **fields, "revision": original["revision"], "request_key": str(uuid4()),
+        "actual_minutes": None, "outcome": "实际只完成准备", "completed": False,
+    }
+    response = await client.put(amend, headers=owner, json=correction)
+    assert response.status_code == 200, response.text
+    changed = response.json()
+    assert len(changed["logs"]) == 1
+    assert changed["actions"][0]["unknown_entries"] == 1
+    assert changed["spent_minutes"] == 0 and not changed["actions"][0]["completed"]
+    assert (await client.put(amend, headers=owner, json=correction)).json() == changed
+    assert (await client.put(amend, headers=owner, json={
+        **correction, "revision": changed["revision"], "request_key": str(uuid4()),
+    })).status_code == 409
+    history = await client.get(path, headers=owner, params={"revision": original["revision"]})
+    assert history.json()["logs"] == original["logs"]
+    timeline = await client.get(
+        f"{prefix}/timeline", headers=owner, params={"kind": "week_progress"},
+    )
+    assert timeline.status_code == 200, timeline.text
+    assert fields["outcome"] not in timeline.text and correction["outcome"] in timeline.text
+    ledger = await client.get(f"{prefix}/plans/ledger/{week}", headers=owner)
+    assert ledger.json()["spent_minutes"] == 0 and ledger.json()["reserved_minutes"] == 60
+    review = await client.post(f"{prefix}/reviews", headers=owner, json={
+        "request_key": str(uuid4()), "period_type": "week", "period_start": week,
+        "findings": "仅完成准备",
+    })
+    assert review.status_code == 201, review.text
+    assert review.json()["summary"]["unknown_actual_entries"] == 1
+    assert review.json()["summary"]["reported_outcome_count"] == 1
+
+    withdrawal = f'{path}/actual/{changed["logs"][0]["revision"]}/withdraw'
+    payload = {"revision": changed["revision"], "request_key": str(uuid4())}
+    assert (await client.post(withdrawal, headers=other, json=payload)).status_code == 404
+    response = await client.post(withdrawal, headers=owner, json=payload)
+    assert response.status_code == 200, response.text
+    removed = response.json()
+    assert removed["logs"] == [] and removed["actions"][0]["unknown_entries"] == 0
+    assert (await client.post(withdrawal, headers=owner, json=payload)).json() == removed
+    timeline = await client.get(
+        f"{prefix}/timeline", headers=owner, params={"kind": "week_progress"},
+    )
+    assert correction["outcome"] not in timeline.text and fields["outcome"] not in timeline.text
+    freshness = await client.get(f'{prefix}/reviews/{review.json()["id"]}/freshness', headers=owner)
+    assert freshness.json()["stale"]

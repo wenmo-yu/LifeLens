@@ -54,6 +54,10 @@ class WeekCapacity(WeekCommand):
     capacity_minutes: Minutes
     goal: GoalText
     source_record_id: UUID | None = None
+    day_minutes: dict[date, Annotated[int, Field(ge=0, le=1440, strict=True)]] | None = Field(
+        default=None, max_length=7,
+    )
+
 
 class WeekPlannedAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -74,6 +78,10 @@ class WeekActual(WeekCommand):
     actual_minutes: Minutes | None = None
     outcome: str = Field(default="", max_length=2000)
     completed: bool = Field(default=False, strict=True)
+
+
+class WeekActualWithdrawal(WeekCommand):
+    request_key: UUID
 
 
 class WeekAdjustment(WeekCommand):
@@ -116,6 +124,7 @@ class WeekRead(BaseModel):
     revision: int
     time_zone: str | None = None
     capacity_minutes: int | None = None
+    day_minutes: dict[str, int] = Field(default_factory=dict)
     goal: str | None = None
     source_record: WeekSource | None = None
     actions: list[WeekActionRead] = Field(default_factory=list)

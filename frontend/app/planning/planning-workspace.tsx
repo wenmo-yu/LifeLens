@@ -14,10 +14,10 @@ import { SiteHeader } from "@/components/site-chrome";
 import {
   activatePlan, adoptModelDecisionAnalysis, adoptModelPlan, adoptModelStagePlan,
   amendPlanProgress, changePlanStatus, chooseDecision, createDecision, createGoal, deleteDecision,
-  deleteGoal, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress,
-  proposeDecisionCandidate, readDecisionCandidateCapability, readLedger, readPlan, savePlanDraft,
-  updateGoal, updatePlanDraft, type DecisionAnalysisResult, type DecisionCandidate,
-  type PersonalGoal, type PersonalModelSelection, type PersonalPlan, type PlanActionInput,
+  deleteGoal, listArtifacts, listDecisions, listGoals, listPlanProgress, listPlans, logPlanProgress,
+  proposeDecisionCandidate, readDecisionCandidateCapability, readLedger, readPlan, recordDecisionFollowup, savePlanDraft,
+  updateGoal, updatePlanDraft, type DecisionAnalysisResult, type DecisionCandidate, type GoalMilestone,
+  type PersonalArtifact, type PersonalDecision, type PersonalGoal, type PersonalModelSelection, type PersonalPlan, type PlanActionInput,
   type PlanningOptions, type PlanProgressEntry, type PlanProgressFields, type PlanRevisions,
   type StagePlanResult,
 } from "@/lib/api";
@@ -33,6 +33,7 @@ function errorMessage(error: unknown) {
 
 type DraftRow = {
   key: string; title: string; minutes: number; goalIds: string[]; previous?: PlanActionInput;
+  due: string; outcome: string; dependencies: string[]; milestoneId?: string;
 };
 const statusLabels: Record<string, string> = {
   draft: "草稿", active: "执行中", paused: "已暂停",
@@ -63,10 +64,12 @@ function revisions(plan: PersonalPlan | null, goals: PersonalGoal[], ledger: {
 function PlanningRoute() {
   const params = useSearchParams();
   const initialDay = params.get("week") ?? "";
-  return <PlanningCalendar key={initialDay} initialDay={initialDay} linkedPlan={params.get("plan")} />;
+  return <PlanningCalendar key={initialDay} initialDay={initialDay} linkedPlan={params.get("plan")} linkedAction={params.get("action")} />;
 }
 
-function PlanningCalendar({ initialDay, linkedPlan }: { initialDay: string; linkedPlan: string | null }) {
+function PlanningCalendar({ initialDay, linkedPlan, linkedAction }: {
+  initialDay: string; linkedPlan: string | null; linkedAction: string | null;
+}) {
   const [day, setDay] = useState(initialDay);
   const result = usePersonalCalendar(day || undefined);
   const window = result?.data?.window;
@@ -76,7 +79,8 @@ function PlanningCalendar({ initialDay, linkedPlan }: { initialDay: string; link
     {result?.error && <p role="alert" className={styles.error}>{result.error}</p>}
     {!result && <p role="status">正在读取周历…</p>}
     {window && <PlanningBody key={`${window.week_start}:${linkedPlan}`}
-      week={window.week_start} weekEnd={window.week_end} linkedPlan={linkedPlan} />}
+      week={window.week_start} weekEnd={window.week_end} linkedPlan={linkedPlan}
+      linkedAction={day === initialDay ? linkedAction : null} />}
   </>;
 }
 
@@ -116,8 +120,8 @@ function DecisionAnalysisTask({ decisionId, week }: { decisionId: string; week: 
   </details>;
 }
 
-function PlanningBody({ week, weekEnd, linkedPlan }: {
-  week: string; weekEnd: string; linkedPlan: string | null;
+function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
+  week: string; weekEnd: string; linkedPlan: string | null; linkedAction: string | null;
 }) {
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [decisions, setDecisions] = useState<Awaited<ReturnType<typeof listDecisions>>>([]);
@@ -253,7 +257,9 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
       request_key: crypto.randomUUID(),
       question: String(values.get("question")),
       options,
-      criteria: [],
+      criteria: [...new Set(String(values.get("criteria") ?? "").split(/\r?\n/)
+        .map((item) => item.trim()).filter(Boolean))],
+      assumptions: String(values.get("assumptions") ?? "").trim(),
     }), "决策问题已保存，请选择你自己的决定。");
     if (saved) form.reset();
   }
@@ -263,10 +269,9 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
     const input = {
       goal_ids: selected,
       actions: rows.map((row): PlanActionInput => ({
-        ...row.previous, id: row.previous?.id ?? null, title: row.title, goal_ids: row.goalIds,
-        planned_minutes: row.minutes, week_start: week, depends_on: row.previous?.depends_on ?? [],
-        due_date: row.previous?.due_date ?? null,
-        expected_outcome: row.previous?.expected_outcome ?? "",
+        ...row.previous, id: row.key, title: row.title, goal_ids: row.goalIds,
+        planned_minutes: row.minutes, week_start: week, depends_on: row.dependencies,
+        due_date: row.due || null, expected_outcome: row.outcome.trim(), milestone_id: row.milestoneId || null,
         origin: row.previous?.origin ?? "manual",
       })),
       revisions: revisions(null, goals, ledger),
@@ -296,7 +301,8 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
       void completed;
       return {
         key: action.id, title: action.title, minutes: action.planned_minutes,
-        goalIds: action.goal_ids, previous: action,
+        goalIds: action.goal_ids, previous: action, due: action.due_date ?? "",
+        outcome: action.expected_outcome ?? "", dependencies: action.depends_on, milestoneId: action.milestone_id ?? "",
       };
     }));
   }
@@ -318,9 +324,15 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
           <div><dt>当前预留</dt><dd>{ledger.reserved_minutes} 分钟</dd></div>
           <div><dt>可用余量</dt><dd>{ledger.available_minutes === null ? "待设置" : `${ledger.available_minutes} 分钟`}</dd></div>
         </dl>
+        {Object.keys(ledger.day_minutes ?? {}).length > 0 && <details>
+          <summary>每日时间预算</summary>
+          <ul>{Object.entries(ledger.day_minutes ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([day, amount]) =>
+            <li key={day}>{day} · {amount} 分钟可安排</li>)}</ul>
+        </details>}
         {ledger.needs_replan && <p role="status" className={layout.overbooked}>已超出容量，请调整未执行的行动。</p>}
       </>}
     </section>
+    <SavedStageRoutes goals={goals} refresh={refresh} />
     {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
       <h2>AI 方案比较</h2>
       <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
@@ -343,7 +355,8 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
               <p>重点：{option.focus}</p>
               <p>取舍：{option.tradeoff}</p>
               <ul>{option.milestones.map((milestone, position) => <li key={position}>
-                里程碑 {milestone.due_week ?? "待定"}：{milestone.title}
+                里程碑 {milestone.due_week ?? "待定"} · {milestone.title}
+                {milestone.outcome && <p>验收成果 · {milestone.outcome}</p>}
               </li>)}</ul>
               <ul>{option.first_week_actions.map((action, position) => <li key={position}>
                 本周候选：{action.title} · {action.minutes} 分钟
@@ -413,6 +426,7 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
                 <Link href={`#plan-${plan.id}`}>{plan.week_start} · 版本 {plan.revision} · {statusLabels[plan.status]}</Link>
               </li>)}
             </ul>}
+          <GoalMilestones key={`milestones:${goal.revision}`} goal={goal} onRun={run} />
           <details key={goal.revision}>
             <summary>编辑目标</summary>
             <form className={styles.form} onSubmit={(event) => {
@@ -466,6 +480,8 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
           <SourceReview source={sourceReview.find("decision", decision.id)} revision={decision.revision}
             disabled={busy} onConfirmed={sourceReview.clear} />
           <div>{decision.options.join(" / ")}</div>
+          {decision.criteria.length > 0 && <p>比较标准 · {decision.criteria.join("、")}</p>}
+          {decision.assumptions && <p>条件与假设 · {decision.assumptions}</p>}
           {decision.selected_option
             ? <p>已决定：{decision.selected_option}（{decision.rationale || "未填写理由"}）</p>
             : <form className={styles.form} onSubmit={(event) => {
@@ -504,12 +520,15 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
               void run(() => deleteDecision(decision.id, decision.revision), "决策与相关授权已删除。");
             }
           }}>删除决策</button>
+          {decision.selected_option && <DecisionFollowups key={decision.revision} decision={decision} onRun={run} />}
           <DecisionAnalysisTask decisionId={decision.id} week={week} />
         </li>)}</ul>
         <form className={styles.form} onSubmit={(event) => { void submitDecision(event); }}>
           <label>要决定的问题<input name="question" required maxLength={1000} /></label>
           <label>备选路径（逗号分隔）<input name="options" required
             placeholder="方案 A，方案 B" /></label>
+          <label>比较标准（每行一项，最多 20 项）<textarea name="criteria" rows={2} maxLength={2000} /></label>
+          <label>已知条件与待验证假设<textarea name="assumptions" rows={2} maxLength={2000} /></label>
           <button type="submit">新建决策</button>
         </form>
       </section>
@@ -536,20 +555,48 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
             <label>预计分钟<input type="number" min={0} max={10080} value={row.minutes}
               onChange={(event) => setRows(rows.map((item) => item.key === row.key
                 ? { ...item, minutes: event.target.valueAsNumber || 0 } : item))} /></label>
+            <label>行动截止日期<input type="date" min={week} max={shiftCalendarDay(weekEnd, -1)} value={row.due}
+              onChange={(event) => setRows(rows.map((item) => item.key === row.key
+                ? { ...item, due: event.target.value } : item))} /></label>
+            <label>预期成果<input maxLength={500} value={row.outcome}
+              onChange={(event) => setRows(rows.map((item) => item.key === row.key
+                ? { ...item, outcome: event.target.value } : item))} /></label>
+            {(rows.length > 1 || row.dependencies.length > 0) && <label>前置行动（多选）
+              <select multiple value={row.dependencies} onChange={(event) => {
+                const dependencies = Array.from(event.target.selectedOptions, (option) => option.value);
+                setRows(rows.map((item) => item.key === row.key ? { ...item, dependencies } : item));
+              }}>
+                {rows.filter((item) => item.key !== row.key).map((item) =>
+                  <option key={item.key} value={item.key}>{item.title || "未命名行动"}</option>)}
+                {row.dependencies.filter((id) => !rows.some((item) => item.key === id)).map((id) =>
+                  <option key={id} value={id}>原计划中的前置行动</option>)}
+              </select>
+            </label>}
             <label>贡献目标（多选）<select multiple value={row.goalIds}
               onChange={(event) => setRows(rows.map((item) => item.key === row.key ? {
                 ...item, goalIds: Array.from(event.target.selectedOptions).map((option) => option.value),
               } : item))}>
               {schedulable.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
             </select></label>
-            <button type="button" className="secondary"
+            {(row.milestoneId || goals.some((goal) => row.goalIds.includes(goal.id) && goal.milestones?.length)) &&
+              <label>关联里程碑<select value={row.milestoneId ?? ""} onChange={(event) => {
+                setRows(rows.map((item) => item.key === row.key ? { ...item, milestoneId: event.target.value } : item));
+              }}>
+                <option value="">由目标直接安排</option>
+                {goals.filter((goal) => row.goalIds.includes(goal.id)).flatMap((goal) => (goal.milestones ?? [])
+                  .map((item) => <option key={goal.id + ":" + item.id} value={item.id}>{item.stage} · {item.title}</option>))}
+                {row.milestoneId && !goals.some((goal) => row.goalIds.includes(goal.id)
+                  && goal.milestones?.some((item) => item.id === row.milestoneId)) &&
+                  <option value={row.milestoneId}>原里程碑 · 请重新选择</option>}
+              </select></label>}
+            <button type="button" className="secondary" disabled={rows.some((item) => item.dependencies.includes(row.key))}
               onClick={() => setRows(rows.filter((item) => item.key !== row.key))}>移除</button>
           </fieldset>)}
           <div className={styles.actions}>
             <button type="button" className="secondary"
               onClick={() => setRows([...rows, {
                 key: crypto.randomUUID(), title: "", minutes: 60,
-                goalIds: selected,
+                goalIds: selected, due: "", outcome: "", dependencies: [],
               }])}>添加行动</button>
             <button type="submit" disabled={ledger?.capacity_minutes == null || !rows.length}>
               {editingPlan ? "保存新版本" : "校验并保存草稿"}
@@ -594,9 +641,14 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
           <ul>{plan.actions.map((action) => <li key={action.id}>
             {action.title} · 预计 {action.planned_minutes} 分钟 · 已知 {action.actual_minutes} 分钟
             {action.unknown_entries ? ` · ${action.unknown_entries} 条未填分钟` : ""}
+            {action.due_date && ` · 截止 ${action.due_date}`}
+            {action.expected_outcome && <p>预期成果 · {action.expected_outcome}</p>}
+            {goals.filter((goal) => action.goal_ids.includes(goal.id)).flatMap((goal) =>
+              (goal.milestones ?? []).filter((item) => item.id === action.milestone_id).map((item) =>
+                <p key={goal.id}><Link href={`#goal-${goal.id}`}>里程碑 · {item.title}</Link></p>))}
           </li>)}</ul>
           {(plan.status === "active" || plan.can_record_history) &&
-            <ProgressForm key={plan.status} plan={plan} goals={goals} ledger={ledger} onRun={run} />}
+            <ProgressForm key={plan.status + ":" + linkedAction} actionId={linkedAction} plan={plan} goals={goals} ledger={ledger} onRun={run} />}
           {plan.status !== "draft" && <ProgressHistory
             plan={plan} opened={linkedPlan === plan.id} onRun={run} refresh={refresh} />}
         </li>)}</ul>
@@ -606,7 +658,133 @@ function PlanningBody({ week, weekEnd, linkedPlan }: {
   </>;
 }
 
-function ProgressForm({ plan, goals, ledger, onRun }: {
+function GoalMilestones({ goal, onRun }: {
+  goal: PersonalGoal;
+  onRun: (action: () => Promise<unknown>, message: string) => Promise<boolean>;
+}) {
+  const milestones = goal.milestones ?? [];
+  const [editing, setEditing] = useState<GoalMilestone>();
+  const [busy, setBusy] = useState(false);
+  const complete = milestones.filter((item) => item.actual_outcome).length;
+  return <details className={styles.extra} open={milestones.length ? true : undefined}>
+    <summary>阶段与里程碑 · {complete}/{milestones.length} 已记录成果</summary>
+    <ul className={styles.list}>{milestones.map((item) => <li key={item.id}>
+      <strong>{item.stage} · {item.title}</strong>{item.due_date && ` · ${item.due_date}`}
+      <p>验收标准 · {item.expected_outcome}</p>
+      {item.actual_outcome && <p className={styles.content}>实际成果 · {item.actual_outcome}</p>}
+      <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(item)}>编辑或记录成果</button>
+    </li>)}</ul>
+    <button type="button" className="secondary" disabled={busy || milestones.length >= 24}
+      onClick={() => setEditing({ id: crypto.randomUUID(), stage: "", title: "", due_date: null,
+        expected_outcome: "", actual_outcome: "" })}>添加里程碑</button>
+    {editing && <form className={styles.form} key={editing.id} onSubmit={(event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const entry = { id: editing.id, stage: String(fields.get("stage")), title: String(fields.get("title")),
+        due_date: String(fields.get("due")) || null, expected_outcome: String(fields.get("expected")),
+        actual_outcome: String(fields.get("actual")) };
+      const next = milestones.some((item) => item.id === entry.id)
+        ? milestones.map((item) => item.id === entry.id ? entry : item) : [...milestones, entry];
+      setBusy(true);
+      void onRun(() => updateGoal(goal.id, { revision: goal.revision, milestones: next }), "里程碑已保存。")
+        .then((saved) => { if (saved) setEditing(undefined); }).finally(() => setBusy(false));
+    }}>
+      <label>阶段名称<input name="stage" defaultValue={editing.stage} maxLength={160} required /></label>
+      <label>里程碑名称<input name="title" defaultValue={editing.title} maxLength={160} required /></label>
+      <label>里程碑期限<input name="due" type="date" max={goal.target_date ?? undefined}
+        defaultValue={editing.due_date ?? ""} /></label>
+      <label>验收标准<textarea name="expected" defaultValue={editing.expected_outcome} maxLength={1000} required /></label>
+      <label>达到标准后的实际成果<textarea name="actual" defaultValue={editing.actual_outcome}
+        maxLength={1000} /></label>
+      <div className={styles.actions}>
+        <button type="submit" disabled={busy}>保存里程碑</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(undefined)}>取消</button>
+      </div>
+    </form>}
+  </details>;
+}
+
+function SavedStageRoutes({ goals, refresh }: { goals: PersonalGoal[]; refresh: number }) {
+  const [artifacts, setArtifacts] = useState<PersonalArtifact[]>([]);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void listArtifacts().then((items) => {
+      if (active) {
+        setArtifacts(items.filter((item) => item.artifact_type === "stage_plan"));
+        setError(false);
+      }
+    }, () => {
+      if (active) setError(true);
+    });
+    return () => { active = false; };
+  }, [refresh]);
+  const routes = artifacts.flatMap((artifact) => {
+    const result = artifact.content.structured as StagePlanResult | undefined;
+    const option = result?.adopted_option == null ? null : result.options?.[result.adopted_option];
+    return result && option ? [{ artifact, option, result }] : [];
+  });
+  if (error) return <p role="status">已保存阶段路线暂时无法读取。</p>;
+  if (!routes.length) return null;
+  return <section className={styles.panel} aria-label="已采纳阶段路线">
+    <h2>已采纳阶段路线</h2>
+    {routes.map(({ artifact, option, result }) => <details key={artifact.id} className={styles.extra}>
+      <summary>{option.title} · {result.horizon_weeks} 周</summary>
+      <p>{option.focus}</p>
+      <ul>{goals.filter((goal) => artifact.source_refs.includes(goal.id)).map((goal) => <li key={goal.id}>
+        <Link href={`#goal-${goal.id}`}>{goal.title}</Link>
+        {goal.success_criteria && <span> · 成功标准 {goal.success_criteria}</span>}
+      </li>)}</ul>
+      <ol>{option.milestones.map((milestone, index) => <li key={index}>
+        {milestone.due_week && `${milestone.due_week} · `}{milestone.title}
+        {milestone.outcome && <p>验收成果 · {milestone.outcome}</p>}
+      </li>)}</ol>
+      {result.adopted_plan_id && result.adopted_week &&
+        <Link href={`/planning?week=${result.adopted_week}&plan=${result.adopted_plan_id}#plan-${result.adopted_plan_id}`}>
+          查看由此路线生成的周计划
+        </Link>}
+    </details>)}
+  </section>;
+}
+
+function DecisionFollowups({ decision, onRun }: {
+  decision: PersonalDecision;
+  onRun: (action: () => Promise<unknown>, message: string) => Promise<boolean>;
+}) {
+  const request = useRef<{ payload: string; key: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const today = usePersonalCalendar()?.data?.today;
+  return <details className={styles.extra} open={decision.followups?.length ? true : undefined}>
+    <summary>回访决定的实际结果</summary>
+    {!!decision.followups?.length && <ul className={styles.list}>{decision.followups.map((item) => <li key={item.request_key}>
+      <strong>{item.observed_on} · {item.choice}</strong>
+      <p className={styles.content}>{item.outcome}</p>
+      {item.learning && <p className={styles.content}>下次参考 · {item.learning}</p>}
+    </li>)}</ul>}
+    <form className={styles.form} onSubmit={(event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const fields = new FormData(form);
+      const data = { observed_on: String(fields.get("date")), outcome: String(fields.get("outcome")),
+        learning: String(fields.get("learning")), revision: decision.revision };
+      const payload = JSON.stringify(data);
+      if (request.current?.payload !== payload) request.current = { payload, key: crypto.randomUUID() };
+      const request_key = request.current.key;
+      setBusy(true);
+      void onRun(() => recordDecisionFollowup(decision.id, { ...data, request_key }), "决策回访已保存。")
+        .then((saved) => { if (saved) form.reset(); })
+        .finally(() => setBusy(false));
+    }}>
+      <label>观察日期<input name="date" type="date" required max={today} defaultValue={today} /></label>
+      <label>实际发生了什么？<textarea name="outcome" rows={2} required maxLength={2000} /></label>
+      <label>哪些假设得到验证？下次怎么做？<textarea name="learning" rows={2} maxLength={2000} /></label>
+      <button type="submit" disabled={busy}>保存回访</button>
+    </form>
+  </details>;
+}
+
+function ProgressForm({ plan, goals, ledger, onRun, actionId }: {
+  actionId: string | null;
   plan: PersonalPlan; goals: PersonalGoal[];
   ledger: Awaited<ReturnType<typeof readLedger>> | null;
   onRun: (action: () => Promise<unknown>, message: string) => Promise<boolean>;
@@ -617,7 +795,8 @@ function ProgressForm({ plan, goals, ledger, onRun }: {
   const lastDay = shiftCalendarDay(plan.week_end, -1);
   const today = todayInZone(plan.time_zone);
   const defaultDate = today >= plan.week_start && today <= lastDay ? today : plan.week_start;
-  return <details className={styles.extra}>
+  const selected = plan.actions.find((action) => action.id === actionId)?.id;
+  return <details className={styles.extra} open={selected ? true : undefined}>
     <summary>{historical ? "补记历史投入" : "记录实际投入"}</summary>
     {historical && <p>补记会更新这一周的实际投入。计划保留当前状态。</p>}
     <form className={styles.form} onSubmit={(event) => {
@@ -646,7 +825,7 @@ function ProgressForm({ plan, goals, ledger, onRun }: {
         setPending(false);
       });
     }}>
-      <label>行动<select name="action" required>{plan.actions.map((action) =>
+      <label>行动<select name="action" required defaultValue={selected}>{plan.actions.map((action) =>
         <option key={action.id} value={action.id}>{action.title}</option>)}</select></label>
       <label>日期<input name="date" type="date" required min={plan.week_start} max={lastDay} defaultValue={defaultDate} /></label>
       <label>实际分钟（留空表示未知）<input name="minutes" type="number" min={0} max={60000} /></label>

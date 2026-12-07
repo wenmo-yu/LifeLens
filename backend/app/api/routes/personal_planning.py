@@ -18,6 +18,7 @@ from app.schemas.personal_planning import (
     CareerAdoption,
     DecisionCandidateRead,
     DecisionChoice,
+    DecisionFollowupInput,
     DecisionInput,
     DecisionModelConsent,
     DecisionModelPreview,
@@ -177,6 +178,16 @@ async def choose_decision(
 ):
     return await _save(
         db, planning.decide, await personal_owner(db, authorization, "write"),
+        decision_id, payload,
+    )
+
+
+@router.post("/decisions/{decision_id}/followups", response_model=DecisionRead)
+async def record_decision_followup(
+    decision_id: str, payload: DecisionFollowupInput, db: Session, authorization: Auth = None,
+):
+    return await _save(
+        db, planning.add_decision_followup, await personal_owner(db, authorization, "write"),
         decision_id, payload,
     )
 

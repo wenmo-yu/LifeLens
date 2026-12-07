@@ -1,16 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { PersonalModelTask, usePersonalModelCapabilities } from "@/components/personal-model-task";
 import { PlanningClaims } from "@/components/planning-claims";
 import {
-  briefingLimits, claimVersions, PersonalSourcePicker, SourceCheckbox, sourceIds, type SourceChoice,
+  briefingLimits, choiceOf, claimVersions, PersonalSourcePicker, SourceCheckbox, sourceIds, type SourceChoice,
 } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 import {
-  adoptModelPlan, listGoals, listPendingSources, listPersonalRecords,
+  adoptModelPlan, listGoals, listPendingSources, listPersonalRecords, searchPersonalSources,
   type PersonalBrief, type PersonalGoal, type PersonalModelSelection, type PersonalRankingOperation,
   type PersonalRecord, type PlanningOptions,
 } from "@/lib/api";
@@ -28,13 +28,11 @@ export function PersonalBriefing({ userId }: { userId: string }) {
 type AssistantSettings = { recovery: string; available: boolean; ranking: PersonalRankingOperation[] };
 
 function BriefingLoader(settings: AssistantSettings) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   return <details className={styles.panel} id="personal-assistant" open={open}
     onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>个人助手</summary>
-    {open && (settings.available || settings.ranking.length
-      ? <BriefingForm {...settings} />
-      : <div className={styles.extra}>
+    {open && !settings.available && !settings.ranking.length && <div className={styles.extra}>
         <p>模型尚未配置，不会自动发送资料。你仍可先导入记录、核对个人档案和手工安排计划。</p>
         <div className={styles.actions}>
           <Link href="/import">导入资料</Link>
@@ -42,18 +40,30 @@ function BriefingLoader(settings: AssistantSettings) {
           <Link href="/planning">手工计划</Link>
           <Link href="/settings">模型设置</Link>
         </div>
-      </div>)}
+      </div>}
+    {open && <BriefingForm {...settings} />}
   </details>;
 }
 
 function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
   const [weekDay, setWeekDay] = useState("");
+  const [question, setQuestion] = useState("");
+  const [lookup, setLookup] = useState<"idle" | "loading" | "done">("idle");
+  const lookupController = useRef<AbortController | null>(null);
+  useEffect(() => () => lookupController.current?.abort(), []);
   const calendar = usePersonalCalendar(weekDay || undefined);
   const [records, setRecords] = useState<PersonalRecord[]>([]);
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [selected, setSelected] = useState<SourceChoice[]>([]);
   const [error, setError] = useState("");
-  const [selection, setSelection] = useState<PersonalModelSelection | null>(null);
+  const [followup, setFollowup] = useState<PersonalModelSelection | null>(null);
+  const week = calendar?.data?.window.week_start;
+  const selection = useMemo<PersonalModelSelection | null>(() => available && week && lookup !== "loading" ? {
+    operation: "personal_briefing", week, question: question.trim() || undefined,
+    record_ids: sourceIds(selected, "record"), goal_ids: sourceIds(selected, "goal"),
+    claim_ids: sourceIds(selected, "claim"), claim_versions: claimVersions(selected),
+    decision_ids: sourceIds(selected, "decision"), career_entry_ids: sourceIds(selected, "career"),
+  } : null, [available, week, question, selected, lookup]);
   const [planning, setPlanning] = useState<Extract<PersonalModelSelection, { operation: "plan_options" }> | null>(null);
   const [planningClaims, setPlanningClaims] = useState<SourceChoice[]>([]);
   const [rankSelection, setRankSelection] = useState<PersonalModelSelection | null>(null);
@@ -77,72 +87,116 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
 
   function changeSources(items: SourceChoice[]) {
     setSelected(items);
-    setSelection(null);
+    setFollowup(null);
     setRankSelection(null);
+  }
+
+  async function findContext(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = question.trim();
+    if (!value) return;
+    lookupController.current?.abort();
+    const controller = new AbortController();
+    lookupController.current = controller;
+    setLookup("loading");
+    setError("");
+    setFollowup(null);
+    setRankSelection(null);
+    const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
+    const words = Array.from(segmenter.segment(value))
+      .filter((item) => item.isWordLike && item.segment.length > 1)
+      .map((item) => item.segment);
+    const queries = [...new Set([value.slice(0, 100), ...words])].slice(0, 6);
+    const limits = briefingLimits;
+    const types = Object.keys(limits) as SourceChoice["kind"][];
+    try {
+      const pages = await Promise.all(queries.map((query) => searchPersonalSources(
+        query, 0, 8, controller.signal, { purpose: "self", types },
+      )));
+      if (controller.signal.aborted) return;
+      const matches = new Map<string, { item: SourceChoice; score: number }>();
+      pages.forEach((page, index) => page.items.forEach((result) => {
+        const key = result.source_type + ":" + result.id;
+        const previous = matches.get(key);
+        matches.set(key, { item: choiceOf(result), score: (previous?.score ?? 0) + (index === 0 ? 3 : 1) });
+      }));
+      const suggestions: SourceChoice[] = [];
+      [...matches.values()].sort((a, b) => b.score - a.score).forEach(({ item }) => {
+        if (suggestions.length < 8 && sourceIds(suggestions, item.kind).length < (limits[item.kind] ?? 0)) {
+          suggestions.push(item);
+        }
+      });
+      changeSources(suggestions);
+      setLookup("done");
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setLookup("idle");
+      setError(cause instanceof Error ? cause.message : "本地检索失败。");
+    }
   }
 
   function select(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
     const recordIds = sourceIds(selected, "record");
-    const goalIds = sourceIds(selected, "goal");
-    const claimIds = sourceIds(selected, "claim");
-    const decisionIds = sourceIds(selected, "decision");
-    const careerIds = sourceIds(selected, "career");
-    const question = String(form.get("question")).trim();
+    const prompt = question.trim();
     const sender = (event.nativeEvent as SubmitEvent).submitter;
     const mode = sender instanceof HTMLButtonElement ? sender.value : "";
-    if (mode === "personal_embedding" || mode === "personal_rerank") {
-      if (!question || recordIds.length < 2 || recordIds.length > 5) {
-        setError("语义排序需要一个查询和 2 至 5 条记录。");
-        return;
-      }
-      setError("");
-      setRankSelection({ operation: mode, query: question, record_ids: recordIds });
+    if (mode !== "personal_embedding" && mode !== "personal_rerank") return;
+    if (!prompt || recordIds.length < 2 || recordIds.length > 5) {
+      setError("语义排序需要一个查询和 2 至 5 条记录。");
       return;
     }
-    if (!calendar?.data) return;
     setError("");
-    setSelection({
-      operation: "personal_briefing", week: calendar.data.window.week_start,
-      record_ids: recordIds, goal_ids: goalIds,
-      claim_ids: claimIds, claim_versions: claimVersions(selected),
-      decision_ids: decisionIds, career_entry_ids: careerIds,
-      question: question || undefined,
-    });
+    setRankSelection({ operation: mode, query: prompt, record_ids: recordIds });
   }
 
   return <div className={styles.extra}>
-      {available && <p>先本地检索，再选择要放入对话的资料。发送前会预览来源、目标、周账本和要续用的对话。</p>}
-    <PersonalSourcePicker purpose="self" limits={available ? briefingLimits : { record: 5 }}
+    <form className={styles.form} onSubmit={(event) => { void findContext(event); }}>
+      <label>想讨论的问题<textarea name="question" rows={3} maxLength={700} value={question}
+        onChange={(event) => {
+          lookupController.current?.abort();
+          setQuestion(event.target.value);
+          setLookup("idle");
+          setFollowup(null);
+          setRankSelection(null);
+        }} /></label>
+      <button type="submit" disabled={!question.trim() || lookup === "loading"}>
+        {lookup === "loading" ? "正在查找…" : "在我的资料中查找背景"}
+      </button>
+    </form>
+    {lookup === "done" && <p role="status">{selected.length
+      ? `已选 ${selected.length} 条本地资料，你可以调整选择。`
+      : "没有找到匹配的本地资料。可以手工选材，或直接预览问题。"} </p>}
+    <PersonalSourcePicker purpose="self" limits={briefingLimits}
       selected={selected} onChange={changeSources} />
     <form className={styles.form} onSubmit={(event) => { void select(event); }} onChange={() => {
-      setSelection(null);
+      setFollowup(null);
       setRankSelection(null);
     }}>
       {available && <label>周窗口<input type="date" name="week" required
         value={weekDay || calendar?.data?.window.week_start || ""}
         onChange={(event) => setWeekDay(event.target.value)} /></label>}
       {available && calendar?.error && <p role="alert">{calendar.error}</p>}
+      <details>
+        <summary>手工选择最近记录与目标</summary>
       {records.length > 0 && <fieldset>
         <legend>最近记录</legend>
         {records.map((item) => <SourceCheckbox key={item.id}
           item={{ kind: "record", id: item.id, text: item.body.slice(0, 100) }}
           selected={selected} limits={briefingLimits} onChange={changeSources} />)}
       </fieldset>}
-      {available && goals.length > 0 && <fieldset>
+      {goals.length > 0 && <fieldset>
         <legend>我的目标</legend>
         {goals.map((item) => <SourceCheckbox key={item.id}
           item={{ kind: "goal", id: item.id, text: item.title }}
           selected={selected} limits={briefingLimits} onChange={changeSources} />)}
       </fieldset>}
-      <label>{available ? "想讨论的问题（选填）" : "检索查询"}<textarea name="question" rows={2} maxLength={700} /></label>
-      <div className={styles.actions}>
-        {available && <button type="submit" disabled={!calendar?.data}>确认资料选择</button>}
+      </details>
+      {ranking.length > 0 && <div className={styles.actions}>
         {ranking.map((operation) => <button className="secondary" key={operation} type="submit" value={operation}>
           {operation === "personal_embedding" ? "按语义距离排序" : "按相关性重排"}
         </button>)}
-      </div>
+      </div>}
     </form>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {rankSelection && <PersonalModelTask<{ record_ids: string[] }> key={JSON.stringify(rankSelection)}
@@ -153,7 +207,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
         </li>)}</ol>
       </>} />}
     {available && <PersonalModelTask<PersonalBrief> recoveryKey={`${recovery}:brief`}
-      selection={selection} requireCurrentSelection label="预览个人助理资料" render={(task, result, finish, confirmed) => <>
+      selection={followup ?? selection} requireCurrentSelection label="预览个人助理资料" render={(task, result, finish, confirmed) => <>
         <h3>个人助理简报</h3>
         {!!result.history?.length && <details className={styles.extra}>
           <summary>之前的对话（{result.history.length} 轮）</summary>
@@ -190,7 +244,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
             event.preventDefault();
             const question = String(new FormData(event.currentTarget).get("followup")).trim();
             if (!question) return;
-            setSelection({ ...confirmed, question, history_ids: [...(confirmed.history_ids ?? []), task] });
+            setFollowup({ ...confirmed, question, history_ids: [...(confirmed.history_ids ?? []), task] });
             finish();
           }}>
             <label>继续追问<textarea name="followup" maxLength={700} rows={2} required /></label>
@@ -206,7 +260,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
               });
             }}>用所选目标比较方案</button>}
             <button type="button" className="secondary" onClick={() => {
-              setSelection(null);
+              setFollowup(null);
               finish();
             }}>开启新对话</button>
           </div>

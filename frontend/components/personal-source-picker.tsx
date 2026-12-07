@@ -28,7 +28,7 @@ export function claimVersions(selected: SourceChoice[]): Record<string, number> 
     ? [[item.id, item.revision]] : []));
 }
 
-function choiceOf(item: PersonalSourceCandidate): SourceChoice {
+export function choiceOf(item: PersonalSourceCandidate): SourceChoice {
   return {
     kind: item.source_type, id: item.id, text: item.source_excerpt || item.label,
     revision: item.source_type === "claim" ? item.revision : undefined,

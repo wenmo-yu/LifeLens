@@ -1,6 +1,15 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKeyConstraint, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Date,
+    DateTime,
+    ForeignKeyConstraint,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -31,6 +40,7 @@ class PersonalWeekVersion(Base):
     known_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     goal: Mapped[str] = mapped_column(Text)
     capacity_minutes: Mapped[int]
+    day_minutes: Mapped[dict | None] = mapped_column(JSON)
     source_record_id: Mapped[str | None] = mapped_column(String(36))
     source_record_revision: Mapped[int | None]
     actions: Mapped[list[dict]] = mapped_column(JSON)
@@ -54,3 +64,5 @@ class PersonalWeekLog(Base):
     actual_minutes: Mapped[int | None]
     outcome: Mapped[str] = mapped_column(Text)
     completed: Mapped[bool]
+    supersedes_revision: Mapped[int | None]
+    withdrawn: Mapped[bool] = mapped_column(default=False, server_default=false())

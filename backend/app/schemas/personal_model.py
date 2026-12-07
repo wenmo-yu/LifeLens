@@ -41,6 +41,12 @@ class ImportSelection(_Strict):
     message_ids: list[UUID] = Field(min_length=1, max_length=8)
 
 
+class RecordSelection(_Strict):
+    operation: Literal["record_extract"]
+    source_id: UUID
+    revision: int = Field(ge=1, strict=True)
+
+
 class PlanSelection(_Strict):
     operation: Literal["plan_options"]
     week: date
@@ -114,8 +120,9 @@ class DecisionAnalysisSelection(_Strict):
 
 
 ModelSelection = Annotated[
-    InterviewSelection | ImportSelection | PlanSelection | ReviewSelection | BriefSelection
-    | RankSelection | ManualAnalysisSelection | StagePlanSelection | DecisionAnalysisSelection,
+    InterviewSelection | ImportSelection | RecordSelection | PlanSelection | ReviewSelection
+    | BriefSelection | RankSelection | ManualAnalysisSelection | StagePlanSelection
+    | DecisionAnalysisSelection,
     Field(discriminator="operation"),
 ]
 

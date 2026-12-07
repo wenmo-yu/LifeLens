@@ -35,6 +35,7 @@ from app.schemas.personal_planning import (
     CareerAdoption,
     DecisionCandidateRead,
     DecisionChoice,
+    DecisionFollowupInput,
     DecisionInput,
     DecisionRead,
     GoalInput,
@@ -85,6 +86,7 @@ def _plan_action_view(actions: list[dict], logs: list[PersonalPlanLog]) -> list[
                     date.fromisoformat(action["due_date"]) if action.get("due_date") else None
                 ),
                 expected_outcome=str(action.get("expected_outcome") or ""),
+                milestone_id=action.get("milestone_id"),
                 origin=action.get("origin", "manual"),
                 actual_minutes=sum(item.actual_minutes or 0 for item in entries),
                 unknown_entries=sum(item.actual_minutes is None for item in entries),
@@ -336,6 +338,7 @@ async def week_ledger_summary(db: AsyncSession, user_id: str, week: date) -> dic
         "revision": ledger.revision if ledger else 0,
         "capacity_revision": view.revision,
         "capacity_minutes": capacity,
+        **({"day_minutes": view.day_minutes} if view.day_minutes else {}),
         "reserved_minutes": reserved,
         "spent_minutes": spent,
         "available_minutes": available,
@@ -428,6 +431,7 @@ async def _validate(
 
     pending_goals = (await source_review.pending_ids(db, user_id)).get("goal", set())
     deadlines: dict[str, date | None] = {}
+    milestones: dict[str, dict[str, dict]] = {}
     for goal_id in dict.fromkeys(referenced):
         goal = await _goal_by_id(db, user_id, goal_id)
         if goal is None or goal.status not in ACTIVE_GOAL_STATUSES:
@@ -443,6 +447,7 @@ async def _validate(
         if target is not None and target < week:
             conflicts.append(f"目标 {goal_id} 的截止日期早于本周，请重新确认期限或补救计划")
         deadlines[goal_id] = target
+        milestones[goal_id] = {entry["id"]: entry for entry in goal.milestones or []}
 
     conflicts.extend(_validate_dependencies(actions))
     by_id = {action["id"]: action for action in actions}
@@ -468,6 +473,12 @@ async def _validate(
                 )
             if due and target and due > target:
                 conflicts.append(f"行动 {action['title']} 晚于目标 {goal_id} 的截止日期")
+        milestone_id = action.get("milestone_id")
+        if milestone_id:
+            linked = [milestones.get(goal_id, {}).get(milestone_id)
+                      for goal_id in action.get("goal_ids") or []]
+            if not any(linked):
+                conflicts.append(f"行动 {action['title']} 的里程碑不属于关联目标")
         for predecessor in action.get("depends_on") or []:
             prior = by_id.get(predecessor)
             if prior is None:
@@ -551,6 +562,7 @@ async def _normalize_actions(
                 "depends_on": list(item.depends_on),
                 "due_date": item.due_date.isoformat() if item.due_date else None,
                 "expected_outcome": item.expected_outcome,
+                **({"milestone_id": str(item.milestone_id)} if item.milestone_id else {}),
                 "origin": item.origin,
             }
         )
@@ -604,6 +616,7 @@ def _goal_view(goal: PersonalGoal) -> GoalRead:
         priority=goal.priority,
         success_criteria=goal.success_criteria,
         target_date=goal.target_date,
+        milestones=goal.milestones or [],
         status=goal.status,
         created_at=(
             goal.created_at.replace(tzinfo=UTC)
@@ -678,6 +691,18 @@ async def update_goal(db: AsyncSession, user_id: str, goal_id: str, data: GoalUp
     changes = data.model_dump(exclude={"revision"}, exclude_unset=True)
     if any(value is None for field, value in changes.items() if field != "target_date"):
         raise PlanConflict("目标字段不能为空")
+    entries = data.milestones
+    if entries is not None and len({item.id for item in entries}) != len(entries):
+        raise PlanConflict("里程碑身份不能重复")
+    if entries is not None:
+        changes["milestones"] = data.model_dump(mode="json")["milestones"]
+    milestones = changes.get("milestones", goal.milestones or [])
+    target = changes.get("target_date", goal.target_date)
+    if target and any(
+        item.get("due_date") and date.fromisoformat(item["due_date"]) > target
+        for item in milestones
+    ):
+        raise PlanConflict("里程碑期限不能晚于目标期限")
     for field, value in changes.items():
         setattr(goal, field, value)
     if changes:
@@ -710,6 +735,7 @@ async def forget_goal(db: AsyncSession, user_id: str, goal_id: str, revision: in
     goal.domain = ""
     goal.success_criteria = ""
     goal.target_date = None
+    goal.milestones = None
     await db.flush()
 
 
@@ -740,7 +766,10 @@ async def _reconcile_goal_plans(
             if current and goal.id in linked and not remaining:
                 removed.add(action["id"])
             else:
-                actions.append({**action, "goal_ids": remaining})
+                updated = {**action, "goal_ids": remaining}
+                if any(item["id"] == action.get("milestone_id") for item in goal.milestones or []):
+                    updated["milestone_id"] = None
+                actions.append(updated)
         plan.goal_ids = [goal_id for goal_id in plan.goal_ids if goal_id != goal.id]
         plan.actions = actions
         if current and (not actions or any(
@@ -840,6 +869,7 @@ def _decision_view(row: PersonalDecision) -> DecisionRead:
         selected_option=row.selected_option,
         rationale=row.rationale,
         decided_at=row.decided_at.astimezone(UTC) if row.decided_at else None,
+        followups=row.followups or [],
         created_at=row.created_at.astimezone(UTC),
     )
 
@@ -878,6 +908,40 @@ async def decide(
     return _decision_view(row)
 
 
+async def add_decision_followup(
+    db: AsyncSession, user_id: str, decision_id: str, data: DecisionFollowupInput,
+) -> DecisionRead:
+    await check_write_scope(db, user_id)
+    row = await db.get(PersonalDecision, decision_id, populate_existing=True)
+    if row is None or row.user_id != user_id or row.deleted_at is not None:
+        raise LookupError("找不到该决策")
+    followups = row.followups or []
+    fields = data.model_dump(mode="json", exclude={"revision"})
+    fields["outcome"] = data.outcome.strip()
+    fields["learning"] = data.learning.strip()
+    previous = next(
+        (item for item in followups if item["request_key"] == fields["request_key"]), None,
+    )
+    if previous:
+        if any(previous[key] != value for key, value in fields.items()):
+            raise PlanConflict("本次提交已用于另一条决策回访")
+        return _decision_view(row)
+    if row.revision != data.revision or row.selected_option is None or row.decided_at is None:
+        raise PlanConflict("请从最新版本的已决定事项记录结果")
+    if not fields["outcome"]:
+        raise ValueError("请填写已经观察到的结果")
+    rules = await calendar.load(db, user_id)
+    decided_at = row.decided_at if row.decided_at.tzinfo else row.decided_at.replace(tzinfo=UTC)
+    if not rules.today(decided_at) <= data.observed_on <= rules.today(_now()):
+        raise ValueError("结果日期须在决定日与今天之间")
+    if len(followups) >= 30:
+        raise PlanConflict("此决策已保存 30 条回访")
+    row.followups = [*followups, {**fields, "choice": row.selected_option}]
+    row.revision += 1
+    await db.flush()
+    return _decision_view(row)
+
+
 async def forget_decision(db: AsyncSession, user_id: str, decision_id: str, revision: int) -> None:
     from app.services.personal_model import forget_recoverable_source
     from app.services.personal_reflection import withdraw_projections
@@ -904,6 +968,7 @@ async def forget_decision(db: AsyncSession, user_id: str, decision_id: str, revi
     decision.selected_option = None
     decision.rationale = ""
     decision.decided_at = None
+    decision.followups = None
 
 
 async def decision_candidate(
@@ -1102,6 +1167,7 @@ async def update_draft(db: AsyncSession, user_id: str, data: PlanDraftUpdate) ->
                 date.fromisoformat(action["due_date"]) if action.get("due_date") else None
             ),
             expected_outcome=str(action.get("expected_outcome") or ""),
+            milestone_id=action.get("milestone_id"),
             origin=action.get("origin", "manual"),
         ))
     actions = await _normalize_actions(merged, current.week_start, data.goal_ids)

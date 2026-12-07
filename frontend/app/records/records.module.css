@@ -47,6 +47,9 @@
 .extra { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line, #c8c1b2); }
 .error { color: #8c2b24; }
 
+.dayBudget { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .65rem; }
+.dayBudget input { width: 100%; }
+
 @media (max-width: 850px) {
   .columns { grid-template-columns: minmax(0, 1fr); }
 }

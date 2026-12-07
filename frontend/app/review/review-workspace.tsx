@@ -10,7 +10,7 @@ import {
   generateArtifact, listArtifacts, listGoals, listMigrations, listReviews,
   previewContextPack, previewMigration, readLedger, readPersonalCalendar, readReviewFreshness,
   reviseReview, savePlanDraft, type ContextSelection, type MigrationBatch, type ModelReview,
-  type PeriodicReview, type PersonalArtifact, type PersonalGoal,
+  type GoalMilestone, type PeriodicReview, type PersonalArtifact, type PersonalGoal,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
@@ -30,9 +30,33 @@ function reviewAdvice(review: PeriodicReview) {
     .filter((item): item is string => typeof item === "string");
 }
 
+function ReviewEvidence({ review }: { review: PeriodicReview }) {
+  const records = review.input_snapshot.record_evidence as
+    { id: string; revision: number; date: string; date_basis: string }[] | undefined;
+  const outcomes = review.input_snapshot.outcome_evidence as
+    { id: string; kind: string; week: string; plan_id?: string; revision: number; date: string }[] | undefined;
+  if (!records || !outcomes) return null;
+  return <details>
+    <summary>成果依据 · {Number(review.summary.reported_outcome_count ?? 0)} 条结果备注 · {Number(review.summary.record_count ?? 0)} 条记录</summary>
+    <p>每类展示最多 12 条。请打开原文核对成果与目标的成功标准。</p>
+    {!records.length && !outcomes.length && <p>本周期没有可回看的成果依据。</p>}
+    <ul>{outcomes.map((item) => <li key={item.id}>
+      <Link href={item.kind === "week" ? `/week?week=${item.week}#week-log-${item.revision}`
+        : `/planning?week=${item.week}&plan=${item.plan_id}#plan-${item.plan_id}`}>
+        {item.date} · 行动结果备注
+      </Link>
+    </li>)}
+    {records.map((item) => <li key={item.id}>
+      <Link href={`/records?record=${item.id}&revision=${item.revision}`}>
+        {item.date} · {item.date_basis === "event" ? "发生日" : "录入日"} · 原记录
+      </Link>
+    </li>)}</ul>
+  </details>;
+}
+
 function ReviewGoalSnapshot({ review }: { review: PeriodicReview }) {
   const goals = review.input_snapshot.goals as
-    Array<{ id: string; title: string; status: string; revision: number }> | undefined;
+    Array<{ id: string; title: string; status: string; revision: number; milestones?: GoalMilestone[] }> | undefined;
   const historical = Boolean(review.input_snapshot.goal_state_known_before);
   const unknown = Number(review.summary.goal_state_unknown_count ?? 0);
   if (!goals?.length && !unknown) return null;
@@ -45,6 +69,9 @@ function ReviewGoalSnapshot({ review }: { review: PeriodicReview }) {
     {unknown > 0 && <p>{unknown} 个目标缺少当时的版本记录，历史状态待确认。</p>}
     <ul>{goals?.map((goal) => <li key={goal.id}>
       {goal.title} · {labels[goal.status] ?? goal.status} · 版本 {goal.revision}
+      {!!goal.milestones?.length && <ul>{goal.milestones.map((item) => <li key={item.id}>
+        {item.stage} · {item.title} · {item.actual_outcome ? `成果 ${item.actual_outcome}` : "成果待记录"}
+      </li>)}</ul>}
     </li>)}</ul>
   </details>;
 }
@@ -188,6 +215,7 @@ function ReviewBody() {
           {typeof review.summary.count_basis === "string" && <p>{review.summary.count_basis}</p>}
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <ReviewGoalSnapshot review={review} />
+          <ReviewEvidence review={review} />
           <p className={styles.content}>{review.findings}</p>
           {!!reviewAdvice(review).length && <details>
             <summary>排程模型生成的建议</summary>
@@ -210,8 +238,8 @@ function ReviewBody() {
               next_adjustment: String(values.get("adjustment") ?? ""),
             }), "复盘新版本已保存。");
           }}>
-            <label>补充观察<textarea name="findings" rows={2} required maxLength={6000} /></label>
-            <label>调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
+            <label>补充观察<textarea name="findings" rows={2} required maxLength={6000} defaultValue={review.findings} /></label>
+            <label>调整<textarea name="adjustment" rows={2} maxLength={2000} defaultValue={review.next_adjustment} /></label>
             <button type="submit" className="secondary">保存新版本</button>
           </form>}
         </li>)}</ul>

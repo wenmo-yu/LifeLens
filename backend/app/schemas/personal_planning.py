@@ -1,10 +1,10 @@
 """S3 目标、决策与共享资源账本的 API 结构。"""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 GoalStatus = Literal["draft", "active", "paused", "completed", "cancelled"]
 PlanStatus = Literal["draft", "active", "paused", "superseded", "cancelled"]
@@ -25,6 +25,21 @@ class GoalInput(_Strict):
     status: GoalStatus = "draft"
 
 
+MilestoneLabel = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160),
+]
+MilestoneOutcome = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
+
+
+class GoalMilestone(_Strict):
+    id: UUID
+    stage: MilestoneLabel
+    title: MilestoneLabel
+    due_date: date | None = None
+    expected_outcome: MilestoneOutcome = Field(min_length=1)
+    actual_outcome: MilestoneOutcome = ""
+
+
 class GoalUpdate(_Strict):
     revision: int = Field(ge=1)
     title: str | None = Field(default=None, min_length=1, max_length=500)
@@ -33,6 +48,7 @@ class GoalUpdate(_Strict):
     success_criteria: str | None = Field(default=None, max_length=2000)
     target_date: date | None = None
     status: GoalStatus | None = None
+    milestones: list[GoalMilestone] | None = Field(default=None, max_length=24)
 
 
 class GoalRead(BaseModel):
@@ -45,6 +61,7 @@ class GoalRead(BaseModel):
     target_date: date | None
     status: str
     created_at: datetime
+    milestones: list[GoalMilestone] = Field(default_factory=list)
 
 
 class DecisionInput(_Strict):
@@ -68,6 +85,22 @@ class DecisionChoice(_Strict):
     rationale: str = Field(default="", max_length=2000)
 
 
+class DecisionFollowupInput(_Strict):
+    request_key: UUID
+    revision: int = Field(ge=1)
+    observed_on: date
+    outcome: str = Field(min_length=1, max_length=2000)
+    learning: str = Field(default="", max_length=2000)
+
+
+class DecisionFollowupRead(BaseModel):
+    request_key: UUID
+    choice: str
+    observed_on: date
+    outcome: str
+    learning: str
+
+
 class DecisionRead(BaseModel):
     id: str
     revision: int
@@ -79,6 +112,7 @@ class DecisionRead(BaseModel):
     rationale: str
     decided_at: datetime | None
     created_at: datetime
+    followups: list[DecisionFollowupRead] = Field(default_factory=list)
 
 
 class DecisionCandidateRead(BaseModel):
@@ -144,6 +178,7 @@ class PlanActionInput(_Strict):
     depends_on: list[str] = Field(default_factory=list, max_length=20)
     due_date: date | None = None
     expected_outcome: str = Field(default="", max_length=500)
+    milestone_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     origin: Literal["manual", "career_learning"] = "manual"
 
     @field_validator("goal_ids", "depends_on")
@@ -163,6 +198,7 @@ class PlanActionRead(BaseModel):
     depends_on: list[str]
     due_date: date | None
     expected_outcome: str = ""
+    milestone_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     origin: str
     actual_minutes: int = 0
     unknown_entries: int = 0

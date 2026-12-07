@@ -551,7 +551,15 @@ async function responseError(response: Response) {
   );
 }
 
-async function localPersonalFetch(path: string, init: RequestInit = {}): Promise<Response> {
+export async function getPersonalWorkspaceSession(signal?: AbortSignal) {
+  return (await personalWorkspaceFetch("/auth/me", { signal })).json() as Promise<WorkspaceSession>;
+}
+
+function localPersonalFetch(path: string, init: RequestInit = {}) {
+  return personalWorkspaceFetch("/personal" + path, init);
+}
+
+async function personalWorkspaceFetch(path: string, init: RequestInit): Promise<Response> {
   const scope = requestScope.signal;
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -559,7 +567,7 @@ async function localPersonalFetch(path: string, init: RequestInit = {}): Promise
   scope.throwIfAborted();
   if (localToken) {
     headers.set("Authorization", "Bearer " + localToken);
-    const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
+    const response = await fetch(LOCAL_DESKTOP_API + path, {
       ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
       credentials: "omit", redirect: "error", cache: "no-store",
     });
@@ -568,7 +576,7 @@ async function localPersonalFetch(path: string, init: RequestInit = {}): Promise
     if (!response.ok) throw await responseError(response);
     return response;
   }
-  const response = await scopedFetch("/personal" + path, { ...init, headers });
+  const response = await scopedFetch(path, { ...init, headers });
   if (!response.ok) throw await responseError(response);
   return response;
 }
@@ -842,7 +850,7 @@ export type WeekAction = {
 
 export type WeekPlan = {
   week_start: string; week_end: string; revision: number; time_zone: string | null;
-  capacity_minutes: number | null; goal: string | null;
+  capacity_minutes: number | null; goal: string | null; day_minutes: Record<string, number>;
   source_record: PersonalRecordSelection | null;
   actions: WeekAction[];
   logs: Array<{ revision: number; action_id: string; occurred_on: string;
@@ -884,6 +892,7 @@ async function updatePersonalWeek(week: string, action: string, method: string, 
 
 export function saveWeekCapacity(week: string, input: {
   revision: number; time_zone: string; capacity_minutes: number; goal: string; source_record_id: string | null;
+  day_minutes?: Record<string, number>;
 }) {
   return updatePersonalWeek(week, "capacity", "PUT", input);
 }
@@ -894,11 +903,21 @@ export function saveWeekPlan(week: string, revision: number, actions: Array<{
   return updatePersonalWeek(week, "plan", "PUT", { revision, actions });
 }
 
-export function saveWeekActual(week: string, input: {
+export type WeekActualInput = {
   revision: number; request_key: string; action_id: string; occurred_on: string;
   actual_minutes: number | null; completed: boolean; outcome: string;
-}) {
+};
+
+export function saveWeekActual(week: string, input: WeekActualInput) {
   return updatePersonalWeek(week, "actual", "POST", input);
+}
+
+export function correctWeekActual(week: string, entry: number, input: WeekActualInput) {
+  return updatePersonalWeek(week, `actual/${entry}`, "PUT", input);
+}
+
+export function withdrawWeekActual(week: string, entry: number, revision: number, requestKey: string) {
+  return updatePersonalWeek(week, `actual/${entry}/withdraw`, "POST", { revision, request_key: requestKey });
 }
 
 export function saveWeekAdjustment(week: string, revision: number, goal: string) {
@@ -1963,15 +1982,20 @@ export function retryAgentTask(userId: string, taskId: string) {
 }
 
 // S3 目标、决策与共享资源账本
+export type GoalMilestone = {
+  id: string; stage: string; title: string; due_date: string | null;
+  expected_outcome: string; actual_outcome: string;
+};
 export type PersonalGoal = {
   id: string; revision: number; title: string; domain: string; priority: number;
   success_criteria: string; target_date: string | null; status: string;
-  created_at: string;
+  created_at: string; milestones: GoalMilestone[];
 };
 export type PersonalDecision = {
   id: string; revision: number; question: string; options: string[]; criteria: string[];
   assumptions: string; selected_option: string | null; rationale: string;
   decided_at: string | null; created_at: string;
+  followups: { request_key: string; choice: string; observed_on: string; outcome: string; learning: string }[];
 };
 export type DecisionCandidate = {
   decision_id: string; revision: number; question: string; options: string[];
@@ -1981,7 +2005,7 @@ export type DecisionCandidate = {
 export type PlanAction = {
   id: string; title: string; goal_ids: string[]; planned_minutes: number;
   week_start: string; depends_on: string[]; due_date: string | null;
-  expected_outcome: string;
+  expected_outcome: string; milestone_id?: string | null;
   origin: string; actual_minutes: number; unknown_entries: number; completed: boolean;
 };
 export type PlanRevisions = {
@@ -2010,7 +2034,7 @@ export function createGoal(input: {
 }
 export function updateGoal(id: string, input: {
   revision: number; title?: string; domain?: string; priority?: number;
-  success_criteria?: string; target_date?: string | null; status?: string;
+  success_criteria?: string; target_date?: string | null; status?: string; milestones?: GoalMilestone[];
 }) {
   return request<PersonalGoal>(`/personal/goals/${id}`, {
     method: "PATCH", body: JSON.stringify(input),
@@ -2077,6 +2101,13 @@ export function chooseDecision(id: string, input: {
     method: "POST", body: JSON.stringify(input),
   });
 }
+export function recordDecisionFollowup(id: string, input: {
+  request_key: string; revision: number; observed_on: string; outcome: string; learning: string;
+}) {
+  return request<PersonalDecision>(`/personal/decisions/${id}/followups`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
 export function proposeDecisionCandidate(id: string) {
   return request<DecisionCandidate>(`/personal/decisions/${id}/candidate`, { method: "POST" });
 }
@@ -2134,6 +2165,7 @@ export type PersonalRankingOperation = "personal_embedding" | "personal_rerank";
 export type PersonalModelSelection =
   | { operation: "interview_followup" | "interview_extract"; source_id: string; question_ids: string[] }
   | { operation: "import_extract"; source_id: string; message_ids: string[] }
+  | { operation: "record_extract"; source_id: string; revision: number }
   | { operation: "plan_options"; week: string; goal_ids: string[]; plan_id?: string;
     claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[]; career_entry_ids?: string[] }
   | { operation: "personal_briefing"; week: string; record_ids: string[]; goal_ids: string[];
@@ -2358,6 +2390,7 @@ export function readLedger(week: string) {
   return request<{
     week_start: string; revision: number; capacity_revision: number; capacity_minutes: number | null;
     reserved_minutes: number; spent_minutes: number; available_minutes: number | null;
+    day_minutes?: Record<string, number>;
     needs_replan: boolean; plan_count: number;
   }>(`/personal/plans/ledger/${week}`);
 }

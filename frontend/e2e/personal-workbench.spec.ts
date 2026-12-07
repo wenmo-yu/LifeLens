@@ -224,6 +224,13 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await page.getByRole("button", { name: "保存目标", exact: true }).click();
   const goalChoice = page.getByRole("checkbox", { name: goal });
   await expect(goalChoice).toBeVisible();
+  await page.getByText(/阶段与里程碑 · 0\/0/).click();
+  await page.getByRole("button", { name: "添加里程碑" }).click();
+  await page.getByLabel("阶段名称").fill("基础练习");
+  await page.getByLabel("里程碑名称").fill("完成第一份样例");
+  await page.getByLabel("验收标准").fill("样例能够运行");
+  await page.getByRole("button", { name: "保存里程碑" }).click();
+  await expect(page.getByText("基础练习 · 完成第一份样例", { exact: true })).toBeVisible();
   const aligned = await goalChoice.evaluate((input) => {
     const text = input.parentElement?.querySelector("span");
     if (!text) return false;
@@ -236,9 +243,12 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await page.getByRole("button", { name: "添加行动" }).click();
   await page.getByLabel("名称", { exact: true }).fill(action);
   await page.getByLabel("预计分钟", { exact: true }).fill("90");
+  await page.getByLabel("关联里程碑").selectOption({ label: "基础练习 · 完成第一份样例" });
+  await page.getByLabel("预期成果", { exact: true }).fill("首份可运行样例");
   await page.getByRole("button", { name: "校验并保存草稿" }).click();
   await page.getByRole("button", { name: "激活", exact: true }).click();
   await expect(ledger.getByText("90 分钟").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "里程碑 · 完成第一份样例" })).toBeVisible();
   await page.getByText("记录实际投入", { exact: true }).click();
   await page.getByLabel("实际分钟（留空表示未知）").fill("30");
   await page.getByLabel("结果备注").fill("合成的实际投入");
@@ -348,7 +358,6 @@ test("personal assistant loads pages directly and previews selections from both 
 
   await page.goto("/agent");
   const assistant = page.locator("#personal-assistant");
-  await assistant.getByText("个人助手", { exact: true }).click();
   const search = assistant.getByLabel("本地检索");
   await search.fill(keyword);
   await assistant.getByRole("button", { name: "搜索我的资料" }).click();
@@ -372,7 +381,6 @@ test("personal assistant loads pages directly and previews selections from both 
 
   const preview = assistant.getByRole("button", { name: "预览个人助理资料" });
   const previewRecords = async (recordIds: string[]) => {
-    await assistant.getByRole("button", { name: "确认资料选择" }).click();
     const requestEvent = page.waitForRequest((request) =>
       request.method() === "POST" && new URL(request.url()).pathname.endsWith("/personal/model-tasks/preview"));
     await preview.click();
@@ -424,8 +432,18 @@ test("home, manual analysis and decision analysis use the signed-in workspace", 
 
   await page.goto("/home");
   await expect(page.getByRole("heading", { name: "我的主页" })).toBeVisible();
-  await expect(page.getByText(body).first()).toBeVisible();
-  await expect(page.getByText(/分钟/).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "本周行动" })).toBeVisible();
+  await page.getByLabel("今天发生了什么？").fill(body + " 快速记录");
+  await page.getByRole("button", { name: "保存记录" }).click();
+  await expect(page.getByRole("status").getByText("记录已保存。")).toBeVisible();
+  await page.getByRole("link", { name: "查看原记录" }).click();
+  await expect(page.getByLabel("记录正文")).toHaveValue(body + " 快速记录");
+  await page.goto("/agent");
+  const assistant = page.locator("#personal-assistant");
+  await assistant.getByLabel("想讨论的问题").fill(body + " 快速记录");
+  await assistant.getByRole("button", { name: "在我的资料中查找背景" }).click();
+  await expect(assistant.getByRole("list", { name: "已选资料" }).getByText(body + " 快速记录")).toBeVisible();
+  await expect(assistant.getByRole("button", { name: "确认并发送一次" })).toHaveCount(0);
 
   await page.goto("/profile");
   await expect(page.getByRole("heading", { name: "AI 个人说明书" })).toBeVisible();

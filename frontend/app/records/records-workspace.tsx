@@ -2,12 +2,16 @@
 
 import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-chrome";
+import { ExtractionCandidates, ExtractionReceipts } from "@/components/model-extraction";
+import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import { SourceReview, usePendingSources } from "@/components/source-review";
 import {
   ApiError, createPersonalRecord, deletePersonalRecord, downloadPersonalRecords,
-  editPersonalRecord, listPersonalRecords, readPersonalRecord, type PersonalRecord,
+  editPersonalRecord, listPersonalRecords, readPersonalRecord, personalSourceScope,
+  type ModelExtraction, type PersonalRecord,
 } from "@/lib/api";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import styles from "./records.module.css";
 
 const pageSize = 20;
@@ -23,13 +27,15 @@ function message(error: unknown) {
 
 export function RecordsWorkspace() {
   const params = useSearchParams();
+  const session = usePersonalSessionRevision();
   const source = params.get("record");
   const revision = Number(params.get("revision"));
-  return <RecordsBody key={`${source ?? ""}:${revision || 0}`} source={source}
+  return <RecordsBody key={`${session}:${source ?? ""}:${revision || 0}`} source={source}
     revision={Number.isInteger(revision) && revision > 0 ? revision : undefined} />;
 }
 
 function RecordsBody({ source, revision }: { source: string | null; revision?: number }) {
+  const modelAvailable = usePersonalModelCapability();
   const [items, setItems] = useState<PersonalRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
@@ -306,6 +312,18 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
           {status && <p role="status">{status}</p>}
           {opened && <SourceReview source={sourceReview.find("record", opened.id)}
             revision={opened.revision} disabled={busy} onConfirmed={sourceReview.clear} />}
+          {opened && modelAvailable && !revision && <details className={styles.extra}
+            key={opened.id + ":" + opened.revision}>
+            <summary>从这条记录整理档案或目标</summary>
+            <p>预览后可单次授权分析。逐条核对引文，编辑并确认需要保留的候选。</p>
+            <PersonalModelTask<ModelExtraction>
+              recoveryKey={`lifelens:model:${personalSourceScope()}:record:${opened.id}:${opened.revision}`}
+              selection={{ operation: "record_extract", source_id: opened.id, revision: opened.revision }}
+              label="预览记录提取资料"
+              render={(task, extraction, finish, _selection, receipts) =>
+                <ExtractionCandidates task={task} extraction={extraction} receipts={receipts} finish={finish} />}
+              renderReceipts={(receipts) => <ExtractionReceipts saved={receipts} />} />
+          </details>}
           {opened && opened.revision > 1 && <details className={styles.extra}>
             <summary>历史版本</summary>
             <label>查看第几版<input type="number" min={1} max={opened.revision - 1}

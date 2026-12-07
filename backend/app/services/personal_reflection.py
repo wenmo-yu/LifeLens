@@ -12,12 +12,12 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_planning import PersonalDecisionModelTask, PersonalPlan, PersonalPlanLog
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
-from app.models.personal_record import PersonalRecord
+from app.models.personal_record import PersonalRecord, PersonalRecordVersion
 from app.models.personal_reflection import (
     PersonalArtifact,
     PersonalMigrationBatch,
@@ -75,6 +75,43 @@ def _period_end(rules: calendar.Calendar, period_type: str, start: date) -> date
             raise ValueError("年复盘请选择一月一日")
         return date(start.year, 12, 31)
     raise ValueError("不支持的复盘周期")
+
+
+async def _record_evidence(
+    db: AsyncSession, user_id: str, start: date, end: date, time_zone: str,
+) -> tuple[int, list[dict]]:
+    zone = ZoneInfo(time_zone)
+    lower = datetime.combine(start, time.min, zone).astimezone(UTC)
+    upper = datetime.combine(end + calendar.DAY, time.min, zone).astimezone(UTC)
+    query = (
+        select(PersonalRecord.id, PersonalRecord.revision, PersonalRecordVersion.event_date,
+               PersonalRecord.recorded_at)
+        .join(PersonalRecordVersion, and_(
+            PersonalRecordVersion.record_id == PersonalRecord.id,
+            PersonalRecordVersion.revision == PersonalRecord.revision,
+        ))
+        .where(
+            PersonalRecord.user_id == user_id,
+            PersonalRecord.deleted_at.is_(None),
+            or_(
+                PersonalRecordVersion.event_date.between(start, end),
+                and_(PersonalRecordVersion.event_date.is_(None),
+                     PersonalRecord.recorded_at >= lower, PersonalRecord.recorded_at < upper),
+            ),
+        )
+    )
+    count = await db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = await db.execute(query.order_by(
+        PersonalRecord.recorded_at.desc(), PersonalRecord.id,
+    ).limit(12))
+    return count or 0, [{
+        "id": row.id,
+        "revision": row.revision,
+        "date": (row.event_date or (
+            row.recorded_at if row.recorded_at.tzinfo else row.recorded_at.replace(tzinfo=UTC)
+        ).astimezone(zone).date()).isoformat(),
+        "date_basis": "event" if row.event_date else "recorded",
+    } for row in rows]
 
 
 async def _snapshot(
@@ -140,7 +177,7 @@ async def _snapshot(
             "valid_from": item.valid_from.isoformat() if item.valid_from else None,
             "known_from": item.known_from.isoformat(),
         })
-    logs = await db.scalars(select(PersonalPlanLog).join(
+    logs = await db.execute(select(PersonalPlanLog, PersonalPlan.week_start).join(
         PersonalPlan, PersonalPlan.id == PersonalPlanLog.plan_id,
     ).where(
         PersonalPlan.user_id == user_id,
@@ -159,7 +196,14 @@ async def _snapshot(
     recorded_ids = set()
     completed_ids = set()
     known_minutes = unknown_entries = 0
-    for log in logs:
+    results = []
+    for log, week_start in logs:
+        if log.outcome.strip():
+            results.append({
+                "id": log.id, "revision": log.revision, "kind": "plan",
+                "plan_id": log.plan_id, "week": week_start.isoformat(),
+                "date": log.occurred_on.isoformat(),
+            })
         identity = ("plan", log.action_id)
         recorded_ids.add(identity)
         if log.completed:
@@ -170,6 +214,12 @@ async def _snapshot(
         for log in week_view.logs:
             if not start <= log.occurred_on <= end:
                 continue
+            if log.outcome.strip():
+                results.append({
+                    "id": f"{week_view.week_start}:{log.revision}", "revision": log.revision,
+                    "kind": "week", "week": week_view.week_start.isoformat(),
+                    "date": log.occurred_on.isoformat(),
+                })
             identity = ("week", str(log.action_id))
             recorded_ids.add(identity)
             if log.completed:
@@ -182,9 +232,13 @@ async def _snapshot(
         await planning.week_ledger_summary(db, user_id, week)
         for week in week_starts
     ]
+    record_count, records = await _record_evidence(db, user_id, start, end, time_zone)
+    results.sort(key=lambda item: (item["date"], item["id"]), reverse=True)
     summary = {
+        "record_count": record_count,
+        "reported_outcome_count": len(results),
         "insufficient_data": not (
-            goals or unknown_goals or decisions or activated_plans or claims
+            goals or unknown_goals or decisions or activated_plans or claims or record_count
             or any(week.revision > 0 for week in week_views)
         ),
         "goal_count": len(goals) + unknown_goals,
@@ -235,6 +289,8 @@ async def _snapshot(
             for item in in_period
         ],
         "claims": claims,
+        "record_evidence": records,
+        "outcome_evidence": results[:12],
         "summary": summary,
     }
 
@@ -390,7 +446,7 @@ async def review_freshness(db: AsyncSession, user_id: str, review_id: str) -> di
     changed = []
     if review.summary != current["summary"]:
         changed.append("stats")
-    for field in ("claims", "goals", "decisions", "plans"):
+    for field in ("claims", "goals", "decisions", "plans", "record_evidence", "outcome_evidence"):
         older = {item["id"]: item for item in previous.get(field, [])}
         newer = {item["id"]: item for item in current.get(field, [])}
         if older.keys() != newer.keys() or any(
@@ -515,7 +571,12 @@ async def _generate_content(
             )
             if item.success_criteria:
                 lines.append(f"  - 成功标准：{item.success_criteria}")
-        lines.extend(["", "## 路径与里程碑"])
+            for milestone in item.milestones:
+                due = milestone.due_date.isoformat() if milestone.due_date else "日期待定"
+                lines.append(f"  - {milestone.stage} · {milestone.title}（{due}）")
+                lines.append(f"    - 验收标准：{milestone.expected_outcome}")
+                lines.append(f"    - 实际成果：{milestone.actual_outcome or '待记录'}")
+        lines.extend(["", "## 已登记的每周执行计划"])
         lines.extend(
             f"- {item.week_start}：{item.status}，行动 {len(item.actions)} 项"
             for item in plans
@@ -536,7 +597,13 @@ async def _generate_content(
             lines.append(f"- 判断标准：{'、'.join(item.criteria) if item.criteria else '未填写'}")
             lines.append(f"- 选择：{item.selected_option or '尚未决定'}")
             lines.append(f"- 理由：{item.rationale or '未填写'}")
-            lines.append(f"- 可逆性与依据：{item.assumptions or '未填写'}")
+            lines.append(f"- 条件与假设：{item.assumptions or '未填写'}")
+            if not item.followups:
+                lines.append("- 实际结果：尚未回访。")
+            for outcome in item.followups:
+                lines.append(f"- {outcome.observed_on} · {outcome.choice}：{outcome.outcome}")
+                if outcome.learning:
+                    lines.append(f"  - 下次参考：{outcome.learning}")
         source_refs = [item.id for item in decisions]
     elif artifact_type == "review_report":
         summary = snapshot.get("summary", {})
@@ -553,6 +620,11 @@ async def _generate_content(
             f"已知实际投入 {summary.get('known_actual_minutes', 0)} 分钟 · "
             f"未知投入 {summary.get('unknown_actual_entries', 0)} 条（不计为 0）",
             f"口径：{summary.get('count_basis', '')}",
+            "",
+            "## 成果与证据",
+            f"有结果备注的投入 {summary.get('reported_outcome_count', 0)} 条 · "
+            f"周期内个人记录 {summary.get('record_count', 0)} 条。",
+            "结果备注与个人记录可在周期复盘中追溯，目标达成请对照成功标准判断。",
             "",
             "## 观察与调整",
             review.findings if review else "尚未填写观察。",
@@ -1219,7 +1291,9 @@ async def withdraw_projections(db: AsyncSession, user_id: str, source_ids: set[s
     """Remove saved projections under the caller's account write lock."""
     if not source_ids:
         return
-    reviews = await db.scalars(select(PersonalReview).where(PersonalReview.user_id == user_id))
+    reviews = list(await db.scalars(
+        select(PersonalReview).where(PersonalReview.user_id == user_id)
+    ))
     review_ids = {
         row.id for row in reviews
         if any(
@@ -1231,6 +1305,13 @@ async def withdraw_projections(db: AsyncSession, user_id: str, source_ids: set[s
     artifacts = await db.scalars(
         select(PersonalArtifact).where(PersonalArtifact.user_id == user_id)
     )
+    for row in reviews:
+        if row.id in review_ids:
+            continue
+        records = row.input_snapshot.get("record_evidence", [])
+        retained = [item for item in records if item.get("id") not in source_ids]
+        if len(retained) != len(records):
+            row.input_snapshot = {**row.input_snapshot, "record_evidence": retained}
     artifact_ids = {
         row.id for row in artifacts
         if source_ids.intersection(row.source_refs)
