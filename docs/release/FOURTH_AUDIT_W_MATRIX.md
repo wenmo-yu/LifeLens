@@ -45,4 +45,4 @@
 | W37 | 合成完整产品案例从安装到导出 | partial | `docs/release/assets/fourth-round-case.json` 已提供；完整 8 步走查待独立执行 |
 | W38 | 真实模型 A01–A15 与人工语义评测 | blocked | 本地 Ollama qwen2.5:0.5b 基础链路已验证；A01–A15 与商业模型未评测 |
 | W39 | 独立新手任务+跨日/周回访 | blocked | 第三轮任务表已准备；第四轮 5 位未参与开发的新手尚未招募 |
-| W40 | PR CI→main CI→候选资产→文档 | blocked | 本轮尚未推送/开 PR；合并、资产和 Release 按授权执行 |
+| W40 | PR CI→main CI→候选资产→文档 | partial | PR #16 已创建（`321ad40` → `0eb401b`）；PR CI、main CI、新候选资产和 Release 尚未执行 |
