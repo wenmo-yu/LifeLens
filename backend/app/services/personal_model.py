@@ -32,8 +32,9 @@ from app.schemas.personal_model import (
     ImportSelection,
     InterviewSelection,
     ManualAnalysisAdoption,
-    ManualAnalysisOutput,
     ManualAnalysisSelection,
+    ManualFact,
+    ManualModelOutput,
     ModelConsent,
     ModelPreview,
     ModelSelection,
@@ -110,10 +111,11 @@ _OPERATIONS: dict[str, tuple[str, str, type[BaseModel]]] = {
     ),
     "manual_analysis": (
         "生成有依据的个人说明书",
-        "把事实区与洞察区分开。facts 只复述输入中的确定性信息；每条洞察必须给出 source_ids、"
-        "rationale、uncertainty，kind 只能为 observation/hypothesis/suggestion。"
+        "只输出 insights 与 unknowns。事实区由本地程序依据授权快照生成，不要输出 facts 字段。"
+        "每条洞察必须给出非空 source_ids、rationale、uncertainty，"
+        "kind 只能为 observation/hypothesis/suggestion。"
         "不要诊断人格、不要给人生总分、不要编造经历或把意向写成事实。资料不足时写入 unknowns。",
-        ManualAnalysisOutput,
+        ManualModelOutput,
     ),
     "stage_plan_analysis": (
         "比较阶段性发展路线",
@@ -177,19 +179,63 @@ async def import_messages(
     return [rows[identifier] for identifier in selected]
 
 
-async def _import_processed_identities(
+async def _import_progress(
     db: AsyncSession, owner: str, batch_id: str,
-) -> set[str]:
-    prefix = f"import:{batch_id}:"
-    rows = await db.scalars(select(PersonalClaimVersion.source_refs).where(
+) -> tuple[set[str], dict[str, int]]:
+    """F406：按真实来源与模型回执计算进度，统一 import/import-item 身份。"""
+    rows = list(await db.scalars(await _import_message_query(db, owner, batch_id)))
+    identity_of = {row.id: row.identity for row in rows}
+    all_ids = set(identity_of.values())
+    adopted: set[str] = set()
+    for refs in await db.scalars(select(PersonalClaimVersion.source_refs).where(
         PersonalClaimVersion.user_id == owner,
-    ))
-    identities: set[str] = set()
-    for refs in rows:
+    )):
         for ref in refs or []:
-            if isinstance(ref, str) and ref.startswith(prefix):
-                identities.add(ref[len(prefix):])
-    return identities
+            if not isinstance(ref, str):
+                continue
+            if ref.startswith(f"import:{batch_id}:"):
+                identity = ref.split(":", 2)[2]
+                if identity in all_ids:
+                    adopted.add(identity)
+            elif ref.startswith(f"import-item:{batch_id}:"):
+                identity = identity_of.get(ref.rsplit(":", 1)[-1])
+                if identity:
+                    adopted.add(identity)
+    analyzed: set[str] = set()
+    pending: set[str] = set()
+    failed: set[str] = set()
+    tasks = await db.scalars(select(Task).where(
+        Task.user_id == owner, Task.decision_id == batch_id,
+        Task.operation == "import_extract",
+    ))
+    for task in tasks:
+        selected = {
+            identity_of[identifier]
+            for identifier in (task.selection or {}).get("message_ids", [])
+            if identifier in identity_of
+        }
+        status = public_status(task)
+        if status in ACTIVE_TASK_STATUSES:
+            pending.update(selected)
+        elif status in {"failed", "unknown", "expired", "revoked"}:
+            failed.update(selected)
+        else:
+            analyzed.update(selected)
+        for target in task.authorization.get("applied_targets", []):
+            identity = identity_of.get(str(target.get("source_item", "")))
+            if identity and target.get("source_status") not in {"stale", "withdrawn"}:
+                adopted.add(identity)
+    processed = adopted | {item for item in analyzed if item not in pending | failed}
+    summary = {
+        "total": len(all_ids),
+        "processed": len(processed),
+        "unprocessed": len(all_ids - processed),
+        "adopted": len(adopted),
+        "analyzed": len(analyzed - adopted),
+        "pending": len(pending - adopted),
+        "failed": len(failed - adopted),
+    }
+    return processed, summary
 
 
 async def import_message_page(
@@ -213,25 +259,14 @@ async def import_message_page(
         statement = statement.where(PersonalImportMessage.occurred_at < datetime.combine(
             until + timedelta(days=1), datetime.min.time(), tzinfo=UTC,
         ))
-    processed = await _import_processed_identities(db, owner, batch_id)
+    processed, progress = await _import_progress(db, owner, batch_id)
     if only_unprocessed and processed:
         statement = statement.where(PersonalImportMessage.identity.notin_(sorted(processed)))
     total = await db.scalar(statement.with_only_columns(func.count(PersonalImportMessage.id)))
     rows = await db.scalars(statement.order_by(
         PersonalImportMessage.occurred_at.asc().nulls_last(), PersonalImportMessage.id,
     ).offset(offset).limit(limit))
-    all_identities = await db.scalars(
-        (await _import_message_query(db, owner, batch_id))
-        .with_only_columns(PersonalImportMessage.identity)
-    )
-    identities = set(all_identities)
-    summary = {
-        "total": len(identities),
-        "processed": len(processed & identities),
-        "unprocessed": len(identities - processed),
-        "filtered": total or 0,
-    }
-    return list(rows), total or 0, summary
+    return list(rows), total or 0, {**progress, "filtered": total or 0}
 
 
 async def _adjustment(db: AsyncSession, owner: str, selection: PlanSelection) -> dict:
@@ -500,7 +535,10 @@ async def authorize(
         now = datetime.now(UTC)
         task = Task(
             id=task_id, user_id=actor.user_id, actor_token_id=token,
-            decision_id=str(getattr(data.selection, "source_id", "")),
+            decision_id=str(
+                getattr(data.selection, "source_id", None)
+                or getattr(data.selection, "decision_id", "")
+            ),
             decision_revision=request.revision, operation=data.selection.operation,
             selection=data.selection.model_dump(mode="json"), fingerprint=data.fingerprint,
             authorization=request.preview.target.model_dump(), status="ready", created_at=now,
@@ -616,6 +654,55 @@ def _input_sources(inputs: dict) -> set[str]:
     return sources
 
 
+def _authoritative_fact(item: dict, source_type: str, label: str) -> ManualFact | None:
+    """F402：从已授权快照逐字提取事实，不做模型改写。"""
+    identifier = item.get("id")
+    if identifier is None:
+        return None
+    body = item.get("body") or item.get("excerpt") or item.get("title") or item.get("question")
+    if not body and isinstance(item.get("value"), dict):
+        body = item["value"].get("text")
+    if not body:
+        return None
+    text = str(body).strip().replace("\n", " ")[:600]
+    if not text:
+        return None
+    when = item.get("event_date") or item.get("valid_at") or item.get("valid_from")
+    prefix = f"{source_type} · {label}"
+    if when:
+        prefix += f" · {when}"
+    return ManualFact(
+        text=f"{prefix}：{text}", source_id=str(identifier),
+        source_type=source_type, label=label[:200],
+    )
+
+
+def _authoritative_facts(inputs: dict) -> list[ManualFact]:
+    labels = {
+        "records": "record", "claims": "claim", "goals": "goal",
+        "decisions": "decision", "career": "career",
+    }
+    facts: list[ManualFact] = []
+    for field, source_type in labels.items():
+        for item in inputs.get(field, []):
+            if not isinstance(item, dict):
+                continue
+            fact = _authoritative_fact(
+                item, source_type,
+                str(item.get("subject_key") or item.get("label") or source_type),
+            )
+            if fact is not None:
+                facts.append(fact)
+    ledger = inputs.get("ledger") or {}
+    capacity = ledger.get("capacity_minutes")
+    if isinstance(capacity, int) and ledger.get("week_start"):
+        facts.append(ManualFact(
+            text=f"ledger · {ledger['week_start']}：本周可用时间 {capacity} 分钟",
+            source_id="ledger", source_type="ledger", label="本周资源账本",
+        ))
+    return facts[:12]
+
+
 async def _stage_result(
     db: AsyncSession, owner: str, task: Task, inputs: dict, answer: dict,
 ) -> None:
@@ -692,11 +779,17 @@ async def _result(db: AsyncSession, owner: str, task: Task, request: Request, va
         sources = _input_sources(inputs)
         if any(set(item.source_ids) - sources for item in result.observations):
             raise Conflict("助理结果引用了本次未授权的资料")
-    if isinstance(result, ManualAnalysisOutput):
+    if isinstance(result, ManualModelOutput):
         sources = _input_sources(inputs)
-        if any(set(item.source_ids) - sources for item in result.insights):
-            raise Conflict("说明书洞察引用了本次未授权的资料")
-        if not result.facts and not result.insights and not result.unknowns:
+        if any(not item.source_ids or set(item.source_ids) - sources
+               for item in result.insights):
+            raise Conflict("说明书洞察必须给出本次授权范围内的依据来源")
+        facts = _authoritative_facts(inputs)
+        answer = {
+            "facts": [item.model_dump(mode="json") for item in facts],
+            "insights": answer["insights"], "unknowns": answer["unknowns"],
+        }
+        if not facts and not result.insights and not result.unknowns:
             raise Conflict("资料不足时请明确写出未知项，不要返回空报告")
     if isinstance(result, StagePlanOutput):
         await _stage_result(db, owner, task, inputs, answer)
@@ -855,10 +948,11 @@ async def forget_recoverable_source(
         "decision_ids": {"decision"}, "career_entry_ids": {"career"},
         "claim_ids": {"preference", "reflection"},
     }.get(selection_field, set())
-    affected = {
-        task.id for task in rows
-        if ids.intersection((task.selection or {}).get(selection_field, []))
-    }
+    def selected(task: Task) -> set[str]:
+        value = (task.selection or {}).get(selection_field, [])
+        return {value} if isinstance(value, str) else set(value or [])
+
+    affected = {task.id for task in rows if ids.intersection(selected(task))}
     while True:
         next_turns = {
             task.id for task in rows if task.id not in affected
@@ -885,7 +979,9 @@ async def forget_recoverable_source(
                 if task.status == "completed":
                     task.status = "revoked"
             continue
-        if task.operation == "plan_options" and task.authorization.get("applied_plan"):
+        if task.operation in {"plan_options", "stage_plan_analysis"} and (
+            task.authorization.get("applied_plan")
+        ):
             await planning.withdraw_model_plan(
                 db, owner, task.authorization["applied_plan"],
                 (task.selection or {}).get("plan_id"),
@@ -1043,10 +1139,13 @@ async def adopt_stage_plan(
     if data.option >= len(options) or options[data.option].get("feasibility") != "feasible":
         raise Conflict("请选择当前周已通过账本校验的路线")
     chosen = options[data.option]
-    artifact = await reflection.create_analysis_artifact(
-        db, actor.user_id, request_key=task.id, artifact_type="stage_plan",
-        title="阶段性发展路线", result=result, inputs=request.preview.inputs,
-    )
+    saved_result = {
+        **result,
+        "adopted_option": data.option,
+        "adopted_title": chosen["title"],
+        "adopted_week": selection.week.isoformat(),
+        "adopted_at": datetime.now(UTC).isoformat(),
+    }
     revisions = PlanRevisions.model_validate(result["revisions"])
     actions = [
         PlanActionInput(
@@ -1068,6 +1167,11 @@ async def adopt_stage_plan(
     ))
     if draft.feasibility != "feasible":
         raise Conflict("账本或目标已变化，请重新校验阶段路线")
+    saved_result["adopted_plan_id"] = draft.id
+    artifact = await reflection.create_analysis_artifact(
+        db, actor.user_id, request_key=task.id, artifact_type="stage_plan",
+        title="阶段性发展路线", result=saved_result, inputs=request.preview.inputs,
+    )
     task.status = "applied"
     task.authorization = {
         key: value for key, value in task.authorization.items() if key != "saved_result"

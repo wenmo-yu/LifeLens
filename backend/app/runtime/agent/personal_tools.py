@@ -89,6 +89,13 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
         raise ValueError("起始日期不得晚于结束日期")
     pending = await review.pending_ids(db, owner)
     selection = getattr(_context, "personal_selection", None)
+    requested_ids = args.get("ids")
+    if requested_ids is not None and (
+        not isinstance(requested_ids, list) or len(requested_ids) > 40
+        or any(not isinstance(item, str) for item in requested_ids)
+    ):
+        raise ValueError("来源标识无效")
+    wanted = set(requested_ids or []) if requested_ids is not None else None
 
     items: list[dict] = []
     if "claim" in allowed_types:
@@ -168,23 +175,42 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
 
     items = [item for item in items if matches(item)]
     items.sort(key=lambda item: (item["source_type"], item["id"], item["revision"]))
-    page = items[offset:offset + limit]
-    total = len(items)
-    if "record" in allowed_types:
-        records_page, record_count = await records.search_records(
-            db, owner, query, max(0, offset - total), limit - len(page),
-            since=since, until=until,
-            ids=selection.get("record_ids", []) if selection is not None else None,
-            excluded=pending.get("record"),
-        )
-        total += record_count
-        page.extend(_item(
-            source_type="record", identifier=row.id, revision=row.revision,
-            time_basis="event",
-            valid_at=row.event_date.isoformat() if row.event_date else None,
-            known_at=row.recorded_at.isoformat(), purpose=purpose,
-            privacy_scope="personal", excerpt=row.body, label="个人记录",
-        ) for row in records_page)
+    if wanted is not None:
+        # F404：复用选材时只按引用向当前账号重新读取可显示内容。
+        items = [item for item in items if item["id"] in wanted]
+        total = len(items)
+        page = items[offset:offset + limit]
+        if "record" in allowed_types and wanted:
+            rows, _ = await records.search_records(
+                db, owner, "", 0, 50, ids=sorted(wanted),
+                excluded=pending.get("record"),
+            )
+            page.extend(_item(
+                source_type="record", identifier=row.id, revision=row.revision,
+                time_basis="event",
+                valid_at=row.event_date.isoformat() if row.event_date else None,
+                known_at=row.recorded_at.isoformat(), purpose=purpose,
+                privacy_scope="personal", excerpt=row.body, label="个人记录",
+            ) for row in rows if str(row.id) in wanted)
+            total += sum(1 for row in rows if str(row.id) in wanted)
+    else:
+        page = items[offset:offset + limit]
+        total = len(items)
+        if "record" in allowed_types:
+            records_page, record_count = await records.search_records(
+                db, owner, query, max(0, offset - total), limit - len(page),
+                since=since, until=until,
+                ids=selection.get("record_ids", []) if selection is not None else None,
+                excluded=pending.get("record"),
+            )
+            total += record_count
+            page.extend(_item(
+                source_type="record", identifier=row.id, revision=row.revision,
+                time_basis="event",
+                valid_at=row.event_date.isoformat() if row.event_date else None,
+                known_at=row.recorded_at.isoformat(), purpose=purpose,
+                privacy_scope="personal", excerpt=row.body, label="个人记录",
+            ) for row in records_page)
     for item in page:
         full = item["source_excerpt"]
         start = 0

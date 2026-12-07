@@ -7,9 +7,10 @@ import { claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } fro
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   adoptModelReview, commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
-  generateArtifact, listArtifacts, listMigrations, listReviews,
-  previewContextPack, previewMigration, readPersonalCalendar, readReviewFreshness, reviseReview,
-  type ContextSelection, type MigrationBatch, type ModelReview, type PeriodicReview, type PersonalArtifact,
+  generateArtifact, listArtifacts, listGoals, listMigrations, listReviews,
+  previewContextPack, previewMigration, readLedger, readPersonalCalendar, readReviewFreshness,
+  reviseReview, savePlanDraft, type ContextSelection, type MigrationBatch, type ModelReview,
+  type PeriodicReview, type PersonalArtifact, type PersonalGoal,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
@@ -65,6 +66,7 @@ function ReviewBody() {
   const [reviews, setReviews] = useState<PeriodicReview[]>([]);
   const [artifacts, setArtifacts] = useState<PersonalArtifact[]>([]);
   const [migrations, setMigrations] = useState<MigrationBatch[]>([]);
+  const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -76,12 +78,13 @@ function ReviewBody() {
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([
-      listReviews(), listArtifacts(), listMigrations(),
-    ]).then(([reviewList, artifactList, migrationList]) => {
+      listReviews(), listArtifacts(), listMigrations(), listGoals(controller.signal),
+    ]).then(([reviewList, artifactList, migrationList, goalList]) => {
       if (controller.signal.aborted) return;
       setReviews(reviewList);
       setArtifacts(artifactList);
       setMigrations(migrationList);
+      setGoals(goalList.filter((goal) => goal.status === "active"));
       setError("");
     }, (failure) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
@@ -252,7 +255,8 @@ function ReviewBody() {
         />}
         <ContextPackForm reviews={reviews} onSaved={() => setRefresh((value) => value + 1)} />
         <ul className={styles.list}>{artifacts.map((artifact) => <ArtifactCard key={`${artifact.id}-${artifact.version}`}
-          artifact={artifact} onRun={run} onDownload={download} />)}</ul>
+          artifact={artifact} onRun={run} onDownload={download} goals={goals}
+          week={calendar?.window.week_start ?? ""} />)}</ul>
       </section>
 
       <section className={styles.panel} aria-label="选择性迁移">
@@ -371,10 +375,50 @@ function ContextPackForm({ reviews, onSaved }: {
   </div>;
 }
 
-function ArtifactCard({ artifact, onRun, onDownload }: {
+function SuggestionToDraft({ artifact, goals, week, onRun }: {
+  artifact: PersonalArtifact; goals: PersonalGoal[]; week: string;
+  onRun: (action: () => Promise<unknown>, message: string) => Promise<void>;
+}) {
+  const structured = artifact.content.structured as { next_steps?: unknown[] } | undefined;
+  const steps = (structured?.next_steps ?? []).filter(
+    (item): item is string => typeof item === "string" && item.trim().length > 0,
+  );
+  const [goalId, setGoalId] = useState("");
+  if (!steps.length || !goals.length || !week) return null;
+  return <details className={styles.extra}>
+    <summary>把复盘建议转为行动草稿</summary>
+    <p className={styles.muted}>只生成草稿，不自动激活；保存前会重新读取本周账本。</p>
+    <label>关联目标<select value={goalId} onChange={(event) => setGoalId(event.target.value)}>
+      <option value="">请选择目标</option>
+      {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
+    </select></label>
+    <ul>{steps.map((step, index) => <li key={index}>{step}</li>)}</ul>
+    <button type="button" className="secondary" disabled={!goalId}
+      onClick={() => void onRun(async () => {
+        if (!goalId) return;
+        const ledger = await readLedger(week);
+        const goal = goals.find((item) => item.id === goalId)!;
+        await savePlanDraft({
+          request_key: crypto.randomUUID(), week_start: week, goal_ids: [goalId],
+          actions: steps.map((step) => ({
+            title: step.slice(0, 200), goal_ids: [goalId], planned_minutes: 30,
+            week_start: week, depends_on: [], due_date: null, origin: "manual",
+            expected_outcome: "按复盘建议尝试一次并记录结果",
+          })),
+          revisions: {
+            goal_revisions: { [goal.id]: goal.revision },
+            ledger_revision: ledger.revision, capacity_revision: ledger.capacity_revision,
+          },
+        });
+      }, "已生成周草稿，请到每周计划页面校验并调整。")}>生成草稿</button>
+  </details>;
+}
+
+function ArtifactCard({ artifact, onRun, onDownload, goals, week }: {
   artifact: PersonalArtifact;
   onRun: (action: () => Promise<unknown>, message: string) => Promise<void>;
   onDownload: (artifact: PersonalArtifact, format: "md" | "json") => Promise<void>;
+  goals: PersonalGoal[]; week: string;
 }) {
   const [draft, setDraft] = useState(artifact.content.markdown ?? "");
   const [mode, setMode] = useState<"read" | "edit">("read");
@@ -388,9 +432,10 @@ function ArtifactCard({ artifact, onRun, onDownload }: {
   const inputs = (artifact.input_manifest.inputs ?? []) as {
     type: string; id: string; revision?: number; label?: string;
   }[];
-  function sourceHref(item: { type: string; id: string }) {
-    if (item.type === "claim") return `/profile?claim=${encodeURIComponent(item.id)}`;
-    if (item.type === "record") return `/records?record=${encodeURIComponent(item.id)}`;
+  function sourceHref(item: { type: string; id: string; revision?: number }) {
+    const version = item.revision ? `&revision=${item.revision}` : "";
+    if (item.type === "claim") return `/profile?claim=${encodeURIComponent(item.id)}${version}`;
+    if (item.type === "record") return `/records?record=${encodeURIComponent(item.id)}${version}`;
     if (item.type === "goal" || item.type === "ledger") return "/planning";
     if (item.type === "decision") return "/planning";
     return "/workspace";
@@ -412,6 +457,8 @@ function ArtifactCard({ artifact, onRun, onDownload }: {
     {structured?.unknowns && structured.unknowns.length > 0 && <p className={styles.muted}>
       待补充：{structured.unknowns.join("；")}
     </p>}
+    {artifact.artifact_type === "review_report" &&
+      <SuggestionToDraft artifact={artifact} goals={goals} week={week} onRun={onRun} />}
     <details className={styles.extra}>
       <summary>输入来源与覆盖范围（{inputs.length}）</summary>
       <ul>{inputs.map((item) => <li key={`${item.type}-${item.id}`}>

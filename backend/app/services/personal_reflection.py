@@ -694,8 +694,14 @@ async def generate_artifact(
 def _analysis_markdown(artifact_type: str, title: str, result: dict) -> dict:
     lines = [f"# {title}", ""]
     if artifact_type == "ai_personal_manual":
-        lines += ["## 已知事实", ""]
-        lines += [f"- {item}" for item in result.get("facts", [])] or ["- 暂无可确认事实"]
+        lines += ["## 已确认事实（来自所选资料，由本地程序生成）", ""]
+        for fact in result.get("facts", []):
+            if isinstance(fact, dict) and fact.get("text"):
+                lines.append(f"- {fact['text']}（来源：{fact.get('source_id', '未指定')}）")
+            else:
+                lines.append(f"- {fact}")
+        if not result.get("facts"):
+            lines.append("- 暂无可确认事实")
         lines += ["", "## 有依据的洞察", ""]
         for item in result.get("insights", []):
             lines.append(f"- [{item.get('kind', 'observation')}] {item.get('text', '')}")
@@ -708,8 +714,18 @@ def _analysis_markdown(artifact_type: str, title: str, result: dict) -> dict:
         lines += [f"- {item}" for item in result.get("unknowns", [])] or ["- 暂无单列未知项"]
         return {"markdown": "\n".join(lines), "sections": artifact_type, "structured": result}
     elif artifact_type == "stage_plan":
+        if result.get("adopted_title"):
+            lines += [
+                f"已采纳路线：{result['adopted_title']}（选项 {result.get('adopted_option')}）",
+                f"关联周草稿：{result.get('adopted_plan_id', '未关联')}",
+                f"分析周：{result.get('adopted_week', '未指定')}",
+                "",
+            ]
         for option in result.get("options", []):
-            lines += ["", f"## {option.get('title', '未命名路线')}", ""]
+            marker = (
+                "（已采纳）" if option.get("title") == result.get("adopted_title") else "（备选）"
+            )
+            lines += ["", f"## {option.get('title', '未命名路线')}{marker}", ""]
             lines.append(f"重点：{option.get('focus', '')}")
             for milestone in option.get("milestones", []):
                 when = milestone.get("due_week") or "时间待定"

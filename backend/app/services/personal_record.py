@@ -216,7 +216,10 @@ async def forget_record(
 ) -> None:
     from app.services.personal_model import forget_recoverable_source
     from app.services.personal_profile import withdraw_source_claims
-    from app.services.personal_reflection import withdraw_migration_record
+    from app.services.personal_reflection import (
+        withdraw_migration_record,
+        withdraw_projections,
+    )
 
     row = await _current_for_write(session, user_id, record_id, revision)
     row.deleted_at = datetime.now(UTC)
@@ -247,6 +250,8 @@ async def forget_record(
     )
     await withdraw_source_claims(session, user_id, f"record:{record_id}")
     await withdraw_migration_record(session, user_id, record_id, row.request_key)
+    # F405：直接引用普通记录的新增 AI 产物也必须随来源删除撤回。
+    await withdraw_projections(session, user_id, {record_id})
     await forget_recoverable_source(session, user_id, "record_ids", record_id)
     await scope(session, user_id, PERSONAL_RECORD_DELETION, bump=True)
 

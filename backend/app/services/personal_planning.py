@@ -890,6 +890,8 @@ async def forget_decision(db: AsyncSession, user_id: str, decision_id: str, revi
         raise PlanConflict("决策已更新，请重新读取后再提交")
     await withdraw_projections(db, user_id, {decision_id})
     await forget_recoverable_source(db, user_id, "decision_ids", decision_id)
+    # F405：决策分析使用单数 decision_id，必须同样撤回。
+    await forget_recoverable_source(db, user_id, "decision_id", decision_id)
     await db.execute(delete(PersonalDecisionModelTask).where(
         PersonalDecisionModelTask.user_id == user_id,
         PersonalDecisionModelTask.decision_id == decision_id,

@@ -6,10 +6,16 @@ import { SiteHeader } from "@/components/site-chrome";
 import {
   ApiError, adoptModelManualAnalysis, createProfileClaim, decideProfileClaim, deleteProfileClaim,
   listProfileClaims, readControlledContext, readPersonalSpec, readProfileClaim, updateProfileClaimUse,
-  type ControlledContext, type ManualAnalysisResult, type PersonalSpec, type ProfileClaim,
+  type ControlledContext, type ManualAnalysisResult, type PersonalSpec, type PersonalModelSelection,
+  type ProfileClaim,
 } from "@/lib/api";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
+import {
+  claimVersions, PersonalSourcePicker, sourceIds, sourceLabels, type SourceChoice,
+  type SourceLimits,
+} from "@/components/personal-source-picker";
 import { claimStatus, claimText, groupClaims, specHighlights } from "@/lib/profile-s2";
+import { usePersonalCalendar } from "@/lib/personal-calendar";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "./s2.module.css";
@@ -84,45 +90,76 @@ export function ProfileWorkspace() {
   </Suspense>;
 }
 
-function ManualAnalysis({ claims }: { claims: ProfileClaim[] }) {
+const manualLimits: SourceLimits = {
+  record: 5, claim: 8, goal: 8, decision: 8, career: 8,
+};
+
+function ManualAnalysis() {
   const available = usePersonalModelCapability();
-  const selection = {
-    operation: "manual_analysis" as const,
-    week: new Date().toISOString().slice(0, 10),
-    claim_ids: claims.filter((item) => item.approval_status === "confirmed" && !item.known_to)
-      .map((item) => item.id),
-    claim_versions: Object.fromEntries(claims
-      .filter((item) => item.approval_status === "confirmed" && !item.known_to)
-      .map((item) => [item.id, item.version_revision ?? item.revision])),
-  };
-  if (!available || selection.claim_ids.length === 0) return null;
-  return <PersonalModelTask<ManualAnalysisResult> key={selection.claim_ids.join(",")}
-    selection={selection} label="预览 AI 个人说明书资料" render={(task, result, finish) => <>
-      <h3>AI 个人说明书草稿</h3>
-      <h4>已确认事实</h4>
-      <ul>{result.facts.map((item, index) => <li key={index}>{item}</li>)}</ul>
-      <h4>洞察与假设</h4>
-      <ul>{result.insights.map((item, index) => <li key={index}>
-        <strong>[{item.kind}] {item.text}</strong>
-        <div>依据：{item.source_ids.join("、") || "未指定"} · 推理：{item.rationale}</div>
-        <div>不确定：{item.uncertainty}</div>
-        {item.suggested_action && <div>下一步：{item.suggested_action}</div>}
-      </li>)}</ul>
-      <h4>待补充</h4>
-      <ul>{result.unknowns.map((item, index) => <li key={index}>{item}</li>)}</ul>
-      <button type="button" className={styles.button} onClick={() => {
-        void adoptModelManualAnalysis(task, result).then(() => finish()).catch(() => undefined);
-      }}>保存为产物草稿</button>
-      <p className={styles.muted}>保存只生成草稿；洞察不会自动写入个人陈述。</p>
-    </>} />;
+  const calendar = usePersonalCalendar();
+  const week = calendar?.data?.window.week_start;
+  const [selected, setSelected] = useState<SourceChoice[]>([]);
+  const [saveError, setSaveError] = useState("");
+  const selection: PersonalModelSelection | null = week && selected.length ? {
+    operation: "manual_analysis", week,
+    record_ids: sourceIds(selected, "record"), claim_ids: sourceIds(selected, "claim"),
+    claim_versions: claimVersions(selected), goal_ids: sourceIds(selected, "goal"),
+    decision_ids: sourceIds(selected, "decision"),
+    career_entry_ids: sourceIds(selected, "career"),
+  } : null;
+  if (!available) return null;
+  const covered = (Object.keys(manualLimits) as SourceChoice["kind"][])
+    .map((kind) => `${sourceLabels[kind]} ${sourceIds(selected, kind).length}`)
+    .filter((part) => !part.endsWith(" 0"));
+  return <section className={styles.card}>
+    <h3>AI 个人说明书</h3>
+    <p className={styles.muted}>从本人资料中选取本次范围；本地程序整理已确认事实，模型只给有依据的洞察。</p>
+    <PersonalSourcePicker selected={selected} onChange={setSelected} limits={manualLimits}
+      purpose="self" searchLabel="检索说明书资料" />
+    <p role="status">本次覆盖范围：{covered.join("、") || "尚未选择资料"}。</p>
+    {!week && <p role="status">正在读取账户周历，确定本次分析周。</p>}
+    {saveError && <p role="alert" className={styles.error}>{saveError}</p>}
+    <PersonalModelTask<ManualAnalysisResult> selection={selection} requireCurrentSelection
+      recoveryKey="lifelens:model:manual-analysis" label="预览 AI 个人说明书资料"
+      render={(task, result, finish) => <>
+        <h4>AI 个人说明书草稿</h4>
+        <h5>已确认事实（来自所选资料）</h5>
+        <ul>{result.facts.map((item, index) => <li key={index}>
+          {item.text}（来源：{item.source_id}）
+        </li>)}</ul>
+        <h5>洞察与假设</h5>
+        <ul>{result.insights.map((item, index) => <li key={index}>
+          <strong>[{item.kind}] {item.text}</strong>
+          <div>依据：{item.source_ids.join("、")} · 推理：{item.rationale}</div>
+          <div>不确定：{item.uncertainty}</div>
+          {item.suggested_action && <div>下一步：{item.suggested_action}</div>}
+        </li>)}</ul>
+        <h5>待补充</h5>
+        <ul>{result.unknowns.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        <button type="button" className={styles.button} onClick={() => {
+          setSaveError("");
+          void adoptModelManualAnalysis(task, result).then(() => {
+            setSaveError("");
+            finish();
+          }, (cause: unknown) => {
+            setSaveError(cause instanceof Error ? cause.message : "保存失败，请重试。");
+          });
+        }}>保存为产物草稿</button>
+        <p className={styles.muted}>保存只生成草稿；洞察不会自动写入个人陈述。</p>
+      </>} />
+  </section>;
 }
 
 function ProfileRoute() {
-  const claimId = useSearchParams().get("claim");
-  return <ProfileBody key={claimId ?? "current"} claimId={claimId} />;
+  const params = useSearchParams();
+  const claimId = params.get("claim");
+  const raw = Number(params.get("revision"));
+  const revision = Number.isInteger(raw) && raw > 0 ? raw : undefined;
+  return <ProfileBody key={`${claimId ?? "current"}:${revision ?? 0}`}
+    claimId={claimId} revision={revision} />;
 }
 
-function ProfileBody({ claimId }: { claimId: string | null }) {
+function ProfileBody({ claimId, revision }: { claimId: string | null; revision?: number }) {
   const [claims, setClaims] = useState<ProfileClaim[]>([]);
   const [linkedClaim, setLinkedClaim] = useState<ProfileClaim | null>(null);
   const [spec, setSpec] = useState<PersonalSpec | null>(null);
@@ -165,7 +202,7 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
     setClaims(nextClaims);
     setSpec(nextSpec);
     setContext(nextContext);
-    if (claimId) setLinkedClaim(await readProfileClaim(claimId).catch(() => null));
+    if (claimId) setLinkedClaim(await readProfileClaim(claimId, undefined, revision).catch(() => null));
   }
 
   useEffect(() => {
@@ -173,7 +210,7 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
     const { signal } = controller;
     void Promise.all([
       listProfileClaims(signal), readPersonalSpec(), readControlledContext(purpose, { budget: contextBudget, signal }),
-      claimId ? readProfileClaim(claimId, signal).catch(() => null) : Promise.resolve(null),
+      claimId ? readProfileClaim(claimId, signal, revision).catch(() => null) : Promise.resolve(null),
     ]).then(([nextClaims, nextSpec, nextContext, linked]) => {
       if (signal.aborted) return;
       setClaims(nextClaims);
@@ -187,7 +224,7 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
       controller.abort();
       contextRequest.current?.abort();
     };
-  }, [purpose, claimId]);
+  }, [purpose, claimId, revision]);
 
   useEffect(() => {
     if (linkedClaim) document.getElementById(`claim-${linkedClaim.id}`)?.scrollIntoView();
@@ -307,7 +344,7 @@ function ProfileBody({ claimId }: { claimId: string | null }) {
               {context?.cursor && <button type="button" className={styles.button} disabled={paging}
                 onClick={() => void pageContext(context.cursor!)}>下一页上下文</button>}
             </div>
-            <ManualAnalysis claims={claims} />
+            <ManualAnalysis />
           </section>
         </div>
 

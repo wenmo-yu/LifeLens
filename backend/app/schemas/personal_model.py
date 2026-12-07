@@ -103,9 +103,10 @@ class StagePlanSelection(_Strict):
 
 
 class DecisionAnalysisSelection(_Strict):
-    """V406：围绕一条已保存决策的路径比较。"""
+    """V406/F403：围绕一条已保存决策的路径比较，周由账户周历确定。"""
 
     operation: Literal["decision_analysis"]
+    week: date
     decision_id: UUID
     claim_ids: list[UUID] = Field(default_factory=list, max_length=8)
     claim_versions: ClaimVersions = Field(default_factory=dict)
@@ -186,16 +187,32 @@ class PlanOutput(_Strict):
 class ManualInsight(_Strict):
     text: Note
     kind: Literal["observation", "hypothesis", "suggestion"]
-    source_ids: list[str] = Field(default_factory=list, max_length=6)
+    source_ids: list[str] = Field(min_length=1, max_length=6)
     rationale: Note = Field(default="依据不足，待补充", max_length=700)
     uncertainty: Note = Field(default="尚需用户确认", max_length=700)
     suggested_action: Note | None = None
 
 
-class ManualAnalysisOutput(_Strict):
-    facts: list[Note] = Field(default_factory=list, max_length=8)
+class ManualFact(_Strict):
+    """F402：事实由本地业务服务从授权快照构造，不由模型自由生成。"""
+
+    text: Note
+    source_id: str
+    source_type: Literal["record", "claim", "goal", "decision", "career", "ledger"]
+    label: str = Field(default="", max_length=200)
+
+
+class ManualModelOutput(_Strict):
+    """模型只产出洞察与未知项；模型给的 facts 字段一律忽略。"""
+
+    model_config = ConfigDict(extra="ignore")
+
     insights: list[ManualInsight] = Field(default_factory=list, max_length=5)
     unknowns: list[Note] = Field(default_factory=list, max_length=5)
+
+
+class ManualAnalysisOutput(ManualModelOutput):
+    facts: list[ManualFact] = Field(default_factory=list, max_length=12)
 
 
 class StageMilestone(_Strict):
@@ -224,18 +241,23 @@ class StagePlanOutput(_Strict):
     revisions: dict = Field(default_factory=dict)
     feasibility: dict = Field(default_factory=dict)
     unknowns: list[Note] = Field(default_factory=list, max_length=5)
+    adopted_option: int | None = None
+    adopted_title: str | None = None
+    adopted_plan_id: str | None = None
+    adopted_week: date | None = None
+    adopted_at: str | None = None
 
 
 class DecisionPath(_Strict):
     title: Note
-    benefits: Note = Field(default="", max_length=700)
-    costs: Note = Field(default="", max_length=700)
+    benefits: str = Field(default="", max_length=700)
+    costs: str = Field(default="", max_length=700)
     preconditions: list[Note] = Field(default_factory=list, max_length=5)
     risks: list[Note] = Field(default_factory=list, max_length=5)
-    reversibility: Note = Field(default="", max_length=500)
-    opportunity_cost: Note = Field(default="", max_length=500)
+    reversibility: str = Field(default="", max_length=500)
+    opportunity_cost: str = Field(default="", max_length=500)
     missing_info: list[Note] = Field(default_factory=list, max_length=5)
-    next_step: Note = Field(default="", max_length=700)
+    next_step: str = Field(default="", max_length=700)
 
 
 class DecisionAnalysisOutput(_Strict):
