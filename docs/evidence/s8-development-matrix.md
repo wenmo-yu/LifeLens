@@ -32,7 +32,7 @@
 | S826 | T90 | 账号清除新增表 | pass | purge 覆盖导入任务、暂存、父任务、覆盖、run-insight 与认知 |
 | S827 | T90/T91 | 助手/规划/复盘/导出联动 | partial | 复盘与来源检查接入；needs_revalidation 在助手/规划全链路拦截待专项 E2E |
 | S828 | T91 | 认知总览与审核统计 | partial | `/insights/overview` 返回真实状态/证据/会话计数；主题、账号、时间多维筛选未实现 |
-| S829 | T92 | 模型评测与等级 | blocked | 本机 qwen2.5:0.5b 未达质量门禁；200 片段留出集与真实模型评测未执行 |
+| S829 | T92 | 模型评测与等级 | partial | 200 合成片段、40 留出集、能力等级门禁与契约测试已建立；qwen2.5:0.5b 未达质量门禁，真实模型评测 blocked |
 | S830 | T93 | 快速采集 | partial | Web `/capture` 只保存本次主动输入，远程目标显式提示，无剪贴板监听；Tauri 托盘/快捷键未实现 |
 | S831 | T94 | 截图 OCR | partial | 无本地 OCR 依赖时明确 503 且不保存/上传图片；识别、校对与清理流程待依赖 |
 | S832 | T95 | 多源 EvidenceRef | partial | 解析 chat-insight/record/claim 并校验 owner 与当前状态；import-item/interview resolver 待补 |

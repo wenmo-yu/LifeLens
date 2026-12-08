@@ -523,6 +523,19 @@ async def control_analysis(
         raise _error(exc) from exc
 
 
+@router.get("/model-capabilities")
+async def model_capabilities(db: Session, authorization: Auth = None):
+    from app.evaluation import chat_insight_eval as evaluation
+
+    await personal_owner(db, authorization, "read")
+    try:
+        analysis._target()
+        available = True
+    except archive.ArchiveError:
+        available = False
+    return evaluation.capability(available)
+
+
 @router.get("/insights/overview")
 async def insights_overview(db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "read")
