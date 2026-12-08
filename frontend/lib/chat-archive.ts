@@ -24,6 +24,17 @@ export type ArchiveBatch = {
   id: string; account: string; time_zone: string; files: string[]; created_at: string;
   summary: Pick<ImportPreview, "new" | "duplicate" | "conflict" | "blocked">;
 };
+export type ImportJob = {
+  id: string; account: string; time_zone: string; status: string; filenames: string[];
+  byte_count: number; message_count: number; cursor: number; error: string | null;
+  revision: number; expires_at: string; created_at: string;
+  warnings: { file: string; reason: string }[];
+};
+export type StagedMessage = {
+  id: string; session_key: string; title: string; ordinal: number; sender: string | null;
+  sender_name: string | null; occurred_at: string | null; message_type: string; text: string;
+  reply_to: string | null; format: string; format_version: string; imported: boolean;
+};
 export type Conversation = {
   id: string; title: string; kind: ConversationKind; platform: string; account: string;
   self_confirmed: boolean; revision: number;
@@ -72,6 +83,24 @@ export function previewArchive(selection: ArchiveSelection) {
 }
 export function saveArchive(selection: ArchiveSelection, fingerprint: string, request_key: string) {
   return post<ArchiveBatch>("/conversations/imports", { selection, fingerprint, request_key });
+}
+export function createImportJob(form: FormData) {
+  return personalArchiveRequest<ImportJob>("/conversations/import-jobs", { method: "POST", body: form });
+}
+export function listImportJobs(offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<ImportJob[]>(`/conversations/import-jobs?offset=${offset}`, { signal });
+}
+export function readImportJob(id: string, signal?: AbortSignal) {
+  return personalArchiveRequest<ImportJob>(`/conversations/import-jobs/${id}`, { signal });
+}
+export function listStagedMessages(id: string, offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<{ total: number; next_offset: number | null; items: StagedMessage[] }>(
+    `/conversations/import-jobs/${id}/items?offset=${offset}`, { signal },
+  );
+}
+export function cancelImportJob(id: string, revision: number) {
+  return personalArchiveRequest<ImportJob>(`/conversations/import-jobs/${id}/cancel?revision=${revision}`,
+    { method: "POST" });
 }
 export function listArchiveBatches(offset: number, signal?: AbortSignal) {
   return personalArchiveRequest<ArchiveBatch[]>(`/conversations/imports?offset=${offset}`, { signal });

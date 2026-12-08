@@ -100,7 +100,99 @@ async def scan(request: Request, db: Session, authorization: Auth = None):
         raise
     except ValidationError as exc:
         raise HTTPException(422, "请填写本地账号标签和有效来源时区") from exc
+    except chats.ScanQuotaError as exc:
+        raise HTTPException(429, str(exc)) from exc
     except archive.ArchiveError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/conversations/import-jobs", status_code=201)
+async def create_import_job(request: Request, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "write")
+    limit = archive.MAX_BYTES + 1024 * 1024
+    size = 0
+
+    async def receive():
+        nonlocal size
+        message = await request.receive()
+        size += len(message.get("body", b""))
+        if size > limit:
+            raise MultiPartException("选定资料总量超过单次导入上限")
+        return message
+
+    bounded = Request(request.scope, receive)
+    try:
+        async with bounded.form(
+            max_files=archive.MAX_ENTRIES, max_fields=8, max_part_size=300_000
+        ) as form:
+            account = TypeAdapter(Name).validate_python(form.get("account"))
+            zone = TypeAdapter(Zone).validate_python(form.get("time_zone"))
+            key = TypeAdapter(UUID).validate_python(form.get("request_key"))
+            pasted, title = form.get("pasted", ""), form.get("title", "")
+            if not isinstance(pasted, str) or not isinstance(title, str) or len(pasted) > 65_000:
+                raise HTTPException(422, "粘贴文本或会话名超过单次上限")
+            uploads = [value for value in form.getlist("files") if isinstance(value, UploadFile)]
+            if not uploads and not pasted.strip():
+                raise HTTPException(422, "请选择聊天文件或粘贴聊天文字")
+            if sum(file.size or 0 for file in uploads) > archive.MAX_BYTES:
+                raise HTTPException(413, "所选文件总量超过 48 MiB")
+            inputs = []
+            for file in uploads:
+                name = PurePath((file.filename or "未命名").replace(chr(92), "/")).name[:200]
+                inputs.append((name, file.file))
+            if pasted.strip():
+                inputs.append(("手动粘贴.txt", io.BytesIO(pasted.encode())))
+            return await chats.create_import_job(
+                db, owner, account, zone, str(key), inputs, title
+            )
+    except (HTTPException, MultiPartException) as exc:
+        if size > limit:
+            raise HTTPException(413, "选定资料总量超过单次导入上限") from exc
+        raise
+    except ValidationError as exc:
+        raise HTTPException(422, "请填写账号标签、有效时区和请求标识") from exc
+    except archive.ArchiveError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/conversations/import-jobs")
+async def list_import_jobs(
+    db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 20
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await chats.job_page(db, owner, offset, limit)
+
+
+@router.get("/conversations/import-jobs/{identifier}")
+async def get_import_job(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return chats.job_view(await chats.owned_job(db, owner, str(identifier)))
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/conversations/import-jobs/{identifier}/items")
+async def get_import_job_items(
+    identifier: UUID, db: Session, authorization: Auth = None,
+    offset: Offset = 0, limit: Limit = 50,
+):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await chats.staged_page(db, owner, str(identifier), offset, limit)
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/conversations/import-jobs/{identifier}/cancel")
+async def cancel_import_job(
+    identifier: UUID, db: Session, authorization: Auth = None,
+    revision: Annotated[int, Query(ge=1)] = 1,
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        return await chats.cancel_import_job(db, owner, str(identifier), revision)
+    except (LookupError, archive.ArchiveError) as exc:
         raise _error(exc) from exc
 
 

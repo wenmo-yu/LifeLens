@@ -4,9 +4,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
+import { personalApiTarget } from "@/lib/api";
 import {
-  conversationLabels, describe, discardScan, formatChatTime, listScanned, localZone, messageLabels,
-  previewArchive, saveArchive, scanFiles, type ArchiveBatch, type ArchiveSelection, type ImportPreview,
+  cancelImportJob, conversationLabels, describe, discardScan, formatChatTime, listImportJobs,
+  listScanned, localZone, messageLabels, previewArchive, saveArchive, scanFiles,
+  type ArchiveBatch, type ArchiveSelection, type ImportJob, type ImportPreview,
   type Scan, type ScannedSession,
 } from "@/lib/chat-archive";
 import styles from "../../records/records.module.css";
@@ -27,7 +29,8 @@ function Wizard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dropped, setDropped] = useState<File[]>([]);
-  const [mode, setMode] = useState<"files" | "paste">("files");
+  const [mode, setMode] = useState<"files" | "paste" | "screenshot">("files");
+  const target = personalApiTarget();
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -65,7 +68,16 @@ function Wizard() {
 
   return <>
     <p>选择你有权整理的可读存档，或从微信手动复制一段文字。所选内容会发到当前 LifeLens 工作区解析。</p>
-    <p>直接连接微信和读取官方备份暂未开放。存档覆盖范围取决于你提供的资料。</p>
+    <p>直接连接微信和读取官方备份暂未开放。存档覆盖范围取决于你提供的资料；联系人和日期选择只来自你导入的这份资料，不代表微信完整账号。</p>
+    <ol className={styles.list}>
+      <li>第一步：选择可读存档、手动复制的文字，或稍后启用的截图入口。</li>
+      <li>第二步：核对本人标识、群聊与时间范围；未确认身份只归档，不参与分析。</li>
+      <li>第三步：预览本次范围后确认归档，再选择会话安排分析。</li>
+    </ol>
+    {target.remote && <p role="alert" className={styles.error}>
+      当前工作区为远程地址（{target.label}）。开始扫描即表示你确认把所选文件上传到该服务器；如需全程本机处理，请切换到本地桌面工作区。
+    </p>}
+    <p><a href="/samples/synthetic-chat.csv" download>下载虚构样例 CSV</a> · 样例内容为模拟数据，请勿当作真实聊天或与真实档案合并。</p>
     <div className={styles.actions}><Link href="/conversations">会话与来源管理</Link>
       <Link href="/import">ChatGPT 与其他资料</Link></div>
     {scan ? <SelectScope scan={scan} onSaved={setSaved} onReset={() => {
@@ -76,8 +88,10 @@ function Wizard() {
       <h2>选择来源</h2>
       <form className={styles.form} onSubmit={(event) => void start(event)}>
         <label>导入方式<select value={mode} onChange={(event) => {
-          setMode(event.target.value === "paste" ? "paste" : "files");
-        }}><option value="files">可读聊天存档</option><option value="paste">手动粘贴聊天</option></select></label>
+          setMode(event.target.value === "screenshot" ? "screenshot"
+            : event.target.value === "paste" ? "paste" : "files");
+        }}><option value="files">有聊天存档</option><option value="paste">从微信主动复制</option>
+          <option value="screenshot">聊天截图（本地 OCR 待启用）</option></select></label>
         <label>本地账号标签<input name="account" required maxLength={120} placeholder="例如，常用微信" /></label>
         <label>来源时区<input name="time_zone" required maxLength={128} defaultValue={localZone()} /></label>
         {mode === "files" ? <>
@@ -92,16 +106,47 @@ function Wizard() {
             <p>也可以拖入文件。支持 ChatLab JSON/JSONL、CSV、UTF-8 文本和受限 ZIP。</p>
             {!!dropped.length && <p>{dropped.length} 个拖入文件待扫描。</p>}
           </div>
-        </> : <>
+        </> : mode === "paste" ? <>
           <label>会话名称<input name="title" maxLength={200} placeholder="例如，与学习伙伴的对话" /></label>
           <label>粘贴聊天文字<textarea name="pasted" rows={9} required maxLength={65_000} /></label>
-          <p>复制内容如缺少时间或稳定发送者标识，可归档为待核对对话。</p>
+          <p>复制内容如缺少时间或稳定发送者标识，可归档为待核对对话；下一步可把显示名标注为本人。不会监听剪贴板。</p>
+        </> : <>
+          <p role="status">截图入口需要本地 OCR 依赖，当前不可用。你仍可使用文件或主动复制入口。</p>
         </>}
-        <button type="submit" disabled={busy}>{busy ? "正在扫描…" : "扫描所选资料"}</button>
+        <button type="submit" disabled={busy || mode === "screenshot"}>
+          {busy ? "正在扫描…" : "扫描所选资料"}
+        </button>
       </form>
       {error && <p role="alert" className={styles.error}>{error}</p>}
     </section>}
+    <ImportJobPanel />
   </>;
+}
+
+function ImportJobPanel() {
+  const [jobs, setJobs] = useState<ImportJob[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void listImportJobs(0, controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setJobs(rows);
+    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
+    return () => controller.abort();
+  }, []);
+  if (!jobs.length && !error) return null;
+  return <section className={styles.panel} aria-label="持久化导入任务">
+    <h2>导入任务</h2>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    <ul className={styles.list}>{jobs.map((job) => <li key={job.id}>
+      {job.account} · {job.status} · {job.message_count} 条 · {job.filenames.join("、")}
+      {!["completed", "cancelled", "expired"].includes(job.status) &&
+        <button type="button" className="secondary" onClick={() => {
+          void cancelImportJob(job.id, job.revision).then((updated) => {
+            setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
+          }).catch((failure) => setError(describe(failure)));
+        }}>取消</button>}
+    </li>)}</ul>
+  </section>;
 }
 
 function SelectScope({ scan, onSaved, onReset }: {
@@ -116,6 +161,9 @@ function SelectScope({ scan, onSaved, onReset }: {
   const [total, setTotal] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [includeUndated, setIncludeUndated] = useState(true);
   const [prepared, setPrepared] = useState<{ preview: ImportPreview; selection: ArchiveSelection; key: string }>();
   const filterForm = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -133,8 +181,8 @@ function SelectScope({ scan, onSaved, onReset }: {
     const selection = {
       scan_id: scan.id, sessions: choices.map((item) => item.key),
       selves: Object.fromEntries(choices.flatMap((item) => selves[item.key] ? [[item.key, selves[item.key]]] : [])),
-      since: String(form.get("since") || "") || null, until: String(form.get("until") || "") || null,
-      include_undated: form.has("unknown"), kinds: form.getAll("message_kind").map(String),
+      since: since || null, until: until || null,
+      include_undated: includeUndated, kinds: form.getAll("message_kind").map(String),
       include_groups: form.has("groups"),
     };
     setBusy(true);
@@ -200,9 +248,12 @@ function SelectScope({ scan, onSaved, onReset }: {
             {item.participants.map(({ id, name }) => <option value={id} key={id}>{name} · {id}</option>)}
           </select>
         </label>)}
-        <label>开始日期<input type="date" name="since" /></label>
-        <label>结束日期<input type="date" name="until" /></label>
-        <label className={styles.choice}><input type="checkbox" name="unknown" defaultChecked />包含日期未知的消息</label>
+        <label>开始日期<input type="date" name="since" value={since}
+          onChange={(event) => { setSince(event.target.value); setIncludeUndated(false); }} /></label>
+        <label>结束日期<input type="date" name="until" value={until}
+          onChange={(event) => { setUntil(event.target.value); setIncludeUndated(false); }} /></label>
+        <label className={styles.choice}><input type="checkbox" name="unknown" checked={includeUndated}
+          onChange={(event) => setIncludeUndated(event.target.checked)} />包含日期未知的消息（指定日期后默认排除）</label>
         {choices.some((item) => item.kind === "group") &&
           <label className={styles.choice}><input type="checkbox" name="groups" required />确认归档选中的群聊</label>}
         <label>消息类型（空选表示全部）

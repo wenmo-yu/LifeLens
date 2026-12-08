@@ -15,12 +15,20 @@ from app.models.chat_archive import ChatArchiveBatch as Batch
 from app.models.chat_archive import ChatArchiveLink as Link
 from app.models.chat_archive import ChatArchiveMessage as Message
 from app.models.chat_archive import ChatArchiveSession as Conversation
+from app.models.chat_archive import ChatImportJob as ImportJob
+from app.models.chat_archive import ChatImportStagedMessage as StagedMessage
 from app.runtime.store import check_write_scope
 from app.schemas.chat_archive import ArchiveConfirm, ArchiveSelection, ChatWindow
 
 SCAN_TTL = timedelta(minutes=10)
+SCAN_LIMIT_PER_OWNER = 2
+SCAN_LIMIT_TOTAL = 8
 SCANS: dict[str, "Scan"] = {}
 SCAN_LOCK = Lock()
+
+
+class ScanQuotaError(archive.ArchiveError):
+    """The bounded in-memory preview pool is full; never evict another owner's work."""
 
 
 @dataclass(slots=True)
@@ -91,8 +99,11 @@ def create_scan(
     expires = datetime.now(UTC) + SCAN_TTL
     with SCAN_LOCK:
         clean_scans()
-        while len(SCANS) >= 2:
-            del SCANS[next(iter(SCANS))]
+        owned = [key for key, value in SCANS.items() if value.owner == owner]
+        if len(owned) >= SCAN_LIMIT_PER_OWNER:
+            raise ScanQuotaError("当前账号有两个未完成的预览，请先完成或等待过期")
+        if len(SCANS) >= SCAN_LIMIT_TOTAL:
+            raise ScanQuotaError("预览任务已满，请稍后重试")
         SCANS[identifier] = Scan(owner, account, ZoneInfo(zone), names, warnings, sessions, expires)
     return {
         "id": identifier,
@@ -358,6 +369,10 @@ async def commit(db: AsyncSession, owner: str, data: ArchiveConfirm) -> dict:
                             "text": row.text,
                             "stable_id": row.stable,
                             "content_hash": row_hash,
+                            "external_id": row.external_id,
+                            "reply_to": row.reply_to,
+                            "format": row.format or "unknown",
+                            "format_version": row.format_version or "unknown",
                             "forgotten": False,
                         }
                     )
@@ -370,6 +385,205 @@ async def commit(db: AsyncSession, owner: str, data: ArchiveConfirm) -> dict:
     await db.commit()
     discard_scan(owner, str(data.selection.scan_id))
     return _batch(batch)
+
+
+async def create_import_job(
+    db: AsyncSession,
+    owner: str,
+    account: str,
+    zone: str,
+    request_key: str,
+    inputs: list[tuple[str, BinaryIO]],
+    title: str,
+) -> dict:
+    """Parse bounded inputs into durable, owner-scoped staging without touching SCANS."""
+    await check_write_scope(db, owner)
+    sessions: dict[str, archive.Conversation] = {}
+    names: list[str] = []
+    hashes: list[str] = []
+    total_bytes = total_messages = text_bytes = 0
+    warnings: list[dict] = []
+    for filename, data in inputs:
+        try:
+            size, sha = archive.size_and_hash(data)
+            total_bytes += size
+            if total_bytes > archive.MAX_BYTES:
+                raise archive.ArchiveError("全部文件体积超过单次导入上限")
+            parsed = archive.parse(filename, data, ZoneInfo(zone), title)
+            text_bytes += sum(len(row.text.encode()) for item in parsed for row in item.messages)
+            if text_bytes > archive.MAX_BYTES:
+                raise archive.ArchiveError("解析后正文总量超过单次导入上限")
+            total_messages += sum(len(item.messages) for item in parsed)
+            if total_messages > archive.MAX_MESSAGES:
+                raise archive.ArchiveError("全部文件消息数超过单次导入上限")
+            names.append(filename)
+            hashes.append(sha)
+            for item in parsed:
+                if not item.messages:
+                    continue
+                current = sessions.get(item.key)
+                if current is None:
+                    sessions[item.key] = item
+                else:
+                    current.participants.update(item.participants)
+                    current.messages.extend(item.messages)
+        except archive.ArchiveError as exc:
+            warnings.append({"file": filename, "reason": str(exc)})
+    if not sessions:
+        raise archive.ArchiveError(warnings[0]["reason"] if warnings else "未找到可以导入的聊天")
+    source_hash = archive.digest(owner, account, list(zip(names, hashes, strict=True)))
+    prior = await db.scalar(
+        select(ImportJob).where(ImportJob.user_id == owner, ImportJob.request_key == request_key)
+    )
+    if prior is not None:
+        if prior.source_hash != source_hash:
+            raise archive.ArchiveError("该导入请求已用于其他资料")
+        return job_view(prior, warnings)
+    now = datetime.now(UTC)
+    job = ImportJob(
+        id=str(uuid4()),
+        user_id=owner,
+        request_key=request_key,
+        account=account,
+        time_zone=zone,
+        source_hash=source_hash,
+        status="ready_for_review",
+        filenames=names,
+        byte_count=total_bytes,
+        message_count=total_messages,
+        cursor=0,
+        error=None,
+        revision=1,
+        expires_at=now + timedelta(days=7),
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(job)
+    await db.flush()
+    for session in sessions.values():
+        seen: set[str] = set()
+        for ordinal, row in enumerate(session.messages):
+            if row.key in seen:
+                continue
+            seen.add(row.key)
+            db.add(
+                StagedMessage(
+                    id=str(uuid4()),
+                    job_id=job.id,
+                    user_id=owner,
+                    ordinal=ordinal,
+                    session_key=session.key,
+                    title=session.title,
+                    kind=session.kind,
+                    platform=session.platform,
+                    sender=row.sender,
+                    sender_name=row.name,
+                    occurred_at=row.instant,
+                    message_type=row.kind,
+                    text=row.text,
+                    stable_id=row.stable,
+                    source_key=row.key,
+                    content_hash=_content(row),
+                    external_id=row.external_id,
+                    reply_to=row.reply_to,
+                    format=row.format or "unknown",
+                    format_version=row.format_version or "unknown",
+                    locator=row.locator,
+                    imported=False,
+                )
+            )
+    await db.commit()
+    return job_view(job, warnings)
+
+
+def job_view(row: ImportJob, warnings: list[dict] | None = None) -> dict:
+    return {
+        "id": row.id,
+        "account": row.account,
+        "time_zone": row.time_zone,
+        "status": row.status,
+        "filenames": row.filenames,
+        "byte_count": row.byte_count,
+        "message_count": row.message_count,
+        "cursor": row.cursor,
+        "error": row.error,
+        "revision": row.revision,
+        "expires_at": utc(row.expires_at),
+        "created_at": utc(row.created_at),
+        "warnings": warnings or [],
+    }
+
+
+async def job_page(db: AsyncSession, owner: str, offset: int, limit: int) -> list[dict]:
+    rows = await db.scalars(
+        select(ImportJob)
+        .where(ImportJob.user_id == owner)
+        .order_by(ImportJob.created_at.desc(), ImportJob.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [job_view(row) for row in rows]
+
+
+async def owned_job(db: AsyncSession, owner: str, identifier: str) -> ImportJob:
+    row = await db.get(ImportJob, identifier, populate_existing=True)
+    if row is None or row.user_id != owner:
+        raise LookupError("找不到该导入任务")
+    return row
+
+
+async def staged_page(
+    db: AsyncSession, owner: str, identifier: str, offset: int, limit: int
+) -> dict:
+    job = await owned_job(db, owner, identifier)
+    total = await db.scalar(
+        select(func.count()).where(StagedMessage.job_id == job.id)
+    ) or 0
+    rows = await db.scalars(
+        select(StagedMessage)
+        .where(StagedMessage.job_id == job.id)
+        .order_by(StagedMessage.session_key, StagedMessage.ordinal)
+        .offset(offset)
+        .limit(limit)
+    )
+    return {
+        "total": total,
+        "next_offset": offset + limit if offset + limit < total else None,
+        "items": [
+            {
+                "id": row.id,
+                "session_key": row.session_key,
+                "title": row.title,
+                "ordinal": row.ordinal,
+                "sender": row.sender,
+                "sender_name": row.sender_name,
+                "occurred_at": utc(row.occurred_at),
+                "message_type": row.message_type,
+                "text": row.text,
+                "reply_to": row.external_id if row.reply_to is None else row.reply_to,
+                "format": row.format,
+                "format_version": row.format_version,
+                "imported": row.imported,
+            }
+            for row in rows
+        ],
+    }
+
+
+async def cancel_import_job(db: AsyncSession, owner: str, identifier: str, revision: int) -> dict:
+    await check_write_scope(db, owner)
+    job = await owned_job(db, owner, identifier)
+    if job.revision != revision:
+        raise archive.ArchiveError("导入任务已变化，请刷新后重试")
+    if job.status in ("completed", "cancelled", "expired"):
+        raise archive.ArchiveError("该导入任务已经结束")
+    job.status, job.revision, job.error = "cancelled", job.revision + 1, "用户取消"
+    job.updated_at = datetime.now(UTC)
+    await db.execute(
+        delete(StagedMessage).where(StagedMessage.job_id == job.id)
+    )
+    await db.commit()
+    return job_view(job)
 
 
 def _batch(row: Batch) -> dict:
@@ -446,6 +660,9 @@ def message_view(row: Message, session: Conversation) -> dict:
         "self": bool(row.sender and row.sender == session.self_sender),
         "occurred_at": utc(row.occurred_at),
         "stable_id": row.stable_id,
+        "external_id": row.external_id,
+        "reply_to": row.reply_to,
+        "format": row.format,
     }
 
 

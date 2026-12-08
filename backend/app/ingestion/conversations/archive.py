@@ -47,6 +47,10 @@ class Message:
     text: str
     stable: bool
     locator: str
+    external_id: str | None = None
+    reply_to: str | None = None
+    format: str = ""
+    format_version: str = ""
 
 
 @dataclass(slots=True)
@@ -137,6 +141,10 @@ def _add(session: Conversation, raw: dict, sha: str, filename: str, index: int, 
             text,
             bool(identifier),
             f"{filename[:205]}:{index}",
+            identifier or None,
+            label(raw.get("reply_to") or raw.get("reply")) or None,
+            label(raw.get("format"), 32),
+            label(raw.get("format_version"), 32),
         )
     )
 
@@ -190,6 +198,8 @@ def _chatlab(header: dict, rows, sha: str, filename: str, zone: ZoneInfo) -> lis
                     "kind": row.get("type"),
                     "text": row.get("content"),
                     "reply": row.get("replyToMessageId"),
+                    "format": "chatlab",
+                    "format_version": str(version.get("version")),
                 },
                 sha,
                 filename,
@@ -245,6 +255,8 @@ def _lifelens(header: dict, rows, sha: str, filename: str, zone: ZoneInfo) -> li
                     "kind": row.get("message_type"),
                     "text": row.get("text"),
                     "reply": row.get("reply_to"),
+                    "format": "lifelens",
+                    "format_version": "v1",
                 },
                 sha,
                 filename,
@@ -291,6 +303,8 @@ def _csv(lines, sha: str, filename: str, zone: ZoneInfo) -> list[Conversation]:
                 "kind": row.get("message_type") or "text",
                 "text": row.get("text"),
                 "reply": row.get("reply_to"),
+                "format": "csv",
+                "format_version": "v1",
             },
             sha,
             filename,
@@ -314,13 +328,25 @@ def _text(lines, sha: str, filename: str, zone: ZoneInfo, title: str) -> list[Co
             if current:
                 _add(session, current, sha, filename, index, zone)
             instant, name, text = match.groups()
-            # A display label in pasted text is never an authoritative sender identifier.
-            current = {"name": name.strip(), "time": instant, "kind": "text", "text": text}
+            # A display label is a local candidate, never an authoritative platform identity.
+            display = name.strip()
+            current = {
+                "sender": "local:" + digest("local-sender", display),
+                "name": display,
+                "time": instant,
+                "kind": "text",
+                "text": text,
+                "format": "pasted-text",
+                "format_version": "v1",
+            }
             index = number
         elif current:
             current["text"] += "\n" + value
         elif value.strip():
-            current = {"kind": "text", "text": value}
+            current = {
+                "kind": "text", "text": value,
+                "format": "pasted-text", "format_version": "v1",
+            }
             index = number
         if len(current.get("text", "")) > MAX_TEXT:
             raise ArchiveError("一段文本过长，请分段粘贴或使用结构化存档")

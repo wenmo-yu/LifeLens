@@ -37,6 +37,8 @@ class ChatArchiveSession(Base):
     platform: Mapped[str] = mapped_column(String(32))
     participants: Mapped[dict] = mapped_column(JSON)
     self_sender: Mapped[str | None] = mapped_column(String(200))
+    identity_revision: Mapped[int] = mapped_column(default=0)
+    account_id: Mapped[str | None] = mapped_column(String(36))
     revision: Mapped[int]
 
 
@@ -57,7 +59,66 @@ class ChatArchiveMessage(Base):
     kind: Mapped[str] = mapped_column(String(16))
     stable_id: Mapped[bool]
     content_hash: Mapped[str] = mapped_column(String(64))
+    external_id: Mapped[str | None] = mapped_column(String(200))
+    reply_to: Mapped[str | None] = mapped_column(String(200))
+    format: Mapped[str | None] = mapped_column(String(32))
+    format_version: Mapped[str | None] = mapped_column(String(32))
     forgotten: Mapped[bool] = mapped_column(default=False, index=True)
+
+
+class ChatImportJob(Base):
+    """Durable, owner-scoped import staging job independent of the in-memory scan pool."""
+
+    __tablename__ = "chat_import_jobs"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    request_key: Mapped[str] = mapped_column(String(36))
+    account: Mapped[str] = mapped_column(String(120))
+    time_zone: Mapped[str] = mapped_column(String(128))
+    source_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    filenames: Mapped[list] = mapped_column(JSON)
+    byte_count: Mapped[int]
+    message_count: Mapped[int]
+    cursor: Mapped[int]
+    error: Mapped[str | None] = mapped_column(String(250))
+    revision: Mapped[int]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ChatImportStagedMessage(Base):
+    __tablename__ = "chat_import_staged_messages"
+    __table_args__ = (
+        UniqueConstraint("job_id", "source_key"),
+        Index("ix_chat_import_staged_session", "job_id", "session_key", "ordinal"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("chat_import_jobs.id"), index=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    ordinal: Mapped[int]
+    session_key: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(16))
+    platform: Mapped[str] = mapped_column(String(32))
+    sender: Mapped[str | None] = mapped_column(String(200))
+    sender_name: Mapped[str | None] = mapped_column(String(200))
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    message_type: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(Text)
+    stable_id: Mapped[bool]
+    source_key: Mapped[str] = mapped_column(String(64))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    external_id: Mapped[str | None] = mapped_column(String(200))
+    reply_to: Mapped[str | None] = mapped_column(String(200))
+    format: Mapped[str] = mapped_column(String(32))
+    format_version: Mapped[str] = mapped_column(String(32))
+    locator: Mapped[str] = mapped_column(String(255))
+    imported: Mapped[bool] = mapped_column(default=False, index=True)
 
 
 class ChatArchiveLink(Base):

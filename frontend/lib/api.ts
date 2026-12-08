@@ -6,6 +6,13 @@ import {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100/api/v1";
 export const SESSION_CHANGE = "lifelens-session-change";
+
+export function personalApiTarget(): { remote: boolean; label: string } {
+  if (typeof window === "undefined") return { remote: false, label: "本地工作区" };
+  const server = desktopServer();
+  const remote = Boolean(server && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/.test(server));
+  return { remote, label: server || "本地工作区" };
+}
 const SESSION_STORAGE_KEY = "lifelens_access_token";
 let requestScope = new AbortController();
 
