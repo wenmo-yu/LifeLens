@@ -876,6 +876,14 @@ async def _store_candidates(
                 statement=quote,
                 limitation=_support_limitation(entry.kind, quote),
                 status="needs_review",
+                level="self_report",
+                temporal_scope="未确认适用范围",
+                scene_scope="所选聊天片段",
+                observed_from=archives.utc(original.occurred_at),
+                observed_to=archives.utc(original.occurred_at),
+                last_supported_at=datetime.now(UTC),
+                evidence_revision=1,
+                counter_evidence_count=0,
                 revision=1,
                 history=[],
                 created_at=datetime.now(UTC),
@@ -896,6 +904,10 @@ async def _store_candidates(
             )
             await db.flush()
             added = True
+        if added and not created:
+            insight.evidence_revision += 1
+        if added or created:
+            insight.last_supported_at = datetime.now(UTC)
         effect = "created" if created else "evidence_added" if added else "reused"
         if effects.get(insight.id) in ("created", "evidence_added"):
             effect = effects[insight.id]
@@ -1160,6 +1172,11 @@ def insight_view(row: Insight, count: int) -> dict:
         "statement": row.statement,
         "limitation": row.limitation,
         "status": row.status,
+        "level": row.level or "self_report",
+        "temporal_scope": row.temporal_scope,
+        "scene_scope": row.scene_scope,
+        "evidence_revision": row.evidence_revision,
+        "counter_evidence_count": row.counter_evidence_count,
         "revision": row.revision,
         "claim_id": row.claim_id,
         "targets": row.targets or [],
@@ -1273,7 +1290,7 @@ async def decide(db: AsyncSession, owner: str, key: str, data: InsightDecision) 
     row = await owned_insight(db, owner, key)
     if row.revision != data.revision or row.status == "withdrawn":
         raise ArchiveError("认知已更新或撤回，请重新读取")
-    if row.status != "needs_review" and data.status != "withdrawn":
+    if row.status not in ("needs_review", "needs_revalidation") and data.status != "withdrawn":
         raise ArchiveError("已审核认知可撤回，档案陈述可在档案页面修订")
     count = await db.scalar(select(func.count()).where(Citation.insight_id == row.id)) or 0
     statement = row.statement if data.statement is None else data.statement.strip()
@@ -1375,13 +1392,38 @@ async def withdraw_evidence(db: AsyncSession, owner: str, message_ids: list[str]
         select(Insight).where(Insight.user_id == owner, Insight.id.in_(sources))
     )
     for row in rows:
+        await db.execute(
+            delete(Citation).where(
+                Citation.insight_id == row.id, Citation.message_id.in_(message_ids)
+            )
+        )
+        await db.execute(
+            update(Coverage).where(Coverage.message_id.in_(message_ids)).values(status="stale")
+        )
+        remaining = await db.scalar(select(func.count()).where(Citation.insight_id == row.id)) or 0
+        row.revision += 1
+        row.evidence_revision += 1
+        if remaining:
+            # Keep the still-valid evidence but suspend the old conclusion until
+            # the user reviews whether the remaining support still implies it.
+            row.status = "needs_revalidation"
+            row.history = [
+                *row.history,
+                {
+                    "revision": row.revision - 1,
+                    "status": "suspended",
+                    "reason": "部分原文证据已失效",
+                    "known_at": datetime.now(UTC).isoformat(),
+                },
+            ]
+            if row.claim_id:
+                await profile.flag_source_claims(db, owner, "chat-insight:" + row.id)
+            continue
         await _forget_targets(db, owner, row)
         if row.claim_id:
             await profile.withdraw_source_claims(db, owner, "chat-insight:" + row.id)
         row.status, row.statement, row.history, row.claim_id = "withdrawn", "", [], None
         row.topic_key = row.stance = None
-        row.revision += 1
-        await db.execute(delete(Citation).where(Citation.insight_id == row.id))
     affected = select(Message.session_id).where(Message.id.in_(message_ids))
     runs = await db.scalars(select(Run).where(Run.user_id == owner, Run.session_id.in_(affected)))
     vanished = set(message_ids)

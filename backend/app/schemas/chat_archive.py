@@ -91,7 +91,7 @@ class AnalysisConfirm(StrictModel):
 
 class InsightDecision(StrictModel):
     revision: int = Field(ge=1)
-    status: Literal["confirmed", "rejected", "withdrawn"]
+    status: Literal["confirmed", "rejected", "withdrawn", "needs_revalidation"]
     statement: str | None = Field(default=None, max_length=700)
     purposes: list[Literal["self", "planning", "export"]] = Field(
         default_factory=list, max_length=3

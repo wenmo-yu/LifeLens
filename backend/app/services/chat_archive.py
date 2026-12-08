@@ -817,7 +817,11 @@ async def _forget_messages(
 
 async def purge(db: AsyncSession, owner: str) -> None:
     from app.models.chat_archive import (
+        ChatAnalysisCoverage,
+        ChatAnalysisJob,
+        ChatAnalysisJobSession,
         ChatAnalysisRun,
+        ChatAnalysisRunInsight,
         ChatAnalysisShard,
         ChatInsight,
         ChatInsightCitation,
@@ -825,13 +829,20 @@ async def purge(db: AsyncSession, owner: str) -> None:
 
     tasks = select(ChatAnalysisRun.id).where(ChatAnalysisRun.user_id == owner)
     insights = select(ChatInsight.id).where(ChatInsight.user_id == owner)
+    jobs = select(ChatAnalysisJob.id).where(ChatAnalysisJob.user_id == owner)
     sources = select(Batch.id).where(Batch.user_id == owner)
     sessions = select(Conversation.id).where(Conversation.user_id == owner)
     for query in (
         delete(ChatInsightCitation).where(ChatInsightCitation.insight_id.in_(insights)),
+        delete(ChatAnalysisRunInsight).where(ChatAnalysisRunInsight.run_id.in_(tasks)),
         delete(ChatInsight).where(ChatInsight.user_id == owner),
         delete(ChatAnalysisShard).where(ChatAnalysisShard.run_id.in_(tasks)),
+        delete(ChatAnalysisCoverage).where(ChatAnalysisCoverage.user_id == owner),
+        delete(ChatAnalysisJobSession).where(ChatAnalysisJobSession.job_id.in_(jobs)),
         delete(ChatAnalysisRun).where(ChatAnalysisRun.user_id == owner),
+        delete(ChatAnalysisJob).where(ChatAnalysisJob.user_id == owner),
+        delete(StagedMessage).where(StagedMessage.user_id == owner),
+        delete(ImportJob).where(ImportJob.user_id == owner),
         delete(Link).where(Link.batch_id.in_(sources)),
         delete(Message).where(Message.session_id.in_(sessions)),
         delete(Batch).where(Batch.user_id == owner),

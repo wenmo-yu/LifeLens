@@ -22,4 +22,13 @@
 | S816 | T86 | run-insight 多对多与 revision | partial | 新增 run-insight 关系与 effect 记录；同一 run 多 shard 合并记录，细粒度 shard 效果待补 |
 | S817 | T87 | 增量覆盖 | pass | 30 秒处理回执与 incremental 预览跳过已覆盖消息 |
 | S818 | T87 | no_candidate 与失败区分 | pass | 覆盖状态含 completed/no_candidate/failed/unknown，测试验证 no_candidate |
-| S819–S835 | T88–T96 | 综合、生命周期、联动、评测与 P1 | blocked | 待对应工作包实施；不以空页面冒充完成 |
+| S819 | T88 | 注入/错归属/第三方拒绝 | pass | 沿用 S7 的本人身份与精确引句强校验 |
+| S820 | T88 | 多证据汇总与反例 | partial | 本地确定性汇总需 2 条独立原文并标记为 observation；模型驱动语义综合与自动反例召回未实现 |
+| S821 | T89 | 历史/当前/否定区分 | partial | 认知层新增 temporal_scope、level；字面相反主题可回看，跨时间语义变化判定未实现 |
+| S822 | T89 | 双时间与用途校验 | partial | 确认仍走现有 claim 版本与用途；用户编辑后的语义越界检测未新增 |
+| S823 | T89 | 周期快照与 freshness | pass | SQL 窗口直接过滤消息日期，旧周期认知不再受最近 48/50 限制；freshness 含 chat_insights |
+| S824 | T90 | 多批来源撤回 | pass | 重叠批次保留共享消息，S7 回归通过 |
+| S825 | T90 | 部分证据删除重核 | pass | `test_chat_lifecycle_s8.py`：剩余引用保留、状态 needs_revalidation、任务与覆盖失效 |
+| S826 | T90 | 账号清除新增表 | pass | purge 覆盖导入任务、暂存、父任务、覆盖、run-insight 与认知 |
+| S827 | T90/T91 | 助手/规划/复盘/导出联动 | partial | 复盘与来源检查接入；needs_revalidation 在助手/规划全链路拦截待专项 E2E |
+| S828–S835 | T91–T96 | 认知中心、评测与 P1 | blocked | 待对应工作包实施；不以空页面冒充完成 |

@@ -271,6 +271,14 @@ class ChatInsight(Base):
     statement: Mapped[str] = mapped_column(Text)
     limitation: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20))
+    level: Mapped[str] = mapped_column(String(20), default="self_report")
+    temporal_scope: Mapped[str | None] = mapped_column(String(120))
+    scene_scope: Mapped[str | None] = mapped_column(String(120))
+    observed_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observed_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_supported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evidence_revision: Mapped[int] = mapped_column(default=1)
+    counter_evidence_count: Mapped[int] = mapped_column(default=0)
     revision: Mapped[int]
     claim_id: Mapped[str | None] = mapped_column(String(36))
     targets: Mapped[list | None] = mapped_column(JSON)
@@ -289,3 +297,4 @@ class ChatInsightCitation(Base):
     )
     start: Mapped[int]
     end: Mapped[int]
+    role: Mapped[str] = mapped_column(String(16), default="support")

@@ -75,6 +75,8 @@ export type CoverageItem = {
 };
 export type Insight = {
   id: string; kind: string; statement: string; limitation: string; status: string; revision: number;
+  level?: string; temporal_scope?: string | null; scene_scope?: string | null;
+  evidence_revision?: number; counter_evidence_count?: number;
   claim_id: string | null; evidence_count: number; targets: { kind: string; id: string }[];
   history: { revision: number; statement: string; status: string; known_at: string }[];
 };
@@ -187,6 +189,17 @@ export function listCoverage(offset: number, signal?: AbortSignal) {
   return personalArchiveRequest<{
     total: number; next_offset: number | null; items: CoverageItem[];
   }>(`/analysis/coverage?offset=${offset}`, { signal });
+}
+export function synthesizeTopic(topicKey: string) {
+  return post<{ status: string; id: string; level: string; evidence_count: number }>(
+    `/insights/topics/${encodeURIComponent(topicKey)}/synthesize`, {},
+  );
+}
+export function listSynthesis(offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<{
+    total: number; next_offset: number | null;
+    items: { id: string; statement: string; status: string; level: string; topic_key: string }[];
+  }>(`/insights/synthesis?offset=${offset}`, { signal });
 }
 export function listInsights(status: string, offset: number, signal?: AbortSignal) {
   return personalArchiveRequest<Insight[]>(`/insights?status=${status}&offset=${offset}`, { signal });

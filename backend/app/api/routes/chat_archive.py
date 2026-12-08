@@ -36,6 +36,7 @@ from app.schemas.chat_archive import (
 )
 from app.services import chat_analysis as analysis
 from app.services import chat_archive as chats
+from app.services import chat_insight_synthesis as synthesis
 from app.services.personal_decision_model import DecisionTaskConflict
 from app.services.personal_profile import ClaimError
 
@@ -505,6 +506,23 @@ async def control_analysis(
         return result
     except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
         raise _error(exc) from exc
+
+
+@router.get("/insights/synthesis")
+async def list_synthesis(
+    db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 20
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await synthesis.synthesize_page(db, owner, offset, limit)
+
+
+@router.post("/insights/topics/{topic_key}/synthesize")
+async def synthesize_topic(topic_key: str, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        return await synthesis.synthesize_topic(db, owner, topic_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/insights")
