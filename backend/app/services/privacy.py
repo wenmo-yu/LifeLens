@@ -33,6 +33,7 @@ from app.runtime.store import DELETION, INPUT, scope
 from app.security import Principal
 from app.security.auth import DELETED_ACCOUNT
 from app.services.audit import add_audit_event
+from app.services.chat_archive import export_archive
 from app.services.chat_archive import purge as purge_chat_archive
 from app.services.personal_calendar import export_rules
 from app.services.personal_import import purge_batches
@@ -176,6 +177,7 @@ async def export_user_data(
     session: AsyncSession, *, principal: Principal
 ) -> dict:
     user_id = principal.user_id
+    chat_archive_data = await export_archive(session, user_id)
     personal_records = await export_record_history(session, user_id)
     personal_weeks = await export_week_data(session, user_id)
     personal_profile = await export_profile_data(session, user_id)
@@ -280,6 +282,7 @@ async def export_user_data(
         "personal_planning": personal_planning_data,
         "personal_interviews": personal_interview_data,
         "personal_reflection": personal_reflection_data,
+        "chat_archive": chat_archive_data,
         "user_id": user_id,
         "exported_at": datetime.now(UTC).isoformat(),
         "career_dossier": _serialize(dossier, (

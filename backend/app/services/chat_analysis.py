@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingestion.conversations.archive import ArchiveError, digest
 from app.llm.provider import ModelUnavailable, json_messages
+from app.models.chat_archive import ChatAnalysisAttempt as Attempt
 from app.models.chat_archive import ChatAnalysisCoverage as Coverage
 from app.models.chat_archive import ChatAnalysisJob as Job
 from app.models.chat_archive import ChatAnalysisJobSession as JobSession
@@ -22,6 +23,7 @@ from app.models.chat_archive import ChatAnalysisShard as Shard
 from app.models.chat_archive import ChatArchiveMessage as Message
 from app.models.chat_archive import ChatInsight as Insight
 from app.models.chat_archive import ChatInsightCitation as Citation
+from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.runtime.store import StaleInput, check_write_scope
 from app.schemas.chat_archive import (
     AnalysisConfirm,
@@ -40,6 +42,7 @@ from app.services import personal_model_adoption as adoption
 from app.services import personal_profile as profile
 
 POLICY = "chat-extraction-2"
+PIPELINE_VERSION = "s8-convergence-1"
 TTL = timedelta(days=3)
 LEASE = timedelta(seconds=90)
 ACTIVE = {"queued", "running", "paused", "partial_failed", "failed"}
@@ -336,85 +339,201 @@ async def authorize(db: AsyncSession, actor: Principal, data: AnalysisConfirm) -
     return await run_view(db, run)
 
 
-async def _covered_ids(db: AsyncSession, owner: str, session_id: str, mode: str) -> set[str]:
+def coverage_identity(
+    owner: str,
+    message_id: str,
+    content_hash: str,
+    identity_revision: int,
+    analysis_type: str,
+    policy_version: str,
+    model_fingerprint: str,
+    context_hash: str,
+) -> str:
+    """One key shared by the planner and the receipt writer."""
+    return digest(
+        owner,
+        message_id,
+        content_hash,
+        identity_revision,
+        analysis_type,
+        policy_version,
+        model_fingerprint,
+        context_hash,
+        PIPELINE_VERSION,
+    )
+
+
+def model_fingerprint(target: dict) -> str:
+    return digest(
+        target.get("provider"),
+        target.get("model"),
+        target.get("base_url"),
+        target.get("max_output_tokens"),
+        PIPELINE_VERSION,
+    )
+
+
+def context_fingerprint(message_ids: list[str], rows: dict[str, Message]) -> str:
+    """Ordered inputs with content versions, not a role-less sorted ID set."""
+    return digest(
+        PIPELINE_VERSION,
+        [
+            [identifier, rows[identifier].content_hash, rows[identifier].sender]
+            for identifier in message_ids
+            if identifier in rows
+        ],
+    )
+
+
+async def write_coverage_receipt(
+    db: AsyncSession,
+    owner: str,
+    message_id: str,
+    key: str,
+    status: str,
+    *,
+    attempt_id: str | None = None,
+) -> None:
+    """A successful retry becomes the current projection; attempts stay immutable."""
+    row = await db.scalar(select(Coverage).where(Coverage.coverage_key == key))
+    if row is None or row.user_id != owner or row.message_id != message_id:
+        raise LookupError("覆盖记录不存在")
+    row.status, row.attempt_id = status, attempt_id
+    row.receipt_at, row.receipt_hash = datetime.now(UTC), digest(attempt_id, status, message_id)
+    row.receipt = {"status": status, "attempt_id": attempt_id}
+    await db.flush()
+
+
+async def _covered_ids(
+    db: AsyncSession,
+    owner: str,
+    session_id: str,
+    mode: str,
+    fingerprint: str | None = None,
+    policy: str = POLICY,
+) -> set[str]:
+    """Incremental reuse requires the same model/policy/identity and content version."""
     if mode != "incremental":
         return set()
-    rows = await db.scalars(
-        select(Coverage.message_id).where(
-            Coverage.user_id == owner,
-            Coverage.session_id == session_id,
-            Coverage.policy_version == POLICY,
-            Coverage.status.in_(("completed", "no_candidate")),
-        )
+    query = select(Coverage.message_id, Coverage.content_hash, Coverage.identity_revision).where(
+        Coverage.user_id == owner,
+        Coverage.session_id == session_id,
+        Coverage.policy_version == policy,
+        Coverage.status.in_(("completed", "no_candidate")),
+        Coverage.legacy.is_(False),
     )
-    return set(rows)
+    if fingerprint:
+        query = query.where(Coverage.model_identity == fingerprint)
+    found = (await db.execute(query)).all()
+    if not found:
+        return set()
+    messages = {
+        row.id: row
+        for row in await db.scalars(
+            select(Message).where(Message.id.in_([item[0] for item in found]))
+        )
+    }
+    return {
+        identifier
+        for identifier, content_hash, identity_revision in found
+        if identifier in messages and messages[identifier].content_hash == content_hash
+    }
 
 
 async def job_preview(db: AsyncSession, owner: str, data: AnalysisJobSelection) -> dict:
+    """Plan every selected session before spending budget; keep zero-allocation rows."""
     target = _target()
     target_data = target.model_dump(mode="json")
-    remaining = data.budget
-    shards: list[tuple[str, list[str], int]] = []
+    fingerprint = model_fingerprint(target_data)
+    candidates: list[tuple[dict, list[tuple[list[str], int]]]] = []
     summaries: list[dict] = []
     for identifier in data.session_ids:
         session = await archives.owned_session(db, owner, str(identifier))
-        if not session.self_sender:
-            raise ArchiveError("请先在导入范围中明确确认本人发送者")
-        excluded = await _covered_ids(db, owner, session.id, data.mode)
-        if remaining < 2_000:
-            summaries.append(
-                {
-                    "session_id": session.id,
-                    "title": session.title,
-                    "eligible": 0,
-                    "selected": 0,
-                    "omitted": 0,
-                    "covered": len(excluded),
-                    "fingerprint": digest(session.id, remaining),
-                    "budget": 0,
-                    "reserve": 0,
-                }
-            )
-            continue
+        excluded = await _covered_ids(db, owner, session.id, data.mode, fingerprint)
         selection = AnalysisSelection(
             session_id=identifier,
             since=data.since,
             until=data.until,
             include_undated=data.include_undated,
             time_zone=data.time_zone,
-            budget=remaining,
+            budget=data.budget,
         )
-        prepared = await preview(db, owner, selection, excluded, session.identity_revision)
-        reserve = prepared.public["estimated_reserve"]
-        remaining -= reserve
+        eligible = 0
+        prepared = None
+        if session.self_sender:
+            prepared = await preview(db, owner, selection, excluded, session.identity_revision)
+            eligible = prepared.public["eligible"]
+        reason = None if session.self_sender else "本人发送者尚未确认"
         summaries.append(
             {
                 "session_id": session.id,
                 "title": session.title,
-                "eligible": prepared.public["eligible"],
-                "selected": prepared.public["selected"],
-                "omitted": prepared.public["omitted"],
+                "eligible": eligible,
+                "selected": 0,
+                "omitted": prepared.public["omitted"] if prepared else 0,
                 "covered": len(excluded),
-                "fingerprint": prepared.public["fingerprint"],
-                "budget": reserve,
-                "reserve": reserve,
+                "fingerprint": prepared.public["fingerprint"] if prepared else digest(session.id),
+                "budget": 0,
+                "reserve": 0,
+                "excluded_reason": reason,
             }
         )
-        shards.extend((session.id, ids, amount) for ids, amount in prepared.shards)
-    fingerprint = digest(owner, data.model_dump(mode="json"), target_data, summaries)
+        candidates.append((summaries[-1], prepared.shards if prepared else []))
+
+    remaining = data.budget
+    plans: list[tuple[str, list[str], int]] = []
+    active = [(item, shards) for item, shards in candidates if shards]
+    if data.strategy == "time" or data.mode == "quick" or len(active) == 1:
+        for summary, shards in active:
+            cap = (
+                remaining if data.mode != "quick" else max(2_000, data.budget // (len(active) * 2))
+            )
+            for ids, amount in shards:
+                if amount > remaining or amount > cap:
+                    continue
+                plans.append((summary["session_id"], ids, amount))
+                remaining -= amount
+                summary["reserve"] += amount
+                summary["selected"] += len(ids)
+            summary["budget"] = summary["reserve"]
+    else:
+        indexes = [0] * len(active)
+        while any(indexes[index] < len(active[index][1]) for index in range(len(active))):
+            progressed = False
+            for index, (summary, shards) in enumerate(active):
+                if indexes[index] >= len(shards):
+                    continue
+                ids, amount = shards[indexes[index]]
+                if amount > remaining:
+                    continue
+                plans.append((summary["session_id"], ids, amount))
+                remaining -= amount
+                summary["reserve"] += amount
+                summary["selected"] += len(ids)
+                indexes[index] += 1
+                progressed = True
+            if not progressed:
+                break
+        for summary, _shards in candidates:
+            summary["budget"] = summary["reserve"]
+    for summary in summaries:
+        if not summary["reserve"] and not summary["excluded_reason"]:
+            summary["excluded_reason"] = "共享预算不足或未命中可处理片段"
+
+    result_fingerprint = digest(owner, data.model_dump(mode="json"), target_data, summaries)
     return {
-        "fingerprint": fingerprint,
+        "fingerprint": result_fingerprint,
         "target": target_data,
         "eligible": sum(item["eligible"] for item in summaries),
         "selected": sum(item["selected"] for item in summaries),
         "omitted": sum(item["omitted"] for item in summaries),
         "estimated_reserve": sum(item["reserve"] for item in summaries),
         "budget": data.budget,
-        "shards": len(shards),
+        "shards": len(plans),
         "sessions": summaries,
         "purpose": "一次授权分析所选会话中的本人消息，生成待审核认知",
         "estimated_cost": None,
-        "plans": shards,
+        "plans": plans,
     }
 
 
@@ -456,6 +575,25 @@ async def authorize_job(db: AsyncSession, actor: Principal, data: AnalysisJobCon
     for summary in prepared["sessions"]:
         plans = [plan for plan in prepared["plans"] if plan[0] == summary["session_id"]]
         if not plans:
+            db.add(
+                JobSession(
+                    job_id=job.id,
+                    session_id=summary["session_id"],
+                    child_run_id="",
+                    revision=1,
+                    identity_revision=0,
+                    counts={
+                        "eligible": summary["eligible"],
+                        "selected": 0,
+                        "omitted": summary["omitted"],
+                        "covered": summary["covered"],
+                    },
+                    allocation=0,
+                    execution_status="skipped",
+                    review_status="none",
+                    excluded_reason=summary.get("excluded_reason"),
+                )
+            )
             continue
         run = Run(
             id=str(uuid4()),
@@ -529,40 +667,79 @@ async def owned_job(db: AsyncSession, owner: str, key: str) -> Job:
 
 
 async def job_view(db: AsyncSession, job: Job) -> dict:
-    children = await db.scalars(
-        select(Run).where(Run.job_id == job.id).order_by(Run.created_at, Run.id)
+    """Execution, review and budget are three independent projections."""
+    links = (
+        await db.scalars(
+            select(JobSession).where(JobSession.job_id == job.id).order_by(JobSession.session_id)
+        )
+    ).all()
+    identifiers = [link.child_run_id for link in links if link.child_run_id]
+    children = (
+        (await db.scalars(select(Run).where(Run.id.in_(identifiers)))).all() if identifiers else []
     )
-    statuses = Counter(row.status for row in children)
-    status = job.status
-    if statuses:
-        if "waiting_review" in statuses:
-            status = "waiting_review"
-        elif all(value in ("completed", "waiting_review") for value in statuses):
-            status = "completed"
-        elif "running" in statuses or "queued" in statuses:
-            status = "running"
-        elif "failed" in statuses or "partial_failed" in statuses:
-            status = "partial_failed"
-        elif "paused" in statuses:
-            status = "paused"
-        elif "cancelled" in statuses:
-            status = "cancelled"
+    by_id = {row.id: row for row in children}
+    execution = Counter()
+    review = "resolved"
+    for link in links:
+        child = by_id.get(link.child_run_id)
+        state = child.status if child else link.execution_status
+        if state == "waiting_review":
+            state = "completed"
+        execution[state] += 1
+        if child and child.status == "waiting_review":
+            review = "pending"
+    if execution.get("running") or execution.get("queued"):
+        status = "running"
+    elif execution.get("paused"):
+        status = "paused"
+    elif execution.get("cancelled"):
+        status = "cancelled"
+    elif execution.get("failed") or execution.get("partial_failed"):
+        status = "partial_failed"
+    elif execution.get("skipped") and not (execution.get("completed") or execution.get("failed")):
+        status = "skipped"
+    else:
+        status = "completed"
+    reserved = job.reserved
+    charged = sum(row.charged for row in children)
+    unknown = sum(row.unknown_usage for row in children)
+    remaining = job.total_budget - charged - reserved - unknown
+    budget_status = "available"
+    if remaining <= 0:
+        budget_status = "exhausted" if remaining == 0 else "overrun"
+    elif unknown:
+        budget_status = "unknown_usage"
+    actions = []
+    if status in ("queued", "running"):
+        actions.append("pause")
+    if status in ("paused", "skipped") and not unknown:
+        actions.append("resume")
+    if execution.get("failed") or execution.get("partial_failed") or execution.get("unknown"):
+        actions.append("retry")
+    if status not in ("completed", "cancelled"):
+        actions.append("cancel")
     return {
         "id": job.id,
         "status": status,
+        "execution_status": status,
+        "review_status": review,
+        "budget_status": budget_status,
+        "allowed_actions": actions,
         "revision": job.revision,
         "budget": job.total_budget,
-        "reserved": job.reserved,
-        "charged": sum(row.charged for row in children),
-        "usage_unknown": sum(row.unknown_usage for row in children),
+        "reserved": reserved,
+        "charged": charged,
+        "usage_unknown": unknown,
+        "remaining": remaining,
         "purpose": job.purpose,
         "selection": job.selection,
         "target": job.target,
         "error": None,
         "created_at": archives.utc(job.created_at),
         "expires_at": archives.utc(job.expires_at),
-        "progress": dict(statuses),
-        "sessions": len(statuses),
+        "progress": dict(execution),
+        "sessions": len(links),
+        "processed_messages": sum(link.processed_messages for link in links),
     }
 
 
@@ -599,13 +776,34 @@ async def job_sessions(db: AsyncSession, owner: str, key: str) -> list[dict]:
 
 
 async def control_job(db: AsyncSession, actor: Principal, key: str, action: str) -> dict:
-    token = await gateway._lock_actor(db, actor)
+    """Batch control applies only to children in a compatible state."""
+    if action not in ("pause", "resume", "retry", "cancel"):
+        raise ArchiveError("不支持的任务操作")
+    await check_write_scope(db, actor.user_id)
     job = await owned_job(db, actor.user_id, key)
-    if job.token_id != token:
-        raise ArchiveError("请使用原授权凭证，或重新建立任务")
-    children = await db.scalars(select(Run).where(Run.job_id == job.id))
+    if job.token_id:
+        token = await load_run_token(db, actor.token_id, actor.user_id)
+        if token is None or token.id != job.token_id:
+            raise ArchiveError("请使用原授权凭证，或重新建立任务")
+    children = (
+        await db.scalars(select(Run).where(Run.job_id == job.id).order_by(Run.created_at, Run.id))
+    ).all()
+    results: dict[str, str] = {}
     for child in children:
+        state = child.status
+        if state in ("completed", "waiting_review", "cancelled", "withdrawn"):
+            results[child.id] = "skipped_terminal"
+            continue
+        applies = (
+            (action == "pause" and state in ("queued", "running"))
+            or (action in ("resume", "retry") and state in ("paused", "failed", "partial_failed"))
+            or (action == "cancel" and state in ACTIVE)
+        )
+        if not applies:
+            results[child.id] = "skipped_state"
+            continue
         await control(db, actor, child.id, action)
+        results[child.id] = "applied"
     job.revision += 1
     job.status = {
         "pause": "paused",
@@ -614,7 +812,9 @@ async def control_job(db: AsyncSession, actor: Principal, key: str, action: str)
         "retry": "queued",
     }[action]
     await db.flush()
-    return await job_view(db, job)
+    view = await job_view(db, job)
+    view["actions"] = results
+    return view
 
 
 async def coverage_page(
@@ -706,7 +906,29 @@ async def run_view(db: AsyncSession, run: Run) -> dict:
         "created_at": archives.utc(run.created_at),
         "expires_at": archives.utc(run.expires_at),
         "target": run.target,
+        "execution_status": "completed" if run.status == "waiting_review" else run.status,
+        "review_status": await _review_status(db, run.id),
+        "insight_ids": [
+            identifier
+            for (identifier,) in await db.execute(
+                select(RunInsight.insight_id).where(RunInsight.run_id == run.id)
+            )
+        ],
     }
+
+
+async def _review_status(db: AsyncSession, run_id: str) -> str:
+    rows = await db.execute(
+        select(Insight.status)
+        .join(RunInsight, RunInsight.insight_id == Insight.id)
+        .where(RunInsight.run_id == run_id, RunInsight.review_needed.is_(True))
+    )
+    statuses = {row[0] for row in rows}
+    if statuses & {"needs_review", "needs_revalidation"}:
+        return "pending"
+    if statuses & {"confirmed", "rejected", "withdrawn"}:
+        return "resolved"
+    return "none"
 
 
 async def run_page(db: AsyncSession, owner: str, offset: int, limit: int) -> list[dict]:
@@ -736,8 +958,14 @@ async def _authorized(db: AsyncSession, run: Run) -> DecisionModelTarget:
 
 
 async def control(db: AsyncSession, actor: Principal, key: str, action: str) -> dict:
-    token = await gateway._lock_actor(db, actor)
+    await check_write_scope(db, actor.user_id)
     run = await owned_run(db, actor.user_id, key)
+    token = None
+    if run.token_id:
+        loaded = await load_run_token(db, actor.token_id, actor.user_id)
+        if loaded is None or loaded.id != run.token_id:
+            raise ArchiveError("请使用原授权凭证，或重新建立任务")
+        token = loaded.id
     if action == "cancel" and run.status in ACTIVE:
         await _cancel(db, run, "任务已取消")
     elif action == "pause" and run.status in {"running", "queued"}:
@@ -806,17 +1034,18 @@ async def _finish(db: AsyncSession, run: Run) -> None:
     if "queued" in states:
         run.status = "queued"
     elif states == {"completed"}:
-        waiting = await db.scalar(
-            select(Insight.id)
-            .where(
-                Insight.run_id == run.id,
-                Insight.status == "needs_review",
-            )
-            .limit(1)
+        linked = await db.execute(
+            select(RunInsight.insight_id, Insight.status)
+            .join(Insight, Insight.id == RunInsight.insight_id)
+            .where(RunInsight.run_id == run.id)
         )
-        run.status = "waiting_review" if waiting else "completed"
+        statuses = {status for _, status in linked.all()}
+        run.status = (
+            "waiting_review" if statuses & {"needs_review", "needs_revalidation"} else "completed"
+        )
     else:
         run.status = "partial_failed" if "completed" in states else "failed"
+    await db.flush()
 
 
 def _quote_context(text: str, quote: str) -> int | None:
@@ -938,23 +1167,29 @@ async def _write_coverage(
     shard: Shard,
     messages: dict[str, Message],
     status: str,
+    *,
+    attempt_id: str | None = None,
 ) -> None:
     session = await archives.owned_session(db, run.user_id, run.session_id)
-    context = digest(sorted(messages))
-    model_identity = f"{call_target_provider(run.target)}/{call_target_model(run.target)}"
+    context = context_fingerprint(shard.message_ids, messages)
+    fingerprint = model_fingerprint(run.target)
     for message_id, row in messages.items():
-        key = digest(
+        key = coverage_identity(
             run.user_id,
-            session.id,
             message_id,
             row.content_hash,
             session.identity_revision,
-            POLICY,
-            model_identity,
-            context,
             "extract",
+            POLICY,
+            fingerprint,
+            context,
         )
-        if await db.scalar(select(Coverage.id).where(Coverage.coverage_key == key)):
+        existing = await db.scalar(select(Coverage).where(Coverage.coverage_key == key))
+        if existing is not None:
+            if existing.status in ("failed", "unknown", "stale"):
+                await write_coverage_receipt(
+                    db, run.user_id, message_id, key, status, attempt_id=attempt_id
+                )
             continue
         db.add(
             Coverage(
@@ -967,12 +1202,14 @@ async def _write_coverage(
                 identity_revision=session.identity_revision,
                 analysis_type="extract",
                 policy_version=POLICY,
-                model_identity=model_identity,
+                model_identity=fingerprint,
                 context_hash=context,
                 status=status,
                 run_id=run.id,
                 shard_id=shard.position,
                 created_at=datetime.now(UTC),
+                attempt_id=attempt_id,
+                source_generation=getattr(session, "source_generation", 1),
             )
         )
     await db.flush()
@@ -996,6 +1233,7 @@ class Dispatch:
     messages: dict[str, Message]
     payload: list[dict]
     cutoff: datetime
+    attempt_id: str
 
 
 async def _claim(db: AsyncSession) -> Dispatch | None:
@@ -1063,12 +1301,23 @@ async def _claim(db: AsyncSession) -> Dispatch | None:
     if _reserve(payload, target) != shard.reserve:
         await _cancel(db, run, "选材内容或策略已变化")
         return None
+    lease = str(uuid4())
     run.charged += shard.reserve
     run.status = "running"
-    shard.status, shard.lease, shard.lease_until = "running", str(uuid4()), now + LEASE
+    shard.status, shard.lease, shard.lease_until = "running", lease, now + LEASE
     shard.attempts += 1
+    attempt = Attempt(
+        id=str(uuid4()), user_id=run.user_id, job_id=run.job_id, run_id=run.id,
+        shard_id=shard.position, attempt_no=shard.attempts, fence=run.fingerprint,
+        lease=lease, payload_hash=digest(payload),
+        target_fingerprint=model_fingerprint(run.target), reserved=shard.reserve,
+        dispatch_state="leased", created_at=now,
+    )
+    db.add(attempt)
+    await db.flush()
     return Dispatch(
-        run.user_id, run.id, shard.position, shard.lease, target, rows, payload, now + LEASE
+        run.user_id, run.id, shard.position, lease, target, rows, payload, now + LEASE,
+        attempt.id,
     )
 
 
@@ -1145,6 +1394,14 @@ async def process_one(factory) -> bool:
                     error = str(exc)
             shard.status = "unknown" if uncertain else "failed" if error else "completed"
             shard.error, shard.lease, shard.lease_until = error, None, None
+            attempt = await db.get(Attempt, call.attempt_id, populate_existing=True)
+            if attempt is not None:
+                actual = (usage.get("input_tokens") or 0) + (usage.get("output_tokens") or 0)
+                attempt.actual_usage = actual if usage else None
+                attempt.usage_status = "settled" if usage else "unknown"
+                attempt.dispatch_state = shard.status
+                attempt.error_code = error[:80] if error else None
+                attempt.finished_at = datetime.now(UTC)
             coverage_status = (
                 "unknown"
                 if uncertain
@@ -1154,7 +1411,9 @@ async def process_one(factory) -> bool:
                 if output and output.candidates
                 else "no_candidate"
             )
-            await _write_coverage(db, run, shard, call.messages, coverage_status)
+            await _write_coverage(
+                db, run, shard, call.messages, coverage_status, attempt_id=call.attempt_id
+            )
             if uncertain:
                 run.status, run.error = "paused", error
             else:
@@ -1293,6 +1552,11 @@ async def evidence(
             "session_id": message.session_id,
             "quote": message.text[citation.start : citation.end],
             "offset": citation.start,
+            "end": citation.end,
+            "role": citation.role or "support",
+            "subject": citation.subject or "self",
+            "source_version": citation.source_version or message.content_hash,
+            "span_hash": citation.span_hash,
             "occurred_at": archives.utc(message.occurred_at),
         }
         for citation, message in records
@@ -1334,10 +1598,18 @@ async def related(db: AsyncSession, owner: str, key: str) -> list[dict]:
 
 
 async def decide(db: AsyncSession, owner: str, key: str, data: InsightDecision) -> dict:
+    """Confirm/reject/withdraw with CAS; confirmation revises one Claim entity."""
+    from app.services import personal_dependency as dependency
+
     await check_write_scope(db, owner)
     row = await owned_insight(db, owner, key)
-    if row.revision != data.revision or row.status == "withdrawn":
+    if row.revision != data.revision or row.status in ("withdrawn", "rejected"):
         raise ArchiveError("认知已更新或撤回，请重新读取")
+    if data.evidence_revision is not None and data.evidence_revision != row.evidence_revision:
+        raise ArchiveError("证据版本已变化，请重新核对")
+    expected_hash = digest(row.statement, row.evidence_revision)
+    if data.statement_hash is not None and data.statement_hash != expected_hash:
+        raise ArchiveError("结论预览已变化，请重新核对")
     if row.status not in ("needs_review", "needs_revalidation") and data.status != "withdrawn":
         raise ArchiveError("已审核认知可撤回，档案陈述可在档案页面修订")
     count = await db.scalar(select(func.count()).where(Citation.insight_id == row.id)) or 0
@@ -1353,36 +1625,114 @@ async def decide(db: AsyncSession, owner: str, key: str, data: InsightDecision) 
     row.history = [*row.history, history]
     row.revision += 1
     row.status = data.status
+    row.applicability = data.applicability
+    row.statement_hash = digest(statement, data.applicability)
+    if data.applicability in ("bounded", "scene_specific"):
+        row.valid_from, row.valid_to = data.valid_from, data.valid_to
+    elif data.applicability == "past_only":
+        row.valid_to = data.valid_to
+    else:
+        row.valid_from = row.valid_to = None
     if data.status == "confirmed":
-        row.statement = statement
         row.topic_key, row.stance = _preference_stance(row.kind, statement)
         kind = {"goal": "intention", "preference": "preference", "observation": "hypothesis"}
-        claim = await profile.create_claim(
+        payload = {
+            "kind": kind.get(row.kind, row.semantic_level or "self_report"),
+            "subject_key": "custom.chat." + row.kind,
+            "value": {"text": statement},
+            "privacy_scope": "personal" if data.purposes else "sensitive",
+            "allowed_purposes": data.purposes,
+            "date_precision": "unknown" if data.applicability == "unknown" else "day",
+            "source_refs": [f"chat-insight:{row.id}:{row.evidence_revision}"],
+        }
+        if row.claim_id:
+            claim = await db.get(PersonalClaim, row.claim_id, populate_existing=True)
+            if claim is None or claim.user_id != owner:
+                raise ArchiveError("原档案陈述不可用，请重新核对")
+            revisions = await db.scalars(
+                select(PersonalClaimVersion.revision)
+                .where(PersonalClaimVersion.claim_id == claim.id)
+                .order_by(PersonalClaimVersion.revision.desc())
+            )
+            revision = max([claim.revision, *revisions.all()]) + 1
+            await db.execute(
+                update(PersonalClaimVersion)
+                .where(
+                    PersonalClaimVersion.claim_id == claim.id,
+                    PersonalClaimVersion.known_to.is_(None),
+                )
+                .values(known_to=datetime.now(UTC))
+            )
+            now = datetime.now(UTC)
+            db.add(
+                PersonalClaimVersion(
+                    claim_id=claim.id,
+                    revision=revision,
+                    user_id=owner,
+                    subject_key=claim.subject_key,
+                    value=payload["value"],
+                    valid_from=data.valid_from,
+                    valid_to=data.valid_to,
+                    date_precision=payload["date_precision"],
+                    known_from=now,
+                    known_to=None,
+                    recorded_at=now,
+                    approval_status="confirmed",
+                    source_refs=payload["source_refs"],
+                    supersedes_id=claim.id,
+                    context_excerpt=statement,
+                )
+            )
+            claim.revision, claim.allowed_purposes = revision, data.purposes
+            claim.privacy_scope = payload["privacy_scope"]
+            row.claim_version = revision
+        else:
+            claim = await profile.create_claim(db, owner, payload, approved=True)
+            row.claim_id, row.claim_version = claim.id, claim.revision
+        await dependency.register(
             db,
             owner,
-            {
-                "kind": kind.get(row.kind, "self_report"),
-                "subject_key": "custom.chat." + row.kind,
-                "value": {"text": statement},
-                "privacy_scope": "personal" if data.purposes else "sensitive",
-                "allowed_purposes": data.purposes,
-                "date_precision": "unknown",
-                "source_refs": ["chat-insight:" + row.id],
-            },
-            approved=True,
+            "chat_insight",
+            row.id,
+            row.revision,
+            "claim",
+            claim.id,
+            row.claim_version,
+            "claim_projection",
         )
-        row.claim_id = claim.id
-    elif data.status == "withdrawn":
+        for (citation,) in await db.execute(
+            select(Citation.message_id).where(Citation.insight_id == row.id)
+        ):
+            await dependency.register(
+                db,
+                owner,
+                "chat_message",
+                citation,
+                1,
+                "chat_insight",
+                row.id,
+                row.revision,
+                "source_support",
+            )
+    elif data.status in ("withdrawn", "rejected"):
         await _forget_targets(db, owner, row)
-        await profile.withdraw_source_claims(db, owner, "chat-insight:" + row.id)
+        if row.claim_id:
+            await profile.withdraw_source_claims(db, owner, "chat-insight:" + row.id)
         row.claim_id = None
         row.statement, row.history = "", []
         row.topic_key = row.stance = None
         await db.execute(delete(Citation).where(Citation.insight_id == row.id))
+        await dependency.invalidate(db, owner, "chat_insight", row.id, "认知已撤回")
         count = 0
+    elif data.status == "reopen":
+        row.status = "needs_review"
     await db.flush()
-    run = await db.get(Run, row.run_id)
-    if run and run.status == "waiting_review":
+    runs = await db.scalars(
+        select(Run)
+        .join(RunInsight, RunInsight.run_id == Run.id)
+        .where(RunInsight.insight_id == row.id, Run.status == "waiting_review")
+    )
+    for run in runs.all():
         await _finish(db, run)
     return insight_view(row, count)
 
@@ -1434,20 +1784,37 @@ async def _forget_targets(db: AsyncSession, owner: str, row: Insight) -> None:
     row.targets = []
 
 
+async def invalidate_messages(
+    db: AsyncSession, owner: str, message_ids: list[str], reason: str = "来源已失效"
+) -> None:
+    """Coverage and task inputs are fenced before any insight-specific handling."""
+    if not message_ids:
+        return
+    from app.services import personal_dependency as dependency
+
+    await db.execute(
+        update(Coverage)
+        .where(Coverage.user_id == owner, Coverage.message_id.in_(message_ids))
+        .values(status="stale")
+    )
+    for identifier in message_ids:
+        await dependency.invalidate(db, owner, "chat_message", identifier, reason)
+    await withdraw_evidence(db, owner, message_ids)
+
+
 async def withdraw_evidence(db: AsyncSession, owner: str, message_ids: list[str]) -> None:
     sources = select(Citation.insight_id).where(Citation.message_id.in_(message_ids))
     rows = await db.scalars(
         select(Insight).where(Insight.user_id == owner, Insight.id.in_(sources))
     )
     for row in rows:
-        await db.execute(
+        removed = await db.execute(
             delete(Citation).where(
                 Citation.insight_id == row.id, Citation.message_id.in_(message_ids)
             )
         )
-        await db.execute(
-            update(Coverage).where(Coverage.message_id.in_(message_ids)).values(status="stale")
-        )
+        if not (removed.rowcount or 0):
+            continue
         remaining = await db.scalar(select(func.count()).where(Citation.insight_id == row.id)) or 0
         row.revision += 1
         row.evidence_revision += 1
@@ -1472,10 +1839,30 @@ async def withdraw_evidence(db: AsyncSession, owner: str, message_ids: list[str]
             await profile.withdraw_source_claims(db, owner, "chat-insight:" + row.id)
         row.status, row.statement, row.history, row.claim_id = "withdrawn", "", [], None
         row.topic_key = row.stance = None
-    affected = select(Message.session_id).where(Message.id.in_(message_ids))
-    runs = await db.scalars(select(Run).where(Run.user_id == owner, Run.session_id.in_(affected)))
     vanished = set(message_ids)
-    for run in runs:
+    affected = select(Message.session_id).where(Message.id.in_(message_ids))
+    run_ids = set(
+        await db.scalars(
+            select(Coverage.run_id).where(
+                Coverage.user_id == owner, Coverage.message_id.in_(message_ids)
+            )
+        )
+    )
+    for row in await db.scalars(
+        select(Run).where(Run.user_id == owner, Run.session_id.in_(affected))
+    ):
+        run_ids.add(row.id)
+    for identifier in run_ids:
+        run = await db.get(Run, identifier, populate_existing=True)
+        if run is None or run.user_id != owner or run.status in ("cancelled", "completed"):
+            continue
         selections = await db.scalars(select(Shard.message_ids).where(Shard.run_id == run.id))
-        if any(vanished.intersection(identifiers) for identifiers in selections):
+        touched = identifier in set(
+            await db.scalars(
+                select(Coverage.run_id).where(
+                    Coverage.user_id == owner, Coverage.message_id.in_(message_ids)
+                )
+            )
+        )
+        if touched or any(vanished.intersection(identifiers or []) for identifiers in selections):
             await _cancel(db, run, "部分来源已撤回，旧任务范围失效")

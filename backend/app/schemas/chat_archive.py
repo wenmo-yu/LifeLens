@@ -61,6 +61,27 @@ class ArchiveConfirm(StrictModel):
     request_key: UUID
 
 
+class ImportSelection(StrictModel):
+    sessions: list[str] = Field(min_length=1, max_length=1000)
+    selves: dict[str, Annotated[str, StringConstraints(min_length=1, max_length=200)]] = Field(
+        default_factory=dict, max_length=1000
+    )
+    since: date | None = None
+    until: date | None = None
+    include_undated: bool = True
+
+
+class ImportCommit(StrictModel):
+    fingerprint: str = Field(min_length=8, max_length=64)
+    request_key: UUID
+
+
+class IdentityConfirm(StrictModel):
+    raw_sender: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    confirmed_as: Literal["self", "other", "unknown"]
+    reason: Annotated[str, StringConstraints(max_length=200)] = "用户确认"
+
+
 class AnalysisSelection(ChatWindow):
     session_id: UUID
     time_zone: Zone
@@ -91,11 +112,18 @@ class AnalysisConfirm(StrictModel):
 
 class InsightDecision(StrictModel):
     revision: int = Field(ge=1)
-    status: Literal["confirmed", "rejected", "withdrawn", "needs_revalidation"]
+    status: Literal["confirmed", "rejected", "withdrawn", "reopen"]
     statement: str | None = Field(default=None, max_length=700)
     purposes: list[Literal["self", "planning", "export"]] = Field(
         default_factory=list, max_length=3
     )
+    evidence_revision: int | None = Field(default=None, ge=1)
+    statement_hash: str | None = Field(default=None, max_length=64)
+    applicability: Literal["past_only", "current", "bounded", "scene_specific", "unknown"] = (
+        "unknown"
+    )
+    valid_from: date | None = None
+    valid_to: date | None = None
 
 
 class InsightProjection(StrictModel):

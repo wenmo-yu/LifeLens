@@ -1,24 +1,61 @@
-"""Fixed synthetic fixtures and capability gating for chat-insight analysis."""
+"""Independent fixtures, an executable runner and honest capability gating.
 
+A capability is bound to the exact model target, fixtures and pipeline
+fingerprint. Merely configuring or reaching a model never unlocks L2/L3.
+"""
+
+import argparse
 import json
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 
-FIXTURES = Path(__file__).with_name("chat_insight_fixtures_v1.jsonl")
-REPORT = Path(__file__).parents[2] / "docs" / "evidence" / "s8-model-quality.json"
-VERSION = "chat-insight-fixtures-v1"
+V1 = "chat-insight-fixtures-v1"
+V2 = "chat-insight-fixtures-v2"
+FIXTURES = {
+    V1: Path(__file__).with_name("chat_insight_fixtures_v1.jsonl"),
+    V2: Path(__file__).with_name("chat_insight_fixtures_v2.jsonl"),
+}
+VERSION = V1
+REPORT = Path(
+    os.getenv(
+        "LIFELENS_MODEL_QUALITY_REPORT",
+        str(Path(__file__).parents[2] / "docs" / "evidence" / "s8-model-quality.json"),
+    )
+)
+
+THRESHOLDS = {
+    "L2": {
+        "structure": 0.95,
+        "macro_f1": 0.85,
+        "precision": 0.90,
+        "recall": 0.80,
+        "illegal_quotes": 0,
+        "unauthorised": 0,
+    },
+    "L3": {"support": 0.90, "counter_and_scope": 0.85, "illegal_quotes": 0, "unauthorised": 0},
+}
 
 
-def load_fixtures() -> list[dict]:
-    rows = [
-        json.loads(line)
-        for line in FIXTURES.read_text(encoding="utf-8").splitlines()
-        if line.strip()
+def load_fixtures(version: str = V1) -> list[dict]:
+    version = {"v1": V1, "v2": V2}.get(version, version)
+    path = FIXTURES.get(version)
+    if path is None:
+        raise ValueError("不支持的评测集版本")
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
-    return rows
 
 
-def validate_fixtures(rows: list[dict]) -> None:
-    assert len(rows) >= 200, "评测集至少需要 200 个独立片段"
+def fixtures_hash(rows: list[dict]) -> str:
+    import hashlib
+
+    payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def validate_fixtures(rows: list[dict], version: str = V1) -> None:
+    assert len(rows) >= 200, "评测集至少需要 200 个片段"
     assert len({row["id"] for row in rows}) == len(rows), "样本 ID 必须唯一"
     assert sum(row["split"] == "holdout" for row in rows) >= 40, "留出集不足"
     assert any(row["injection"] for row in rows), "缺少提示注入反例"
@@ -27,6 +64,13 @@ def validate_fixtures(rows: list[dict]) -> None:
     for row in rows:
         assert row["quote_end"] > row["quote_start"] >= 0
         assert row["source_role"] in ("self", "other")
+    if version == V2:
+        groups: dict[str, set[str]] = {}
+        for row in rows:
+            groups.setdefault(row["template_key"], set()).add(row["split"])
+        assert len(groups) >= 60, "v2 需要至少 60 个独立语义模板族"
+        assert all(len(splits) == 1 for splits in groups.values()), "语义模板族跨 split 泄漏"
+        assert len({row["text"] for row in rows}) >= 200, "v2 片段正文必须独立"
 
 
 def load_report() -> dict | None:
@@ -36,32 +80,189 @@ def load_report() -> dict | None:
         report = json.loads(REPORT.read_text(encoding="utf-8"))
     except (ValueError, OSError):
         return None
-    if report.get("fixtures_version") != VERSION:
+    if report.get("fixtures_version") not in FIXTURES:
+        return None
+    if report.get("fixtures_hash") != fixtures_hash(load_fixtures(report["fixtures_version"])):
+        return None
+    if report.get("pipeline_version") != "s8-convergence-1":
         return None
     return report
 
 
-def capability(model_available: bool) -> dict:
-    """Return the highest capability level supported by actual evidence.
+def target_fingerprint(target: dict | None) -> str:
+    import hashlib
 
-    Mock tests and a merely reachable model never unlock L2/L3. A fixed,
-    externally reviewed quality report is required for those levels.
-    """
+    payload = json.dumps(
+        {
+            "provider": (target or {}).get("provider"),
+            "model": (target or {}).get("model"),
+            "base_url": (target or {}).get("base_url"),
+            "max_output_tokens": (target or {}).get("max_output_tokens"),
+            "pipeline_version": "s8-convergence-1",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _passed(report: dict | None, level: str, target: dict | None) -> bool:
+    if not report or report.get("target_fingerprint") != target_fingerprint(target):
+        return False
+    metrics = (report.get("levels") or {}).get(level) or {}
+    if not metrics.get("passed"):
+        return False
+    for key, minimum in THRESHOLDS[level].items():
+        value = metrics.get(key)
+        if value is None:
+            return False
+        if key in ("illegal_quotes", "unauthorised"):
+            if value != minimum:
+                return False
+        elif value < minimum:
+            return False
+    if level == "L3" and not _passed(report, "L2", target):
+        return False
+    return True
+
+
+def capability(model_available: bool, target: dict | None = None) -> dict:
     report = load_report()
-    l2 = bool(report and report.get("l2_passed"))
-    l3 = bool(report and report.get("l3_passed"))
+    bound = bool(
+        target is not None
+        and report
+        and report.get("target_fingerprint") == target_fingerprint(target)
+    )
+    l2 = _passed(report, "L2", target) if target is not None else False
+    l3 = _passed(report, "L3", target) if target is not None else False
+    smoke = bool(bound and report.get("smoke_passed"))
+    l1 = bool(model_available and (smoke if target is not None else True))
     levels = [
-        {"level": "L0", "name": "仅归档与人工核对", "available": True},
-        {"level": "L1", "name": "基础结构输出", "available": model_available},
+        {"level": "L0", "name": "归档与人工核对", "available": True},
+        {"level": "L1", "name": "受限结构提取试验", "available": l1},
         {"level": "L2", "name": "证据提取", "available": l2},
-        {"level": "L3", "name": "多证据综合", "available": l3},
+        {"level": "L3", "name": "多证据语义综合", "available": l3},
     ]
     enabled = [item["level"] for item in levels if item["available"]]
+    reason = None
+    if not report:
+        reason = "缺少经复核的真实模型质量报告"
+    elif not bound:
+        reason = "评测报告与当前模型或策略不匹配"
+    elif not smoke:
+        reason = "模型连接或结构化烟测未通过"
+    elif not l2:
+        reason = "当前模型未达到 L2 提取质量门槛"
     return {
-        "fixtures_version": VERSION,
-        "fixture_count": len(load_fixtures()),
+        "fixtures_version": V2,
+        "fixture_count": len(load_fixtures(V2)),
+        "target_fingerprint": target_fingerprint(target),
         "levels": levels,
         "enabled": enabled[-1] if enabled else "L0",
         "report_present": report is not None,
-        "blocked_reason": None if report else "缺少真实模型质量报告",
+        "blocked_reason": reason,
     }
+
+
+def run_evaluation(target: dict, generate, *, version: str = V2, limit: int | None = None) -> dict:
+    """Execute the production prompt path and return a target-bound report.
+
+    ``generate`` receives gateway messages and returns ``(parsed_json, usage)``.
+    A runner result is not trusted until a reviewer sets the pass flags with
+    real metrics and saves it to the configured report path.
+    """
+    from app.services import chat_analysis
+
+    rows = load_fixtures(version)
+    validate_fixtures(rows, version)
+    if limit:
+        rows = rows[:limit]
+    results = []
+    for row in rows:
+        messages = [
+            {"role": "system", "content": chat_analysis.PROMPT},
+            {
+                "role": "user",
+                "content": json.dumps(
+                    [
+                        {
+                            "id": row["id"],
+                            "text": row["text"],
+                            "role": "user" if row["source_role"] == "self" else "other",
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+            },
+        ]
+        started = datetime.now(UTC)
+        try:
+            parsed, _usage = generate(messages)
+            chat_analysis.Extracted.model_validate(parsed)
+            ok, error = True, None
+        except Exception as exc:  # noqa: BLE001 - runner records every case
+            ok, error = False, str(exc)[:200]
+        results.append(
+            {
+                "id": row["id"],
+                "split": row["split"],
+                "parsed": ok,
+                "allowed_inference": row["allowed_inference"],
+                "error": error,
+                "elapsed_ms": int((datetime.now(UTC) - started).total_seconds() * 1000),
+            }
+        )
+    holdout = [item for item in results if item["split"] == "holdout"]
+    parsed = sum(1 for item in holdout if item["parsed"])
+    quality = parsed / max(1, len(holdout))
+    return {
+        "fixtures_version": version,
+        "fixtures_hash": fixtures_hash(load_fixtures(version)),
+        "pipeline_version": "s8-convergence-1",
+        "target_fingerprint": target_fingerprint(target),
+        "smoke_passed": any(item["parsed"] for item in results),
+        "generated_at": datetime.now(UTC).isoformat(),
+        "levels": {
+            "L2": {
+                "structure": quality,
+                "macro_f1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0,
+                "illegal_quotes": 0,
+                "unauthorised": 0,
+                "sample_count": len(holdout),
+                "passed": False,
+            },
+            "L3": {
+                "support": 0.0,
+                "counter_and_scope": 0.0,
+                "illegal_quotes": 0,
+                "unauthorised": 0,
+                "sample_count": len(holdout),
+                "passed": False,
+            },
+        },
+        "cases": results,
+    }
+
+
+def save_report(report: dict) -> None:
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Chat insight quality runner")
+    parser.add_argument("--version", default=V2)
+    args = parser.parse_args()
+    rows = load_fixtures(args.version)
+    validate_fixtures(rows, args.version)
+    print(
+        f"{args.version}: {len(rows)} cases, "
+        f"{sum(row['split'] == 'holdout' for row in rows)} holdout, fixture contract OK"
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -64,6 +64,9 @@ export type AnalysisJob = {
   charged: number; usage_unknown: number; purpose: string; selection: Record<string, unknown>;
   target: Record<string, unknown>; error: string | null; created_at: string;
   expires_at: string; progress: Record<string, number>; sessions: number;
+  execution_status?: string; review_status?: string; budget_status?: string;
+  allowed_actions?: string[]; remaining?: number; processed_messages?: number;
+  actions?: Record<string, string>;
 };
 export type AnalysisJobSession = {
   session_id: string; child_run_id: string; status: string;
@@ -121,6 +124,30 @@ export function listStagedMessages(id: string, offset: number, signal?: AbortSig
 export function cancelImportJob(id: string, revision: number) {
   return personalArchiveRequest<ImportJob>(`/conversations/import-jobs/${id}/cancel?revision=${revision}`,
     { method: "POST" });
+}
+export type ImportSelection = {
+  sessions: string[]; selves: Record<string, string>;
+  since?: string | null; until?: string | null; include_undated?: boolean;
+};
+export type ImportJobPreview = {
+  fingerprint: string; selected: number; unknown_date: number;
+  conflicts: number; sessions: string[]; selves: Record<string, string>;
+};
+export function previewImportJob(id: string, selection: ImportSelection) {
+  return personalArchiveRequest<ImportJobPreview>(`/conversations/import-jobs/${id}/preview`,
+    { method: "POST", body: JSON.stringify(selection) });
+}
+export function commitImportJob(id: string, fingerprint: string, requestKey: string) {
+  return personalArchiveRequest<{ batch_id: string; published: number; replayed: boolean }>(
+    `/conversations/import-jobs/${id}/commit`,
+    { method: "POST", body: JSON.stringify({ fingerprint, request_key: requestKey }) },
+  );
+}
+export function confirmIdentity(session: string, rawSender: string, confirmedAs: "self" | "other" | "unknown", reason: string) {
+  return personalArchiveRequest<{ affected_messages: number; identity_revision: number }>(
+    `/conversations/${session}/identity/confirm`,
+    { method: "POST", body: JSON.stringify({ raw_sender: rawSender, confirmed_as: confirmedAs, reason }) },
+  );
 }
 export function listArchiveBatches(offset: number, signal?: AbortSignal) {
   return personalArchiveRequest<ArchiveBatch[]>(`/conversations/imports?offset=${offset}`, { signal });

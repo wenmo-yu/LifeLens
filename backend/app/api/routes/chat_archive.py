@@ -29,6 +29,9 @@ from app.schemas.chat_archive import (
     ArchiveConfirm,
     ArchiveSelection,
     ChatWindow,
+    IdentityConfirm,
+    ImportCommit,
+    ImportSelection,
     InsightDecision,
     InsightProjection,
     Name,
@@ -214,6 +217,67 @@ async def cancel_import_job(
     try:
         return await chats.cancel_import_job(db, owner, str(identifier), revision)
     except (LookupError, archive.ArchiveError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/conversations/import-jobs/{identifier}/preview")
+async def preview_import_job(
+    identifier: UUID, payload: ImportSelection, db: Session, authorization: Auth = None
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        return await chats.preview_import_selection(
+            db, owner, str(identifier), payload.model_dump(mode="json")
+        )
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/conversations/import-jobs/{identifier}/commit", status_code=201)
+async def commit_import_job(
+    identifier: UUID, payload: ImportCommit, db: Session, authorization: Auth = None
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        return await chats.commit_import_selection(
+            db, owner, str(identifier), payload.fingerprint, str(payload.request_key)
+        )
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/conversations/import-jobs/{identifier}/resume")
+async def resume_import_job(
+    identifier: UUID,
+    db: Session,
+    authorization: Auth = None,
+    revision: Annotated[int, Query(ge=1)] = 1,
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        job = await chats.owned_job(db, owner, str(identifier))
+        if job.revision != revision:
+            raise archive.ArchiveError("导入任务已变化，请刷新后重试")
+        if job.status not in ("paused", "failed"):
+            raise archive.ArchiveError("只有暂停或失败的任务可以恢复")
+        job.status, job.revision = "ready_for_review", job.revision + 1
+        await db.flush()
+        return chats.job_view(job)
+    except (LookupError, archive.ArchiveError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/conversations/{identifier}/identity/confirm")
+async def confirm_identity(
+    identifier: UUID, payload: IdentityConfirm, db: Session, authorization: Auth = None
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        return await chats.confirm_participant_binding(
+            db, owner, str(identifier), payload.raw_sender,
+            payload.confirmed_as, payload.reason,
+        )
+    except LookupError as exc:
         raise _error(exc) from exc
 
 
@@ -529,11 +593,11 @@ async def model_capabilities(db: Session, authorization: Auth = None):
 
     await personal_owner(db, authorization, "read")
     try:
-        analysis._target()
+        target = analysis._target().model_dump(mode="json")
         available = True
     except archive.ArchiveError:
-        available = False
-    return evaluation.capability(available)
+        target, available = None, False
+    return evaluation.capability(available, target)
 
 
 @router.get("/insights/overview")

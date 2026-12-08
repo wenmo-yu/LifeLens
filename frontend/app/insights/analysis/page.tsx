@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
-import { changeAnalysis, describe, listAnalysis, type AnalysisRun } from "@/lib/chat-archive";
+import {
+  changeAnalysis, changeAnalysisJob, describe, listAnalysis, listAnalysisJobs,
+  type AnalysisJob, type AnalysisRun,
+} from "@/lib/chat-archive";
 import styles from "../../records/records.module.css";
 
 const statuses: Record<string, string> = {
@@ -44,6 +47,8 @@ function Tasks() {
     <div className={styles.actions}><Link href="/conversations">选择聊天资料</Link>
       <Link href="/insights">审核认知候选</Link></div>
     {error && <p role="alert" className={styles.error}>{error}</p>}
+    <ParentJobs onError={setError} />
+    <h2>历史单会话任务</h2>
     {!items.length && <p>此页暂无任务。</p>}
     <ul className={styles.list}>{items.map((run) => {
       const active = ["queued", "running"].includes(run.status);
@@ -79,4 +84,46 @@ function Tasks() {
       <button type="button" className="secondary" disabled={items.length < 20} onClick={() => setOffset(offset + 20)}>下一页</button>
     </div>
   </>;
+}
+
+function ParentJobs({ onError }: { onError: (message: string) => void }) {
+  const [jobs, setJobs] = useState<AnalysisJob[]>([]);
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    function load() {
+      void listAnalysisJobs(0, controller.signal).then((result) => {
+        if (!controller.signal.aborted) setJobs(result);
+      }, (failure) => {
+        if (!controller.signal.aborted) onError(describe(failure));
+      });
+    }
+    load();
+    const timer = window.setInterval(load, 4000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [onError]);
+
+  return <section className={styles.panel} aria-label="父分析任务">
+    <h2>多会话授权任务</h2>
+    {!jobs.length && <p>暂无多会话任务。可在会话页跨页选择后统一授权。</p>}
+    <ul className={styles.list}>{jobs.map((job) => {
+      const actions = (job.allowed_actions ?? []).filter((action) => action !== "retry");
+      return <li key={job.id}>
+        <h3>{statuses[job.execution_status || job.status] ?? job.status}</h3>
+        <p>会话 {job.sessions} 个 · 已处理 {job.processed_messages ?? 0} 条 ·
+          执行 {job.execution_status ?? job.status} · 审核 {job.review_status ?? "none"} ·
+          预算 {job.budget_status ?? "available"}</p>
+        <p>预算 {job.charged}/{job.budget} 已结算，{job.reserved} 在途，未知 {job.usage_unknown}，
+          剩余 {job.remaining ?? 0} 个令牌</p>
+        <div className={styles.actions}>{actions.map((action) => <button type="button"
+          className="secondary" key={action} disabled={!!busy} onClick={() => {
+            setBusy(job.id); onError("");
+            void changeAnalysisJob(job.id, action as "pause" | "resume" | "cancel")
+              .then((changed) => setJobs((previous) => previous.map((item) =>
+                item.id === changed.id ? changed : item)), (failure) => onError(describe(failure)))
+              .finally(() => setBusy(""));
+          }}>{actionLabels[action as keyof typeof actionLabels] ?? action}</button>)}</div>
+      </li>;
+    })}</ul>
+  </section>;
 }

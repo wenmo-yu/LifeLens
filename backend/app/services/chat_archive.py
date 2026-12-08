@@ -17,6 +17,8 @@ from app.models.chat_archive import ChatArchiveMessage as Message
 from app.models.chat_archive import ChatArchiveSession as Conversation
 from app.models.chat_archive import ChatImportJob as ImportJob
 from app.models.chat_archive import ChatImportStagedMessage as StagedMessage
+from app.models.chat_archive import ChatParticipantBinding as Binding
+from app.models.chat_archive import ChatSourceAccount as SourceAccount
 from app.runtime.store import check_write_scope
 from app.schemas.chat_archive import ArchiveConfirm, ArchiveSelection, ChatWindow
 
@@ -431,7 +433,15 @@ async def create_import_job(
             warnings.append({"file": filename, "reason": str(exc)})
     if not sessions:
         raise archive.ArchiveError(warnings[0]["reason"] if warnings else "未找到可以导入的聊天")
-    source_hash = archive.digest(owner, account, list(zip(names, hashes, strict=True)))
+    parser_version = "chat-archive-v2"
+    source_hash = archive.digest(
+        owner,
+        account,
+        title,
+        zone,
+        parser_version,
+        list(zip(names, hashes, strict=True)),
+    )
     prior = await db.scalar(
         select(ImportJob).where(ImportJob.user_id == owner, ImportJob.request_key == request_key)
     )
@@ -457,15 +467,24 @@ async def create_import_job(
         expires_at=now + timedelta(days=7),
         created_at=now,
         updated_at=now,
+        manifest={"inputs": list(zip(names, hashes, strict=True)), "input_order": names},
+        parser_version=parser_version,
+        source_title=title,
     )
     db.add(job)
     await db.flush()
     for session in sessions.values():
-        seen: set[str] = set()
+        seen: dict[str, str] = {}
         for ordinal, row in enumerate(session.messages):
-            if row.key in seen:
-                continue
-            seen.add(row.key)
+            scope_key = archive.digest(session.key, row.key)
+            content_hash = _content(row)
+            conflict = None
+            if scope_key in seen:
+                if seen[scope_key] == content_hash:
+                    continue
+                conflict = "同来源标识出现不同正文"
+                scope_key = archive.digest(scope_key, content_hash)
+            seen[archive.digest(session.key, row.key)] = content_hash
             db.add(
                 StagedMessage(
                     id=str(uuid4()),
@@ -483,17 +502,367 @@ async def create_import_job(
                     text=row.text,
                     stable_id=row.stable,
                     source_key=row.key,
-                    content_hash=_content(row),
+                    content_hash=content_hash,
                     external_id=row.external_id,
                     reply_to=row.reply_to,
                     format=row.format or "unknown",
                     format_version=row.format_version or "unknown",
                     locator=row.locator,
                     imported=False,
+                    scope_key=scope_key,
+                    conflict=conflict,
+                    hash_conflict=conflict is not None,
                 )
             )
+    if any(item.conflict for item in db.new if isinstance(item, StagedMessage)):
+        job.conflict_report = [
+            {
+                "session_key": item.session_key,
+                "source_key": item.source_key,
+                "reason": item.conflict,
+            }
+            for item in db.new
+            if isinstance(item, StagedMessage) and item.conflict
+        ]
     await db.commit()
     return job_view(job, warnings)
+
+
+def _in_window(row: StagedMessage, job: ImportJob, selection: dict) -> bool:
+    since, until = selection.get("since"), selection.get("until")
+    if row.occurred_at is None:
+        return bool(selection.get("include_undated", True))
+    moment = row.occurred_at
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    day = moment.astimezone(ZoneInfo(job.time_zone)).date()
+    if since and day < __import__("datetime").date.fromisoformat(str(since)):
+        return False
+    if until and day > __import__("datetime").date.fromisoformat(str(until)):
+        return False
+    return True
+
+
+async def preview_import_selection(
+    db: AsyncSession,
+    owner: str,
+    identifier: str,
+    selection: dict,
+    *,
+    persist: bool = True,
+) -> dict:
+    """Fixed selection for a durable job; no in-memory scan state is authoritative."""
+    job = await owned_job(db, owner, identifier)
+    if job.status not in ("ready_for_review", "paused"):
+        raise archive.ArchiveError("该导入任务不能预览")
+    if archives_expired(job):
+        job.status = "expired"
+        await db.flush()
+        raise archive.ArchiveError("导入任务已过期，请重新上传")
+    sessions = [str(value) for value in selection.get("sessions", [])]
+    selves = {str(key): str(value) for key, value in (selection.get("selves") or {}).items()}
+    if not sessions:
+        raise archive.ArchiveError("请选择至少一个会话")
+    rows = (
+        await db.scalars(
+            select(StagedMessage)
+            .where(
+                StagedMessage.job_id == job.id,
+                StagedMessage.session_key.in_(sessions),
+                StagedMessage.imported.is_(False),
+            )
+            .order_by(StagedMessage.session_key, StagedMessage.ordinal)
+        )
+    ).all()
+    selected = 0
+    unknown = 0
+    for row in rows:
+        if row.occurred_at is None:
+            unknown += 1
+            if not selection.get("include_undated", True):
+                continue
+        elif not _in_window(row, job, selection):
+            continue
+        if row.conflict:
+            continue
+        selected += 1
+    fixed = {
+        "sessions": sessions,
+        "selves": selves,
+        "since": selection.get("since"),
+        "until": selection.get("until"),
+        "include_undated": selection.get("include_undated", True),
+    }
+    fingerprint = archive.digest(
+        owner,
+        job.id,
+        job.revision,
+        job.source_hash,
+        fixed["sessions"],
+        fixed["selves"],
+        fixed["since"],
+        fixed["until"],
+        fixed["include_undated"],
+    )
+    if persist:
+        job.manifest = {**(job.manifest or {}), "selection": fixed}
+        await db.commit()
+    return {
+        "fingerprint": fingerprint,
+        "selected": selected,
+        "unknown_date": unknown,
+        "conflicts": len([row for row in rows if row.conflict]),
+        "sessions": sessions,
+        "selves": selves,
+    }
+
+
+def archives_expired(job: ImportJob) -> bool:
+    return utc(job.expires_at) <= datetime.now(UTC)
+
+
+async def commit_import_selection(
+    db: AsyncSession,
+    owner: str,
+    identifier: str,
+    fingerprint: str,
+    request_key: str,
+) -> dict:
+    """Publish only after the whole selection has been written in one transaction."""
+    await check_write_scope(db, owner)
+    job = await owned_job(db, owner, identifier)
+    if archives_expired(job):
+        raise archive.ArchiveError("导入任务已过期，请重新上传")
+    if job.status not in ("ready_for_review", "paused"):
+        if job.published_batch_id and job.status == "completed":
+            return {"batch_id": job.published_batch_id, "replayed": True}
+        raise archive.ArchiveError("该导入任务不能提交")
+    rows = (
+        await db.scalars(
+            select(StagedMessage)
+            .where(StagedMessage.job_id == job.id, StagedMessage.imported.is_(False))
+            .order_by(StagedMessage.session_key, StagedMessage.ordinal)
+        )
+    ).all()
+    selection = (job.manifest or {}).get("selection") or {}
+    if not selection.get("sessions"):
+        raise archive.ArchiveError("请先预览导入范围")
+    rows = [row for row in rows if row.session_key in set(selection["sessions"])]
+    preview = await preview_import_selection(db, owner, identifier, selection, persist=False)
+    if fingerprint != preview["fingerprint"]:
+        raise archive.ArchiveError("导入范围已变化，请重新预览")
+    if not preview["selected"]:
+        raise archive.ArchiveError("所选范围内没有可发布的消息")
+    now = datetime.now(UTC)
+    existing_batch = await db.scalar(
+        select(Batch).where(Batch.user_id == owner, Batch.request_key == request_key)
+    )
+    if existing_batch is not None:
+        return {"batch_id": existing_batch.id, "replayed": True}
+    platform = rows[0].platform or "unknown"
+    account = await db.scalar(
+        select(SourceAccount).where(
+            SourceAccount.user_id == owner,
+            SourceAccount.platform == platform,
+            SourceAccount.account_uuid == archive.digest(owner, platform, job.account),
+        )
+    )
+    if account is None:
+        account = SourceAccount(
+            id=str(uuid4()),
+            user_id=owner,
+            platform=platform,
+            account_uuid=archive.digest(owner, platform, job.account),
+            display_name=job.account,
+            identity_revision=1,
+            created_at=now,
+        )
+        db.add(account)
+        await db.flush()
+    batch = Batch(
+        id=str(uuid4()),
+        user_id=owner,
+        request_key=request_key,
+        fingerprint=job.source_hash,
+        account=job.account,
+        time_zone=job.time_zone,
+        filenames=job.filenames,
+        summary={
+            "messages": preview["selected"],
+            "sessions": len(selection["sessions"]),
+            "conflicts": preview["conflicts"],
+        },
+        created_at=now,
+        publication_state="published",
+    )
+    db.add(batch)
+    await db.flush()
+    known_sessions: dict[str, Conversation] = {}
+    published = 0
+    for row in rows:
+        if row.conflict or not _in_window(row, job, selection):
+            continue
+        conversation = known_sessions.get(row.session_key)
+        if conversation is None:
+            source_key = archive.digest(owner, account.id, row.session_key)
+            conversation = await db.scalar(
+                select(Conversation).where(
+                    Conversation.user_id == owner,
+                    Conversation.account_id == account.id,
+                    Conversation.source_key == source_key,
+                )
+            )
+            if conversation is None:
+                conversation = Conversation(
+                    id=str(uuid4()),
+                    user_id=owner,
+                    account=job.account,
+                    source_key=source_key,
+                    title=row.title,
+                    kind=row.kind,
+                    platform=row.platform,
+                    participants={},
+                    self_sender=None,
+                    identity_revision=1,
+                    account_id=account.id,
+                    account_uuid=account.account_uuid,
+                    source_generation=1,
+                    revision=1,
+                )
+                db.add(conversation)
+                await db.flush()
+            known_sessions[row.session_key] = conversation
+        self_sender = (
+            selection["selves"] if selection["selves"] else job.manifest.get("selves", {})
+        ).get(row.session_key)
+        if self_sender and not conversation.self_sender:
+            conversation.self_sender = self_sender
+            conversation.participants = {**conversation.participants, "self": self_sender}
+            await upsert_binding(
+                db, owner, account, row.session_key, self_sender, "self", "导入确认"
+            )
+        logical_key = archive.digest(account.id, conversation.id, row.external_id or row.source_key)
+        message = await db.scalar(
+            select(Message).where(
+                Message.session_id == conversation.id, Message.source_key == logical_key
+            )
+        )
+        if message is not None:
+            if message.content_hash != row.content_hash or message.forgotten:
+                continue
+        else:
+            message = Message(
+                id=str(uuid4()),
+                session_id=conversation.id,
+                source_key=logical_key,
+                sender=row.sender,
+                sender_name=row.sender_name,
+                occurred_at=row.occurred_at,
+                text=row.text,
+                kind=row.message_type,
+                stable_id=row.stable_id,
+                content_hash=row.content_hash,
+                external_id=row.external_id,
+                reply_to=row.reply_to,
+                format=row.format,
+                format_version=row.format_version,
+                forgotten=False,
+                source_version=row.content_hash,
+                subject="self" if self_sender and row.sender == self_sender else "unknown",
+                account_id=account.id,
+            )
+            db.add(message)
+            await db.flush()
+        db.add(Link(batch_id=batch.id, message_id=message.id, locator=row.locator))
+        row.imported = True
+        published += 1
+    job.status, job.revision = "completed", job.revision + 1
+    job.published_batch_id = batch.id
+    job.updated_at = now
+    await db.commit()
+    return {"batch_id": batch.id, "published": published, "replayed": False}
+
+
+async def upsert_binding(
+    db: AsyncSession,
+    owner: str,
+    account: SourceAccount,
+    scope_key: str,
+    raw_sender: str,
+    confirmed_as: str,
+    confirmed_by: str,
+) -> Binding:
+    revision = 1
+    binding = Binding(
+        id=str(uuid4()),
+        user_id=owner,
+        account_uuid=account.account_uuid,
+        scope_key=scope_key,
+        raw_sender=raw_sender,
+        display_label=raw_sender,
+        confirmed_as=confirmed_as,
+        binding_revision=revision,
+        confirmed_by=confirmed_by,
+        created_at=datetime.now(UTC),
+    )
+    db.add(binding)
+    await db.flush()
+    return binding
+
+
+async def confirm_participant_binding(
+    db: AsyncSession,
+    owner: str,
+    session_id: str,
+    raw_sender: str,
+    confirmed_as: str,
+    reason: str,
+) -> dict:
+    """Identity correction is an explicit revision with immediate invalidation."""
+    from app.services import chat_analysis
+
+    await check_write_scope(db, owner)
+    session = await owned_session(db, owner, session_id)
+    binding = await upsert_binding(
+        db,
+        owner,
+        SourceAccount(
+            id="",
+            user_id=owner,
+            platform=session.platform,
+            account_uuid=session.account_uuid or "",
+            display_name=session.account,
+            identity_revision=session.identity_revision,
+            created_at=datetime.now(UTC),
+        ),
+        session.source_key,
+        raw_sender,
+        confirmed_as,
+        reason,
+    )
+    session.identity_revision += 1
+    session.source_generation += 1
+    if confirmed_as == "self":
+        session.self_sender = raw_sender
+    elif session.self_sender == raw_sender:
+        session.self_sender = None
+    affected = (
+        await db.scalars(
+            select(Message.id).where(
+                Message.session_id == session.id,
+                Message.sender == raw_sender,
+                Message.forgotten.is_(False),
+            )
+        )
+    ).all()
+    if affected:
+        await chat_analysis.invalidate_messages(db, owner, list(affected), reason)
+    await db.flush()
+    return {
+        "affected_messages": len(affected),
+        "binding_revision": binding.binding_revision,
+        "identity_revision": session.identity_revision,
+    }
 
 
 def job_view(row: ImportJob, warnings: list[dict] | None = None) -> dict:
@@ -536,9 +905,7 @@ async def staged_page(
     db: AsyncSession, owner: str, identifier: str, offset: int, limit: int
 ) -> dict:
     job = await owned_job(db, owner, identifier)
-    total = await db.scalar(
-        select(func.count()).where(StagedMessage.job_id == job.id)
-    ) or 0
+    total = await db.scalar(select(func.count()).where(StagedMessage.job_id == job.id)) or 0
     rows = await db.scalars(
         select(StagedMessage)
         .where(StagedMessage.job_id == job.id)
@@ -579,9 +946,7 @@ async def cancel_import_job(db: AsyncSession, owner: str, identifier: str, revis
         raise archive.ArchiveError("该导入任务已经结束")
     job.status, job.revision, job.error = "cancelled", job.revision + 1, "用户取消"
     job.updated_at = datetime.now(UTC)
-    await db.execute(
-        delete(StagedMessage).where(StagedMessage.job_id == job.id)
-    )
+    await db.execute(delete(StagedMessage).where(StagedMessage.job_id == job.id))
     await db.commit()
     return job_view(job)
 
@@ -785,7 +1150,7 @@ async def forget_message(db: AsyncSession, owner: str, session_id: str, message_
 async def _forget_messages(
     db: AsyncSession, owner: str, ids: list[str], *, tombstone: bool
 ) -> None:
-    from app.services.chat_analysis import withdraw_evidence
+    from app.services.chat_analysis import invalidate_messages
 
     for group in chunks(ids):
         keys = select(Message.session_id).where(Message.id.in_(group))
@@ -796,7 +1161,7 @@ async def _forget_messages(
                 revision=Conversation.revision + 1,
             )
         )
-        await withdraw_evidence(db, owner, group)
+        await invalidate_messages(db, owner, group, "消息已忘记或删除")
         await db.execute(delete(Link).where(Link.message_id.in_(group)))
         if tombstone:
             await db.execute(
@@ -817,6 +1182,7 @@ async def _forget_messages(
 
 async def purge(db: AsyncSession, owner: str) -> None:
     from app.models.chat_archive import (
+        ChatAnalysisAttempt,
         ChatAnalysisCoverage,
         ChatAnalysisJob,
         ChatAnalysisJobSession,
@@ -825,6 +1191,10 @@ async def purge(db: AsyncSession, owner: str) -> None:
         ChatAnalysisShard,
         ChatInsight,
         ChatInsightCitation,
+        ChatInsightTopic,
+        ChatInsightTopicMembership,
+        ChatParticipantBinding,
+        ChatSourceAccount,
     )
 
     tasks = select(ChatAnalysisRun.id).where(ChatAnalysisRun.user_id == owner)
@@ -832,7 +1202,16 @@ async def purge(db: AsyncSession, owner: str) -> None:
     jobs = select(ChatAnalysisJob.id).where(ChatAnalysisJob.user_id == owner)
     sources = select(Batch.id).where(Batch.user_id == owner)
     sessions = select(Conversation.id).where(Conversation.user_id == owner)
+    from app.models.personal_dependency import PersonalDependency
+    from app.models.personal_profile import PersonalImportMessageSource
+
+    topics = select(ChatInsightTopic.id).where(ChatInsightTopic.user_id == owner)
     for query in (
+        delete(ChatInsightTopicMembership).where(ChatInsightTopicMembership.topic_id.in_(topics)),
+        delete(ChatInsightTopic).where(ChatInsightTopic.user_id == owner),
+        delete(PersonalDependency).where(PersonalDependency.owner_id == owner),
+        delete(PersonalImportMessageSource).where(PersonalImportMessageSource.owner_id == owner),
+        delete(ChatAnalysisAttempt).where(ChatAnalysisAttempt.user_id == owner),
         delete(ChatInsightCitation).where(ChatInsightCitation.insight_id.in_(insights)),
         delete(ChatAnalysisRunInsight).where(ChatAnalysisRunInsight.run_id.in_(tasks)),
         delete(ChatInsight).where(ChatInsight.user_id == owner),
@@ -847,8 +1226,67 @@ async def purge(db: AsyncSession, owner: str) -> None:
         delete(Message).where(Message.session_id.in_(sessions)),
         delete(Batch).where(Batch.user_id == owner),
         delete(Conversation).where(Conversation.user_id == owner),
+        delete(ChatParticipantBinding).where(ChatParticipantBinding.user_id == owner),
+        delete(ChatSourceAccount).where(ChatSourceAccount.user_id == owner),
     ):
         await db.execute(query)
     with SCAN_LOCK:
         for identifier in [key for key, scan in SCANS.items() if scan.owner == owner]:
             SCANS.pop(identifier)
+
+
+async def export_archive(db: AsyncSession, owner: str) -> dict:
+    """User-accessible chat archive data; no tokens, secrets or credentials."""
+    from app.models.chat_archive import (
+        ChatAnalysisAttempt,
+        ChatAnalysisCoverage,
+        ChatAnalysisRun,
+        ChatInsight,
+        ChatInsightCitation,
+        ChatSourceAccount,
+    )
+
+    sessions = select(Conversation.id).where(Conversation.user_id == owner)
+    insights = select(ChatInsight.id).where(ChatInsight.user_id == owner)
+    sources = select(Batch.id).where(Batch.user_id == owner)
+    queries = {
+        "batches": select(Batch).where(Batch.user_id == owner).order_by(Batch.id),
+        "sessions": select(Conversation)
+        .where(Conversation.user_id == owner)
+        .order_by(Conversation.id),
+        "messages": select(Message).where(Message.session_id.in_(sessions)).order_by(Message.id),
+        "links": select(Link)
+        .where(Link.batch_id.in_(sources))
+        .order_by(Link.batch_id, Link.message_id),
+        "import_jobs": select(ImportJob).where(ImportJob.user_id == owner).order_by(ImportJob.id),
+        "staged_messages": select(StagedMessage)
+        .where(StagedMessage.user_id == owner)
+        .order_by(StagedMessage.id),
+        "insights": select(ChatInsight)
+        .where(ChatInsight.user_id == owner)
+        .order_by(ChatInsight.id),
+        "citations": select(ChatInsightCitation)
+        .where(ChatInsightCitation.insight_id.in_(insights))
+        .order_by(ChatInsightCitation.insight_id, ChatInsightCitation.message_id),
+        "analysis_runs": select(ChatAnalysisRun)
+        .where(ChatAnalysisRun.user_id == owner)
+        .order_by(ChatAnalysisRun.id),
+        "coverage": select(ChatAnalysisCoverage)
+        .where(ChatAnalysisCoverage.user_id == owner)
+        .order_by(ChatAnalysisCoverage.id),
+        "attempts": select(ChatAnalysisAttempt)
+        .where(ChatAnalysisAttempt.user_id == owner)
+        .order_by(ChatAnalysisAttempt.id),
+        "accounts": select(ChatSourceAccount)
+        .where(ChatSourceAccount.user_id == owner)
+        .order_by(ChatSourceAccount.id),
+    }
+    result: dict = {}
+    for name, query in queries.items():
+        model = query.column_descriptions[0]["entity"]
+        rows = (await db.scalars(query)).all()
+        result[name] = [
+            {column.name: getattr(row, column.name) for column in model.__table__.columns}
+            for row in rows
+        ]
+    return result

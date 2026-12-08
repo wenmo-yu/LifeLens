@@ -472,6 +472,27 @@ async def commit_source(
             .returning(PersonalImportMessage.id)
         ))
         saved += len(inserted)
+        if len(inserted) < len(rows):
+            from app.models.personal_profile import PersonalImportMessageSource
+
+            for row in rows:
+                if row["id"] in inserted:
+                    continue
+                existing_message = await session.scalar(
+                    select(PersonalImportMessage.id).where(
+                        PersonalImportMessage.user_id == user_id,
+                        PersonalImportMessage.identity == row["identity"],
+                        PersonalImportMessage.content_version == row["content_version"],
+                    ).limit(1)
+                )
+                if existing_message is None:
+                    continue
+                session.add(PersonalImportMessageSource(
+                    id=str(uuid4()), owner_id=user_id,
+                    message_id=existing_message, batch_id=batch.id,
+                    identity=row["identity"], content_version=row["content_version"],
+                    created_at=datetime.now(UTC),
+                ))
         if not draft.create_proposals:
             continue
         for row in rows:
@@ -494,9 +515,18 @@ async def commit_source(
 
 
 async def purge_batches(session: AsyncSession, user_id: str) -> None:
-    from app.models.personal_profile import PersonalImportBatch, PersonalImportMessage
+    from app.models.personal_profile import (
+        PersonalImportBatch,
+        PersonalImportMessage,
+        PersonalImportMessageSource,
+    )
 
     batch_ids = select(PersonalImportBatch.id).where(PersonalImportBatch.user_id == user_id)
+    await session.execute(
+        delete(PersonalImportMessageSource).where(
+            PersonalImportMessageSource.owner_id == user_id
+        )
+    )
     await session.execute(
         delete(PersonalImportMessage).where(PersonalImportMessage.batch_id.in_(batch_ids))
     )
@@ -520,8 +550,23 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
     await withdraw_source_claims(session, user_id, f"import:{batch_id}")
     await withdraw_source_claims(session, user_id, f"import-item:{batch_id}")
     await forget_source(session, user_id, batch_id, ("import_extract",))
+    from app.models.personal_profile import PersonalImportMessageSource
+
+    still_sourced = select(PersonalImportMessageSource.message_id).where(
+        PersonalImportMessageSource.owner_id == user_id
+    )
     await session.execute(
-        delete(PersonalImportMessage).where(PersonalImportMessage.batch_id == batch_id)
+        delete(PersonalImportMessage)
+        .where(
+            PersonalImportMessage.batch_id == batch_id,
+            PersonalImportMessage.id.not_in(still_sourced),
+        )
+    )
+    await session.execute(
+        delete(PersonalImportMessageSource).where(
+            PersonalImportMessageSource.owner_id == user_id,
+            PersonalImportMessageSource.batch_id == batch_id,
+        )
     )
     batch.deleted_at = datetime.now(UTC)
     await scope(session, user_id, PERSONAL_IMPORT_DELETION, bump=True)

@@ -1,0 +1,95 @@
+"""Single read gate for every evidence consumer.
+
+The resolver never grants business use by default. Every caller states an
+action; only explicitly authorised, currently valid material passes.
+"""
+
+from app.schemas.personal_evidence import EvidenceRef, EvidenceUse
+from app.services import evidence_registry as registry
+from app.services import personal_dependency as dependency
+
+_LOCAL = {"local_view", "review_evidence"}
+_MODEL = {"model_context", "model_self_evidence"}
+_BUSINESS = {"assistant", "planning", "review", "export"}
+
+
+def _result(source: dict, action: str, allowed: bool, reason: str | None, excerpt: str) -> dict:
+    return {
+        "status": source.get("status", "active"),
+        "allowed": allowed,
+        "reason_code": reason,
+        "current_version": source.get("source_version"),
+        "source_version": source.get("source_version"),
+        "entity_revision": source.get("entity_revision"),
+        "evidence_revision": source.get("evidence_revision"),
+        "source_generation": source.get("source_generation"),
+        "subject": source.get("subject", "unknown"),
+        "privacy_scope": source.get("privacy_scope", "private"),
+        "allowed_purposes": source.get("allowed_purposes", []),
+        "observed_at": source.get("observed_at"),
+        "known_at": source.get("known_at"),
+        "excerpt": excerpt,
+        "kind": source.get("kind"),
+        "source_id": source.get("source_id"),
+        "claim_id": source.get("claim_id"),
+        "excerpts": source.get("excerpts", []),
+    }
+
+
+async def resolve_ref(db, owner: str, ref: EvidenceRef, use: EvidenceUse) -> dict:
+    if not isinstance(ref, EvidenceRef) or not isinstance(use, EvidenceUse):
+        raise ValueError("证据引用或使用方式格式无效")
+    reference = _reference(ref)
+    try:
+        source = await registry.resolve(db, owner, reference, use)
+    except LookupError:
+        return _result({}, use.action, False, "source_unavailable", "")
+    excerpt = source.get("excerpt") or ""
+    if source.get("subject") == "other" and use.action in _MODEL | {"model_self_evidence"}:
+        return _result(source, use.action, False, "subject_other", "")
+    if source.get("subject") == "unknown" and use.action not in _LOCAL:
+        return _result(source, use.action, False, "subject_unknown", "")
+    if use.action in _BUSINESS | {"model_self_evidence"}:
+        purposes = source.get("allowed_purposes") or []
+        if not source.get("evidence_allowed"):
+            return _result(source, use.action, False, "status_not_confirmed", "")
+        if use.purpose and use.purpose not in purposes:
+            return _result(source, use.action, False, "purpose_not_allowed", "")
+        if use.action == "export" and use.purpose != "export":
+            return _result(source, use.action, False, "export_requires_purpose", "")
+        if not await dependency.active(db, owner, source["kind"], source["source_id"]):
+            return _result(source, use.action, False, "dependency_invalid", "")
+        if use.valid_at is not None:
+            observed = source.get("observed_at")
+            if observed is not None and hasattr(observed, "date"):
+                if observed.date() > use.valid_at:
+                    return _result(source, use.action, False, "not_yet_valid", "")
+    if use.action not in _LOCAL and not excerpt:
+        return _result(source, use.action, False, "empty_excerpt", "")
+    return _result(source, use.action, True, None, excerpt)
+
+
+def _reference(ref: EvidenceRef) -> str:
+    prefixes = {
+        "chat_message": "chat_message",
+        "chat_insight": "chat-insight",
+        "record": "record",
+        "claim": "claim",
+        "import_item": "import-item",
+        "interview_answer": "interview",
+    }
+    base = prefixes[ref.kind]
+    identifier = ref.source_id
+    if ref.kind in ("chat_insight", "record", "claim"):
+        identifier = f"{identifier}:{ref.source_version}"
+    if ref.kind == "import_item":
+        batch, _, message = ref.source_id.partition(":")
+        identifier = f"{batch}:{message}"
+    if ref.kind == "interview_answer":
+        interview, _, question = ref.source_id.partition(":")
+        identifier = f"{interview}:{question}"
+    return f"{base}:{identifier}"
+
+
+def disabled_result(reason: str) -> dict:
+    return _result({}, "local_view", False, reason, "")

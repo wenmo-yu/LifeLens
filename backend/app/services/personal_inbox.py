@@ -1,99 +1,123 @@
-"""Lightweight aggregation of existing review queues; all actions stay in domain services."""
+"""Bounded aggregation of existing review queues; actions stay in domain services."""
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select
 
 from app.models.chat_archive import ChatInsight
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.services import personal_source_review as source_review
 
+_ACTIVE = ("needs_review", "needs_revalidation")
+_ORDER = {"chat_insight": 0, "profile_claim": 1, "source_review": 2}
 
-async def page(db: AsyncSession, owner: str, offset: int, limit: int) -> dict:
-    items: list[dict] = []
-    insights = await db.scalars(
-        select(ChatInsight)
-        .where(
-            ChatInsight.user_id == owner,
-            ChatInsight.status.in_(("needs_review", "needs_revalidation")),
-        )
-        .order_by(ChatInsight.created_at.desc(), ChatInsight.id)
+
+def _key(item: dict) -> str:
+    return f"{item['type']}:{item['id']}:{item['revision']}"
+
+
+def _sort(item: dict):
+    return (item["created_at"] is None, item["created_at"] or "", _ORDER[item["type"]], item["id"])
+
+
+async def _insights(db, owner: str, offset: int, limit: int) -> tuple[int, list[dict]]:
+    base = select(ChatInsight).where(
+        ChatInsight.user_id == owner, ChatInsight.status.in_(_ACTIVE)
     )
-    for row in insights:
-        items.append(
-            {
-                "type": "chat_insight",
-                "id": row.id,
-                "revision": row.revision,
-                "title": row.statement[:120],
-                "reason": "证据变化，需重新核对"
-                if row.status == "needs_revalidation"
-                else "新认知待审核",
-                "source": "chat-insight:" + row.id,
-                "purpose": "self",
-                "status": row.status,
-                "action_url": "/insights",
-                "created_at": row.created_at,
-            }
-        )
-    claims = await db.execute(
-        select(PersonalClaim, PersonalClaimVersion)
-        .join(PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id)
-        .where(
-            PersonalClaim.user_id == owner,
-            PersonalClaim.deleted_at.is_(None),
-            PersonalClaimVersion.known_to.is_(None),
-            PersonalClaimVersion.approval_status == "proposed",
-        )
+    total = await db.scalar(
+        select(func.count()).select_from(base.subquery())
+    ) or 0
+    rows = (await db.scalars(
+        base.order_by(ChatInsight.created_at.desc(), ChatInsight.id).offset(offset).limit(limit)
+    )).all()
+    return total, [{
+        "type": "chat_insight", "id": row.id, "revision": row.revision,
+        "title": (row.statement or "")[:120],
+        "reason": "证据变化，需重新核对" if row.status == "needs_revalidation" else "新认知待审核",
+        "source": "chat-insight:" + row.id, "purpose": "self", "status": row.status,
+        "action_url": f"/insights?insight={row.id}", "created_at": row.created_at,
+    } for row in rows]
+
+
+async def _claims(db, owner: str, offset: int, limit: int) -> tuple[int, list[dict]]:
+    base = select(PersonalClaim, PersonalClaimVersion).join(
+        PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
+    ).where(
+        PersonalClaim.user_id == owner,
+        PersonalClaim.deleted_at.is_(None),
+        PersonalClaimVersion.known_to.is_(None),
+        PersonalClaimVersion.approval_status == "proposed",
     )
-    for claim, version in claims:
-        source_refs = list(version.source_refs or [])
-        if any(str(ref).startswith("chat-insight:") for ref in source_refs):
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = (await db.execute(
+        base.order_by(PersonalClaimVersion.known_from.desc(), PersonalClaim.id)
+        .offset(offset).limit(limit)
+    )).all()
+    result = []
+    for claim, version in rows:
+        refs = list(version.source_refs or [])
+        if any(str(ref).startswith("chat-insight:") for ref in refs):
             continue
-        items.append(
-            {
-                "type": "profile_claim",
-                "id": claim.id,
-                "revision": claim.revision,
-                "title": version.excerpt[:120],
-                "reason": "档案候选待确认",
-                "source": source_refs[0] if source_refs else "",
-                "purpose": "self",
-                "status": "proposed",
-                "action_url": f"/profile?claim={claim.id}",
-                "created_at": version.known_from,
-            }
-        )
-    for entry in await source_review.pending_items(db, owner):
-        items.append(
-            {
-                "type": "source_review",
-                "id": str(entry["id"]),
-                "revision": 1,
-                "title": f"{entry['kind']} 来源待复核",
-                "reason": "来源已变化或待确认",
-                "source": "",
-                "purpose": "self",
-                "status": "pending",
-                "action_url": "/profile",
-                "created_at": None,
-            }
-        )
-    items.sort(key=lambda item: (item["created_at"] is not None, item["created_at"]), reverse=True)
-    total = len(items)
-    window = items[offset : offset + limit]
+        result.append({
+            "type": "profile_claim", "id": claim.id, "revision": claim.revision,
+            "title": (version.context_excerpt or "")[:120], "reason": "档案候选待确认",
+            "source": refs[0] if refs else "", "purpose": "self", "status": "proposed",
+            "action_url": f"/profile?claim={claim.id}", "created_at": version.known_from,
+        })
+    return total, result
+
+
+async def page(db, owner: str, offset: int, limit: int) -> dict:
+    window = offset + limit
+    total_i, insights = await _insights(db, owner, 0, window)
+    total_c, claims = await _claims(db, owner, 0, window)
+    sources = await source_review.pending_items(db, owner)
+    entries = [{
+        "type": "source_review", "id": str(item["id"]), "revision": 1,
+        "title": f"{item['kind']} 来源待复核", "reason": "来源已变化或待确认",
+        "source": str(item.get("source") or ""), "purpose": "self", "status": "pending",
+        "action_url": str(item.get("action_url") or "/profile"),
+        "created_at": None,
+    } for item in sources]
+    merged: dict[str, dict] = {}
+    for item in [*insights, *claims, *entries]:
+        merged.setdefault(_key(item), item)
+    ordered = sorted(merged.values(), key=_sort, reverse=True)
+    total = total_i + total_c + len(entries)
     return {
         "total": total,
         "next_offset": offset + limit if offset + limit < total else None,
-        "items": [
-            {**item, "created_at": item["created_at"].isoformat() if item["created_at"] else None}
-            for item in window
-        ],
+        "items": [{
+            **item,
+            "created_at": item["created_at"].isoformat() if item["created_at"] else None,
+        } for item in ordered[offset:offset + limit]],
     }
 
 
-async def counts(db: AsyncSession, owner: str) -> dict:
-    result = await page(db, owner, 0, 1000)
-    by_type: dict[str, int] = {}
-    for item in result["items"]:
-        by_type[item["type"]] = by_type.get(item["type"], 0) + 1
-    return {"total": result["total"], "by_type": by_type}
+async def counts(db, owner: str) -> dict:
+    insight_total = await db.scalar(
+        select(func.count()).select_from(
+            select(ChatInsight.id).where(
+                ChatInsight.user_id == owner, ChatInsight.status.in_(_ACTIVE)
+            ).subquery()
+        )
+    ) or 0
+    claim_total = await db.scalar(
+        select(func.count()).select_from(
+            select(PersonalClaim.id).join(
+                PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
+            ).where(
+                PersonalClaim.user_id == owner,
+                PersonalClaim.deleted_at.is_(None),
+                PersonalClaimVersion.known_to.is_(None),
+                PersonalClaimVersion.approval_status == "proposed",
+            ).subquery()
+        )
+    ) or 0
+    source_total = len(await source_review.pending_items(db, owner))
+    return {
+        "total": insight_total + claim_total + source_total,
+        "by_type": {
+            "chat_insight": insight_total,
+            "profile_claim": claim_total,
+            "source_review": source_total,
+        },
+    }

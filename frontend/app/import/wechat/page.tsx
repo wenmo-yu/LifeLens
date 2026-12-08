@@ -6,10 +6,11 @@ import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { personalApiTarget } from "@/lib/api";
 import {
-  cancelImportJob, conversationLabels, describe, discardScan, formatChatTime, listImportJobs,
-  listScanned, localZone, messageLabels, previewArchive, saveArchive, scanFiles,
+  cancelImportJob, commitImportJob, conversationLabels, describe, discardScan, formatChatTime,
+  listImportJobs, listScanned, listStagedMessages, localZone, messageLabels, previewArchive,
+  previewImportJob, saveArchive, scanFiles, createImportJob,
   type ArchiveBatch, type ArchiveSelection, type ImportJob, type ImportPreview,
-  type Scan, type ScannedSession,
+  type ImportSelection, type ImportJobPreview, type Scan, type ScannedSession,
 } from "@/lib/chat-archive";
 import styles from "../../records/records.module.css";
 
@@ -24,8 +25,10 @@ export default function WechatPage() {
 }
 
 function Wizard() {
+  const [job, setJob] = useState<ImportJob>();
   const [scan, setScan] = useState<Scan>();
   const [saved, setSaved] = useState<ArchiveBatch>();
+  const [committed, setCommitted] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dropped, setDropped] = useState<File[]>([]);
@@ -42,16 +45,30 @@ function Wizard() {
       entries.forEach((item) => data.append("files", item));
     }
     if (mode === "files") dropped.forEach((file) => data.append("files", file));
+    data.set("request_key", crypto.randomUUID());
     setBusy(true);
     setError("");
     try {
-      setScan(await scanFiles(data));
+      const created = await createImportJob(data);
+      if (created.status === "ready_for_review") setJob(created);
+      else setScan(await scanFiles(data));
     } catch (failure) {
       setError(describe(failure));
     } finally {
       setBusy(false);
     }
   }
+
+  if (committed) return <section className={styles.panel} aria-label="导入结果">
+    <h2>聊天资料已归档</h2>
+    <p>批次 {committed}。刷新页面后可继续查看来源或安排分析。</p>
+    <div className={styles.actions}>
+      <Link href="/conversations">浏览会话和安排分析</Link>
+      <button type="button" className="secondary" onClick={() => {
+        setCommitted(undefined); setJob(undefined); setDropped([]);
+      }}>继续导入</button>
+    </div>
+  </section>;
 
   if (saved) return <section className={styles.panel} aria-label="导入结果">
     <h2>聊天资料已归档</h2>
@@ -80,7 +97,8 @@ function Wizard() {
     <p><a href="/samples/synthetic-chat.csv" download>下载虚构样例 CSV</a> · 样例内容为模拟数据，请勿当作真实聊天或与真实档案合并。</p>
     <div className={styles.actions}><Link href="/conversations">会话与来源管理</Link>
       <Link href="/import">ChatGPT 与其他资料</Link></div>
-    {scan ? <SelectScope scan={scan} onSaved={setSaved} onReset={() => {
+    {job ? <JobScope job={job} onCommitted={setCommitted} onReset={() => setJob(undefined)} /> :
+      scan ? <SelectScope scan={scan} onSaved={setSaved} onReset={() => {
       void discardScan(scan.id).catch(() => {});
       setScan(undefined);
       setDropped([]);
@@ -121,6 +139,100 @@ function Wizard() {
     </section>}
     <ImportJobPanel />
   </>;
+}
+
+function JobScope({ job, onCommitted, onReset }: {
+  job: ImportJob; onCommitted: (batch: string) => void; onReset: () => void;
+}) {
+  const [items, setItems] = useState<Awaited<ReturnType<typeof listStagedMessages>>>();
+  const [selection, setSelection] = useState<ImportSelection>({
+    sessions: [], selves: {}, include_undated: false, since: "", until: "",
+  });
+  const [preview, setPreview] = useState<ImportJobPreview>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void listStagedMessages(job.id, 0, controller.signal)
+      .then((result) => {
+        setItems(result);
+        setSelection((current) => ({ ...current, sessions: [] }));
+      })
+      .catch((failure) => setError(describe(failure)));
+    return () => controller.abort();
+  }, [job.id]);
+
+  async function prepare() {
+    setBusy(true); setError("");
+    const payload: ImportSelection = {
+      ...selection,
+      since: selection.since || null,
+      until: selection.until || null,
+    };
+    try { setPreview(await previewImportJob(job.id, payload)); }
+    catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  }
+
+  async function publish() {
+    if (!preview) return;
+    setBusy(true); setError("");
+    try {
+      const result = await commitImportJob(job.id, preview.fingerprint, crypto.randomUUID());
+      onCommitted(result.batch_id);
+    } catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  }
+
+  const sessions = Array.from(new Set(items?.items.map((item) => item.session_key) || []));
+  const sendersFor = (key: string) =>
+    Array.from(new Set(items?.items.filter((item) => item.session_key === key)
+      .map((item) => item.sender || "").filter(Boolean) || []));
+
+  return <section className={styles.panel} aria-label="持久导入任务">
+    <h2>导入任务 {job.id.slice(0, 8)}</h2>
+    <p>状态：{job.status} · 暂存 {job.message_count} 条。刷新后可在下方“导入任务”中继续。</p>
+    <p>请逐个会话核对本人标识；未标注的显示名只归档，不参与本人认知分析。</p>
+    {sessions.map((key) => {
+      const title = items?.items.find((item) => item.session_key === key)?.title || "未命名会话";
+      return <div key={key} className={styles.choice}>
+        <label><input type="checkbox" checked={selection.sessions.includes(key)}
+          onChange={(event) => setSelection((current) => ({
+            ...current,
+            sessions: event.target.checked
+              ? [...current.sessions, key]
+              : current.sessions.filter((item) => item !== key),
+          }))} /> {title}</label>
+        <label>{title} 的本人发送者<select value={selection.selves[key] || ""}
+          onChange={(event) => setSelection((current) => ({
+            ...current,
+            selves: event.target.value
+              ? { ...current.selves, [key]: event.target.value }
+              : Object.fromEntries(Object.entries(current.selves).filter(([item]) => item !== key)),
+          }))}><option value="">未确认</option>
+            {sendersFor(key).map((sender) => <option key={sender} value={sender}>{sender}</option>)}
+          </select></label>
+      </div>;
+    })}
+    <label>开始日期<input type="date" value={selection.since || ""}
+      onChange={(event) => setSelection((current) => ({ ...current, since: event.target.value }))} /></label>
+    <label>结束日期<input type="date" value={selection.until || ""}
+      onChange={(event) => setSelection((current) => ({ ...current, until: event.target.value }))} /></label>
+    <label className={styles.choice}><input type="checkbox" checked={!!selection.include_undated}
+      onChange={(event) => setSelection((current) => ({
+        ...current, include_undated: event.target.checked,
+      }))} />包含日期未知的消息</label>
+    <div className={styles.actions}>
+      <button type="button" disabled={busy} onClick={() => void prepare()}>预览所选范围</button>
+      <button type="button" className="secondary" disabled={busy || !preview} onClick={() => void publish()}>确认归档</button>
+      <button type="button" className="secondary" onClick={onReset}>放弃本次暂存</button>
+    </div>
+    {preview && <div role="region" aria-label="导入预览">
+      <p role="status">选中 {preview.selected} 条；日期未知 {preview.unknown_date} 条；冲突 {preview.conflicts} 条。</p>
+    </div>}
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+  </section>;
 }
 
 function ImportJobPanel() {

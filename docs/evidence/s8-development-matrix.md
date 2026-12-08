@@ -7,7 +7,7 @@
 | S801 | T83 | 来源入口与远程提示 | pass | 三种入口、虚构样例、远程工作区提示已在导入页；真实微信复制形态 pending |
 | S802 | T84 | 粘贴身份校对 | pass | `test_chat_s8_r1.py`：本地发送者候选可确认并进入分析 |
 | S803 | T84 | 同昵称与未知发送者 | partial | 本地 key 按会话隔离、无时间行未知；跨会话同名合并规则未实现 |
-| S804 | T84/T90 | 身份纠错撤销旧权限 | blocked | 待 R3 完成 |
+| S804 | T84/T90 | 身份纠错撤销旧权限 | implemented | 收敛阶段实现显式 binding revision、受影响的引用失效与派生暂停；真实微信身份样本仍 blocked |
 | S805 | T84 | 日期默认与时区 | pass | 指定日期默认排除未知，显式勾选可包含；后端按 IANA 半开区间 |
 | S806 | T85 | 多用户 scan 配额 | pass | 每账号 2 个、全局 8 个，超额 429，不淘汰他人预览 |
 | S807 | T85 | 持久化导入恢复 | partial | 暂存与任务状态落库，支持列表/详情/取消；中断续传与正式提交待补 |
@@ -32,10 +32,10 @@
 | S826 | T90 | 账号清除新增表 | pass | purge 覆盖导入任务、暂存、父任务、覆盖、run-insight 与认知 |
 | S827 | T90/T91 | 助手/规划/复盘/导出联动 | partial | 复盘与来源检查接入；needs_revalidation 在助手/规划全链路拦截待专项 E2E |
 | S828 | T91 | 认知总览与审核统计 | partial | `/insights/overview` 返回真实状态/证据/会话计数；主题、账号、时间多维筛选未实现 |
-| S829 | T92 | 模型评测与等级 | partial | 200 合成片段、40 留出集、能力等级门禁与契约测试已建立；qwen2.5:0.5b 未达质量门禁，真实模型评测 blocked |
+| S829 | T92 | 模型评测与等级 | partial | v1 回归与 v2 的 240 独立片段/48 独立留出、可执行 runner、按当前 target 绑定的门禁已建立；真实模型质量评测 blocked |
 | S830 | T93 | 快速采集 | partial | Web `/capture` 只保存本次主动输入，远程目标显式提示，无剪贴板监听；Tauri 托盘/快捷键未实现 |
 | S831 | T94 | 截图 OCR | partial | 无本地 OCR 依赖时明确 503 且不保存/上传图片；识别、校对与清理流程待依赖 |
 | S832 | T95 | 多源 EvidenceRef | partial | 解析 chat-insight/record/claim 并校验 owner 与当前状态；import-item/interview resolver 待补 |
 | S833 | T96 | 审核聚合 | partial | `/inbox` 聚合聊天认知、档案候选与来源复核并去重；其他模块审核类型待接入 |
 | S834 | T96 | 证据驱动自我探索 | blocked | 现有访谈入口保留，证据主题追问未实现 |
-| S835 | 全部 | 迁移与全量兼容 | partial | 三个 S8 迁移已单 head；S7 数据库 fixture 升级与 PostgreSQL 兼容性待 R5 复跑 |
+| S835 | 全部 | 迁移与全量兼容 | partial | 单 head `f3a7c9d2e614`，非空 SQLite 旧库升级实测通过；PostgreSQL 并发与回滚仍未实测 |

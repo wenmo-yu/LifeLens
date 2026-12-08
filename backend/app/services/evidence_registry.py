@@ -1,131 +1,323 @@
-"""Read-only resolver for the project's existing source-reference formats.
+"""Read-only bridge from existing domain sources to typed evidence.
 
-This adapter does not create a parallel memory store. It resolves a source ref
-against the owning domain service and returns only owner-checked, currently
-usable material. Third-party or withdrawn material is explicitly marked as not
-allowed as user evidence.
+No parallel evidence body store is created. Every resolver checks owner,
+current revision, source association and exact citation spans. The returned
+``excerpt`` is only for explicitly authorised review/local actions; callers
+that need business use must go through ``personal_evidence_policy``.
 """
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.chat_archive import ChatArchiveMessage, ChatInsight, ChatInsightCitation
-from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+from app.models.chat_archive import (
+    ChatArchiveMessage,
+    ChatArchiveSession,
+    ChatInsight,
+    ChatInsightCitation,
+)
+from app.models.personal_interview import PersonalInterview
+from app.models.personal_profile import (
+    PersonalClaim,
+    PersonalClaimVersion,
+    PersonalImportBatch,
+    PersonalImportMessage,
+    PersonalImportMessageSource,
+)
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
 from app.services import personal_profile as profile
 
-PREFIXES = ("record:", "claim:", "import-item:", "interview:", "chat-insight:")
+PREFIXES = (
+    "record:",
+    "claim:",
+    "import-item:",
+    "import:",
+    "interview:",
+    "chat-insight:",
+    "chat_message:",
+    "chat_insight:",
+    "interview_answer:",
+)
+_BUSINESS = {"assistant", "planning", "review", "export", "model_self_evidence"}
 
 
-async def resolve(db: AsyncSession, owner: str, reference: str) -> dict:
+def _short(text: str, limit: int = 400) -> str:
+    return text[:limit]
+
+
+async def resolve(db, owner: str, reference: str, use: object | None = None) -> dict:
     if not isinstance(reference, str) or ":" not in reference:
         raise LookupError("证据引用格式无效")
     kind, identifier = reference.split(":", 1)
     if not identifier or kind not in {prefix[:-1] for prefix in PREFIXES}:
         raise LookupError("不支持的证据引用")
-    if kind == "chat-insight":
-        return await _insight(db, owner, identifier)
-    if kind == "record":
-        return await _record(db, owner, identifier)
-    if kind == "claim":
-        return await _claim(db, owner, identifier)
-    raise LookupError("该来源类型尚未提供只读解析器")
+    action = getattr(use, "action", "local_view")
+    if kind in ("chat-insight", "chat_insight"):
+        result = await _insight(db, owner, identifier)
+    elif kind == "record":
+        result = await _record(db, owner, identifier)
+    elif kind == "claim":
+        result = await _claim(db, owner, identifier)
+    elif kind in ("import-item", "import"):
+        result = await _import_item(db, owner, identifier)
+    elif kind in ("interview", "interview_answer"):
+        result = await _interview(db, owner, identifier)
+    elif kind == "chat_message":
+        result = await _chat_message(db, owner, identifier)
+    else:
+        raise LookupError("该来源类型尚未提供只读解析器")
+    allowed = result.get("evidence_allowed", False)
+    if action in _BUSINESS and not allowed:
+        result["excerpt"] = ""
+    return result
 
 
-async def _insight(db: AsyncSession, owner: str, identifier: str) -> dict:
-    row = await db.get(ChatInsight, identifier, populate_existing=True)
-    if row is None or row.user_id != owner or row.status in ("withdrawn", "rejected"):
+async def _chat_message(db, owner: str, identifier: str) -> dict:
+    message = await db.get(ChatArchiveMessage, identifier, populate_existing=True)
+    if message is None or message.forgotten:
+        raise LookupError("消息不存在或已撤回")
+    session = await db.get(ChatArchiveSession, message.session_id)
+    if session is None or session.user_id != owner:
+        raise LookupError("消息不存在或已撤回")
+    allowed = bool(session.self_sender and message.sender == session.self_sender)
+    return {
+        "kind": "chat_message",
+        "source_id": message.id,
+        "source_version": message.content_hash,
+        "owner": owner,
+        "subject": "self" if allowed else "other",
+        "evidence_allowed": allowed,
+        "subject_allowed": allowed,
+        "observed_at": message.occurred_at,
+        "known_at": session.created_at if hasattr(session, "created_at") else None,
+        "purpose": "self",
+        "privacy_scope": "personal",
+        "status": "active",
+        "level": "self_report",
+        "excerpt": _short(message.text),
+        "allowed_purposes": [],
+    }
+
+
+async def _insight(db, owner: str, identifier: str) -> dict:
+    source_id, _, version = identifier.partition(":")
+    row = await db.get(ChatInsight, source_id, populate_existing=True)
+    if row is None or row.user_id != owner:
         raise LookupError("认知不存在或已撤回")
-    citation = ChatInsightCitation
-    valid = await db.execute(
-        select(ChatArchiveMessage.text, ChatArchiveMessage.occurred_at)
-        .join(citation, citation.message_id == ChatArchiveMessage.id)
+    if row.status in ("withdrawn", "rejected"):
+        return _blocked("chat_insight", owner, source_id, row.status, row.revision)
+    records = await db.execute(
+        select(ChatInsightCitation, ChatArchiveMessage, ChatArchiveSession)
+        .join(ChatArchiveMessage, ChatArchiveMessage.id == ChatInsightCitation.message_id)
+        .join(ChatArchiveSession, ChatArchiveSession.id == ChatArchiveMessage.session_id)
         .where(
-            citation.insight_id == row.id,
+            ChatInsightCitation.insight_id == row.id,
+            ChatArchiveSession.user_id == owner,
             ChatArchiveMessage.forgotten.is_(False),
         )
-        .limit(1)
+        .order_by(ChatArchiveMessage.occurred_at.desc().nulls_last(), ChatArchiveMessage.id)
     )
-    found = valid.first()
-    if found is None:
-        raise LookupError("认知已失去原文依据")
+    excerpts = []
+    for citation, message, _session in records:
+        start, end = citation.start, citation.end
+        if not (0 <= start < end <= len(message.text)):
+            continue
+        excerpts.append(
+            {
+                "message_id": message.id,
+                "start": start,
+                "end": end,
+                "role": citation.role or "support",
+                "subject": citation.subject or "self",
+                "observed_at": message.occurred_at,
+                "quote": message.text[start:end],
+                "span_hash": citation.span_hash,
+                "source_version": citation.source_version,
+            }
+        )
+    if not excerpts:
+        raise LookupError("认知已失去可核对的原文依据")
     claim = await db.get(PersonalClaim, row.claim_id) if row.claim_id else None
+    allowed = row.status == "confirmed" and bool(claim) and profile.allows_purpose(claim, "self")
     return {
         "kind": "chat_insight",
         "source_id": row.id,
-        "source_version": row.revision,
+        "source_version": version or str(row.revision),
         "owner": owner,
         "subject": "self",
-        "evidence_allowed": True,
+        "evidence_allowed": allowed,
         "subject_allowed": True,
-        "observed_at": found[1],
+        "observed_at": excerpts[0]["observed_at"],
         "known_at": row.created_at,
         "purpose": "self",
         "privacy_scope": "personal",
         "status": row.status,
-        "level": row.level or "self_report",
-        "excerpt": found[0][:400],
+        "level": row.level or row.semantic_level or "self_report",
+        "excerpt": excerpts[0]["quote"],
+        "excerpts": excerpts,
         "claim_id": row.claim_id,
-        "claim_allowed": bool(claim and profile.allows_purpose(claim, "self")),
+        "claim_allowed": allowed,
+        "allowed_purposes": list(claim.allowed_purposes or []) if claim else [],
+        "evidence_revision": row.evidence_revision,
     }
 
 
-async def _record(db: AsyncSession, owner: str, identifier: str) -> dict:
-    row = await db.get(PersonalRecord, identifier, populate_existing=True)
+def _blocked(kind: str, owner: str, source_id: str, status: str, revision: int) -> dict:
+    return {
+        "kind": kind,
+        "source_id": source_id,
+        "source_version": str(revision),
+        "owner": owner,
+        "subject": "unknown",
+        "evidence_allowed": False,
+        "subject_allowed": False,
+        "observed_at": None,
+        "known_at": None,
+        "purpose": None,
+        "privacy_scope": "private",
+        "status": status,
+        "level": "self_report",
+        "excerpt": "",
+        "allowed_purposes": [],
+    }
+
+
+async def _record(db, owner: str, identifier: str) -> dict:
+    source_id, _, version = identifier.partition(":")
+    row = await db.get(PersonalRecord, source_id, populate_existing=True)
     if row is None or row.user_id != owner or row.deleted_at is not None:
         raise LookupError("记录不存在或已删除")
-    version = await db.get(PersonalRecordVersion, (row.id, row.revision))
-    if version is None:
+    try:
+        wanted = int(version) if version else row.revision
+    except ValueError as exc:
+        raise LookupError("记录版本无效") from exc
+    item = await db.get(PersonalRecordVersion, (row.id, wanted))
+    if item is None:
         raise LookupError("记录版本不可用")
     return {
         "kind": "record",
         "source_id": row.id,
-        "source_version": row.revision,
+        "source_version": str(item.revision),
         "owner": owner,
         "subject": "self",
         "evidence_allowed": True,
         "subject_allowed": True,
-        "observed_at": version.event_date,
+        "observed_at": item.event_date,
         "known_at": row.recorded_at,
         "purpose": "self",
         "privacy_scope": "personal",
         "status": "active",
         "level": "self_report",
-        "excerpt": version.body[:400],
+        "excerpt": _short(item.body),
+        "source_note": getattr(item, "source_note", None),
+        "allowed_purposes": [],
     }
 
 
-async def _claim(db: AsyncSession, owner: str, identifier: str) -> dict:
-    row = await db.get(PersonalClaim, identifier, populate_existing=True)
+async def _claim(db, owner: str, identifier: str) -> dict:
+    source_id, _, version = identifier.partition(":")
+    row = await db.get(PersonalClaim, source_id, populate_existing=True)
     if row is None or row.user_id != owner or row.deleted_at is not None:
         raise LookupError("陈述不存在或已撤回")
-    version = await db.scalar(
-        select(PersonalClaimVersion)
-        .where(
-            PersonalClaimVersion.claim_id == row.id,
-            PersonalClaimVersion.user_id == owner,
-            PersonalClaimVersion.known_to.is_(None),
-            PersonalClaimVersion.approval_status == "confirmed",
-        )
-        .order_by(PersonalClaimVersion.revision.desc())
-        .limit(1)
+    query = select(PersonalClaimVersion).where(
+        PersonalClaimVersion.claim_id == row.id,
+        PersonalClaimVersion.user_id == owner,
+        PersonalClaimVersion.approval_status == "confirmed",
     )
-    if version is None:
+    if version and version.isdecimal():
+        query = query.where(PersonalClaimVersion.revision == int(version))
+    else:
+        query = query.where(PersonalClaimVersion.known_to.is_(None))
+    item = await db.scalar(query.order_by(PersonalClaimVersion.revision.desc()).limit(1))
+    if item is None:
         raise LookupError("陈述当前版本不可用")
     return {
         "kind": "claim",
         "source_id": row.id,
-        "source_version": row.revision,
+        "source_version": str(item.revision),
         "owner": owner,
         "subject": "self",
         "evidence_allowed": True,
         "subject_allowed": True,
-        "observed_at": version.valid_from,
-        "known_at": version.known_from,
+        "observed_at": item.valid_from,
+        "known_at": item.known_from,
         "purpose": "self",
         "privacy_scope": row.privacy_scope,
         "status": "active",
         "level": "self_report",
-        "excerpt": version.excerpt[:400],
+        "excerpt": _short(item.context_excerpt or profile._excerpt(item.value)),
         "allowed_purposes": list(row.allowed_purposes or []),
+    }
+
+
+async def _import_item(db, owner: str, identifier: str) -> dict:
+    batch_id, _, identity = identifier.partition(":")
+    if not batch_id or not identity:
+        raise LookupError("导入证据引用不完整")
+    batch = await db.get(PersonalImportBatch, batch_id, populate_existing=True)
+    if batch is None or batch.user_id != owner or batch.deleted_at is not None:
+        raise LookupError("导入批次不存在或已撤回")
+    query = select(PersonalImportMessage).where(
+        PersonalImportMessage.user_id == owner,
+        PersonalImportMessage.batch_id == batch_id,
+        PersonalImportMessage.primary_branch.is_(True),
+        PersonalImportMessage.role.in_(("user", "human", "我")),
+    )
+    row = await db.scalar(query.where(PersonalImportMessage.identity == identity).limit(1))
+    extra = await db.scalar(
+        select(PersonalImportMessageSource)
+        .where(
+            PersonalImportMessageSource.owner_id == owner,
+            PersonalImportMessageSource.batch_id == batch_id,
+            PersonalImportMessageSource.identity == identity,
+        )
+        .limit(1)
+    )
+    if row is None and extra is not None:
+        row = await db.get(PersonalImportMessage, extra.message_id)
+    if row is None:
+        raise LookupError("导入消息不可用")
+    return {
+        "kind": "import_item",
+        "source_id": row.id,
+        "source_version": row.content_version,
+        "owner": owner,
+        "subject": "self",
+        "evidence_allowed": True,
+        "subject_allowed": True,
+        "observed_at": row.occurred_at,
+        "known_at": batch.created_at,
+        "purpose": "self",
+        "privacy_scope": "personal",
+        "status": "active",
+        "level": "self_report",
+        "excerpt": _short(row.content),
+        "allowed_purposes": [],
+    }
+
+
+async def _interview(db, owner: str, identifier: str) -> dict:
+    interview_id, _, question_id = identifier.partition(":")
+    if not interview_id or not question_id:
+        raise LookupError("访谈证据引用不完整")
+    row = await db.get(PersonalInterview, interview_id, populate_existing=True)
+    if row is None or row.user_id != owner or row.deleted_at is not None:
+        raise LookupError("访谈不存在或已删除")
+    answer = (row.answers or {}).get(question_id)
+    if not answer or answer.get("skipped") or not answer.get("answer"):
+        raise LookupError("该问题尚无有效回答")
+    return {
+        "kind": "interview_answer",
+        "source_id": interview_id,
+        "source_version": str(answer.get("revision", 1)),
+        "owner": owner,
+        "subject": "self",
+        "evidence_allowed": True,
+        "subject_allowed": True,
+        "observed_at": None,
+        "known_at": getattr(row, "created_at", None),
+        "purpose": "self",
+        "privacy_scope": "personal",
+        "status": "active",
+        "level": "self_report",
+        "excerpt": _short(str(answer["answer"])),
+        "allowed_purposes": [],
     }
