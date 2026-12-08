@@ -15,4 +15,11 @@
 | S809 | T85 | 稳定 ID 跨格式去重 | partial | 回复与格式字段已存；跨格式冲突审核未新增 |
 | S810 | T85 | 回复目标持久化 | pass | `test_chat_s8_r1.py`：staging 保留 `reply_to`，缺失不伪造 |
 | S811 | T85 | 10 万/百万压力 | blocked | 10 万 S7 基线保留；百万压力目标未按本轮重跑 |
-| S812–S835 | T86–T96 | 多会话、覆盖、综合、生命周期、联动、评测与 P1 | blocked | 待对应工作包实施；不以空页面冒充完成 |
+| S812 | T86 | 多会话一次授权、共享预算、子任务部分失败 | pass | `test_chat_analysis_jobs_s8.py`：父任务、两个子任务、单次 token 锁定 |
+| S813 | T86 | 并发领取与预算 CAS | partial | 父任务与子任务同事务创建、预算分配有测试；双 worker 并发领取未实测 |
+| S814 | T86 | 暂停/恢复/超时与凭证失效 | partial | 父任务 pause/resume/cancel 与子任务原凭证校验通过；真实超时/unknown 重试未测 |
+| S815 | T86 | 内容变化 fingerprint 拦截 | pass | 会话 revision 与身份修订进入预览指纹，变化需重新预览 |
+| S816 | T86 | run-insight 多对多与 revision | partial | 新增 run-insight 关系与 effect 记录；同一 run 多 shard 合并记录，细粒度 shard 效果待补 |
+| S817 | T87 | 增量覆盖 | pass | 30 秒处理回执与 incremental 预览跳过已覆盖消息 |
+| S818 | T87 | no_candidate 与失败区分 | pass | 覆盖状态含 completed/no_candidate/failed/unknown，测试验证 no_candidate |
+| S819–S835 | T88–T96 | 综合、生命周期、联动、评测与 P1 | blocked | 待对应工作包实施；不以空页面冒充完成 |

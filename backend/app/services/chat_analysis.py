@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingestion.conversations.archive import ArchiveError, digest
 from app.llm.provider import ModelUnavailable, json_messages
+from app.models.chat_archive import ChatAnalysisCoverage as Coverage
+from app.models.chat_archive import ChatAnalysisJob as Job
+from app.models.chat_archive import ChatAnalysisJobSession as JobSession
 from app.models.chat_archive import ChatAnalysisRun as Run
+from app.models.chat_archive import ChatAnalysisRunInsight as RunInsight
 from app.models.chat_archive import ChatAnalysisShard as Shard
 from app.models.chat_archive import ChatArchiveMessage as Message
 from app.models.chat_archive import ChatInsight as Insight
@@ -21,6 +25,8 @@ from app.models.chat_archive import ChatInsightCitation as Citation
 from app.runtime.store import StaleInput, check_write_scope
 from app.schemas.chat_archive import (
     AnalysisConfirm,
+    AnalysisJobConfirm,
+    AnalysisJobSelection,
     AnalysisSelection,
     InsightDecision,
     InsightProjection,
@@ -58,8 +64,18 @@ LEARNING = re.compile(r"^(?:我)?(?:正在|在)?(练习|学习|研究)(.+?)[。�
 # 分类必须由原文中明确的措辞支撑；模型可以自由分类，但程序决定能否作为确定结论。
 SUPPORT_MARKERS = {
     "experience": (
-        "已经", "完成", "提交", "做过", "参加", "负责",
-        "获得", "通过", "上线", "结题", "入职", "毕业",
+        "已经",
+        "完成",
+        "提交",
+        "做过",
+        "参加",
+        "负责",
+        "获得",
+        "通过",
+        "上线",
+        "结题",
+        "入职",
+        "毕业",
     ),
     "preference": ("喜欢", "偏好", "倾向"),
     "interest": ("感兴趣", "关注", "爱好", "喜欢"),
@@ -155,7 +171,13 @@ class AnalysisPreview:
     revision: int
 
 
-async def preview(db: AsyncSession, owner: str, data: AnalysisSelection) -> AnalysisPreview:
+async def preview(
+    db: AsyncSession,
+    owner: str,
+    data: AnalysisSelection,
+    excluded: set[str] | None = None,
+    identity_revision: int | None = None,
+) -> AnalysisPreview:
     from zoneinfo import ZoneInfo
 
     session = await archives.owned_session(db, owner, str(data.session_id))
@@ -205,6 +227,8 @@ async def preview(db: AsyncSession, owner: str, data: AnalysisSelection) -> Anal
         buffer_size = overhead
 
     async for row in stream:
+        if excluded and row.id in excluded:
+            continue
         count += 1
         rendered = _redact(row.text)
         # JSON serialization escapes embedded newlines and quotes in the source envelope.
@@ -234,7 +258,12 @@ async def preview(db: AsyncSession, owner: str, data: AnalysisSelection) -> Anal
     flush()
     target_data = target.model_dump(mode="json")
     fingerprint = digest(
-        owner, data.model_dump(mode="json"), target_data, session.revision, selected
+        owner,
+        data.model_dump(mode="json"),
+        target_data,
+        session.revision,
+        identity_revision if identity_revision is not None else session.identity_revision,
+        selected,
     )
     return AnalysisPreview(
         {
@@ -305,6 +334,341 @@ async def authorize(db: AsyncSession, actor: Principal, data: AnalysisConfirm) -
     )
     await db.flush()
     return await run_view(db, run)
+
+
+async def _covered_ids(db: AsyncSession, owner: str, session_id: str, mode: str) -> set[str]:
+    if mode != "incremental":
+        return set()
+    rows = await db.scalars(
+        select(Coverage.message_id).where(
+            Coverage.user_id == owner,
+            Coverage.session_id == session_id,
+            Coverage.policy_version == POLICY,
+            Coverage.status.in_(("completed", "no_candidate")),
+        )
+    )
+    return set(rows)
+
+
+async def job_preview(db: AsyncSession, owner: str, data: AnalysisJobSelection) -> dict:
+    target = _target()
+    target_data = target.model_dump(mode="json")
+    remaining = data.budget
+    shards: list[tuple[str, list[str], int]] = []
+    summaries: list[dict] = []
+    for identifier in data.session_ids:
+        session = await archives.owned_session(db, owner, str(identifier))
+        if not session.self_sender:
+            raise ArchiveError("请先在导入范围中明确确认本人发送者")
+        excluded = await _covered_ids(db, owner, session.id, data.mode)
+        if remaining < 2_000:
+            summaries.append(
+                {
+                    "session_id": session.id,
+                    "title": session.title,
+                    "eligible": 0,
+                    "selected": 0,
+                    "omitted": 0,
+                    "covered": len(excluded),
+                    "fingerprint": digest(session.id, remaining),
+                    "budget": 0,
+                    "reserve": 0,
+                }
+            )
+            continue
+        selection = AnalysisSelection(
+            session_id=identifier,
+            since=data.since,
+            until=data.until,
+            include_undated=data.include_undated,
+            time_zone=data.time_zone,
+            budget=remaining,
+        )
+        prepared = await preview(db, owner, selection, excluded, session.identity_revision)
+        reserve = prepared.public["estimated_reserve"]
+        remaining -= reserve
+        summaries.append(
+            {
+                "session_id": session.id,
+                "title": session.title,
+                "eligible": prepared.public["eligible"],
+                "selected": prepared.public["selected"],
+                "omitted": prepared.public["omitted"],
+                "covered": len(excluded),
+                "fingerprint": prepared.public["fingerprint"],
+                "budget": reserve,
+                "reserve": reserve,
+            }
+        )
+        shards.extend((session.id, ids, amount) for ids, amount in prepared.shards)
+    fingerprint = digest(owner, data.model_dump(mode="json"), target_data, summaries)
+    return {
+        "fingerprint": fingerprint,
+        "target": target_data,
+        "eligible": sum(item["eligible"] for item in summaries),
+        "selected": sum(item["selected"] for item in summaries),
+        "omitted": sum(item["omitted"] for item in summaries),
+        "estimated_reserve": sum(item["reserve"] for item in summaries),
+        "budget": data.budget,
+        "shards": len(shards),
+        "sessions": summaries,
+        "purpose": "一次授权分析所选会话中的本人消息，生成待审核认知",
+        "estimated_cost": None,
+        "plans": shards,
+    }
+
+
+async def authorize_job(db: AsyncSession, actor: Principal, data: AnalysisJobConfirm) -> dict:
+    token = await gateway._lock_actor(db, actor)
+    key = str(data.request_key)
+    existing = await db.scalar(
+        select(Job).where(Job.user_id == actor.user_id, Job.request_key == key)
+    )
+    if existing:
+        if existing.fingerprint != data.fingerprint or existing.token_id != token:
+            raise ArchiveError("该授权请求已用于其他范围")
+        return await job_view(db, existing)
+    prepared = await job_preview(db, actor.user_id, data.selection)
+    if data.fingerprint != prepared["fingerprint"] or not prepared["plans"]:
+        raise ArchiveError("范围或模型已变化，或没有预算内片段，请重新预览")
+    now = datetime.now(UTC)
+    job = Job(
+        id=str(uuid4()),
+        user_id=actor.user_id,
+        request_key=key,
+        selection={**data.selection.model_dump(mode="json")},
+        fingerprint=data.fingerprint,
+        target=prepared["target"],
+        policy_version=POLICY,
+        purpose=prepared["purpose"],
+        token_id=token,
+        status="queued",
+        revision=1,
+        total_budget=data.selection.budget,
+        reserved=prepared["estimated_reserve"],
+        charged=0,
+        usage_unknown=0,
+        expires_at=now + TTL,
+        created_at=now,
+    )
+    db.add(job)
+    await db.flush()
+    for summary in prepared["sessions"]:
+        plans = [plan for plan in prepared["plans"] if plan[0] == summary["session_id"]]
+        if not plans:
+            continue
+        run = Run(
+            id=str(uuid4()),
+            user_id=actor.user_id,
+            token_id=token,
+            job_id=job.id,
+            session_id=summary["session_id"],
+            request_key=str(uuid4()),
+            fingerprint=summary["fingerprint"],
+            target=prepared["target"],
+            selection={
+                "session_id": summary["session_id"],
+                "time_zone": data.selection.time_zone,
+                "since": data.selection.since.isoformat() if data.selection.since else None,
+                "until": data.selection.until.isoformat() if data.selection.until else None,
+                "include_undated": data.selection.include_undated,
+                "budget": summary["budget"],
+                "revision": (
+                    await archives.owned_session(db, actor.user_id, summary["session_id"])
+                ).revision,
+            },
+            status="queued",
+            expires_at=now + TTL,
+            created_at=now,
+            budget=summary["budget"],
+            charged=0,
+            prompt_tokens=0,
+            completion_tokens=0,
+            unknown_usage=0,
+            shard_count=len(plans),
+        )
+        db.add(run)
+        await db.flush()
+        db.add(
+            JobSession(
+                job_id=job.id,
+                session_id=summary["session_id"],
+                child_run_id=run.id,
+                revision=1,
+                identity_revision=(
+                    await archives.owned_session(db, actor.user_id, summary["session_id"])
+                ).identity_revision,
+                counts={
+                    key: summary[key] for key in ("eligible", "selected", "omitted", "covered")
+                },
+                allocation=summary["budget"],
+            )
+        )
+        db.add_all(
+            Shard(
+                run_id=run.id,
+                position=index,
+                message_ids=ids,
+                stage="extract",
+                payload_hash=digest(ids, amount),
+                reserve=amount,
+                status="queued",
+                attempts=0,
+            )
+            for index, (_, ids, amount) in enumerate(plans)
+        )
+    await db.flush()
+    return await job_view(db, job)
+
+
+async def owned_job(db: AsyncSession, owner: str, key: str) -> Job:
+    row = await db.get(Job, key, populate_existing=True)
+    if row is None or row.user_id != owner:
+        raise LookupError("找不到分析父任务")
+    return row
+
+
+async def job_view(db: AsyncSession, job: Job) -> dict:
+    children = await db.scalars(
+        select(Run).where(Run.job_id == job.id).order_by(Run.created_at, Run.id)
+    )
+    statuses = Counter(row.status for row in children)
+    status = job.status
+    if statuses:
+        if "waiting_review" in statuses:
+            status = "waiting_review"
+        elif all(value in ("completed", "waiting_review") for value in statuses):
+            status = "completed"
+        elif "running" in statuses or "queued" in statuses:
+            status = "running"
+        elif "failed" in statuses or "partial_failed" in statuses:
+            status = "partial_failed"
+        elif "paused" in statuses:
+            status = "paused"
+        elif "cancelled" in statuses:
+            status = "cancelled"
+    return {
+        "id": job.id,
+        "status": status,
+        "revision": job.revision,
+        "budget": job.total_budget,
+        "reserved": job.reserved,
+        "charged": sum(row.charged for row in children),
+        "usage_unknown": sum(row.unknown_usage for row in children),
+        "purpose": job.purpose,
+        "selection": job.selection,
+        "target": job.target,
+        "error": None,
+        "created_at": archives.utc(job.created_at),
+        "expires_at": archives.utc(job.expires_at),
+        "progress": dict(statuses),
+        "sessions": len(statuses),
+    }
+
+
+async def job_page(db: AsyncSession, owner: str, offset: int, limit: int) -> list[dict]:
+    rows = await db.scalars(
+        select(Job)
+        .where(Job.user_id == owner)
+        .order_by(Job.created_at.desc(), Job.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [await job_view(db, row) for row in rows]
+
+
+async def job_sessions(db: AsyncSession, owner: str, key: str) -> list[dict]:
+    job = await owned_job(db, owner, key)
+    rows = await db.execute(
+        select(JobSession, Run)
+        .join(Run, Run.id == JobSession.child_run_id)
+        .where(JobSession.job_id == job.id)
+        .order_by(JobSession.session_id)
+    )
+    return [
+        {
+            "session_id": link.session_id,
+            "child_run_id": run.id,
+            "status": run.status,
+            "counts": link.counts,
+            "allocation": link.allocation,
+            "identity_revision": link.identity_revision,
+        }
+        for link, run in rows
+    ]
+
+
+async def control_job(db: AsyncSession, actor: Principal, key: str, action: str) -> dict:
+    token = await gateway._lock_actor(db, actor)
+    job = await owned_job(db, actor.user_id, key)
+    if job.token_id != token:
+        raise ArchiveError("请使用原授权凭证，或重新建立任务")
+    children = await db.scalars(select(Run).where(Run.job_id == job.id))
+    for child in children:
+        await control(db, actor, child.id, action)
+    job.revision += 1
+    job.status = {
+        "pause": "paused",
+        "resume": "queued",
+        "cancel": "cancelled",
+        "retry": "queued",
+    }[action]
+    await db.flush()
+    return await job_view(db, job)
+
+
+async def coverage_page(
+    db: AsyncSession, owner: str, offset: int, limit: int, status: str = ""
+) -> dict:
+    query = select(Coverage).where(Coverage.user_id == owner)
+    if status:
+        query = query.where(Coverage.status == status)
+    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = await db.scalars(
+        query.order_by(Coverage.created_at.desc(), Coverage.id).offset(offset).limit(limit)
+    )
+    return {
+        "total": total,
+        "next_offset": offset + limit if offset + limit < total else None,
+        "items": [
+            {
+                "id": row.id,
+                "session_id": row.session_id,
+                "message_id": row.message_id,
+                "status": row.status,
+                "policy_version": row.policy_version,
+                "model_identity": row.model_identity,
+                "analysis_type": row.analysis_type,
+            }
+            for row in rows
+        ],
+    }
+
+
+async def run_insights_page(db: AsyncSession, owner: str, offset: int, limit: int) -> dict:
+    query = (
+        select(RunInsight, Run).join(Run, Run.id == RunInsight.run_id).where(Run.user_id == owner)
+    )
+    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = await db.execute(
+        query.order_by(Run.created_at.desc(), RunInsight.run_id, RunInsight.insight_id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return {
+        "total": total,
+        "next_offset": offset + limit if offset + limit < total else None,
+        "items": [
+            {
+                "run_id": run.id,
+                "insight_id": link.insight_id,
+                "effect": link.effect,
+                "insight_revision": link.insight_revision,
+                "review_needed": link.review_needed,
+            }
+            for link, run in rows
+        ],
+    }
 
 
 async def owned_run(db: AsyncSession, owner: str, key: str) -> Run:
@@ -474,6 +838,8 @@ async def _store_candidates(
     messages: dict[str, Message],
 ) -> None:
     citations = []
+    effects: dict[str, str] = {}
+    revisions: dict[str, int] = {}
     for entry in values.candidates:
         original = messages.get(entry.message_id)
         quote = entry.quote.strip()
@@ -496,6 +862,7 @@ async def _store_candidates(
                 Insight.identity == identity,
             )
         )
+        created = insight is None
         if insight is None:
             topic, stance = _preference_stance(entry.kind, quote)
             insight = Insight(
@@ -517,6 +884,7 @@ async def _store_candidates(
             await db.flush()
         if insight.status in {"withdrawn", "rejected"}:
             continue
+        added = False
         if await db.get(Citation, (insight.id, original.id)) is None:
             db.add(
                 Citation(
@@ -527,6 +895,83 @@ async def _store_candidates(
                 )
             )
             await db.flush()
+            added = True
+        effect = "created" if created else "evidence_added" if added else "reused"
+        if effects.get(insight.id) in ("created", "evidence_added"):
+            effect = effects[insight.id]
+        elif added:
+            effect = "evidence_added"
+        effects[insight.id] = effect
+        revisions[insight.id] = insight.revision
+    for insight_id, effect in effects.items():
+        link = await db.get(RunInsight, (run.id, insight_id))
+        if link is None:
+            db.add(
+                RunInsight(
+                    run_id=run.id,
+                    insight_id=insight_id,
+                    effect=effect,
+                    insight_revision=revisions[insight_id],
+                    review_needed=True,
+                )
+            )
+        elif effect == "evidence_added" and link.effect == "reused":
+            link.effect, link.insight_revision = effect, revisions[insight_id]
+    await db.flush()
+
+
+async def _write_coverage(
+    db: AsyncSession,
+    run: Run,
+    shard: Shard,
+    messages: dict[str, Message],
+    status: str,
+) -> None:
+    session = await archives.owned_session(db, run.user_id, run.session_id)
+    context = digest(sorted(messages))
+    model_identity = f"{call_target_provider(run.target)}/{call_target_model(run.target)}"
+    for message_id, row in messages.items():
+        key = digest(
+            run.user_id,
+            session.id,
+            message_id,
+            row.content_hash,
+            session.identity_revision,
+            POLICY,
+            model_identity,
+            context,
+            "extract",
+        )
+        if await db.scalar(select(Coverage.id).where(Coverage.coverage_key == key)):
+            continue
+        db.add(
+            Coverage(
+                id=str(uuid4()),
+                user_id=run.user_id,
+                coverage_key=key,
+                session_id=session.id,
+                message_id=message_id,
+                content_hash=row.content_hash,
+                identity_revision=session.identity_revision,
+                analysis_type="extract",
+                policy_version=POLICY,
+                model_identity=model_identity,
+                context_hash=context,
+                status=status,
+                run_id=run.id,
+                shard_id=shard.position,
+                created_at=datetime.now(UTC),
+            )
+        )
+    await db.flush()
+
+
+def call_target_provider(target: dict) -> str:
+    return str(target.get("provider") or "unknown")
+
+
+def call_target_model(target: dict) -> str:
+    return str(target.get("model") or "unknown")
 
 
 @dataclass(slots=True)
@@ -688,6 +1133,16 @@ async def process_one(factory) -> bool:
                     error = str(exc)
             shard.status = "unknown" if uncertain else "failed" if error else "completed"
             shard.error, shard.lease, shard.lease_until = error, None, None
+            coverage_status = (
+                "unknown"
+                if uncertain
+                else "failed"
+                if error
+                else "completed"
+                if output and output.candidates
+                else "no_candidate"
+            )
+            await _write_coverage(db, run, shard, call.messages, coverage_status)
             if uncertain:
                 run.status, run.error = "paused", error
             else:

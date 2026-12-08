@@ -55,6 +55,24 @@ export type AnalysisRun = {
   charged: number; prompt_tokens: number; completion_tokens: number; unknown_usage: number;
   target: Target; error: string | null; expires_at: string; created_at: string; session_id: string;
 };
+export type AnalysisJobSelection = DateWindow & {
+  session_ids: string[]; time_zone: string; budget: number;
+  mode: "quick" | "incremental" | "full"; strategy?: "time" | "balanced";
+};
+export type AnalysisJob = {
+  id: string; status: string; revision: number; budget: number; reserved: number;
+  charged: number; usage_unknown: number; purpose: string; selection: Record<string, unknown>;
+  target: Record<string, unknown>; error: string | null; created_at: string;
+  expires_at: string; progress: Record<string, number>; sessions: number;
+};
+export type AnalysisJobSession = {
+  session_id: string; child_run_id: string; status: string;
+  counts: Record<string, number>; allocation: number; identity_revision: number;
+};
+export type CoverageItem = {
+  id: string; session_id: string; message_id: string; status: string;
+  policy_version: string; model_identity: string; analysis_type: string;
+};
 export type Insight = {
   id: string; kind: string; statement: string; limitation: string; status: string; revision: number;
   claim_id: string | null; evidence_count: number; targets: { kind: string; id: string }[];
@@ -139,6 +157,36 @@ export function listAnalysis(offset: number, signal?: AbortSignal) {
 }
 export function changeAnalysis(id: string, action: "pause" | "resume" | "cancel" | "retry") {
   return personalArchiveRequest<AnalysisRun>(`/analysis/runs/${id}/${action}`, { method: "POST" });
+}
+export function previewAnalysisJob(selection: AnalysisJobSelection) {
+  return post<{
+    fingerprint: string; selected: number; eligible: number; omitted: number;
+    estimated_reserve: number; budget: number; shards: number;
+    sessions: { session_id: string; title: string; selected: number; covered: number }[];
+  }>("/analysis/jobs/preview", selection);
+}
+export function startAnalysisJob(
+  selection: AnalysisJobSelection, fingerprint: string, request_key: string,
+) {
+  return post<AnalysisJob>("/analysis/jobs", {
+    selection, fingerprint, request_key, confirmed: true,
+  });
+}
+export function listAnalysisJobs(offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<AnalysisJob[]>(`/analysis/jobs?offset=${offset}`, { signal });
+}
+export function listAnalysisJobSessions(id: string, signal?: AbortSignal) {
+  return personalArchiveRequest<{ items: AnalysisJobSession[] }>(
+    `/analysis/jobs/${id}/sessions`, { signal },
+  );
+}
+export function changeAnalysisJob(id: string, action: "pause" | "resume" | "cancel" | "retry") {
+  return personalArchiveRequest<AnalysisJob>(`/analysis/jobs/${id}/${action}`, { method: "POST" });
+}
+export function listCoverage(offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<{
+    total: number; next_offset: number | null; items: CoverageItem[];
+  }>(`/analysis/coverage?offset=${offset}`, { signal });
 }
 export function listInsights(status: string, offset: number, signal?: AbortSignal) {
   return personalArchiveRequest<Insight[]>(`/insights?status=${status}&offset=${offset}`, { signal });

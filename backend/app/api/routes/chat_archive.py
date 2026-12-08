@@ -23,6 +23,8 @@ from app.api.routes.personal_records import (
 from app.ingestion.conversations import archive
 from app.schemas.chat_archive import (
     AnalysisConfirm,
+    AnalysisJobConfirm,
+    AnalysisJobSelection,
     AnalysisSelection,
     ArchiveConfirm,
     ArchiveSelection,
@@ -142,9 +144,7 @@ async def create_import_job(request: Request, db: Session, authorization: Auth =
                 inputs.append((name, file.file))
             if pasted.strip():
                 inputs.append(("手动粘贴.txt", io.BytesIO(pasted.encode())))
-            return await chats.create_import_job(
-                db, owner, account, zone, str(key), inputs, title
-            )
+            return await chats.create_import_job(db, owner, account, zone, str(key), inputs, title)
     except (HTTPException, MultiPartException) as exc:
         if size > limit:
             raise HTTPException(413, "选定资料总量超过单次导入上限") from exc
@@ -174,8 +174,11 @@ async def get_import_job(identifier: UUID, db: Session, authorization: Auth = No
 
 @router.get("/conversations/import-jobs/{identifier}/items")
 async def get_import_job_items(
-    identifier: UUID, db: Session, authorization: Auth = None,
-    offset: Offset = 0, limit: Limit = 50,
+    identifier: UUID,
+    db: Session,
+    authorization: Auth = None,
+    offset: Offset = 0,
+    limit: Limit = 50,
 ):
     owner = await personal_owner(db, authorization, "read")
     try:
@@ -186,7 +189,9 @@ async def get_import_job_items(
 
 @router.post("/conversations/import-jobs/{identifier}/cancel")
 async def cancel_import_job(
-    identifier: UUID, db: Session, authorization: Auth = None,
+    identifier: UUID,
+    db: Session,
+    authorization: Auth = None,
     revision: Annotated[int, Query(ge=1)] = 1,
 ):
     owner = await personal_owner(db, authorization, "write")
@@ -368,6 +373,91 @@ async def analysis_preview(payload: AnalysisSelection, db: Session, authorizatio
         return (await analysis.preview(db, owner, payload)).public
     except (archive.ArchiveError, LookupError) as exc:
         raise _error(exc) from exc
+
+
+@router.post("/analysis/jobs/preview")
+async def analysis_job_preview(
+    payload: AnalysisJobSelection, db: Session, authorization: Auth = None
+):
+    owner = await personal_owner(db, authorization, "manage")
+    try:
+        return await analysis.job_preview(db, owner, payload)
+    except (archive.ArchiveError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/analysis/jobs", status_code=201)
+async def start_analysis_job(payload: AnalysisJobConfirm, db: Session, authorization: Auth = None):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        result = await analysis.authorize_job(db, actor, payload)
+        await db.commit()
+        return result
+    except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/analysis/jobs")
+async def list_analysis_jobs(
+    db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 20
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await analysis.job_page(db, owner, offset, limit)
+
+
+@router.get("/analysis/jobs/{identifier}")
+async def read_analysis_job(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await analysis.job_view(db, await analysis.owned_job(db, owner, str(identifier)))
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/analysis/jobs/{identifier}/sessions")
+async def read_analysis_job_sessions(identifier: UUID, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        await analysis.owned_job(db, owner, str(identifier))
+        return {"items": await analysis.job_sessions(db, owner, str(identifier))}
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/analysis/jobs/{identifier}/{action}")
+async def control_analysis_job(
+    identifier: UUID,
+    action: Literal["pause", "resume", "cancel", "retry"],
+    db: Session,
+    authorization: Auth = None,
+):
+    actor = await personal_principal(db, authorization, "manage")
+    try:
+        result = await analysis.control_job(db, actor, str(identifier), action)
+        await db.commit()
+        return result
+    except (archive.ArchiveError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/analysis/coverage")
+async def analysis_coverage(
+    db: Session,
+    authorization: Auth = None,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    status: Search = "",
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await analysis.coverage_page(db, owner, offset, limit, status)
+
+
+@router.get("/analysis/run-insights")
+async def analysis_run_insights(
+    db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 50
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await analysis.run_insights_page(db, owner, offset, limit)
 
 
 @router.post("/analysis/runs", status_code=201)

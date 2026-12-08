@@ -67,6 +67,21 @@ class AnalysisSelection(ChatWindow):
     budget: int = Field(ge=2_000, le=5_000_000)
 
 
+class AnalysisJobSelection(ChatWindow):
+    session_ids: list[UUID] = Field(min_length=1, max_length=20)
+    time_zone: Zone
+    budget: int = Field(ge=2_000, le=5_000_000)
+    mode: Literal["quick", "incremental", "full"] = "quick"
+    strategy: Literal["time", "balanced"] = "time"
+
+
+class AnalysisJobConfirm(StrictModel):
+    selection: AnalysisJobSelection
+    fingerprint: str = Field(min_length=64, max_length=64)
+    request_key: UUID
+    confirmed: Literal[True]
+
+
 class AnalysisConfirm(StrictModel):
     selection: AnalysisSelection
     fingerprint: str = Field(min_length=64, max_length=64)

@@ -6,10 +6,11 @@ import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
-  archiveImpact, conversationLabels, describe, forgetArchiveMessage, formatChatTime, listArchiveBatches,
-  listArchiveMessages, listConversations, localZone, messageLabels, previewAnalysis, readArchiveMessage,
-  startAnalysis, type AnalysisPreview, type AnalysisSelection, type ArchiveBatch, type ArchiveMessage,
-  type Conversation,
+  archiveImpact, changeAnalysisJob, conversationLabels, describe, forgetArchiveMessage, formatChatTime,
+  listAnalysisJobs, listArchiveBatches, listArchiveMessages, listConversations, localZone, messageLabels,
+  previewAnalysis, previewAnalysisJob, readArchiveMessage, startAnalysis, startAnalysisJob,
+  type AnalysisJob, type AnalysisJobSelection, type AnalysisPreview, type AnalysisSelection,
+  type ArchiveBatch, type ArchiveMessage, type Conversation,
 } from "@/lib/chat-archive";
 import styles from "../records/records.module.css";
 
@@ -75,8 +76,98 @@ function Browser({ initialId, initialMessage }: { initialId: string | null; init
       {selected && <Messages key={selected} session={selected} conversation={current}
         initialMessage={selected === initialId ? initialMessage : null} refresh={refresh} />}
     </div>
+    <MultiSessionAnalysis sessions={sessions} />
     <Sources onChanged={() => setRefresh((value) => value + 1)} />
   </>;
+}
+
+function MultiSessionAnalysis({ sessions }: { sessions: Conversation[] }) {
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [mode, setMode] = useState<AnalysisJobSelection["mode"]>("quick");
+  const [prepared, setPrepared] = useState<{
+    selection: AnalysisJobSelection; fingerprint: string; key: string; selected: number;
+    reserve: number; parts: { title: string; selected: number; covered: number }[];
+  }>();
+  const [jobs, setJobs] = useState<AnalysisJob[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void listAnalysisJobs(0, controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setJobs(rows);
+    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
+    return () => controller.abort();
+  }, []);
+  async function prepare(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const selection: AnalysisJobSelection = {
+      session_ids: chosen, time_zone: localZone(), budget: Number(form.get("budget")),
+      mode, strategy: "time", since: String(form.get("since") || "") || null,
+      until: String(form.get("until") || "") || null,
+      include_undated: form.has("include_undated"),
+    };
+    setBusy(true); setError(""); setPrepared(undefined);
+    try {
+      const preview = await previewAnalysisJob(selection);
+      setPrepared({
+        selection, fingerprint: preview.fingerprint, key: crypto.randomUUID(),
+        selected: preview.selected, reserve: preview.estimated_reserve,
+        parts: preview.sessions.map((item) => ({
+          title: item.title, selected: item.selected, covered: item.covered,
+        })),
+      });
+    } catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  }
+  return <section className={styles.panel} aria-label="多会话分析">
+    <h2>一次授权分析多个会话</h2>
+    <p>所选会话共享同一个预算和授权；快速整理只处理未覆盖消息，全面综合可重新分析。</p>
+    <form className={styles.form} onSubmit={(event) => void prepare(event)}
+      onChange={() => setPrepared(undefined)}>
+      <fieldset disabled={busy}>
+        <legend>会话（已选 {chosen.length}）</legend>
+        {sessions.filter((item) => item.self_confirmed).map((item) => <label className={styles.choice} key={item.id}>
+          <input type="checkbox" checked={chosen.includes(item.id)} onChange={(event) => setChosen((current) =>
+            event.target.checked ? [...current, item.id] : current.filter((value) => value !== item.id))} />
+          {item.title} · {item.account}
+        </label>)}
+      </fieldset>
+      <label>分析模式<select value={mode} onChange={(event) => setMode(event.target.value as AnalysisJobSelection["mode"])}>
+        <option value="quick">快速整理（跳过已分析）</option>
+        <option value="incremental">增量补充</option>
+        <option value="full">全面综合（会重复处理）</option>
+      </select></label>
+      <label>开始日期<input type="date" name="since" /></label>
+      <label>结束日期<input type="date" name="until" /></label>
+      <label className={styles.choice}><input type="checkbox" name="include_undated" />包含日期未知</label>
+      <label>总预算<input type="number" name="budget" min={2000} max={5_000_000} defaultValue={20_000} required /></label>
+      <button type="submit" disabled={busy || !chosen.length}>预览父任务</button>
+    </form>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {prepared && <section className={styles.extra} aria-label="父任务预览">
+      <p>将处理 {prepared.selected} 条 · 保守预留 {prepared.reserve} 令牌 · 实际费用未知。</p>
+      <ul>{prepared.parts.map((item, index) => <li key={index}>
+        {item.title} · 将处理 {item.selected} 条 · 已覆盖 {item.covered} 条
+      </li>)}</ul>
+      <button type="button" disabled={busy || !prepared.selected} onClick={() => {
+        setBusy(true); setError("");
+        void startAnalysisJob(prepared.selection, prepared.fingerprint, prepared.key)
+          .then((job) => { setJobs((current) => [job, ...current]); setPrepared(undefined); },
+            (failure) => setError(describe(failure)))
+          .finally(() => setBusy(false));
+      }}>确认一次授权</button>
+    </section>}
+    {!!jobs.length && <ul className={styles.list}>{jobs.map((job) => <li key={job.id}>
+      {job.status} · 预算 {job.budget} · 已用 {job.charged} · {job.sessions} 个会话
+      {job.status !== "completed" && job.status !== "cancelled" &&
+        <button type="button" className="secondary" onClick={() => {
+          void changeAnalysisJob(job.id, job.status === "paused" ? "resume" : "pause")
+            .then((updated) => setJobs((current) => current.map((item) => item.id === updated.id ? updated : item)),
+              (failure) => setError(describe(failure)));
+        }}>{job.status === "paused" ? "继续" : "暂停"}</button>}
+    </li>)}</ul>}
+  </section>;
 }
 
 function Messages({ session, conversation, initialMessage, refresh }: {

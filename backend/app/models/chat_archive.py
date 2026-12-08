@@ -133,6 +133,85 @@ class ChatArchiveLink(Base):
     locator: Mapped[str] = mapped_column(String(255))
 
 
+class ChatAnalysisJob(Base):
+    """One authorisation spanning several archive sessions with a shared token budget."""
+
+    __tablename__ = "chat_analysis_jobs"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    request_key: Mapped[str] = mapped_column(String(36))
+    selection: Mapped[dict] = mapped_column(JSON)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    target: Mapped[dict] = mapped_column(JSON)
+    policy_version: Mapped[str] = mapped_column(String(32))
+    purpose: Mapped[str] = mapped_column(String(64))
+    token_id: Mapped[str | None] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    revision: Mapped[int]
+    total_budget: Mapped[int]
+    reserved: Mapped[int]
+    charged: Mapped[int]
+    usage_unknown: Mapped[int]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ChatAnalysisJobSession(Base):
+    __tablename__ = "chat_analysis_job_sessions"
+    __table_args__ = (UniqueConstraint("job_id", "session_id"),)
+
+    job_id: Mapped[str] = mapped_column(ForeignKey("chat_analysis_jobs.id"), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_archive_sessions.id"), primary_key=True, index=True
+    )
+    child_run_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int]
+    identity_revision: Mapped[int]
+    counts: Mapped[dict] = mapped_column(JSON)
+    allocation: Mapped[int]
+
+
+class ChatAnalysisCoverage(Base):
+    """Immutable per-message analysis receipt; no_candidate is processed, not success."""
+
+    __tablename__ = "chat_analysis_coverage"
+    __table_args__ = (UniqueConstraint("coverage_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    coverage_key: Mapped[str] = mapped_column(String(64), unique=True)
+    session_id: Mapped[str] = mapped_column(String(36), index=True)
+    message_id: Mapped[str] = mapped_column(String(36), index=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    identity_revision: Mapped[int]
+    analysis_type: Mapped[str] = mapped_column(String(24))
+    policy_version: Mapped[str] = mapped_column(String(32))
+    model_identity: Mapped[str] = mapped_column(String(120))
+    context_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    run_id: Mapped[str] = mapped_column(String(36), index=True)
+    shard_id: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ChatAnalysisRunInsight(Base):
+    """Many-to-many effects produced by one analysis run."""
+
+    __tablename__ = "chat_analysis_run_insights"
+
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_analysis_runs.id"), primary_key=True, index=True
+    )
+    insight_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_insights.id"), primary_key=True, index=True
+    )
+    effect: Mapped[str] = mapped_column(String(24))
+    insight_revision: Mapped[int]
+    review_needed: Mapped[bool] = mapped_column(default=False)
+
+
 class ChatAnalysisRun(Base):
     __tablename__ = "chat_analysis_runs"
     __table_args__ = (UniqueConstraint("user_id", "request_key"),)
@@ -140,6 +219,7 @@ class ChatAnalysisRun(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(128), index=True)
     token_id: Mapped[str | None] = mapped_column(String(36))
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("chat_analysis_jobs.id"), index=True)
     session_id: Mapped[str] = mapped_column(ForeignKey("chat_archive_sessions.id"), index=True)
     request_key: Mapped[str] = mapped_column(String(36))
     fingerprint: Mapped[str] = mapped_column(String(64))
@@ -164,6 +244,8 @@ class ChatAnalysisShard(Base):
     run_id: Mapped[str] = mapped_column(ForeignKey("chat_analysis_runs.id"), primary_key=True)
     position: Mapped[int] = mapped_column(primary_key=True)
     message_ids: Mapped[list] = mapped_column(JSON)
+    stage: Mapped[str] = mapped_column(String(16), default="extract")
+    payload_hash: Mapped[str | None] = mapped_column(String(64))
     reserve: Mapped[int]
     status: Mapped[str] = mapped_column(String(20))
     attempts: Mapped[int]
