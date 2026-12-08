@@ -33,3 +33,4 @@ class PersonalRecordVersion(Base):
     revision: Mapped[int] = mapped_column(primary_key=True)
     body: Mapped[str] = mapped_column(Text)
     event_date: Mapped[date | None] = mapped_column(Date)
+    source_note: Mapped[str | None] = mapped_column(String(120))

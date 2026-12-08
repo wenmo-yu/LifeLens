@@ -23,7 +23,10 @@ function CaptureForm() {
     event.preventDefault();
     setError("");
     try {
-      await createPersonalRecord({ body, event_date: date || null }, crypto.randomUUID());
+      await createPersonalRecord(
+        { body, event_date: date || null, source_note: source.trim() || null },
+        crypto.randomUUID(),
+      );
       setSaved(true);
       setBody("");
     } catch (failure) {

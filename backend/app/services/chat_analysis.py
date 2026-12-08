@@ -53,6 +53,31 @@ PROMPT = (
     "没有明确自述时返回空列表。每个候选提供原消息 id 和完整逐字引文。"
     "kind 只能为 experience, preference, interest, goal, learning, constraint, observation。"
 )
+
+
+def require_capability(target: dict, level: str, *, report: dict | None = None) -> bool:
+    """Runtime gate tied to the very capability the API reports.
+
+    L0/L1 (archive + limited structural trial) are always available. A higher
+    level is blocked only when a target-bound quality report exists and that
+    level has not passed: the UI must not advertise a capability the executor
+    will happily ignore. Absence of a report keeps the conservative L1 path.
+    """
+    from app.evaluation import chat_insight_eval as evaluation
+
+    if level in ("L0", "L1"):
+        return True
+    if level not in ("L2", "L3"):
+        raise ArchiveError("未知的能力等级")
+    report = report if report is not None else evaluation.load_report()
+    if report is None:
+        return True
+    if report.get("target_fingerprint") != evaluation.target_fingerprint(target):
+        # A report for a different model cannot authorise this target.
+        raise ArchiveError("模型质量报告与当前模型不匹配，请重新评测")
+    if not evaluation._passed(report, level, target):
+        raise ArchiveError(f"当前模型未通过 {level} 质量门禁，无法启动该分析")
+    return True
 SENSITIVE = re.compile(
     r"https?://\S+|[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\d)\+?\d[\d -]{6,}\d(?!\d)"
 )
@@ -300,6 +325,7 @@ async def authorize(db: AsyncSession, actor: Principal, data: AnalysisConfirm) -
     prepared = await preview(db, actor.user_id, data.selection)
     if data.fingerprint != prepared.public["fingerprint"] or not prepared.shards:
         raise ArchiveError("范围或模型已变化，或没有预算内片段，请重新预览")
+    require_capability(prepared.public["target"], "L2")
     now = datetime.now(UTC)
     run = Run(
         id=str(uuid4()),
@@ -309,7 +335,16 @@ async def authorize(db: AsyncSession, actor: Principal, data: AnalysisConfirm) -
         request_key=key,
         fingerprint=data.fingerprint,
         target=prepared.public["target"],
-        selection={**data.selection.model_dump(mode="json"), "revision": prepared.revision},
+        selection={
+            **data.selection.model_dump(mode="json"),
+            "revision": prepared.revision,
+            "identity_revision": (
+                await archives.owned_session(db, actor.user_id, str(data.selection.session_id))
+            ).identity_revision,
+            "source_generation": (
+                await archives.owned_session(db, actor.user_id, str(data.selection.session_id))
+            ).source_generation,
+        },
         status="queued",
         expires_at=now + TTL,
         created_at=now,
@@ -367,7 +402,7 @@ def model_fingerprint(target: dict) -> str:
     return digest(
         target.get("provider"),
         target.get("model"),
-        target.get("base_url"),
+        target.get("endpoint") or target.get("base_url"),
         target.get("max_output_tokens"),
         PIPELINE_VERSION,
     )
@@ -411,11 +446,16 @@ async def _covered_ids(
     mode: str,
     fingerprint: str | None = None,
     policy: str = POLICY,
+    identity_revision: int | None = None,
+    source_generation: int | None = None,
 ) -> set[str]:
     """Incremental reuse requires the same model/policy/identity and content version."""
     if mode != "incremental":
         return set()
-    query = select(Coverage.message_id, Coverage.content_hash, Coverage.identity_revision).where(
+    query = select(
+        Coverage.message_id, Coverage.content_hash, Coverage.identity_revision,
+        Coverage.source_generation,
+    ).where(
         Coverage.user_id == owner,
         Coverage.session_id == session_id,
         Coverage.policy_version == policy,
@@ -424,6 +464,10 @@ async def _covered_ids(
     )
     if fingerprint:
         query = query.where(Coverage.model_identity == fingerprint)
+    if identity_revision is not None:
+        query = query.where(Coverage.identity_revision == identity_revision)
+    if source_generation is not None:
+        query = query.where(Coverage.source_generation == source_generation)
     found = (await db.execute(query)).all()
     if not found:
         return set()
@@ -435,7 +479,7 @@ async def _covered_ids(
     }
     return {
         identifier
-        for identifier, content_hash, identity_revision in found
+        for identifier, content_hash, _identity_revision, _generation in found
         if identifier in messages and messages[identifier].content_hash == content_hash
     }
 
@@ -449,7 +493,11 @@ async def job_preview(db: AsyncSession, owner: str, data: AnalysisJobSelection) 
     summaries: list[dict] = []
     for identifier in data.session_ids:
         session = await archives.owned_session(db, owner, str(identifier))
-        excluded = await _covered_ids(db, owner, session.id, data.mode, fingerprint)
+        excluded = await _covered_ids(
+            db, owner, session.id, data.mode, fingerprint,
+            identity_revision=session.identity_revision,
+            source_generation=getattr(session, "source_generation", 1),
+        )
         selection = AnalysisSelection(
             session_id=identifier,
             since=data.since,
@@ -548,6 +596,7 @@ async def authorize_job(db: AsyncSession, actor: Principal, data: AnalysisJobCon
             raise ArchiveError("该授权请求已用于其他范围")
         return await job_view(db, existing)
     prepared = await job_preview(db, actor.user_id, data.selection)
+    require_capability(prepared["target"], "L2")
     if data.fingerprint != prepared["fingerprint"] or not prepared["plans"]:
         raise ArchiveError("范围或模型已变化，或没有预算内片段，请重新预览")
     now = datetime.now(UTC)
@@ -614,6 +663,12 @@ async def authorize_job(db: AsyncSession, actor: Principal, data: AnalysisJobCon
                 "revision": (
                     await archives.owned_session(db, actor.user_id, summary["session_id"])
                 ).revision,
+                "identity_revision": (
+                    await archives.owned_session(db, actor.user_id, summary["session_id"])
+                ).identity_revision,
+                "source_generation": (
+                    await archives.owned_session(db, actor.user_id, summary["session_id"])
+                ).source_generation,
             },
             status="queued",
             expires_at=now + TTL,
@@ -946,14 +1001,20 @@ async def _authorized(db: AsyncSession, run: Run) -> DecisionModelTarget:
     actor = await load_run_token(db, run.token_id, run.user_id) if run.token_id else None
     target = _target()
     session = await archives.owned_session(db, run.user_id, run.session_id)
+    selection = run.selection or {}
+    identity_drift = any(
+        key in selection and selection[key] != getattr(session, key, None)
+        for key in ("identity_revision", "source_generation")
+    )
     if (
         actor is None
         or "manage" not in actor.scopes
         or archives.utc(run.expires_at) <= datetime.now(UTC)
         or target.model_dump(mode="json") != run.target
-        or session.revision != run.selection.get("revision")
+        or session.revision != selection.get("revision")
+        or identity_drift
     ):
-        raise ArchiveError("授权、模型或来源版本已变化，请重新预览")
+        raise ArchiveError("授权、模型或来源身份版本已变化，请重新预览")
     return target
 
 
@@ -1738,6 +1799,8 @@ async def decide(db: AsyncSession, owner: str, key: str, data: InsightDecision) 
 
 
 async def project(db: AsyncSession, actor: Principal, key: str, data: InsightProjection) -> dict:
+    from app.services import personal_dependency as dependency
+
     await check_write_scope(db, actor.user_id)
     row = await owned_insight(db, actor.user_id, key)
     if row.revision != data.revision or row.status != "confirmed" or not row.claim_id:
@@ -1774,6 +1837,12 @@ async def project(db: AsyncSession, actor: Principal, key: str, data: InsightPro
     target = await adoption.apply_candidate(db, actor, f"chat-insight:{row.id}", candidate, fields)
     row.targets = [*existing, target]
     row.revision += 1
+    # Register the derived artifact so source invalidation can reach it through
+    # the same dependency graph that guards every other consumer.
+    await dependency.register(
+        db, actor.user_id, "chat_insight", row.id, row.revision,
+        target["kind"], target["id"], 1, "adopted_target",
+    )
     await db.flush()
     return target
 

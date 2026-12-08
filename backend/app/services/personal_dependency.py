@@ -72,16 +72,35 @@ async def register(
     return row
 
 
-async def active(db, owner: str, child_kind: str, child_id: str) -> bool:
-    rows = await db.scalars(
-        select(PersonalDependency).where(
-            PersonalDependency.owner_id == owner,
-            PersonalDependency.child_kind == child_kind,
-            PersonalDependency.child_id == _text(child_id),
-        )
+async def active(
+    db,
+    owner: str,
+    child_kind: str,
+    child_id: str,
+    *,
+    child_version: object | None = None,
+) -> bool:
+    """Whether the entity (optionally a specific version) has no stale input edges.
+
+    Version scoping matters: once a user re-confirms and produces a new version,
+    invalidation of an older version's edges must not permanently block the new
+    version. When no version is given, the newest version's edges are checked.
+    """
+    query = select(PersonalDependency).where(
+        PersonalDependency.owner_id == owner,
+        PersonalDependency.child_kind == child_kind,
+        PersonalDependency.child_id == _text(child_id),
     )
-    edges = rows.all()
-    return all(row.state == "active" for row in edges)
+    rows = (await db.scalars(query)).all()
+    if not rows:
+        return True
+    if child_version is not None:
+        wanted = _text(child_version)
+        relevant = [row for row in rows if row.child_version == wanted]
+        return all(row.state == "active" for row in relevant)
+    latest = max(int(row.child_version) for row in rows if str(row.child_version).isdigit())
+    relevant = [row for row in rows if str(row.child_version) == str(latest)]
+    return all(row.state == "active" for row in relevant)
 
 
 async def invalidate(

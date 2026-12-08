@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
+from datetime import date as date_cls
 from threading import Lock
 from typing import BinaryIO
 from uuid import UUID, uuid4
@@ -536,9 +537,21 @@ def _in_window(row: StagedMessage, job: ImportJob, selection: dict) -> bool:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
     day = moment.astimezone(ZoneInfo(job.time_zone)).date()
-    if since and day < __import__("datetime").date.fromisoformat(str(since)):
+    if since and day < date_cls.fromisoformat(str(since)):
         return False
-    if until and day > __import__("datetime").date.fromisoformat(str(until)):
+    if until and day > date_cls.fromisoformat(str(until)):
+        return False
+    return True
+
+
+def _in_scope(row: StagedMessage, job: ImportJob, selection: dict) -> bool:
+    """One scope predicate shared by preview counting and commit publication."""
+    if row.conflict or not _in_window(row, job, selection):
+        return False
+    kinds = selection.get("kinds") or []
+    if kinds and row.message_type not in kinds:
+        return False
+    if not selection.get("include_groups", False) and row.kind == "group":
         return False
     return True
 
@@ -579,16 +592,14 @@ async def preview_import_selection(
     for row in rows:
         if row.occurred_at is None:
             unknown += 1
-            if not selection.get("include_undated", True):
-                continue
-        elif not _in_window(row, job, selection):
-            continue
-        if row.conflict:
+        if not _in_scope(row, job, selection):
             continue
         selected += 1
     fixed = {
         "sessions": sessions,
         "selves": selves,
+        "kinds": sorted(selection.get("kinds") or []),
+        "include_groups": bool(selection.get("include_groups", False)),
         "since": selection.get("since"),
         "until": selection.get("until"),
         "include_undated": selection.get("include_undated", True),
@@ -600,6 +611,8 @@ async def preview_import_selection(
         job.source_hash,
         fixed["sessions"],
         fixed["selves"],
+        fixed["kinds"],
+        fixed["include_groups"],
         fixed["since"],
         fixed["until"],
         fixed["include_undated"],
@@ -647,7 +660,10 @@ async def commit_import_selection(
     selection = (job.manifest or {}).get("selection") or {}
     if not selection.get("sessions"):
         raise archive.ArchiveError("请先预览导入范围")
-    rows = [row for row in rows if row.session_key in set(selection["sessions"])]
+    rows = [
+        row for row in rows
+        if row.session_key in set(selection["sessions"]) and _in_scope(row, job, selection)
+    ]
     preview = await preview_import_selection(db, owner, identifier, selection, persist=False)
     if fingerprint != preview["fingerprint"]:
         raise archive.ArchiveError("导入范围已变化，请重新预览")
@@ -698,6 +714,7 @@ async def commit_import_selection(
     db.add(batch)
     await db.flush()
     known_sessions: dict[str, Conversation] = {}
+    claimed_legacy: set[str] = set()
     published = 0
     for row in rows:
         if row.conflict or not _in_window(row, job, selection):
@@ -712,6 +729,28 @@ async def commit_import_selection(
                     Conversation.source_key == source_key,
                 )
             )
+            if conversation is None:
+                # Legacy S7/S8 sessions were stored before account mapping and used a
+                # different source_key algorithm. Adopt a matching un-mapped session
+                # instead of creating a duplicate when re-importing the same archive.
+                conversation = await db.scalar(
+                    select(Conversation).where(
+                        Conversation.user_id == owner,
+                        Conversation.account_id.is_(None),
+                        Conversation.account == job.account,
+                        Conversation.title == row.title,
+                        Conversation.platform == row.platform,
+                        Conversation.kind == row.kind,
+                        Conversation.id.notin_(claimed_legacy) if claimed_legacy else True,
+                    ).order_by(Conversation.id)
+                )
+                if conversation is not None:
+                    claimed_legacy.add(conversation.id)
+                    conversation.source_key = source_key
+                    conversation.account_id = account.id
+                    conversation.account_uuid = account.account_uuid
+                    conversation.source_generation = (conversation.source_generation or 1) + 1
+                    conversation.revision += 1
             if conversation is None:
                 conversation = Conversation(
                     id=str(uuid4()),
@@ -747,6 +786,18 @@ async def commit_import_selection(
                 Message.session_id == conversation.id, Message.source_key == logical_key
             )
         )
+        if message is None:
+            # Adopt a legacy message that still carries the pre-migration source_key.
+            message = await db.scalar(
+                select(Message).where(
+                    Message.session_id == conversation.id,
+                    Message.source_key == row.source_key,
+                )
+            )
+            if message is not None:
+                message.source_key = logical_key
+                message.source_version = row.content_hash
+                message.account_id = account.id
         if message is not None:
             if message.content_hash != row.content_hash or message.forgotten:
                 continue
@@ -775,6 +826,8 @@ async def commit_import_selection(
             await db.flush()
         db.add(Link(batch_id=batch.id, message_id=message.id, locator=row.locator))
         row.imported = True
+        # Retain only the receipt; do not keep a second copy of the chat body.
+        row.text = ""
         published += 1
     job.status, job.revision = "completed", job.revision + 1
     job.published_batch_id = batch.id
@@ -842,15 +895,20 @@ async def confirm_participant_binding(
     )
     session.identity_revision += 1
     session.source_generation += 1
+    former_self = session.self_sender
     if confirmed_as == "self":
         session.self_sender = raw_sender
     elif session.self_sender == raw_sender:
         session.self_sender = None
+    # Both ends of the correction change meaning: the former "self" speaker's
+    # statements were analysed as the user's own, and the newly confirmed one's
+    # subject changes from other/unknown to self. Invalidate both.
+    touched_senders = {value for value in (former_self, raw_sender) if value}
     affected = (
         await db.scalars(
             select(Message.id).where(
                 Message.session_id == session.id,
-                Message.sender == raw_sender,
+                Message.sender.in_(touched_senders),
                 Message.forgotten.is_(False),
             )
         )
@@ -883,7 +941,33 @@ def job_view(row: ImportJob, warnings: list[dict] | None = None) -> dict:
     }
 
 
+async def purge_expired_staged(db: AsyncSession, owner: str) -> None:
+    """Expired drafts must not retain the chat body; keep only the receipt columns."""
+    now = datetime.now(UTC)
+    expired = (await db.scalars(
+        select(ImportJob.id).where(
+            ImportJob.user_id == owner,
+            ImportJob.expires_at <= now,
+            ImportJob.status.notin_(("completed", "cancelled", "expired")),
+        )
+    )).all()
+    if not expired:
+        return
+    await db.execute(
+        update(StagedMessage)
+        .where(StagedMessage.job_id.in_(expired), StagedMessage.text != "")
+        .values(text="")
+    )
+    await db.execute(
+        update(ImportJob)
+        .where(ImportJob.id.in_(expired))
+        .values(status="expired", error="导入任务已过期，正文已清理")
+    )
+    await db.flush()
+
+
 async def job_page(db: AsyncSession, owner: str, offset: int, limit: int) -> list[dict]:
+    await purge_expired_staged(db, owner)
     rows = await db.scalars(
         select(ImportJob)
         .where(ImportJob.user_id == owner)
@@ -1153,6 +1237,20 @@ async def _forget_messages(
     from app.services.chat_analysis import invalidate_messages
 
     for group in chunks(ids):
+        # Capture content hashes before a tombstone blanks them, so any staged
+        # copy of the same body in other import jobs can be purged as well.
+        hashes = (await db.scalars(
+            select(Message.content_hash).where(Message.id.in_(group))
+        )).all()
+        if hashes:
+            await db.execute(
+                update(StagedMessage)
+                .where(
+                    StagedMessage.user_id == owner,
+                    StagedMessage.content_hash.in_(hashes),
+                )
+                .values(text="")
+            )
         keys = select(Message.session_id).where(Message.id.in_(group))
         await db.execute(
             update(Conversation)

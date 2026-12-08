@@ -590,7 +590,7 @@ async function personalWorkspaceFetch(path: string, init: RequestInit): Promise<
   return response;
 }
 
-type PersonalRecordInput = { body: string; event_date: string | null };
+type PersonalRecordInput = { body: string; event_date: string | null; source_note?: string | null };
 type PersonalRecordSelection = { id: string; revision: number };
 export type PersonalRecord = PersonalRecordInput & PersonalRecordSelection & { recorded_at: string };
 

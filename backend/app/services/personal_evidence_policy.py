@@ -57,7 +57,10 @@ async def resolve_ref(db, owner: str, ref: EvidenceRef, use: EvidenceUse) -> dic
             return _result(source, use.action, False, "purpose_not_allowed", "")
         if use.action == "export" and use.purpose != "export":
             return _result(source, use.action, False, "export_requires_purpose", "")
-        if not await dependency.active(db, owner, source["kind"], source["source_id"]):
+        if not await dependency.active(
+            db, owner, source["kind"], source["source_id"],
+            child_version=source.get("source_version"),
+        ):
             return _result(source, use.action, False, "dependency_invalid", "")
         if use.valid_at is not None:
             observed = source.get("observed_at")

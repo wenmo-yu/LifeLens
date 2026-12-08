@@ -40,6 +40,8 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+*.log.*
+backend/logs/
 *.tsbuildinfo
 
 # Playwright artefacts

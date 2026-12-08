@@ -66,6 +66,8 @@ class ImportSelection(StrictModel):
     selves: dict[str, Annotated[str, StringConstraints(min_length=1, max_length=200)]] = Field(
         default_factory=dict, max_length=1000
     )
+    kinds: list[str] = Field(default_factory=list, max_length=20)
+    include_groups: bool = False
     since: date | None = None
     until: date | None = None
     include_undated: bool = True

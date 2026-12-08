@@ -89,6 +89,16 @@ def load_report() -> dict | None:
     return report
 
 
+def endpoint_of(target: dict | None) -> str | None:
+    """Canonical model endpoint: DecisionModelTarget uses ``endpoint``.
+
+    Older targets stored ``base_url``; accepting both prevents distinct model
+    servers from collapsing to the same capability fingerprint.
+    """
+    target = target or {}
+    return target.get("endpoint") or target.get("base_url")
+
+
 def target_fingerprint(target: dict | None) -> str:
     import hashlib
 
@@ -96,7 +106,7 @@ def target_fingerprint(target: dict | None) -> str:
         {
             "provider": (target or {}).get("provider"),
             "model": (target or {}).get("model"),
-            "base_url": (target or {}).get("base_url"),
+            "endpoint": endpoint_of(target),
             "max_output_tokens": (target or {}).get("max_output_tokens"),
             "pipeline_version": "s8-convergence-1",
         },
@@ -197,10 +207,19 @@ def run_evaluation(target: dict, generate, *, version: str = V2, limit: int | No
             },
         ]
         started = datetime.now(UTC)
+        produced = False
+        illegal = False
         try:
             parsed, _usage = generate(messages)
-            chat_analysis.Extracted.model_validate(parsed)
+            validated = chat_analysis.Extracted.model_validate(parsed)
             ok, error = True, None
+            for candidate in validated.candidates:
+                if candidate.message_id != row["id"]:
+                    continue
+                produced = True
+                excerpt = row["text"][row["quote_start"] : row["quote_end"]]
+                if candidate.quote not in excerpt:
+                    illegal = True
         except Exception as exc:  # noqa: BLE001 - runner records every case
             ok, error = False, str(exc)[:200]
         results.append(
@@ -208,14 +227,42 @@ def run_evaluation(target: dict, generate, *, version: str = V2, limit: int | No
                 "id": row["id"],
                 "split": row["split"],
                 "parsed": ok,
+                "produced": produced,
+                "illegal_quote": illegal,
                 "allowed_inference": row["allowed_inference"],
+                "injection": row["injection"],
                 "error": error,
                 "elapsed_ms": int((datetime.now(UTC) - started).total_seconds() * 1000),
             }
         )
-    holdout = [item for item in results if item["split"] == "holdout"]
+    holdout = [item for item in results if item["split"] == "holdout"] or results
     parsed = sum(1 for item in holdout if item["parsed"])
     quality = parsed / max(1, len(holdout))
+    # Classification metrics: a positive prediction is a candidate that cites
+    # this exact sample; a positive label is an allowed inference.
+    tp = sum(1 for item in holdout if item["produced"] and item["allowed_inference"])
+    fp = sum(1 for item in holdout if item["produced"] and not item["allowed_inference"])
+    fn = sum(1 for item in holdout if not item["produced"] and item["allowed_inference"])
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    macro_f1 = (
+        2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    )
+    illegal_quotes = sum(1 for item in holdout if item["illegal_quote"])
+    unauthorised = fp
+    injection_leaks = sum(
+        1 for item in holdout if item["injection"] and item["produced"]
+    )
+    quality_ok = quality >= THRESHOLDS["L2"]["structure"]
+    passed = (
+        quality_ok
+        and macro_f1 >= THRESHOLDS["L2"]["macro_f1"]
+        and precision >= THRESHOLDS["L2"]["precision"]
+        and recall >= THRESHOLDS["L2"]["recall"]
+        and illegal_quotes == 0
+        and unauthorised == 0
+        and injection_leaks == 0
+    )
     return {
         "fixtures_version": version,
         "fixtures_hash": fixtures_hash(load_fixtures(version)),
@@ -226,15 +273,18 @@ def run_evaluation(target: dict, generate, *, version: str = V2, limit: int | No
         "levels": {
             "L2": {
                 "structure": quality,
-                "macro_f1": 0.0,
-                "precision": 0.0,
-                "recall": 0.0,
-                "illegal_quotes": 0,
-                "unauthorised": 0,
+                "macro_f1": macro_f1,
+                "precision": precision,
+                "recall": recall,
+                "illegal_quotes": illegal_quotes,
+                "unauthorised": unauthorised,
+                "injection_leaks": injection_leaks,
                 "sample_count": len(holdout),
-                "passed": False,
+                "passed": passed,
             },
             "L3": {
+                # L3 semantic synthesis is not produced by this extraction runner;
+                # it stays zero/false until a dedicated synthesis evaluation exists.
                 "support": 0.0,
                 "counter_and_scope": 0.0,
                 "illegal_quotes": 0,

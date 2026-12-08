@@ -558,6 +558,15 @@ async def selected_claims(
             or not allows_purpose(item, purpose)
         ):
             raise LookupError("所选陈述版本或用途已变化，请重新选择")
+        # Every business consumer (assistant, planning, reflection) resolves through
+        # this single gate: a claim whose source dependency was revoked must not be
+        # usable even if its own status still reads "confirmed".
+        from app.services import personal_dependency as dependency
+
+        if not await dependency.active(
+            session, user_id, "claim", item.id, child_version=item.version_revision
+        ):
+            raise LookupError("该陈述的来源依据已失效，请重新核对")
         result.append(item)
     return result
 

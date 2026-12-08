@@ -56,6 +56,18 @@
 | V05 | 删除/取消与在途调用竞态 | X19/31/42 | partial |
 | V06 | 真实微信/OCR/模型样本 | X38/43/45 | blocked（外部条件） |
 
+## 复核收尾 C1–C5（基于 a7fb6de 的源码审查）
+
+| 收尾项 | 复核指出的问题 | 本轮修复 | 反例 | 状态 |
+| --- | --- | --- | --- | --- |
+| C1 | 旧 `(job_id, source_key)` 唯一约束未删；旧键/账号未回填导致重导重复 | 新迁移 `a9d4e1f7c352` 显式重建表删除旧约束；发布时认领旧会话并回填 account/source_generation，按旧消息键复用 | `test_s8_c1_migration.py`（3 项） | implemented |
+| C2 | 导入缺 `include_groups`/`kinds`、只看第一页、改范围未清预览；暂存正文残留 | `ImportSelection` 补字段并在预览/提交共用 `_in_scope`；前端分页拉全+群聊确认+类型筛选+改范围清预览；发布/删除/过期清暂存正文 | `test_s8_c2_import_delete.py`（3 项） | implemented |
+| C3 | 助手/规划/复盘未接入统一 gate；project 未注册派生依赖；旧版本失效边永久阻止新版本 | `selected_claims` 与 Evidence Policy 接入 dependency 并按版本判定；`active(child_version=)` 按当前版本；`project` 注册 adopted_target | `test_s8_c3_unified_gate.py`（2 项） | implemented |
+| C4 | 身份纠错只失效新发送者；授权查 revision 非身份版本；覆盖只比内容哈希 | 纠错失效旧本人+新本人两端；selection 写入并校验 identity_revision/source_generation；`_covered_ids` 比较身份/代次 | `test_s8_c4_version_consistency.py`（3 项） | implemented |
+| C5 | `endpoint`/`base_url` 指纹不一致；L2/L3 未进运行门禁；评测指标恒 0；capture 未传来源 | 端点指纹归一并在 authorize/authorize_job 加 `require_capability`；runner 计算 precision/recall/f1/越权；v2 数据集正文去重；source_note 全链路 | `test_s8_c5_capability.py`（3 项） | implemented |
+
+说明：C5 的 L3 语义综合指标仍为初始化值，因该能力本就未实现，不冒充评测通过；运行门禁对无报告的受限 L1 试验放行，仅在报告存在且绑定当前模型但等级未通过时阻断。
+
 ## 外部条件（不冒充 pass）
 
 - X38 代表性模型真实质量：本机小模型未达质量门禁；无经复核的报告。

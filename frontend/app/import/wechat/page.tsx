@@ -146,7 +146,8 @@ function JobScope({ job, onCommitted, onReset }: {
 }) {
   const [items, setItems] = useState<Awaited<ReturnType<typeof listStagedMessages>>>();
   const [selection, setSelection] = useState<ImportSelection>({
-    sessions: [], selves: {}, include_undated: false, since: "", until: "",
+    sessions: [], selves: {}, kinds: [], include_groups: false,
+    include_undated: false, since: "", until: "",
   });
   const [preview, setPreview] = useState<ImportJobPreview>();
   const [error, setError] = useState("");
@@ -154,14 +155,30 @@ function JobScope({ job, onCommitted, onReset }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    void listStagedMessages(job.id, 0, controller.signal)
-      .then((result) => {
-        setItems(result);
+    // Pull every page so sessions beyond the first page are selectable.
+    (async () => {
+      const first = await listStagedMessages(job.id, 0, controller.signal);
+      const collected = [...first.items];
+      let offset = first.next_offset;
+      while (offset !== null && !controller.signal.aborted) {
+        const page = await listStagedMessages(job.id, offset, controller.signal);
+        collected.push(...page.items);
+        offset = page.next_offset;
+      }
+      if (!controller.signal.aborted) {
+        setItems({ total: collected.length, next_offset: null, items: collected });
         setSelection((current) => ({ ...current, sessions: [] }));
-      })
-      .catch((failure) => setError(describe(failure)));
+      }
+    })().catch((failure) => setError(describe(failure)));
     return () => controller.abort();
   }, [job.id]);
+
+  // Any scope change invalidates the previously calculated preview, so the
+  // fingerprint used to commit always matches what the user actually sees.
+  function updateScope(change: Partial<ImportSelection>) {
+    setPreview(undefined);
+    setSelection((current) => ({ ...current, ...change }));
+  }
 
   async function prepare() {
     setBusy(true); setError("");
@@ -189,40 +206,53 @@ function JobScope({ job, onCommitted, onReset }: {
   const sendersFor = (key: string) =>
     Array.from(new Set(items?.items.filter((item) => item.session_key === key)
       .map((item) => item.sender || "").filter(Boolean) || []));
+  const kinds = Array.from(new Set(items?.items.map((item) => item.message_type) || []));
+  const hasGroup = items?.items.some((item) => item.kind === "group") ?? false;
 
   return <section className={styles.panel} aria-label="持久导入任务">
     <h2>导入任务 {job.id.slice(0, 8)}</h2>
-    <p>状态：{job.status} · 暂存 {job.message_count} 条。刷新后可在下方“导入任务”中继续。</p>
+    <p>状态：{job.status} · 暂存 {job.message_count} 条（{items?.total ?? 0} 条已加载）。刷新后可在下方“导入任务”中继续。</p>
     <p>请逐个会话核对本人标识；未标注的显示名只归档，不参与本人认知分析。</p>
     {sessions.map((key) => {
-      const title = items?.items.find((item) => item.session_key === key)?.title || "未命名会话";
+      const first = items?.items.find((item) => item.session_key === key);
+      const title = first?.title || "未命名会话";
+      const group = first?.kind === "group";
       return <div key={key} className={styles.choice}>
         <label><input type="checkbox" checked={selection.sessions.includes(key)}
-          onChange={(event) => setSelection((current) => ({
-            ...current,
+          onChange={(event) => updateScope({
             sessions: event.target.checked
-              ? [...current.sessions, key]
-              : current.sessions.filter((item) => item !== key),
-          }))} /> {title}</label>
+              ? [...selection.sessions, key]
+              : selection.sessions.filter((item) => item !== key),
+          })} /> {title}{group ? "（群聊）" : ""}</label>
         <label>{title} 的本人发送者<select value={selection.selves[key] || ""}
-          onChange={(event) => setSelection((current) => ({
-            ...current,
+          onChange={(event) => updateScope({
             selves: event.target.value
-              ? { ...current.selves, [key]: event.target.value }
-              : Object.fromEntries(Object.entries(current.selves).filter(([item]) => item !== key)),
-          }))}><option value="">未确认</option>
+              ? { ...selection.selves, [key]: event.target.value }
+              : Object.fromEntries(Object.entries(selection.selves).filter(([item]) => item !== key)),
+          })}><option value="">未确认</option>
             {sendersFor(key).map((sender) => <option key={sender} value={sender}>{sender}</option>)}
           </select></label>
       </div>;
     })}
+    {hasGroup && <label className={styles.choice}><input type="checkbox" checked={!!selection.include_groups}
+      onChange={(event) => updateScope({ include_groups: event.target.checked })} />包含群聊消息（默认不含）</label>}
+    <fieldset className={styles.choice}>
+      <legend>消息类型（不选则全部）</legend>
+      {kinds.map((kind) => <label key={kind} className={styles.choice}>
+        <input type="checkbox" checked={(selection.kinds || []).includes(kind)}
+          onChange={(event) => updateScope({
+            kinds: event.target.checked
+              ? [...(selection.kinds || []), kind]
+              : (selection.kinds || []).filter((item) => item !== kind),
+          })} /> {messageLabels[kind] || kind}
+      </label>)}
+    </fieldset>
     <label>开始日期<input type="date" value={selection.since || ""}
-      onChange={(event) => setSelection((current) => ({ ...current, since: event.target.value }))} /></label>
+      onChange={(event) => updateScope({ since: event.target.value })} /></label>
     <label>结束日期<input type="date" value={selection.until || ""}
-      onChange={(event) => setSelection((current) => ({ ...current, until: event.target.value }))} /></label>
+      onChange={(event) => updateScope({ until: event.target.value })} /></label>
     <label className={styles.choice}><input type="checkbox" checked={!!selection.include_undated}
-      onChange={(event) => setSelection((current) => ({
-        ...current, include_undated: event.target.checked,
-      }))} />包含日期未知的消息</label>
+      onChange={(event) => updateScope({ include_undated: event.target.checked })} />包含日期未知的消息</label>
     <div className={styles.actions}>
       <button type="button" disabled={busy} onClick={() => void prepare()}>预览所选范围</button>
       <button type="button" className="secondary" disabled={busy || !preview} onClick={() => void publish()}>确认归档</button>

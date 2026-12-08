@@ -26,6 +26,7 @@ def record_view(row: PersonalRecord, version: PersonalRecordVersion) -> RecordRe
         if row.recorded_at.tzinfo
         else (row.recorded_at.replace(tzinfo=UTC)),
         revision=version.revision,
+        source_note=version.source_note,
     )
 
 
@@ -152,6 +153,7 @@ async def create_record(
         revision=1,
         body=payload.body,
         event_date=payload.event_date,
+        source_note=payload.source_note,
     )
     session.add(version)
     return record_view(row, version)
@@ -182,6 +184,7 @@ async def edit_record(
     current = await read_record(session, user_id, record_id)
     if (
         current.body == payload.body and current.event_date == payload.event_date
+        and current.source_note == payload.source_note
         and not payload.correction
     ):
         return current
@@ -203,6 +206,7 @@ async def edit_record(
         revision=row.revision,
         body=payload.body,
         event_date=payload.event_date,
+        source_note=payload.source_note,
     )
     session.add(version)
     return record_view(row, version)

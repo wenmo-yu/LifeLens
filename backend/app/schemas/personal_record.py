@@ -10,6 +10,7 @@ class RecordInput(BaseModel):
 
     body: str = Field(min_length=1, max_length=65_536, strict=True)
     event_date: date | None = None
+    source_note: str | None = Field(default=None, max_length=120)
 
     @field_validator("event_date", mode="before")
     @classmethod
@@ -43,6 +44,7 @@ class RecordRead(BaseModel):
     event_date: date | None
     recorded_at: datetime
     revision: int
+    source_note: str | None = None
 
 
 class RecordSelection(BaseModel):

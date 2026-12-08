@@ -34,6 +34,7 @@ export type StagedMessage = {
   id: string; session_key: string; title: string; ordinal: number; sender: string | null;
   sender_name: string | null; occurred_at: string | null; message_type: string; text: string;
   reply_to: string | null; format: string; format_version: string; imported: boolean;
+  kind: string;
 };
 export type Conversation = {
   id: string; title: string; kind: ConversationKind; platform: string; account: string;
@@ -127,6 +128,7 @@ export function cancelImportJob(id: string, revision: number) {
 }
 export type ImportSelection = {
   sessions: string[]; selves: Record<string, string>;
+  kinds?: string[]; include_groups?: boolean;
   since?: string | null; until?: string | null; include_undated?: boolean;
 };
 export type ImportJobPreview = {
