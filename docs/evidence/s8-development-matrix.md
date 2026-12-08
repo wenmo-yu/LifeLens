@@ -31,4 +31,11 @@
 | S825 | T90 | 部分证据删除重核 | pass | `test_chat_lifecycle_s8.py`：剩余引用保留、状态 needs_revalidation、任务与覆盖失效 |
 | S826 | T90 | 账号清除新增表 | pass | purge 覆盖导入任务、暂存、父任务、覆盖、run-insight 与认知 |
 | S827 | T90/T91 | 助手/规划/复盘/导出联动 | partial | 复盘与来源检查接入；needs_revalidation 在助手/规划全链路拦截待专项 E2E |
-| S828–S835 | T91–T96 | 认知中心、评测与 P1 | blocked | 待对应工作包实施；不以空页面冒充完成 |
+| S828 | T91 | 认知总览与审核统计 | partial | `/insights/overview` 返回真实状态/证据/会话计数；主题、账号、时间多维筛选未实现 |
+| S829 | T92 | 模型评测与等级 | blocked | 本机 qwen2.5:0.5b 未达质量门禁；200 片段留出集与真实模型评测未执行 |
+| S830 | T93 | 快速采集 | partial | Web `/capture` 只保存本次主动输入，远程目标显式提示，无剪贴板监听；Tauri 托盘/快捷键未实现 |
+| S831 | T94 | 截图 OCR | partial | 无本地 OCR 依赖时明确 503 且不保存/上传图片；识别、校对与清理流程待依赖 |
+| S832 | T95 | 多源 EvidenceRef | partial | 解析 chat-insight/record/claim 并校验 owner 与当前状态；import-item/interview resolver 待补 |
+| S833 | T96 | 审核聚合 | partial | `/inbox` 聚合聊天认知、档案候选与来源复核并去重；其他模块审核类型待接入 |
+| S834 | T96 | 证据驱动自我探索 | blocked | 现有访谈入口保留，证据主题追问未实现 |
+| S835 | 全部 | 迁移与全量兼容 | partial | 三个 S8 迁移已单 head；S7 数据库 fixture 升级与 PostgreSQL 兼容性待 R5 复跑 |

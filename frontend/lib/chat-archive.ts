@@ -226,6 +226,21 @@ export function projectInsight(id: string, input: {
   return post<{ kind: string; id: string }>(`/insights/${id}/projection`, input);
 }
 
+export type InboxItem = {
+  type: string; id: string; revision: number; title: string; reason: string;
+  source: string; purpose: string; status: string; action_url: string; created_at: string | null;
+};
+export function listInbox(offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<{
+    total: number; next_offset: number | null; items: InboxItem[];
+  }>(`/inbox?offset=${offset}`, { signal });
+}
+export function inboxCounts(signal?: AbortSignal) {
+  return personalArchiveRequest<{ total: number; by_type: Record<string, number> }>(
+    "/inbox/counts", { signal },
+  );
+}
+
 export const conversationLabels = { direct: "单聊", group: "群聊", unknown: "会话类型未知" };
 export const messageLabels: Record<string, string> = {
   text: "文字", image: "图片", voice: "语音", video: "视频", file: "文件", emoji: "表情",

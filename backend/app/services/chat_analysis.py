@@ -1210,6 +1210,54 @@ async def insight_page(
     ]
 
 
+async def insight_overview(db: AsyncSession, owner: str) -> dict:
+    status_rows = await db.execute(
+        select(Insight.status, func.count())
+        .where(Insight.user_id == owner)
+        .group_by(Insight.status)
+    )
+    level_rows = await db.execute(
+        select(Insight.level, func.count()).where(Insight.user_id == owner).group_by(Insight.level)
+    )
+    evidence = (
+        await db.scalar(
+            select(func.count(func.distinct(Citation.message_id)))
+            .join(Insight, Insight.id == Citation.insight_id)
+            .where(Insight.user_id == owner)
+        )
+        or 0
+    )
+    sessions = (
+        await db.scalar(
+            select(func.count(func.distinct(Coverage.session_id))).where(Coverage.user_id == owner)
+        )
+        or 0
+    )
+    review = (
+        await db.scalar(
+            select(func.count()).where(
+                Insight.user_id == owner, Insight.status == "needs_revalidation"
+            )
+        )
+        or 0
+    )
+    statuses = {
+        "needs_review": 0,
+        "needs_revalidation": 0,
+        "confirmed": 0,
+        "rejected": 0,
+        "withdrawn": 0,
+    }
+    statuses.update(dict(status_rows.all()))
+    return {
+        "insights": statuses,
+        "levels": {key or "self_report": value for key, value in level_rows.all()},
+        "evidence_messages": evidence,
+        "analysed_sessions": sessions,
+        "needs_revalidation": review,
+    }
+
+
 async def owned_insight(db: AsyncSession, owner: str, key: str) -> Insight:
     row = await db.get(Insight, key, populate_existing=True)
     if row is None or row.user_id != owner:

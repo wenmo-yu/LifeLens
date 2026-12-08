@@ -7,6 +7,7 @@ import {
   createPersonalRecord, getPersonalWorkspaceSession, listGoals, listPlans, listProfileClaims,
   readLedger, readPersonalCalendar, readPersonalWeek, type PersonalCalendar,
 } from "@/lib/api";
+import { inboxCounts } from "@/lib/chat-archive";
 import { shiftCalendarDay, usePersonalCalendar } from "@/lib/personal-calendar";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import styles from "../records/records.module.css";
@@ -62,6 +63,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
   const week = calendar.window.week_start;
   const [data, setData] = useState<HomeData>();
   const [failed, setFailed] = useState<string[]>([]);
+  const [inbox, setInbox] = useState<Record<string, number>>({});
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -83,6 +85,9 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
         ));
       }
     });
+    void inboxCounts(controller.signal).then((value) => {
+      if (!controller.signal.aborted) setInbox(value.by_type);
+    }, () => undefined);
     return () => controller.abort();
   }, [week, refresh]);
 
@@ -131,6 +136,11 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
       </section>
       <div className={layout.aside}>
         <QuickRecord today={calendar.today} />
+        <section className={styles.panel}>
+          <h2>待处理</h2>
+          <p>聊天认知 {(inbox.chat_insight ?? 0) + (inbox.source_review ?? 0)} 项 · 档案候选 {inbox.profile_claim ?? 0} 项</p>
+          <Link href="/inbox">打开待审核列表</Link>
+        </section>
         {data && <section className={styles.panel}>
           <h2>本周剩余时间</h2>
           <p>{!data.ledger ? "周预算暂不可用" : data.ledger.available_minutes === null ? "尚未设置周容量" : `${data.ledger.available_minutes} 分钟可安排`}</p>

@@ -50,6 +50,21 @@ def _error(exc: Exception):
     return HTTPException(404 if isinstance(exc, LookupError) else 409, str(exc))
 
 
+@router.post("/conversations/ocr/scan")
+async def scan_screenshot(request: Request, db: Session, authorization: Auth = None):
+    """Screenshot OCR is optional; without a local engine no image is stored or sent."""
+    import importlib.util
+
+    await personal_owner(db, authorization, "write")
+    available = any(
+        importlib.util.find_spec(name) is not None
+        for name in ("paddleocr", "winrt")
+    )
+    if not available:
+        raise HTTPException(503, "未安装可用的本地 OCR 依赖；截图不会上传或保存。")
+    raise HTTPException(501, "本地 OCR 已检测到依赖，但尚未完成安全校对流程。")
+
+
 @router.post("/conversations/scan")
 async def scan(request: Request, db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "write")
@@ -506,6 +521,41 @@ async def control_analysis(
         return result
     except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
         raise _error(exc) from exc
+
+
+@router.get("/insights/overview")
+async def insights_overview(db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    return await analysis.insight_overview(db, owner)
+
+
+@router.get("/evidence/resolve")
+async def resolve_evidence(ref: Search, db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    from app.services import evidence_registry
+
+    try:
+        return await evidence_registry.resolve(db, owner, ref)
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/inbox")
+async def personal_inbox_page(
+    db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 20
+):
+    owner = await personal_owner(db, authorization, "read")
+    from app.services import personal_inbox
+
+    return await personal_inbox.page(db, owner, offset, limit)
+
+
+@router.get("/inbox/counts")
+async def personal_inbox_counts(db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    from app.services import personal_inbox
+
+    return await personal_inbox.counts(db, owner)
 
 
 @router.get("/insights/synthesis")

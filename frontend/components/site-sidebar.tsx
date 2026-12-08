@@ -10,6 +10,8 @@ const groups = [
     { href: "/week", label: "每周行动" },
     { href: "/planning", label: "目标与计划" },
     { href: "/review", label: "复盘与产物" },
+    { href: "/inbox", label: "待审核" },
+    { href: "/capture", label: "快速采集" },
   ] },
   { label: "我的资料", links: [
     { href: "/records", label: "个人记录" },
