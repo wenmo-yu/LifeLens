@@ -14,6 +14,7 @@
 | J2 跨来源主题时间线 | §7.4/§7.5 | done | `tests/test_intelligence_topics.py` 3 项 + `test_intelligence_journeys.py` J2；`intelligence_topics.py` 按主题/时间聚合已确认陈述，支持/反例/范围/未知项，明确非语义综合；API `/insights/topic-timeline`；前端认知页「主题时间线」；浏览器 `web-e2e-twmm9c7r` |
 | J5 认知→行动旅程 | §9/§13 | done | `tests/test_intelligence_journeys.py::test_j5_cognition_to_action`：真实 API 导入→分析(provider stub)→确认 planning 用途→投影目标草稿→校验谱系，无需手工搬运 |
 | J6 持续更新与纠错旅程 | §11/§13 | done | `test_j6_continuous_update_and_correction`：投影后删除来源→派生目标撤回→认知不再 confirmed，依赖失效闭环 |
+| Q02 错误 ID/类别真实扣分 | §14 Q02 | done | `tests/test_intelligence_quality.py` 2 项；错误 message_id 的候选不再被当作合规弃权，计入 invalid_ids/unauthorised 并阻断 passed；正确弃权仍得满分 |
 | J4 助手平衡上下文 | §9.1 | done | `tests/test_intelligence_assistant.py` 2 项 + J4 旅程；`intelligence_assistant.py` 逐条过统一 Gate、按主题去重重复表述并合并来源、把被取代陈述作为反例分离；API `/assistant/balanced-context`；浏览器 `web-e2e-y3daly5s` |
 | J3 证据驱动访谈 | §8.1/§8.2 | done | `tests/test_intelligence_interview.py` 2 项 + J3 旅程；`intelligence_interview.py` 由冲突/时效/无来源/时间未知生成带证据追问候选；API `/insights/interview-candidates`；前端访谈页「根据未解决认知追问」；浏览器 `web-e2e-zpxyitaa` |
 | M1-a AI 导入兼容 Codex/Claude/WorkBuddy | §5（用户重点） | done | `tests/test_ai_chat_import_adapters.py` 5 项；`docs/evidence/ai-chat-import-formats.md` |
@@ -40,7 +41,7 @@
 | M1 其余 | 统一 Finding 权威替换 ChatInsight、公共 Gate、K01–K03/K08/K10/K11、Finding 审核与 Claim 事务、导入 UI | pending |
 | M2 | 完整覆盖分段、预算并发、语义归并、L3 综合、证据驱动访谈、变化时间线 | partial | 证据驱动访谈与变化时间线已落地（J2/J3）；语义 L3 综合仍依赖代表性模型（blocked） |
 | M3 | 全消费者接入、助手上下文授权、计划账本、复盘反馈、依赖失效传播 | partial | 助手平衡上下文（J4）、J5 认知→目标、J6 依赖失效/来源撤回闭环均以真实 API 旅程通过；统一 Finding 权威替换 ChatInsight（M1 内核）仍 pending |
-| M4 | OCR/Tauri、认知中心全态、多任务评测、迁移回滚、性能隐私、J1–J6 浏览器 | pending |
+| M4 | OCR/Tauri、认知中心全态、多任务评测、迁移回滚、性能隐私、J1–J6 浏览器 | partial | Q02 评测器错误 ID 扣分已修复并有反例；Q03/Q04 真实模型评测依赖代表性模型（blocked）；OCR/Tauri/性能基准待推进 |
 
 ## 外部条件（blocked，不冒充通过）
 
