@@ -510,3 +510,141 @@ test("WeChat archive scopes storage and previews model authorization separately"
   await page.getByRole("button", { name: "确认撤回此来源" }).click();
   await expect(page.getByRole("button", { name: /我喜欢早晨练习/ })).toHaveCount(0);
 });
+
+test("J2 topic timeline shows cross-time change, support, scope and unknowns", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const user = `j2-timeline-${suffix}`;
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: user, name: "J2 时间线验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  // 真实生产接口建两条个人记录作精确来源（跨来源：两条独立记录），
+  // 再建两条已确认自述：旧“喜欢上午”（有效期止于 10/11，历史状态）、
+  // 新“晚上更合适”（10/12 起），构成时间变化。
+  async function addRecord(body: string) {
+    const created = await request.post(api + "/personal/records", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: { body },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    return (await created.json()).id as string;
+  }
+  const oldRecordId = await addRecord("9月8日记录：我更喜欢上午学习。");
+  const newRecordId = await addRecord("10月12日记录：工作日早晨忙，晚上学习更合适。");
+
+  async function confirmClaim(
+    text: string, validFrom: string, recordId: string, validTo?: string,
+  ) {
+    const created = await request.post(api + "/personal/profile/claims", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: {
+        subject_key: "custom.learning_time_e2e", kind: "preference",
+        value: { text }, valid_from: validFrom, date_precision: "day",
+        source_refs: [`record:${recordId}:1`], ...(validTo ? { valid_to: validTo } : {}),
+      },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const claim = await created.json();
+    const decided = await request.post(api + `/personal/profile/claims/${claim.id}/decision`, {
+      headers,
+      data: { revision: claim.revision, decision: "confirm" },
+    });
+    expect(decided.ok(), await decided.text()).toBeTruthy();
+  }
+
+  await confirmClaim("我更喜欢上午学习。", "2026-09-08", oldRecordId, "2026-10-11");
+  await confirmClaim("工作日早晨忙，晚上学习更合适。", "2026-10-12", newRecordId);
+
+  // 校验生产接口本身返回确定性的、非语义综合的时间线。
+  const timeline = await request.get(api + "/personal/insights/topic-timeline", { headers });
+  expect(timeline.ok(), await timeline.text()).toBeTruthy();
+  const payload = await timeline.json();
+  expect(payload.is_semantic_synthesis).toBe(false);
+  expect(payload.level).toBe("local_aggregation");
+  const topic = payload.topics.find((item: { topic_key: string }) => item.topic_key === "custom.learning_time_e2e");
+  expect(topic, JSON.stringify(payload)).toBeTruthy();
+  expect(topic.entries).toHaveLength(2);
+  expect(topic.entries[0].statement).toBe("我更喜欢上午学习。");
+  expect(topic.entries[1].statement).toBe("工作日早晨忙，晚上学习更合适。");
+  expect(topic.entries[1].counter[0].statement).toBe("我更喜欢上午学习。");
+  expect(topic.entries[1].support).toEqual([`record:${newRecordId}:1`]);
+  expect(topic.entries[1].scope.valid_from).toBe("2026-10-12");
+
+  // 真实页面：连接登录态后打开认知中心，主题时间线应展示变化、来源、范围与未知项。
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/insights");
+  const panel = page.getByRole("region", { name: "主题时间线" });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("heading", { name: /custom.learning_time_e2e/ })).toBeVisible();
+  await expect(panel.getByText("我更喜欢上午学习。", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("工作日早晨忙，晚上学习更合适。", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("相反/变化的旧陈述：")).toBeVisible();
+  await expect(panel.getByText(`支持来源：record:${newRecordId}:1`)).toBeVisible();
+  await expect(panel.getByText(/2026-10-12/)).toBeVisible();
+  await expect(panel.getByText(/当前是否仍适用待核对/)).toBeVisible();
+  await expect(panel.getByText(/不是语义综合结论/)).toBeVisible();
+
+  // 空态与权限：未连接账号访问接口应被拒绝，不暴露他人时间线。
+  const anonymous = await request.get(api + "/personal/insights/topic-timeline");
+  expect(anonymous.ok()).toBe(false);
+});
+
+test("J3 interview candidates come from unresolved cognition with evidence", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `j3-interview-${suffix}`, name: "J3 访谈验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  // 一条缺精确来源、时间未知的已确认自述 → 应产生证据驱动的追问候选。
+  const created = await request.post(api + "/personal/profile/claims", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: {
+      subject_key: "custom.j3_e2e", kind: "self_report",
+      value: { text: "我大概喜欢阅读。" }, source_refs: [], date_precision: "unknown",
+    },
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const claim = await created.json();
+  const decided = await request.post(api + `/personal/profile/claims/${claim.id}/decision`, {
+    headers, data: { revision: claim.revision, decision: "confirm" },
+  });
+  expect(decided.ok(), await decided.text()).toBeTruthy();
+
+  const candidates = await request.get(api + "/personal/insights/interview-candidates", { headers });
+  expect(candidates.ok(), await candidates.text()).toBeTruthy();
+  const payload = await candidates.json();
+  expect(payload.is_semantic_synthesis).toBe(false);
+  const driven = payload.candidates.filter((item: { topic_key: string }) => item.topic_key === "custom.j3_e2e");
+  expect(driven.length).toBeGreaterThan(0);
+  expect(driven[0].trigger).toBe("no_precise_source");
+  expect(driven[0].question_version).toBe(1);
+
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/interview");
+  const panel = page.getByRole("heading", { name: "根据未解决认知追问" }).locator("..").locator("..");
+  await expect(panel.getByText(/custom.j3_e2e/)).toBeVisible();
+  await expect(panel.getByText(/能不能补一条能回看的具体记录/)).toBeVisible();
+  await panel.getByRole("button", { name: "用这些问题开始访谈" }).click();
+  await expect(page.getByText("已根据未解决认知开始访谈。")).toBeVisible();
+  await expect(page.getByText(/能不能补一条能回看的具体记录/).first()).toBeVisible();
+});

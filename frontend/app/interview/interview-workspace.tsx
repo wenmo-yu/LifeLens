@@ -8,6 +8,7 @@ import {
   listInterviews, workspaceRequestSignal,
   type FollowupCandidate, type ModelExtraction, type PersonalInterview,
 } from "@/lib/api";
+import { listInterviewCandidates, type InterviewCandidate } from "@/lib/chat-archive";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 
@@ -48,6 +49,7 @@ export function InterviewWorkspace() {
 function InterviewBody() {
   const modelAvailable = usePersonalModelCapability();
   const [items, setItems] = useState<PersonalInterview[]>([]);
+  const [candidates, setCandidates] = useState<InterviewCandidate[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -69,6 +71,26 @@ function InterviewBody() {
     });
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void listInterviewCandidates(0, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setCandidates(value.candidates);
+    }, () => undefined);
+    return () => controller.abort();
+  }, []);
+
+  async function startFromCandidates(topic: string, prompts: string[]) {
+    const input = { topic, questions: prompts.slice(0, 5) };
+    const created = await run(() => createInterview({
+      ...input, request_key: requestKey({ evidenceDriven: topic, prompts: input.questions }),
+    }), "已根据未解决认知开始访谈。");
+    if (created) {
+      submission.current = null;
+      updateList(created);
+      setSelectedId(created.id);
+    }
+  }
 
   async function run<T>(action: () => Promise<T>, message: string) {
     if (running.current) return undefined;
@@ -168,6 +190,22 @@ function InterviewBody() {
 
   return <div className={styles.columns}>
     <section className={styles.panel}>
+      <h2>根据未解决认知追问</h2>
+      <p>以下问题来自已确认认知中的冲突、时间未知或证据不足，均附精确来源。可跳过；跳过不等于否认。</p>
+      {!candidates.length && <p>当前没有待核对的认知，可自行开始访谈。</p>}
+      {!!candidates.length && (() => {
+        const topic = candidates[0].topic_key;
+        const prompts = candidates.filter((item) => item.topic_key === topic).map((item) => item.prompt);
+        return <div className={styles.form}>
+          <p>主题：{topic} · {candidates.length} 个待核对点</p>
+          <ul>{candidates.slice(0, 6).map((item) => <li key={item.question_id}>
+            {item.prompt}
+            {!!item.evidence_refs.length && <small>（依据：{item.evidence_refs.join("、")}）</small>}
+          </li>)}</ul>
+          <button type="button" disabled={busy || loading}
+            onClick={() => void startFromCandidates(topic, prompts)}>用这些问题开始访谈</button>
+        </div>;
+      })()}
       <h2>开始访谈</h2>
       <form className={styles.form} onSubmit={start}>
         <label>主题<input name="topic" maxLength={200} placeholder="例如：职业方向" /></label>

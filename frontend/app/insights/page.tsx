@@ -6,8 +6,8 @@ import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   decideInsight, describe, formatChatTime, listInsights, listRelatedInsights, listSynthesis,
-  localZone, projectInsight, readInsightEvidence, synthesizeTopic,
-  type Citation, type Insight,
+  listTopicTimeline, localZone, projectInsight, readInsightEvidence, synthesizeTopic,
+  type Citation, type Insight, type TimelineEntry,
 } from "@/lib/chat-archive";
 import styles from "../records/records.module.css";
 
@@ -50,12 +50,81 @@ function Review() {
     <ul className={styles.list}>{items.map((item) => <li key={item.id + ":" + item.revision}>
       <Candidate item={item} onDecision={() => setRefresh((value) => value + 1)} />
     </li>)}</ul>
+    <TopicTimelinePanel />
     <SynthesisPanel />
     <div className={styles.actions}>
       <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(offset - 20)}>上一页</button>
       <button type="button" className="secondary" disabled={items.length < 20} onClick={() => setOffset(offset + 20)}>下一页</button>
     </div>
   </>;
+}
+
+const unknownLabels: Record<string, string> = {
+  no_precise_source: "无精确来源",
+  time_unknown: "时间未知",
+  superseded_by_newer_statement: "已被新陈述取代",
+  current_applicability_unknown: "当前是否仍适用待核对",
+};
+
+function TimelineCard({ entry }: { entry: TimelineEntry }) {
+  return <li>
+    <p className={styles.content}>{entry.statement || "已撤回内容"}</p>
+    <p>{entry.state === "active" ? "当前有效（待核对）" : "历史陈述"} ·
+      适用范围：{entry.scope.valid_from || "时间未知"}
+      {entry.scope.valid_to ? ` 至 ${entry.scope.valid_to}` : ""}</p>
+    {!!entry.support.length && <p>支持来源：{entry.support.join("、")}</p>}
+    {!!entry.counter.length && <div aria-label="反例或变化">
+      <p>相反/变化的旧陈述：</p>
+      <ul>{entry.counter.map((item) => <li key={item.claim_id + item.revision}>
+        <blockquote className={styles.content}>{item.statement}</blockquote>
+      </li>)}</ul>
+    </div>}
+    {!!entry.unknowns.length && <p>未知项：{entry.unknowns.map(
+      (key) => unknownLabels[key] || key,
+    ).join("、")}</p>}
+  </li>;
+}
+
+function TopicTimelinePanel() {
+  const [topics, setTopics] = useState<Awaited<ReturnType<typeof listTopicTimeline>>["topics"]>([]);
+  const [isSemantic, setIsSemantic] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void listTopicTimeline(offset, controller.signal).then((value) => {
+      if (!controller.signal.aborted) {
+        setTopics(value.topics);
+        setNextOffset(value.next_offset);
+        setIsSemantic(value.is_semantic_synthesis);
+        setError("");
+      }
+    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
+    return () => controller.abort();
+  }, [offset]);
+  return <section className={styles.panel} aria-label="主题时间线">
+    <h2>主题时间线</h2>
+    <p>把已确认的自述按主题、按时间组织，显示支持来源、相反陈述、适用范围与未知项。
+      这是基于证据的本地聚合，不是语义综合结论。</p>
+    {isSemantic && <p role="alert" className={styles.error}>
+      数据声明了语义综合，请核对来源后再使用。
+    </p>}
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {!topics.length && !error && <p>还没有已确认的自述可组织成时间线。</p>}
+    {topics.map((topic) => <article key={topic.topic_key}>
+      <h3>{topic.topic_key}（{topic.entry_count} 个版本）</h3>
+      <ul className={styles.list}>{topic.entries.map((entry) => (
+        <TimelineCard key={entry.claim_id + entry.revision} entry={entry} />
+      ))}</ul>
+    </article>)}
+    <div className={styles.actions}>
+      <button type="button" className="secondary" disabled={!offset}
+        onClick={() => setOffset(Math.max(0, offset - 20))}>上一页</button>
+      <button type="button" className="secondary" disabled={nextOffset === null}
+        onClick={() => setOffset(nextOffset ?? offset)}>下一页</button>
+    </div>
+  </section>;
 }
 
 function SynthesisPanel() {

@@ -40,6 +40,8 @@ from app.schemas.chat_archive import (
 from app.services import chat_analysis as analysis
 from app.services import chat_archive as chats
 from app.services import chat_insight_synthesis as synthesis
+from app.services import intelligence_interview as interview
+from app.services import intelligence_topics as topics
 from app.services.personal_decision_model import DecisionTaskConflict
 from app.services.personal_profile import ClaimError
 
@@ -633,6 +635,30 @@ async def personal_inbox_counts(db: Session, authorization: Auth = None):
     from app.services import personal_inbox
 
     return await personal_inbox.counts(db, owner)
+
+
+@router.get("/insights/interview-candidates")
+async def insights_interview_candidates(
+    db: Session,
+    authorization: Auth = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    """J3：由未解决认知驱动的确定性追问候选（非随机、非语义综合）。"""
+    owner = await personal_owner(db, authorization, "read")
+    return await interview.question_candidates(db, owner, offset=offset, limit=limit)
+
+
+@router.get("/insights/topic-timeline")
+async def insights_topic_timeline(
+    db: Session,
+    authorization: Auth = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    """J2：按主题聚合的权威陈述时间线（确定性本地聚合，非语义综合）。"""
+    owner = await personal_owner(db, authorization, "read")
+    return await topics.topic_timeline(db, owner, offset=offset, limit=limit)
 
 
 @router.get("/insights/synthesis")

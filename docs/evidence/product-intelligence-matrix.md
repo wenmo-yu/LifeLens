@@ -10,7 +10,9 @@
 |---|---|---|---|
 | M0 规范本地化 + 新分支 | §16 | done | `开发文档/LifeLens_产品级重构与完整交付总规范.md`；分支 `stage/product-intelligence` |
 | M0 ADR/权威清单/迁移矩阵 | §3/§16.3 | done | `docs/contracts/product-intelligence-adr.md` |
-| M0 J1–J6 测试骨架 | §14 | partial | `tests/test_intelligence_journeys.py`：J1 片段真实通过，J2–J6 显式 skip 登记 |
+| M0 J1–J6 测试骨架 | §14 | partial | `tests/test_intelligence_journeys.py`：J1/J2/J3 真实通过，J4–J6 显式 skip 登记 |
+| J2 跨来源主题时间线 | §7.4/§7.5 | done | `tests/test_intelligence_topics.py` 3 项 + `test_intelligence_journeys.py` J2；`intelligence_topics.py` 按主题/时间聚合已确认陈述，支持/反例/范围/未知项，明确非语义综合；API `/insights/topic-timeline`；前端认知页「主题时间线」；浏览器 `web-e2e-twmm9c7r` |
+| J3 证据驱动访谈 | §8.1/§8.2 | done | `tests/test_intelligence_interview.py` 2 项 + J3 旅程；`intelligence_interview.py` 由冲突/时效/无来源/时间未知生成带证据追问候选；API `/insights/interview-candidates`；前端访谈页「根据未解决认知追问」；浏览器 `web-e2e-zpxyitaa` |
 | M1-a AI 导入兼容 Codex/Claude/WorkBuddy | §5（用户重点） | done | `tests/test_ai_chat_import_adapters.py` 5 项；`docs/evidence/ai-chat-import-formats.md` |
 | K04 身份绑定修订递增 | §2.2 K04 | done | `tests/test_intelligence_identity.py`；A→B→A 幂等不冲突 |
 | K08 deny 响应清除正文 | §2.2 K08/§4.1 | done | `tests/test_intelligence_gate.py`；deny 不携带 excerpt/excerpts |
@@ -33,7 +35,7 @@
 | 里程碑 | 核心目标 | 状态 |
 |---|---|---|
 | M1 其余 | 统一 Finding 权威替换 ChatInsight、公共 Gate、K01–K03/K08/K10/K11、Finding 审核与 Claim 事务、导入 UI | pending |
-| M2 | 完整覆盖分段、预算并发、语义归并、L3 综合、证据驱动访谈、变化时间线 | pending |
+| M2 | 完整覆盖分段、预算并发、语义归并、L3 综合、证据驱动访谈、变化时间线 | partial | 证据驱动访谈与变化时间线已落地（J2/J3）；语义 L3 综合仍依赖代表性模型（blocked） |
 | M3 | 全消费者接入、助手上下文授权、计划账本、复盘反馈、依赖失效传播 | pending |
 | M4 | OCR/Tauri、认知中心全态、多任务评测、迁移回滚、性能隐私、J1–J6 浏览器 | pending |
 

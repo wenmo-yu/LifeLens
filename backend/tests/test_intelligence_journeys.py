@@ -6,6 +6,7 @@ J1 的「真实资料→可核对消息」片段已落地；后续片段随 M1�
 from __future__ import annotations
 
 import json
+from datetime import UTC
 
 import pytest
 
@@ -48,14 +49,116 @@ async def test_j1_to_confirmed_claim():
     pass
 
 
-@pytest.mark.skip(reason="M2：跨来源主题/综合/访谈尚未落地")
-async def test_j2_cross_source_cognition_and_change():
-    pass
+async def test_j2_cross_source_cognition_and_change(session_factory):
+    """J2：多时段、多来源自述在主题时间线中呈现变化、支持、范围与未知项。"""
+    from datetime import date, datetime, timedelta
+    from uuid import uuid4
+
+    from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+    from app.services import intelligence_topics as topics
+
+    now = datetime.now(UTC)
+    async with session_factory() as db:
+        owner = "j2-journey"
+        old_claim = PersonalClaim(
+            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
+            subject_key="learning_time", kind="preference", privacy_scope="personal",
+            allowed_purposes=["self"], revision=1, created_at=now,
+        )
+        new_claim = PersonalClaim(
+            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
+            subject_key="learning_time", kind="preference", privacy_scope="personal",
+            allowed_purposes=["self"], revision=1, created_at=now,
+        )
+        db.add(old_claim)
+        db.add(new_claim)
+        db.add(PersonalClaimVersion(
+            claim_id=old_claim.id, revision=1, user_id=owner,
+            subject_key="learning_time", value={"text": "我更喜欢上午学习。"},
+            valid_from=date(2026, 9, 8), valid_to=None, date_precision="day",
+            known_from=now - timedelta(days=60), known_to=None,
+            recorded_at=now, approval_status="confirmed",
+            source_refs=["chat-insight:sep-chat"], supersedes_id=None,
+            context_excerpt="我更喜欢上午学习。",
+        ))
+        db.add(PersonalClaimVersion(
+            claim_id=new_claim.id, revision=1, user_id=owner,
+            subject_key="learning_time", value={"text": "工作日早晨忙，晚上学习更合适。"},
+            valid_from=date(2026, 10, 12), valid_to=None, date_precision="day",
+            known_from=now - timedelta(days=10), known_to=None,
+            recorded_at=now, approval_status="confirmed",
+            source_refs=["record:oct-note"], supersedes_id=old_claim.id,
+            context_excerpt="工作日早晨忙，晚上学习更合适。",
+        ))
+        await db.flush()
+
+        page = await topics.topic_timeline(db, owner, limit=20)
+        topic = next(item for item in page["topics"] if item["topic_key"] == "learning_time")
+        entries = topic["entries"]
+        assert len(entries) == 2
+        assert [item["statement"] for item in entries] == [
+            "我更喜欢上午学习。", "工作日早晨忙，晚上学习更合适。",
+        ]
+        # 变化被显式呈现：新版本反例指向旧陈述，支持来源保持精确且不混淆
+        assert entries[1]["counter"][0]["statement"] == "我更喜欢上午学习。"
+        assert entries[0]["support"] == ["chat-insight:sep-chat"]
+        assert entries[1]["support"] == ["record:oct-note"]
+        # 明确未知项与本地聚合标识，不宣称语义综合或跨场景稳定规律
+        assert page["is_semantic_synthesis"] is False
+        assert "current_applicability_unknown" in entries[1]["unknowns"]
 
 
-@pytest.mark.skip(reason="M2：证据驱动访谈尚未接入统一 Finding")
-async def test_j3_evidence_driven_interview():
-    pass
+async def test_j3_evidence_driven_interview(session_factory):
+    """J3：未解决认知生成带证据的追问；回答经确认形成新自述，不改写旧结论。"""
+    from datetime import datetime
+    from uuid import uuid4
+
+    from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+    from app.services import intelligence_interview as interview
+    from app.services import personal_profile as profile
+
+    now = datetime.now(UTC)
+    async with session_factory() as db:
+        owner = "j3-journey"
+        claim = PersonalClaim(
+            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
+            subject_key="custom.j3_topic", kind="preference", privacy_scope="personal",
+            allowed_purposes=["self"], revision=1, created_at=now,
+        )
+        db.add(claim)
+        db.add(PersonalClaimVersion(
+            claim_id=claim.id, revision=1, user_id=owner, subject_key=claim.subject_key,
+            value={"text": "我大概喜欢阅读。"}, valid_from=None, valid_to=None,
+            date_precision="unknown", known_from=now, known_to=None, recorded_at=now,
+            approval_status="confirmed", source_refs=[], supersedes_id=None,
+            context_excerpt="我大概喜欢阅读。",
+        ))
+        await db.flush()
+
+        page = await interview.question_candidates(db, owner, limit=20)
+        candidate = next(
+            item for item in page["candidates"] if item["topic_key"] == "custom.j3_topic"
+        )
+        assert candidate["trigger"] in {"no_precise_source", "time_unknown"}
+        assert candidate["question_version"] == 1
+        assert candidate["prompt"]
+
+        # 用户回答形成新的自述候选，确认后是独立的新版本；旧陈述不被就地改写。
+        new_claim = await profile.create_claim(
+            db, owner,
+            {
+                "subject_key": "custom.j3_topic", "kind": "self_report",
+                "value": {"text": "我通常在周末上午阅读一小时。"},
+                "source_refs": ["manual:profile"], "date_precision": "day",
+            },
+            request_key=str(uuid4()),
+        )
+        confirmed = await profile.decide_claim(
+            db, owner, new_claim.id, new_claim.revision, "confirm"
+        )
+        assert confirmed.approval_status == "confirmed"
+        old = await db.get(PersonalClaimVersion, (claim.id, 1))
+        assert old.value["text"] == "我大概喜欢阅读。"
 
 
 @pytest.mark.skip(reason="M3：助手上下文推荐与授权尚未接入统一 Gate")

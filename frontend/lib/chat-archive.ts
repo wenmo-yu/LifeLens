@@ -230,6 +230,36 @@ export function listSynthesis(offset: number, signal?: AbortSignal) {
     items: { id: string; statement: string; status: string; level: string; topic_key: string }[];
   }>(`/insights/synthesis?offset=${offset}`, { signal });
 }
+export type TimelineEntry = {
+  claim_id: string; revision: number; statement: string;
+  observed_at: string | null; known_at: string | null; state: string;
+  support: string[]; counter: { claim_id: string; revision: number; statement: string }[];
+  supersedes: string | null;
+  scope: { valid_from: string | null; valid_to: string | null; date_precision: string };
+  unknowns: string[];
+};
+export type TopicTimeline = {
+  level: string; pipeline: string; is_semantic_synthesis: boolean; note: string;
+  total_topics: number; next_offset: number | null;
+  topics: { topic_key: string; entry_count: number; entries: TimelineEntry[] }[];
+};
+export function listTopicTimeline(offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<TopicTimeline>(`/insights/topic-timeline?offset=${offset}`, { signal });
+}
+export type InterviewCandidate = {
+  question_id: string; question_version: number; pipeline: string; topic_key: string;
+  trigger: string; prompt: string; cognition_revision: number;
+  evidence_refs: string[]; statements: string[];
+};
+export type InterviewCandidates = {
+  level: string; pipeline: string; is_semantic_synthesis: boolean; note: string;
+  total: number; next_offset: number | null; candidates: InterviewCandidate[];
+};
+export function listInterviewCandidates(offset: number, signal?: AbortSignal) {
+  return personalArchiveRequest<InterviewCandidates>(
+    `/insights/interview-candidates?offset=${offset}`, { signal },
+  );
+}
 export function listInsights(status: string, offset: number, signal?: AbortSignal) {
   return personalArchiveRequest<Insight[]>(`/insights?status=${status}&offset=${offset}`, { signal });
 }
