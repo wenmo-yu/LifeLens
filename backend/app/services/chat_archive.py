@@ -730,17 +730,15 @@ async def commit_import_selection(
                 )
             )
             if conversation is None:
-                # Legacy S7/S8 sessions were stored before account mapping and used a
-                # different source_key algorithm. Adopt a matching un-mapped session
-                # instead of creating a duplicate when re-importing the same archive.
+                # K01: only adopt a legacy session by its exact legacy source_key
+                # (the pre-migration conversation key equals row.session_key).
+                # NEVER match on title/platform/kind — distinct contacts may share
+                # a display name, and auto-merging them corrupts identity.
                 conversation = await db.scalar(
                     select(Conversation).where(
                         Conversation.user_id == owner,
                         Conversation.account_id.is_(None),
-                        Conversation.account == job.account,
-                        Conversation.title == row.title,
-                        Conversation.platform == row.platform,
-                        Conversation.kind == row.kind,
+                        Conversation.source_key == row.session_key,
                         Conversation.id.notin_(claimed_legacy) if claimed_legacy else True,
                     ).order_by(Conversation.id)
                 )
@@ -829,6 +827,13 @@ async def commit_import_selection(
         # Retain only the receipt; do not keep a second copy of the chat body.
         row.text = ""
         published += 1
+    # K02: terminal state erases every staged body, including unselected,
+    # conflicting and duplicate rows. Keep only no-body receipts.
+    await db.execute(
+        update(StagedMessage)
+        .where(StagedMessage.job_id == job.id, StagedMessage.text != "")
+        .values(text="")
+    )
     job.status, job.revision = "completed", job.revision + 1
     job.published_batch_id = batch.id
     job.updated_at = now
@@ -1246,20 +1251,10 @@ async def _forget_messages(
     from app.services.chat_analysis import invalidate_messages
 
     for group in chunks(ids):
-        # Capture content hashes before a tombstone blanks them, so any staged
-        # copy of the same body in other import jobs can be purged as well.
-        hashes = (await db.scalars(
-            select(Message.content_hash).where(Message.id.in_(group))
-        )).all()
-        if hashes:
-            await db.execute(
-                update(StagedMessage)
-                .where(
-                    StagedMessage.user_id == owner,
-                    StagedMessage.content_hash.in_(hashes),
-                )
-                .values(text="")
-            )
+        # K03: do NOT clear staged bodies by content hash. An identical body in
+        # another session/job is an independent source; published staged rows
+        # already had their body cleared at commit time, and unpublished rows
+        # are separate drafts that deletion of a formal message must not touch.
         keys = select(Message.session_id).where(Message.id.in_(group))
         await db.execute(
             update(Conversation)

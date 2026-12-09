@@ -14,6 +14,9 @@
 | M1-a AI 导入兼容 Codex/Claude/WorkBuddy | §5（用户重点） | done | `tests/test_ai_chat_import_adapters.py` 5 项；`docs/evidence/ai-chat-import-formats.md` |
 | K04 身份绑定修订递增 | §2.2 K04 | done | `tests/test_intelligence_identity.py`；A→B→A 幂等不冲突 |
 | K08 deny 响应清除正文 | §2.2 K08/§4.1 | done | `tests/test_intelligence_gate.py`；deny 不携带 excerpt/excerpts |
+| K02 终态清除全部暂存正文 | §2.2 K02 | done | `tests/test_intelligence_identity.py`；commit 后未选会话正文也清空 |
+| K03 删除不误伤独立暂存 | §2.2 K03 | done | `tests/test_intelligence_identity.py`；移除按 content_hash 跨会话清暂存的错误逻辑 |
+| K01 同名会话不自动合并 | §2.2 K01/§5.3 | done | `tests/test_intelligence_identity.py`；旧会话认领改为精确 source_key 匹配，禁止按标题合并 |
 
 ## AI 导入支持矩阵（本轮新增）
 

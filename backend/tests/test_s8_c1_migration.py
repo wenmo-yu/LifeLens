@@ -155,7 +155,7 @@ async def test_legacy_session_is_reused_not_duplicated_on_reimport(session_facto
             id=str(uuid4()),
             user_id=owner,
             account="多会话",
-            source_key="legacy-key-a",
+            source_key="cb55eaa6083557e87604690e6762df4a5f47eac00ab43913ef864bdafd339824",
             title="会话甲",
             kind="direct",
             platform="wechat",
