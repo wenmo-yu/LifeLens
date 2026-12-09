@@ -648,3 +648,68 @@ test("J3 interview candidates come from unresolved cognition with evidence", asy
   await expect(page.getByText("已根据未解决认知开始访谈。")).toBeVisible();
   await expect(page.getByText(/能不能补一条能回看的具体记录/).first()).toBeVisible();
 });
+
+test("J4 assistant balanced context dedups repeats and surfaces counter evidence", async ({ request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `j4-assistant-${suffix}`, name: "J4 助手验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  // 两条相同正文 + 一条取代旧陈述的新陈述；均来自真实记录来源。
+  const record = await request.post(api + "/personal/records", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { body: "J4 学习时间来源记录" },
+  });
+  expect(record.ok(), await record.text()).toBeTruthy();
+  const recordId = (await record.json()).id as string;
+
+  async function claim(text: string) {
+    const created = await request.post(api + "/personal/profile/claims", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: {
+        subject_key: "custom.j4_e2e", kind: "preference",
+        value: { text }, source_refs: [`record:${recordId}:1`], date_precision: "day",
+        allowed_purposes: ["self"],
+      },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const row = await created.json();
+    const decided = await request.post(api + `/personal/profile/claims/${row.id}/decision`, {
+      headers, data: { revision: row.revision, decision: "confirm" },
+    });
+    expect(decided.ok(), await decided.text()).toBeTruthy();
+    return row.id as string;
+  }
+  const idA = await claim("我更喜欢上午学习。");
+  const idB = await claim("我更喜欢上午学习。"); // 重复表述
+  const idC = await claim("晚上学习更合适。");
+
+  const response = await request.post(api + "/personal/assistant/balanced-context", {
+    headers,
+    data: { claim_ids: [idA, idB, idC], purpose: "self" },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const brief = await response.json();
+  expect(brief.is_semantic_synthesis).toBe(false);
+  const topic = brief.topics.find((item: { topic_key: string }) => item.topic_key === "custom.j4_e2e");
+  expect(topic, JSON.stringify(brief)).toBeTruthy();
+  const supports = topic.support_statements.map((item: { statement: string }) => item.statement);
+  expect(supports.filter((text: string) => text === "我更喜欢上午学习。")).toHaveLength(1);
+  expect(supports).toContain("晚上学习更合适。");
+  // 反例与支持分离：无 supersedes 数据时反例可为空，但不混作支持
+  for (const counter of topic.counter_statements) {
+    expect(supports).not.toContain(counter.statement);
+  }
+  // 越权用途不暴露任何主题
+  const forbidden = await request.post(api + "/personal/assistant/balanced-context", {
+    headers, data: { claim_ids: [idA, idB, idC], purpose: "export" },
+  });
+  expect(forbidden.ok(), await forbidden.text()).toBeTruthy();
+  expect((await forbidden.json()).topics).toEqual([]);
+});

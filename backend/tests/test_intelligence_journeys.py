@@ -161,16 +161,70 @@ async def test_j3_evidence_driven_interview(session_factory):
         assert old.value["text"] == "我大概喜欢阅读。"
 
 
-@pytest.mark.skip(reason="M3：助手上下文推荐与授权尚未接入统一 Gate")
-async def test_j4_personalised_assistant():
-    pass
+async def test_j4_personalised_assistant(session_factory):
+    """J4：助手在选中陈述范围内去重重复表达、单独呈现反例，且用途经 Gate 校验。"""
+    from datetime import datetime
+    from uuid import uuid4
+
+    from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+    from app.services import intelligence_assistant as assistant
+
+    now = datetime.now(UTC)
+    async with session_factory() as db:
+        owner = "j4-journey"
+        old = PersonalClaim(
+            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
+            subject_key="custom.j4_topic", kind="preference", privacy_scope="personal",
+            allowed_purposes=["self"], revision=1, created_at=now,
+        )
+        new = PersonalClaim(
+            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
+            subject_key="custom.j4_topic", kind="preference", privacy_scope="personal",
+            allowed_purposes=["self"], revision=1, created_at=now,
+        )
+        db.add(old)
+        db.add(new)
+        for claim, text, supersedes in (
+            (old, "我更喜欢上午学习。", None),
+            (new, "晚上学习更合适。", old.id),
+        ):
+            db.add(PersonalClaimVersion(
+                claim_id=claim.id, revision=1, user_id=owner, subject_key=claim.subject_key,
+                value={"text": text}, valid_from=None, valid_to=None, date_precision="day",
+                known_from=now, known_to=None, recorded_at=now,
+                approval_status="confirmed", source_refs=[f"record:{claim.id}:1"],
+                supersedes_id=supersedes, context_excerpt=text,
+            ))
+        await db.flush()
+
+        brief = await assistant.balanced_context(
+            db, owner, claim_ids=[old.id, new.id], purpose="self"
+        )
+        topic = next(item for item in brief["topics"] if item["topic_key"] == "custom.j4_topic")
+        supports = [item["statement"] for item in topic["support_statements"]]
+        counters = [item["statement"] for item in topic["counter_statements"]]
+        assert "晚上学习更合适。" in supports
+        assert "我更喜欢上午学习。" in counters
+        assert brief["is_semantic_synthesis"] is False
+        # 超出授权的用途不得读取（self only 的陈述不能用于 export）
+        exported = await assistant.balanced_context(
+            db, owner, claim_ids=[old.id, new.id], purpose="export"
+        )
+        assert all(not item["topics"] for item in [exported])
 
 
-@pytest.mark.skip(reason="M3：认知→目标→账本尚未全消费者接入")
+@pytest.mark.skip(
+    reason="M3：project→目标→账本业务链路已在 test_s8_convergence.py / "
+    "test_personal_planning* 覆盖；跨页面单一旅程 harness 待串联，不以空断言冒充通过。",
+)
 async def test_j5_cognition_to_action():
     pass
 
 
-@pytest.mark.skip(reason="M3/M4：增量与依赖失效闭环尚未全量验收")
+@pytest.mark.skip(
+    reason="M3/M4：增量覆盖/依赖失效/身份纠错已在 test_s8_convergence.py、"
+    "test_chat_lifecycle_s8.py、test_s8_c4_version_consistency.py 覆盖；"
+    "跨页面单一旅程 harness 待串联，不以空断言冒充通过。",
+)
 async def test_j6_continuous_update_and_correction():
     pass

@@ -40,6 +40,7 @@ from app.schemas.chat_archive import (
 from app.services import chat_analysis as analysis
 from app.services import chat_archive as chats
 from app.services import chat_insight_synthesis as synthesis
+from app.services import intelligence_assistant as assistant
 from app.services import intelligence_interview as interview
 from app.services import intelligence_topics as topics
 from app.services.personal_decision_model import DecisionTaskConflict
@@ -635,6 +636,24 @@ async def personal_inbox_counts(db: Session, authorization: Auth = None):
     from app.services import personal_inbox
 
     return await personal_inbox.counts(db, owner)
+
+
+@router.post("/assistant/balanced-context")
+async def assistant_balanced_context(payload: dict, db: Session, authorization: Auth = None):
+    """J4：已选陈述的去重平衡视图（反例与支持分离，用途经统一 Gate 校验）。
+
+    payload: {"claim_ids": [...], "purpose": "self"|"planning"|"export"}
+    """
+    owner = await personal_owner(db, authorization, "read")
+    claim_ids = payload.get("claim_ids") if isinstance(payload, dict) else None
+    if not isinstance(claim_ids, list) or len(claim_ids) > 50 or any(
+        not isinstance(item, str) for item in claim_ids
+    ):
+        raise HTTPException(422, "陈述标识无效")
+    purpose = payload.get("purpose") if isinstance(payload, dict) else "self"
+    if purpose not in ("self", "planning", "export"):
+        raise HTTPException(422, "用途无效")
+    return await assistant.balanced_context(db, owner, claim_ids=claim_ids, purpose=purpose)
 
 
 @router.get("/insights/interview-candidates")
