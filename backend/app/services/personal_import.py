@@ -341,7 +341,171 @@ def parse_source(draft: ImportDraft) -> ParsedSource:
     return _parse_json(data, source_hash)
 
 
+def _jsonl_rows(data: bytes) -> list[dict] | None:
+    """Detect newline-delimited JSON: every non-empty line must be a JSON object."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+    rows: list[dict] = []
+    for line in lines:
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(value, dict):
+            return None
+        rows.append(value)
+    return rows
+
+
+def _message_text(content: object) -> str:
+    """Extract text from a message content block list, string or dict."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        for key in ("text", "content", "value"):
+            value = content.get(key)
+            if isinstance(value, str):
+                return value
+        return _parts_text(content)
+    if isinstance(content, list):
+        chunks: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                chunks.append(part)
+            elif isinstance(part, dict):
+                kind = part.get("type")
+                if kind in ("input_text", "output_text", "text") or "text" in part:
+                    value = part.get("text")
+                    if isinstance(value, str):
+                        chunks.append(value)
+        return "\n".join(chunk for chunk in chunks if chunk)
+    return ""
+
+
+def _parse_codex(rows: list[dict], source_hash: str) -> ParsedSource:
+    """Codex CLI rollout: session_meta + response_item(payload.role/content)."""
+    session_ids = {
+        str(row["payload"].get("session_id") or row["payload"].get("id"))
+        for row in rows
+        if row.get("type") == "session_meta" and isinstance(row.get("payload"), dict)
+    }
+    conv = next(iter(session_ids)) if session_ids else "codex"
+    parsed = ParsedSource("codex", source_hash, len(session_ids) or 1)
+    for row in rows:
+        if row.get("type") != "response_item" or not isinstance(row.get("payload"), dict):
+            continue
+        payload = row["payload"]
+        if payload.get("type") != "message":
+            continue
+        role = str(payload.get("role") or "unknown").lower()
+        if role not in ("user", "assistant"):
+            # developer/system/tool messages are instructions, not user statements.
+            continue
+        text = _message_text(payload.get("content"))
+        if not text.strip():
+            continue
+        _check_count(len(parsed.messages) + 1)
+        parsed.messages.append(_message(
+            conversation=conv,
+            message_id=str(payload.get("id")) if payload.get("id") else None,
+            parent_id=None,
+            role=role,
+            content=text,
+            occurred_at=_timestamp(row.get("timestamp")),
+            branch="current",
+            primary=True,
+        ))
+    return parsed
+
+
+def _parse_claude(rows: list[dict], source_hash: str) -> ParsedSource:
+    """Claude Code transcript: type=user/assistant, message.content, sessionId."""
+    sessions = {
+        str(row.get("sessionId")) for row in rows if row.get("sessionId")
+    }
+    parsed = ParsedSource("claude", source_hash, len(sessions) or 1)
+    for row in rows:
+        if row.get("type") not in ("user", "assistant"):
+            continue
+        message = row.get("message")
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or row.get("type")).lower()
+        if role not in ("user", "assistant"):
+            continue
+        text = _message_text(message.get("content"))
+        if not text.strip():
+            continue
+        _check_count(len(parsed.messages) + 1)
+        parsed.messages.append(_message(
+            conversation=str(row.get("sessionId") or "claude"),
+            message_id=str(row.get("id")) if row.get("id") else None,
+            parent_id=None,
+            role=role,
+            content=text,
+            occurred_at=_timestamp(row.get("timestamp")),
+            branch="current",
+            primary=True,
+        ))
+    return parsed
+
+
+def _parse_workbuddy(rows: list[dict], source_hash: str) -> ParsedSource:
+    """WorkBuddy session: type=message, role, content, sessionId."""
+    sessions = {
+        str(row.get("sessionId")) for row in rows if row.get("sessionId")
+    }
+    parsed = ParsedSource("workbuddy", source_hash, len(sessions) or 1)
+    for row in rows:
+        if row.get("type") != "message":
+            continue
+        role = str(row.get("role") or "unknown").lower()
+        if role not in ("user", "assistant"):
+            continue
+        text = _message_text(row.get("content"))
+        if not text.strip():
+            continue
+        _check_count(len(parsed.messages) + 1)
+        parsed.messages.append(_message(
+            conversation=str(row.get("sessionId") or "workbuddy"),
+            message_id=str(row.get("id")) if row.get("id") else None,
+            parent_id=None,
+            role=role,
+            content=text,
+            occurred_at=_timestamp(row.get("timestamp")),
+            branch="current",
+            primary=True,
+        ))
+    return parsed
+
+
+def _parse_jsonl(rows: list[dict], source_hash: str) -> ParsedSource | None:
+    """Route an AI transcript by its row shape; None means not a known format."""
+    types = {str(row.get("type")) for row in rows}
+    if "response_item" in types or "session_meta" in types:
+        return _parse_codex(rows, source_hash)
+    if types & {"user", "assistant"} and any(
+        isinstance(row.get("message"), dict) for row in rows
+    ):
+        return _parse_claude(rows, source_hash)
+    if "message" in types and any(
+        str(row.get("role", "")).lower() in ("user", "assistant") for row in rows
+    ):
+        return _parse_workbuddy(rows, source_hash)
+    return None
+
+
 def _parse_json(data: bytes, source_hash: str) -> ParsedSource:
+    rows = _jsonl_rows(data)
+    if rows is not None:
+        parsed = _parse_jsonl(rows, source_hash)
+        if parsed is not None:
+            return parsed
     try:
         payload = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

@@ -845,7 +845,16 @@ async def upsert_binding(
     confirmed_as: str,
     confirmed_by: str,
 ) -> Binding:
-    revision = 1
+    # K04: revisions must increment per (owner, scope, raw_sender), otherwise a
+    # second confirmation (or A→B→A) collides with the unique constraint.
+    max_revision = await db.scalar(
+        select(func.max(Binding.binding_revision)).where(
+            Binding.user_id == owner,
+            Binding.scope_key == scope_key,
+            Binding.raw_sender == raw_sender,
+        )
+    )
+    revision = int(max_revision or 0) + 1
     binding = Binding(
         id=str(uuid4()),
         user_id=owner,

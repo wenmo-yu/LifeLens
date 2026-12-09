@@ -14,7 +14,9 @@ _BUSINESS = {"assistant", "planning", "review", "export"}
 
 
 def _result(source: dict, action: str, allowed: bool, reason: str | None, excerpt: str) -> dict:
-    return {
+    # K08: a denied result must never carry the body back to the caller, even
+    # when the resolver produced excerpts for local review.
+    result = {
         "status": source.get("status", "active"),
         "allowed": allowed,
         "reason_code": reason,
@@ -28,12 +30,16 @@ def _result(source: dict, action: str, allowed: bool, reason: str | None, excerp
         "allowed_purposes": source.get("allowed_purposes", []),
         "observed_at": source.get("observed_at"),
         "known_at": source.get("known_at"),
-        "excerpt": excerpt,
+        "excerpt": excerpt if allowed else "",
         "kind": source.get("kind"),
         "source_id": source.get("source_id"),
         "claim_id": source.get("claim_id"),
-        "excerpts": source.get("excerpts", []),
+        "excerpts": source.get("excerpts", []) if allowed else [],
     }
+    if not allowed:
+        result["excerpt"] = ""
+        result["excerpts"] = []
+    return result
 
 
 async def resolve_ref(db, owner: str, ref: EvidenceRef, use: EvidenceUse) -> dict:

@@ -32,7 +32,7 @@ class MessagePreview(BaseModel):
 
 class ImportPreview(BaseModel):
     filename: str
-    format: Literal["chat", "markdown", "json", "zip"]
+    format: Literal["chat", "markdown", "json", "zip", "codex", "claude", "workbuddy"]
     source_hash: str
     conversation_count: int
     message_count: int

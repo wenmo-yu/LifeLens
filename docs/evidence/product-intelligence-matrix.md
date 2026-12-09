@@ -1,0 +1,55 @@
+# 产品级重构交付矩阵（stage/product-intelligence）
+
+基线：`70872b9418d557587f7d5e3155510027efdd6adc`。规范：`开发文档/LifeLens_产品级重构与完整交付总规范.md`。ADR：`docs/contracts/product-intelligence-adr.md`。
+
+状态定义：`done`=本轮有可运行证据；`partial`=部分链路完成；`pending`=规范目标但未落地；`blocked`=外部条件不可得。禁止以函数存在/collect-only 数量冒充通过。
+
+## 本轮已完成
+
+| 项 | 对应规范 | 状态 | 证据 |
+|---|---|---|---|
+| M0 规范本地化 + 新分支 | §16 | done | `开发文档/LifeLens_产品级重构与完整交付总规范.md`；分支 `stage/product-intelligence` |
+| M0 ADR/权威清单/迁移矩阵 | §3/§16.3 | done | `docs/contracts/product-intelligence-adr.md` |
+| M0 J1–J6 测试骨架 | §14 | partial | `tests/test_intelligence_journeys.py`：J1 片段真实通过，J2–J6 显式 skip 登记 |
+| M1-a AI 导入兼容 Codex/Claude/WorkBuddy | §5（用户重点） | done | `tests/test_ai_chat_import_adapters.py` 5 项；`docs/evidence/ai-chat-import-formats.md` |
+| K04 身份绑定修订递增 | §2.2 K04 | done | `tests/test_intelligence_identity.py`；A→B→A 幂等不冲突 |
+| K08 deny 响应清除正文 | §2.2 K08/§4.1 | done | `tests/test_intelligence_gate.py`；deny 不携带 excerpt/excerpts |
+
+## AI 导入支持矩阵（本轮新增）
+
+| 来源 | 格式 | 状态 | 说明 |
+|---|---|---|---|
+| ChatGPT 官方导出 | conversations.json / ZIP | 已有 | 原有能力 |
+| Codex CLI | rollout-*.jsonl | done | 本机真实结构核对；response_item 仅取 user/assistant |
+| Claude Code | *.jsonl | done（待真实样本校准） | 依据公开 transcript 结构；本机无样本 |
+| WorkBuddy | *.jsonl | done | 本机真实结构核对；空会话文件为正常空态 |
+| 通用消息 JSON / Markdown | .json/.md | 已有 | 原有能力 |
+
+## 规范剩余范围（未在本轮完成，逐里程碑推进）
+
+| 里程碑 | 核心目标 | 状态 |
+|---|---|---|
+| M1 其余 | 统一 Finding 权威替换 ChatInsight、公共 Gate、K01–K03/K08/K10/K11、Finding 审核与 Claim 事务、导入 UI | pending |
+| M2 | 完整覆盖分段、预算并发、语义归并、L3 综合、证据驱动访谈、变化时间线 | pending |
+| M3 | 全消费者接入、助手上下文授权、计划账本、复盘反馈、依赖失效传播 | pending |
+| M4 | OCR/Tauri、认知中心全态、多任务评测、迁移回滚、性能隐私、J1–J6 浏览器 | pending |
+
+## 外部条件（blocked，不冒充通过）
+
+- 真实模型 L2/L3 质量报告：无经复核的代表性模型与授权样本。
+- 真实微信/Claude Code 用户样本：Claude 本机未安装；微信无官方可读全量接口与脱敏样本。
+- OCR 真实中文识别：无可信离线引擎与模型文件。
+- Tauri 实机快捷键：需桌面环境。
+- 30 天真人试用：规范不要求本轮完成。
+
+说明：这份规范是自包含的多里程碑产品交付，本轮按用户明确强调的 AI 导入兼容与 M0 契约先行落地；剩余里程碑须按 §13 逐切片完成原文→任务→认知→消费→UI 闭环后，才能标记对应 done。
+
+## 本轮门禁（stage/product-intelligence 首个提交前）
+
+- 后端 Ruff 通过；Alembic 单 head `b6f0a3c8d142`（本轮未新增迁移）。
+- 后端完整 pytest **778 通过 / 19 跳过，覆盖率 85.87%**（门槛 78%）。19 skip 中含 J2–J6 六个显式登记的未实现旅程。
+- 前端 lint、18 项单测、Web 生产构建与桌面静态导出通过。
+- 浏览器公开 **10 通过 / 7 跳过**（证据目录 `web-e2e-qbrelh75`）；登录态结果见验收记录。
+- AI 导入反例 5 项、J1 旅程片段 1 项、K04 1 项、K08 2 项全部通过。
+
+注意：这些门禁只证明本轮已落地部分稳定，**不代表 M1–M4 完整产品重构完成**；剩余里程碑按 §13 逐切片交付。
