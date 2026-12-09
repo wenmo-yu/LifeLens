@@ -213,18 +213,147 @@ async def test_j4_personalised_assistant(session_factory):
         assert all(not item["topics"] for item in [exported])
 
 
-@pytest.mark.skip(
-    reason="M3：project→目标→账本业务链路已在 test_s8_convergence.py / "
-    "test_personal_planning* 覆盖；跨页面单一旅程 harness 待串联，不以空断言冒充通过。",
-)
-async def test_j5_cognition_to_action():
-    pass
+@pytest.fixture
+def private_workspace(monkeypatch):
+    """J5/J6 走真实 HTTP 链路，需要启用账号授权的个人工作区。"""
+    from app.core.config import get_settings
+
+    with monkeypatch.context() as env:
+        for key, value in {
+            "AUTH_MODE": "required",
+            "PERSONAL_WORKSPACE_ENABLED": "true",
+            "AUTH_TOKEN_PEPPER": "synthetic-archive-fixture-pepper",
+            "AUTH_REGISTRATION_SECRET": "fixture-only",
+            "AUTH_REGISTRATION_ENABLED": "true",
+            "AI_PROVIDER": "local",
+            "AI_BASE_URL": "http://127.0.0.1:9/v1",
+            "AI_MODEL": "synthetic-fixture",
+        }.items():
+            env.setenv(key, value)
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
 
 
-@pytest.mark.skip(
-    reason="M3/M4：增量覆盖/依赖失效/身份纠错已在 test_s8_convergence.py、"
-    "test_chat_lifecycle_s8.py、test_s8_c4_version_consistency.py 覆盖；"
-    "跨页面单一旅程 harness 待串联，不以空断言冒充通过。",
-)
-async def test_j6_continuous_update_and_correction():
-    pass
+@pytest.fixture
+def executor(client):
+    """复用 API fixture 的隔离引擎，驱动后台 worker 处理一个任务。"""
+    from contextlib import asynccontextmanager
+
+    from app.core.database import get_session
+    from app.main import app
+
+    class Factory:
+        @asynccontextmanager
+        async def begin(self):
+            async with asynccontextmanager(app.dependency_overrides[get_session])() as db:
+                async with db.begin():
+                    yield db
+
+    return Factory()
+
+
+async def _seed_confirmed_goal_cognition(client, executor, monkeypatch, owner_name="j5-owner"):
+    """真实链路：导入→分析(provider stub)→确认认知为 planning 用途。
+
+    返回 (auth, insight_id, revision, source_id, ROOT, item_route)。
+    """
+    import json
+
+    import httpx
+    from test_chat_archive_s7 import (
+        ROOT,
+        begin_run,
+        import_archive,
+        owner,
+        scan_archive,
+    )
+
+    from app.services import chat_analysis
+    from app.services import personal_decision_model as gateway
+
+    auth = await owner(client, owner_name)
+    batch = await import_archive(client, auth, await scan_archive(client, auth))
+    session = (await client.get(ROOT + "/conversations", headers=auth)).json()[0]
+    message_id, _run_id = await begin_run(client, auth, session["id"])
+
+    output = {"candidates": [
+        {"kind": "goal", "message_id": message_id, "quote": "我喜欢早晨学习。"},
+    ]}
+
+    async def respond(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": json.dumps(output, ensure_ascii=False)}}],
+                "usage": {"prompt_tokens": 80, "completion_tokens": 25},
+            },
+        )
+
+    original = gateway._provider
+
+    def mock(target):
+        provider = original(target)
+        provider.transport = httpx.MockTransport(respond)
+        return provider
+
+    monkeypatch.setattr(gateway, "_provider", mock)
+    assert await chat_analysis.process_one(executor)
+
+    insights = (await client.get(ROOT + "/insights", headers=auth)).json()
+    assert insights, "分析未产生认知"
+    insight = insights[0]
+    item_route = f"{ROOT}/insights/{insight['id']}"
+    reviewed = await client.post(item_route + "/decision", headers=auth, json={
+        "revision": insight["revision"], "status": "confirmed",
+        "purposes": ["planning"], "statement": "我想制定早晨学习计划。",
+    })
+    assert reviewed.status_code == 200, reviewed.text
+    return auth, insight["id"], reviewed.json()["revision"], batch["id"], ROOT, item_route
+
+
+async def test_j5_cognition_to_action(client, executor, monkeypatch, private_workspace):
+    """J5：确认的认知无需手工搬运即可投影为目标草稿。"""
+    auth, insight_id, revision, _source_id, ROOT, item_route = (
+        await _seed_confirmed_goal_cognition(client, executor, monkeypatch, "j5-journey")
+    )
+    projected = await client.post(item_route + "/projection", headers=auth, json={
+        "revision": revision, "kind": "goal", "title": "完成早间学习计划",
+    })
+    assert projected.status_code == 200, projected.text
+    goal_id = projected.json()["id"]
+    goals = (await client.get(ROOT + "/goals", headers=auth)).json()
+    assert any(goal["id"] == goal_id and goal["status"] == "draft" for goal in goals)
+    # 认知记录已挂上派生目标谱系，不需要用户手工复制内容
+    refreshed = next(
+        item for item in (await client.get(ROOT + "/insights", headers=auth)).json()
+        if item["id"] == insight_id
+    )
+    assert any(
+        target["kind"] == "goal" and target["id"] == goal_id
+        for target in refreshed["targets"]
+    )
+
+
+async def test_j6_continuous_update_and_correction(
+    client, executor, monkeypatch, private_workspace
+):
+    """J6：删除来源后派生目标被撤回，实现认知→行动的持续纠错闭环。"""
+    auth, _insight_id, revision, source_id, ROOT, item_route = (
+        await _seed_confirmed_goal_cognition(client, executor, monkeypatch, "j6-journey")
+    )
+    projected = await client.post(item_route + "/projection", headers=auth, json={
+        "revision": revision, "kind": "goal", "title": "持续纠错的目标",
+    })
+    assert projected.status_code == 200, projected.text
+    assert (await client.get(ROOT + "/goals", headers=auth)).json(), "投影后应有目标草稿"
+
+    # 撤回来源：派生目标随之撤回，避免失去原文依据的目标继续保留
+    removed = await client.delete(f"{ROOT}/conversations/imports/{source_id}", headers=auth)
+    assert removed.status_code == 200, removed.text
+    assert (await client.get(ROOT + "/goals", headers=auth)).json() == []
+    insight = next(
+        (item for item in (await client.get(ROOT + "/insights", headers=auth)).json()),
+        None,
+    )
+    assert insight is None or insight.get("status") != "confirmed"
