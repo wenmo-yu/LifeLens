@@ -19,7 +19,7 @@
 | 调度 | scheduler 新增独立认知 tick (`_intelligence_once`) | 随后端全量通过 |
 | 后端全量 | 822 通过 / 13 跳过，覆盖率 84.76% | `COVERAGE_CORE=sysmon pytest -q --cov --cov-fail-under=78`，最终收尾完整回归 |
 | 浏览器 E2E | 公开 10 项、登录态 10 项通过 | Playwright 按 GitHub CI 两段配置分别运行；登录态包含导入→认知中心→确认→档案完整旅程 |
-| 远端门禁 | `LifeLens required checks` = success | [运行 48494145763](https://github.com/wenmo-yu/LifeLens/actions/runs/48494145763)：backend/frontend-quality、e2e、docker-smoke、Windows jobs 全部成功 |
+| 远端门禁 | `LifeLens required checks` = success | [运行 48495233636](https://github.com/wenmo-yu/LifeLens/actions/runs/48495233636)：backend/frontend-quality、e2e、docker-smoke、Windows jobs 全部成功；首次运行因 GitHub 运行器 55432 端口冲突失败，失败作业重跑后全绿 |
 
 ## 新增测试与覆盖的验收点
 
