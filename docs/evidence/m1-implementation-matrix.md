@@ -17,7 +17,7 @@
 | 隐私 | `privacy.export_intelligence_data` / `purge_intelligence` | 隐私 24 通过/2 跳过 |
 | 前端 | `lib/intelligence.ts`、`insights/page.tsx` 统一候选面板、`api.ts` POST helper | lint 通过；18 单测通过；Web 生产构建通过 |
 | 调度 | scheduler 新增独立认知 tick (`_intelligence_once`) | 随后端全量通过 |
-| 后端全量 | 805 通过 / 13 跳过，覆盖率 85.63% | `COVERAGE_CORE=sysmon pytest -q --cov --cov-fail-under=78`，270.55s |
+| 后端全量 | 819 通过 / 13 跳过，覆盖率 84.70% | `COVERAGE_CORE=sysmon pytest -q --cov --cov-fail-under=78`，正式切换后完整回归 |
 
 ## 新增测试与覆盖的验收点
 
@@ -76,6 +76,6 @@
 3. 授权真实聊天样本、真实微信形态；codex/claude/workbuddy 仍以合成/公开格式回归为准。
 4. PostgreSQL 并发/迁移环境、不可用的桌面 Runtime；本轮用 SQLite 非空升级演练替代。
 5. 备份恢复与在途删除/故障注入专项。
-6. 未开 PR、未合并 main、未发 Release；远端同步待本轮提交后执行。
+6. 未开 PR、未合并 main、未发 Release；阶段分支 `stage/product-intelligence` 已同步并读回同一提交 SHA。
 
-依据 M1 规范 §13.1，内部可验证项状态为 **near_complete_internal**，外部项为 **external_unverified**；不宣称完整质量验收通过。
+依据 M1 规范 §13.1 与本轮实际结果，内部可验证项状态为 **code_complete**，外部项为 **external_unverified**；不宣称完整质量验收通过。
