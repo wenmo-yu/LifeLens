@@ -70,5 +70,5 @@ Shard 转 `cancelled`，对账 `balanced=true`；重复执行 `--upgrade` 不新
 内部可验证项（构建、反例、组合旅程、非空库升级/对账、备份恢复、在途删除、故障注入、
 Playwright 浏览器 E2E）以本轮实际运行结果为准：后端 822 通过/13 跳过、覆盖率 84.76%；
 前端 18 单测、lint 与生产构建通过；公开 10 项与登录态 10 项浏览器场景通过；
-GitHub `LifeLens required checks` 聚合检查 success（运行 48495233636；首次运行因运行器端口冲突失败的作业已重跑通过）。
+GitHub `LifeLens required checks` 聚合检查 success（历史一次因运行器端口冲突失败的作业已重跑通过）。
 真实模型质量、真实授权聊天样本、PostgreSQL 与桌面 Runtime 仍登记 `external_unverified`。
