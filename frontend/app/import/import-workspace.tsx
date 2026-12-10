@@ -43,6 +43,7 @@ function ImportBody() {
   const [content, setContent] = useState("");
   const [encoding, setEncoding] = useState<"text" | "base64">("text");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [findingIds, setFindingIds] = useState<string[]>([]);
   const [batches, setBatches] = useState<ImportBatch[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -77,6 +78,7 @@ function ImportBody() {
       setContent(input.content);
       setEncoding(input.encoding);
       setPreview(null);
+      setFindingIds([]);
     } catch (failure) {
       setError(message(failure));
     } finally {
@@ -124,6 +126,7 @@ function ImportBody() {
               <input className={styles.input} value={filename} disabled={busy} onChange={(event) => {
                 setFilename(event.target.value);
                 setPreview(null);
+                setFindingIds([]);
               }} />
             </label>
             {encoding === "base64" ? <p>ZIP 已读取。预览会显示能识别的对话和消息。</p> : <label>
@@ -131,6 +134,7 @@ function ImportBody() {
               <textarea className={styles.textarea} value={content} disabled={busy} onChange={(event) => {
                 setContent(event.target.value);
                 setPreview(null);
+                setFindingIds([]);
               }} />
             </label>}
             <div className={styles.actions}>
@@ -146,6 +150,7 @@ function ImportBody() {
                     { filename, content, encoding }, crypto.randomUUID(),
                   );
                   setPreview(null);
+                  setFindingIds(result.proposal_ids);
                   return `资料已保存。新增 ${result.saved_messages} 条消息，生成 ${result.proposals_created} 条候选。`;
                 }, "资料已保存。")}>
                 保存并生成候选
@@ -155,11 +160,16 @@ function ImportBody() {
                   await commitPersonalImport({ filename, content, encoding, create_proposals: false },
                     crypto.randomUUID());
                   setPreview(null);
+                  setFindingIds([]);
                 }, "原文已保存，可稍后从已保存批次继续整理。")}>
                 仅保存原文
               </button>
             </div>
-            <Link href="/profile">去个人档案审核候选 ↗</Link>
+            {findingIds.length > 0
+              ? <Link href={`/insights?${findingIds.map((id) => `finding=${encodeURIComponent(id)}`).join("&")}`}>
+                去认知中心审核本次生成的 {findingIds.length} 条候选 ↗
+              </Link>
+              : <Link href="/insights">去认知中心查看候选 ↗</Link>}
           </div>
         </section>
 

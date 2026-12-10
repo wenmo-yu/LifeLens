@@ -2,7 +2,7 @@
 
 基线：`20f5a0d161f90a1ab1e60ae1942ee7341a073bf2`；复核基线 `d25ca3aa27590081cd05366626d69df0009bb2e1`；正式切换基线 `55c7c11eef47652071f5896b6a6134de06a83959`。实施分支：`stage/product-intelligence`。
 本版完成 M1 正式切换：恢复已发布迁移并新增独立 revision；旧分析 API/前端/其余生产写入口全部委托统一内核；Worker 状态机与授权契约补齐；历史迁移分页/映射/历史版本/对账完整化；消费者与前端完整接入。逐项见 [正式切换记录](m1-formal-cutover.md) 与 [P0 修复记录](m1-p0-review-fixes.md)。
-状态：**code_complete（内部实现与验收）**。后端 819 通过 / 13 跳过、覆盖率 84.70%；前端 18 单测与生产构建通过。真实浏览器操作、真实模型 L2 质量、授权真实样本、PostgreSQL 环境仍按外部条件登记，不冒充通过。
+状态：**code_complete（内部实现与验收）**。后端 822 通过 / 13 跳过、覆盖率 84.76%；前端 18 单测与生产构建通过；Playwright 公开 10 项与登录态 10 项通过。真实模型 L2 质量、授权真实样本、PostgreSQL 环境仍按外部条件登记，不冒充通过。
 
 状态口径：`pass`=本轮实际执行并通过；`partial`=代码路径已实现但缺外部条件/完整矩阵；`unchanged`=旧实现已满足且本轮回归通过；`pending`=尚未实施。stub provider 只替代远程网络调用，不绕过 Gateway/Worker/Policy/DB。
 
@@ -17,7 +17,8 @@
 | 隐私 | `privacy.export_intelligence_data` / `purge_intelligence` | 隐私 24 通过/2 跳过 |
 | 前端 | `lib/intelligence.ts`、`insights/page.tsx` 统一候选面板、`api.ts` POST helper | lint 通过；18 单测通过；Web 生产构建通过 |
 | 调度 | scheduler 新增独立认知 tick (`_intelligence_once`) | 随后端全量通过 |
-| 后端全量 | 819 通过 / 13 跳过，覆盖率 84.70% | `COVERAGE_CORE=sysmon pytest -q --cov --cov-fail-under=78`，正式切换后完整回归 |
+| 后端全量 | 822 通过 / 13 跳过，覆盖率 84.76% | `COVERAGE_CORE=sysmon pytest -q --cov --cov-fail-under=78`，最终收尾完整回归 |
+| 浏览器 E2E | 公开 10 项、登录态 10 项通过 | Playwright 按 GitHub CI 两段配置分别运行；登录态包含导入→认知中心→确认→档案完整旅程 |
 
 ## 新增测试与覆盖的验收点
 
@@ -27,6 +28,8 @@
 | `test_intelligence_api.py` | M09/M13/M22/M34(API 等价) | 生产 HTTP 全链：记录→L0 Finding→capabilities→确认→档案出现→幂等重放；伪造 span 409 |
 | `test_intelligence_pipeline.py` | M13/M14/M19/M36 | preview 冻结清单/变更指纹不同；无报告 L2 拒绝；stub provider 经真实 Worker 产出 Finding；L1 只存原句；Attempt 结算、Coverage success |
 | `test_intelligence_journeys.py::test_j1_to_confirmed_claim` | J1/M01/M21/M22 | 去掉 skip，真实服务链路：记录→选句→确认→Claim 出现在权威列表；J2–J6 保持通过 |
+| `test_intelligence_resilience.py` | M17/M20 | 在途删除代次变化后结算不发布 Finding；第二处 Finding 写入故障整体回滚 |
+| `test_intelligence_switchover.py::test_upgrade_flow_backfills_reconciles_and_retires` | M31/M33 | `run_upgrade` 串行回填、对账与旧任务退役，重复执行幂等 |
 
 ## M01–M36 状态
 
@@ -48,10 +51,10 @@
 | M14 | pass | 三类指纹分离；授权指纹绑定预算/接收方/用途/token/删除代次；`verify_dispatch` 在派发前重验，模型/配置变更拒绝外发 |
 | M15 | pass | 条件 UPDATE + RETURNING 的真正 CAS；fence 随领取原子持久化；父任务状态由全部 Unit 聚合；暂停/继续/取消/重授权接口 |
 | M16 | partial | unknown 保守计费、租约恢复与 fence 已实现；两 worker 同库并发争用未专项重跑 |
-| M17 | partial | 结算前 `check_write_scope(expected_deletion)` 与迟到结果 fence 拒绝已实现；在途删除集成测试未重跑 |
+| M17 | pass | `test_settle_rejects_result_when_source_deleted_in_flight`：派发后删除代次变化，结算只记 `unknown/stale/fence_rejected`，不发布 Finding |
 | M18 | pass | `test_intelligence_pipeline` 非法 input_id/越授权区间引句整片段拒绝，Attempt 仍计费，Coverage 不记成功 |
 | M19 | pass | 多证据身份聚合全体 ref_key；同证据+span 幂等复用；不同来源独立候选；拒绝不复活 |
-| M20 | partial | Finding 写入与验证在同一事务；DB 故障注入未执行 |
+| M20 | pass | `test_finding_write_failure_rolls_back_the_whole_settle`：第二次 Finding 写入注入 DB 失败后，Finding/Coverage/Attempt 全部回滚 |
 | M21 | pass | 记录/导入/聊天来源经统一 `findings.create`；旧 chat 写入委托统一内核；旧表供旧链接只读 |
 | M22 | pass | 同 key+同摘要重放；同 key+不同内容 409；幂等回执前置；只建单一 Claim 实体 |
 | M23 | pass | Claim CAS 在任何写入前执行，`with_for_update` 锁定实体；stale 版本不产生任何版本写入 |
@@ -64,18 +67,16 @@
 | M30 | partial | 新表纳入导出/删除并回归通过；新旧全副本清单与在途栅栏专项未重跑 |
 | M31 | pass | fresh `upgrade head` 与非空旧库（`b6f0a3c8d142` + 历史记录）升级演练通过：历史正文保留、新表/新列齐全 |
 | M32 | partial | 旧深链接仍读旧表保持兼容；旧 job 查询兼容适配可继续增强 |
-| M33 | pending | 维护态重启/备份恢复演练未执行 |
-| M34 | partial | API 全链等价旅程通过；真实浏览器 Playwright 操作未完成 |
+| M33 | pass | 维护态备份/恢复演练：快照与恢复目标均为 `m2b2c3d4e5f6`，1 条 Finding 与退役 Run 状态完整保留 |
+| M34 | pass | GitHub CI 配置等价的 Playwright：公开 10 项、登录态个人工作台 10 项全部通过，含导入→认知中心→确认→档案完整旅程 |
 | M35 | pass | J1–J6 7 项旅程测试全部通过；职业/Agent/规划/复盘全量回归通过 |
 | M36 | partial | 完整 coverage key 与分段已实现；分段前后增量对比专项未重跑 |
 
 ## 外部条件（不得据此宣称 M1 完整完成）
 
-1. M34 真实浏览器 Playwright 操作；本轮为生产 API 全链等价验证。
-2. 真实模型 L2 质量评测；L2 代码门禁 fail-closed 且无报告不放行，但不代表模型质量已通过。
-3. 授权真实聊天样本、真实微信形态；codex/claude/workbuddy 仍以合成/公开格式回归为准。
-4. PostgreSQL 并发/迁移环境、不可用的桌面 Runtime；本轮用 SQLite 非空升级演练替代。
-5. 备份恢复与在途删除/故障注入专项。
-6. 未开 PR、未合并 main、未发 Release；阶段分支 `stage/product-intelligence` 已同步并读回同一提交 SHA。
+1. 真实模型 L2 质量评测；L2 代码门禁 fail-closed 且无报告不放行，但不代表模型质量已通过。
+2. 授权真实聊天样本、真实微信形态；codex/claude/workbuddy 仍以合成/公开格式回归为准。
+3. PostgreSQL 并发/迁移环境、不可用的桌面 Runtime；本轮用 SQLite 非空升级演练替代。
+4. 未开 PR、未合并 main、未发 Release；阶段分支 `stage/product-intelligence` 已同步并读回同一提交 SHA。
 
 依据 M1 规范 §13.1 与本轮实际结果，内部可验证项状态为 **code_complete**，外部项为 **external_unverified**；不宣称完整质量验收通过。

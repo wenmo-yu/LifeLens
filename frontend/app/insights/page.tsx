@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
@@ -27,11 +28,21 @@ export default function InsightsPage() {
   return <main className="site-page">
     <SiteHeader active="profile" />
     <div className={styles.workspace}><h1>个人认知中心</h1>
-      <AnalysisTaskPanel key={`jobs-${session}`} />
-      <UnifiedFindingPanel key={`finding-${session}`} />
-      <Review key={session} />
+      <Suspense fallback={<p>正在读取定位参数…</p>}>
+        <InsightsWorkspace session={session} />
+      </Suspense>
     </div>
   </main>;
+}
+
+function InsightsWorkspace({ session }: { session: number }) {
+  const highlightIds = useSearchParams().getAll("finding");
+  return <>
+    <AnalysisTaskPanel key={`jobs-${session}`} />
+    <UnifiedFindingPanel key={`finding-${session}-${highlightIds.join(",")}`}
+      highlightIds={highlightIds} />
+    <Review key={session} />
+  </>;
 }
 
 function Review() {
@@ -293,11 +304,13 @@ function ProjectionForm({ item, onSaved }: { item: Insight; onSaved: () => void 
   </details>;
 }
 
-function UnifiedFindingPanel() {
+function UnifiedFindingPanel({ highlightIds }: { highlightIds: string[] }) {
   const [items, setItems] = useState<Finding[]>([]);
   const [caps, setCaps] = useState<Capability[]>([]);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [notice, setNotice] = useState("");
+  const [claimLink, setClaimLink] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     void listFindings("needs_review", controller.signal).then((value) => {
@@ -308,26 +321,41 @@ function UnifiedFindingPanel() {
     }, () => {});
     return () => controller.abort();
   }, [refresh]);
+  const decided = (message: string, claimId: string | null) => {
+    setNotice(message);
+    if (claimId) setClaimLink(claimId);
+    setRefresh((value) => value + 1);
+  };
   return <section className={styles.panel} aria-label="统一认知候选">
     <h2>统一认知候选（精确证据）</h2>
     <p className={styles.muted}>能力等级：{caps.map((c) => `${c.level}${c.available ? "✓" : "✗"}`).join(" / ") || "读取中"}</p>
+    {notice && <p role="status">{notice}</p>}
+    {claimLink && <p><Link href={`/profile?claim=${encodeURIComponent(claimLink)}#claim-${claimLink}`}>
+      打开刚确认的正式档案陈述 ↗
+    </Link></p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {!items.length && !error && <p>暂无待核对的统一认知候选。</p>}
     <ul className={styles.list}>{items.map((item) => (
       <FindingCandidate key={item.id + ":" + item.revision} item={item}
-        onDecision={() => setRefresh((value) => value + 1)} />
+        highlighted={highlightIds.includes(item.id)} onDecision={decided} />
     ))}</ul>
   </section>;
 }
 
-function FindingCandidate({ item, onDecision }: { item: Finding; onDecision: () => void }) {
+function FindingCandidate({ item, onDecision, highlighted }: {
+  item: Finding; onDecision: (message: string, claimId: string | null) => void; highlighted: boolean;
+}) {
+  const anchor = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [statement, setStatement] = useState(item.statement);
+  useEffect(() => {
+    if (highlighted) anchor.current?.scrollIntoView({ block: "center" });
+  }, [highlighted]);
   const decide = async (decision: "confirm" | "reject") => {
     setBusy(true); setError("");
     try {
-      await decideFinding(item.id, {
+      const result = await decideFinding(item.id, {
         request_key: crypto.randomUUID(),
         expected_finding_revision: item.revision,
         expected_statement_hash: item.statement_hash,
@@ -336,11 +364,13 @@ function FindingCandidate({ item, onDecision }: { item: Finding; onDecision: () 
         applicability: "unknown",
         purposes: decision === "confirm" ? ["self"] : [],
       });
-      onDecision();
+      onDecision(decision === "confirm" ? "已确认认知并写入个人档案。" : "已拒绝候选。", result.claim_id);
     } catch (failure) { setError(describe(failure)); }
     finally { setBusy(false); }
   };
-  return <article>
+  return <article ref={anchor} data-finding-id={item.id}
+    className={highlighted ? styles.highlighted : undefined}
+    aria-label={highlighted ? "本次导入生成的认知候选" : undefined}>
     <p><strong>{item.statement}</strong></p>
     <p className={styles.muted}>
       类别 {item.category} · 模态 {item.modality} · {item.quality_state}

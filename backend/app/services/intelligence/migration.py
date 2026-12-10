@@ -270,6 +270,28 @@ async def retire_legacy_runs(db: AsyncSession) -> int:
     return result.rowcount or 0
 
 
+async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict:
+    """One explicit maintenance flow: backfill, verify, then retire old runs.
+
+    Alembic only changes structure. This keeps historical cognition visible:
+    the legacy insight reader falls back to ``chat_insights`` until a Finding
+    exists, and legacy runs are retired only after reconcile balances.
+    """
+
+    migrated = await migrate_all(db, owner, batch=batch)
+    report = await reconcile(db, owner)
+    if not report["balanced"]:
+        raise RuntimeError(
+            "M1 migration reconcile is not balanced; legacy runs were not retired"
+        )
+    retired = await retire_legacy_runs(db)
+    return {
+        "migration": migrated,
+        "reconcile": report,
+        "legacy_runs_retired": retired,
+    }
+
+
 async def _cli() -> None:
     import argparse
 
@@ -283,10 +305,14 @@ async def _cli() -> None:
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--all", action="store_true", help="page until exhausted")
     parser.add_argument("--reconcile", action="store_true", help="read-only integrity report")
+    parser.add_argument("--upgrade", action="store_true",
+                        help="run backfill, reconcile and legacy-run retirement in order")
     args = parser.parse_args()
     async with SessionFactory() as db:
         async with db.begin():
-            if args.reconcile:
+            if args.upgrade:
+                result = await run_upgrade(db, args.owner, batch=args.limit)
+            elif args.reconcile:
                 result = await reconcile(db, args.owner)
             elif args.all:
                 result = await migrate_all(db, args.owner, batch=args.limit)

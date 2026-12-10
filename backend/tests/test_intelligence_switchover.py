@@ -9,6 +9,8 @@ import pytest
 from sqlalchemy import select
 
 from app.models.chat_archive import (
+    ChatAnalysisRun,
+    ChatAnalysisShard,
     ChatArchiveMessage,
     ChatArchiveSession,
     ChatInsight,
@@ -154,3 +156,69 @@ async def test_migration_pages_history_and_reconciles(session_factory):
             select(PersonalFindingVersion).order_by(PersonalFindingVersion.revision)
         )).all()
         assert any(item.revision == 2 and item.known_to is not None for item in versions)
+
+
+async def test_upgrade_flow_backfills_reconciles_and_retires(session_factory):
+    """The explicit upgrade command closes the whole M1 cutover in one transaction."""
+
+    async with session_factory() as db:
+        sid = str(uuid4())
+        db.add(ChatArchiveSession(
+            id=sid, user_id=OWNER, account="acc", source_key="upgrade-1",
+            title="t", kind="direct", platform="wechat",
+            participants={}, self_sender="me", revision=1,
+        ))
+        await db.flush()
+        run_id = str(uuid4())
+        now = datetime.now(UTC)
+        db.add(ChatAnalysisRun(
+            id=run_id, user_id=OWNER, session_id=sid, request_key=str(uuid4()),
+            fingerprint="fp", target={}, selection={}, status="queued",
+            expires_at=now, created_at=now, budget=100, charged=0,
+            prompt_tokens=0, completion_tokens=0, unknown_usage=0,
+            shard_count=1, error=None,
+        ))
+        mid = str(uuid4())
+        text = "我在升级演练中确认上午学习。"
+        db.add(ChatArchiveMessage(
+            id=mid, session_id=sid, source_key="upgrade-message", sender="me",
+            occurred_at=now, text=text, kind="text", stable_id=True,
+            content_hash="upgrade-hash", subject="self",
+        ))
+        await db.flush()
+        db.add(ChatInsight(
+            id=str(uuid4()), user_id=OWNER, run_id=run_id, identity="upgrade-insight",
+            kind="preference", statement=text, limitation="", status="confirmed",
+            level="self_report", revision=1, created_at=now, history=[],
+        ))
+        await db.flush()
+        db.add(ChatInsightCitation(
+            insight_id=(await db.scalars(
+                select(ChatInsight.id).where(ChatInsight.identity == "upgrade-insight")
+            )).one(),
+            message_id=mid, start=0, end=len(text), role="support", subject="self",
+        ))
+        db.add(ChatAnalysisShard(
+            run_id=run_id, position=0, message_ids=[mid], stage="extract",
+            reserve=100, status="queued", attempts=0, lease=None,
+            lease_until=None, error=None,
+        ))
+        await db.flush()
+
+        result = await migration.run_upgrade(db, OWNER, batch=1)
+        assert result["migration"]["created"] == 1
+        assert result["reconcile"]["balanced"] is True
+        assert result["legacy_runs_retired"] == 1
+
+        run = await db.get(ChatAnalysisRun, run_id)
+        assert run is not None and run.status == "requires_reauthorize"
+        shard = await db.get(ChatAnalysisShard, (run_id, 0))
+        assert shard is not None and shard.status == "cancelled"
+        assert await migration.run_upgrade(db, OWNER, batch=1) == {
+            "migration": {
+                "insights": 1, "created": 0, "reused": 1,
+                "citations": 0, "quarantined": 0, "pages": 2,
+            },
+            "reconcile": result["reconcile"],
+            "legacy_runs_retired": 0,
+        }

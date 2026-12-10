@@ -203,13 +203,27 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await page.getByRole("button", { name: "预览", exact: true }).click();
   await expect(page.getByRole("heading", { name: "预览：synthetic.md" })).toBeVisible();
   await expect(page.getByRole("paragraph").filter({ hasText: source })).toBeVisible();
+  const importCommit = page.waitForResponse((response) => response.request().method() === "POST" &&
+    new URL(response.url()).pathname.endsWith("/personal/imports"));
   await page.getByRole("button", { name: "保存并生成候选" }).click();
   await expect(page.getByRole("status").filter({ hasText: "生成 1 条候选" })).toBeVisible();
+  const importResult = await (await importCommit).json() as { proposal_ids: string[] };
+  expect(importResult.proposal_ids).toHaveLength(1);
+  const findingId = importResult.proposal_ids[0];
 
-  await page.goto("/profile");
-  await expect(page.getByText(source, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "确认", exact: true }).click();
-  await expect(page.getByText("已确认陈述。")).toBeVisible();
+  await page.getByRole("link", { name: /去认知中心审核本次生成的 1 条候选/ }).click();
+  await expect(page).toHaveURL(new RegExp(`finding=${findingId}`));
+  const candidate = page.getByRole("region", { name: "统一认知候选" })
+    .locator(`[data-finding-id="${findingId}"]`);
+  await expect(candidate).toBeVisible();
+  await expect(candidate).toHaveAttribute("aria-label", "本次导入生成的认知候选");
+  await expect(candidate).toContainText(source);
+  await candidate.getByRole("button", { name: "确认并写入档案" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "已确认认知并写入个人档案。" })).toBeVisible();
+
+  await page.getByRole("link", { name: /打开刚确认的正式档案陈述/ }).click();
+  await expect(page).toHaveURL(/claim=[0-9a-f-]+/);
+  await expect(page.locator("#profile-statements").getByText(source, { exact: true })).toBeVisible();
 
   await page.goto("/week");
   await page.getByLabel("周可用分钟").fill("180");

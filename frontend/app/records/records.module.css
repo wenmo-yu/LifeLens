@@ -46,6 +46,12 @@
 .content { white-space: pre-wrap; overflow-wrap: anywhere; }
 .extra { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line, #c8c1b2); }
 .error { color: #8c2b24; }
+.highlighted {
+  outline: 2px solid var(--accent, #1f4e94);
+  outline-offset: .35rem;
+  border-radius: .4rem;
+  background: var(--highlight, #fff8e6);
+}
 
 .dayBudget { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .65rem; }
 .dayBudget input { width: 100%; }

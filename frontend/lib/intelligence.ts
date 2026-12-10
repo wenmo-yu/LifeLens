@@ -2,7 +2,8 @@
 
 import { personalArchiveRequest, personalArchivePost } from "./api";
 
-const ROOT = "/personal/intelligence";
+// personalArchiveRequest prepends /api/v1/personal; keep this path relative to it.
+const ROOT = "/intelligence";
 
 export type Finding = {
   id: string;

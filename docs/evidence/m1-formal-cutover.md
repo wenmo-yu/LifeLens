@@ -43,14 +43,31 @@
   对应 Claim 撤回，派生目标删除。
 - 前端新增完整产品入口：个人记录选择 → 预览外发内容 → 明确授权 → 任务执行 →
   片段进度 → 暂停/继续/取消/重新授权，并与统一候选审核面板联动。
+- 资料导入成功后不再跳 `/profile`，改为 `/insights?finding=<id>` 直接定位本次生成的 Finding；
+  确认后提供“打开刚确认的正式档案陈述”链接，跳转到 `/profile?claim=<id>` 查看正式 Claim。
+  `lib/intelligence.ts` 的 canonical API 路径同时修正为相对 `/api/v1/personal` 的 `/intelligence/*`。
 
 ## 历史迁移
 
 `migration.py`：稳定旧 ID→Finding UUID 映射（uuid5）、按 `(created_at,id)` 分页、
 内核同源身份去重、审核历史转不可变版本、Claim 关联校验、无有效引文的行隔离并在对账中报告；
-新增 `migrate_all`、`reconcile`、`--reconcile`/`--all` CLI。测试覆盖分页、幂等、历史版本与对账。
+新增 `migrate_all`、`reconcile`、`run_upgrade` 与 `--upgrade`/`--reconcile`/`--all` CLI。测试覆盖分页、幂等、历史版本与对账。
+
+正式升级顺序（显式维护命令，不依赖启动时自动回填）：
+
+1. `alembic upgrade head`——只升级结构，到 `m2b2c3d4e5f6`。
+2. `python -m app.services.intelligence.migration --owner <user_id> --upgrade --limit 500`——在同一事务内依次执行
+   `migrate_all` → `reconcile` → `retire_legacy_runs`；对账不平衡时抛错，旧任务不退役。
+3. `python -m app.services.intelligence.migration --owner <user_id> --reconcile`——只读复核。
+
+回填完成前，旧的 `/insights` 读取器在没有对应 Finding 时继续从 `chat_insights` 回退读取，
+历史认知不会因结构升级而消失。非空 SQLite 演练从 `b6f0a3c8d142` 升级到单 head，
+1 条历史认知映射为 1 条 Finding、1 条有效引文，旧 Run 转 `requires_reauthorize`、
+Shard 转 `cancelled`，对账 `balanced=true`；重复执行 `--upgrade` 不新增 Finding，退役计数为 0。
 
 ## 验收口径
 
-内部可验证项（构建、反例、组合旅程、非空库升级/对账）以本地实际运行结果为准；
-真实模型质量、真实授权聊天样本、PostgreSQL 与浏览器自动化仍登记 `external_unverified`。
+内部可验证项（构建、反例、组合旅程、非空库升级/对账、备份恢复、在途删除、故障注入、
+Playwright 浏览器 E2E）以本轮实际运行结果为准：后端 822 通过/13 跳过、覆盖率 84.76%；
+前端 18 单测、lint 与生产构建通过；公开 10 项与登录态 10 项浏览器场景通过。
+真实模型质量、真实授权聊天样本、PostgreSQL 与桌面 Runtime 仍登记 `external_unverified`。
