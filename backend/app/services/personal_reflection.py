@@ -7,7 +7,7 @@
 import hashlib
 import json
 from calendar import monthrange
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
@@ -39,7 +39,6 @@ from app.schemas.personal_reflection import (
     ReviewScheduleInput,
     ReviewScheduleRead,
 )
-from app.services import chat_archive as archives
 from app.services import personal_calendar as calendar
 from app.services import personal_planning as planning
 from app.services import personal_profile as profile
@@ -155,51 +154,15 @@ async def _chat_insight_snapshot(
     end: date,
     time_zone: str | None,
 ) -> list[dict]:
-    """Expose confirmed, exportable conversation insights observed in the period.
+    """Expose confirmed, exportable conversation Findings observed in the period.
 
-    Only statements already confirmed by the user and backed by non-forgotten
-    messages are included. Raw chat text is never copied into a review snapshot.
+    The unified kernel is the only authority. Raw chat text is never copied.
     """
-    from app.models.chat_archive import ChatArchiveMessage, ChatInsight, ChatInsightCitation
+    from app.services.intelligence import legacy_adapter
 
-    zone = ZoneInfo(time_zone or "Asia/Shanghai")
-    lower = datetime.combine(start, time.min, zone).astimezone(UTC)
-    upper = datetime.combine(end + timedelta(days=1), time.min, zone).astimezone(UTC)
-    rows = await db.execute(
-        select(ChatInsight, func.min(ChatArchiveMessage.occurred_at), func.count())
-        .join(ChatInsightCitation, ChatInsightCitation.insight_id == ChatInsight.id)
-        .join(ChatArchiveMessage, ChatArchiveMessage.id == ChatInsightCitation.message_id)
-        .where(
-            ChatInsight.user_id == user_id,
-            ChatInsight.status == "confirmed",
-            ChatInsight.claim_id.isnot(None),
-            ChatArchiveMessage.forgotten.is_(False),
-            ChatArchiveMessage.occurred_at >= lower,
-            ChatArchiveMessage.occurred_at < upper,
-        )
-        .group_by(ChatInsight.id)
-        .order_by(ChatInsight.created_at.desc(), ChatInsight.id)
-        .limit(12)
+    return await legacy_adapter.chat_insight_snapshot(
+        db, user_id, start, end, time_zone
     )
-    result: list[dict] = []
-    for row, occurred, count in rows:
-        claim = await db.get(PersonalClaim, row.claim_id)
-        if claim is None or claim.deleted_at is not None or not _exportable_claim(claim):
-            continue
-        result.append(
-            {
-                "id": row.id,
-                "kind": row.kind,
-                "statement": row.statement,
-                "limitation": row.limitation,
-                "level": row.level or "self_report",
-                "evidence_revision": row.evidence_revision,
-                "claim_id": row.claim_id,
-                "occurred_at": archives.utc(occurred).isoformat() if occurred else None,
-                "evidence_count": count,
-            }
-        )
-    return result
 
 
 async def _snapshot(

@@ -13,6 +13,7 @@ from app.api.routes.personal_records import (
     PrivateJSONResponse,
     Session,
     personal_owner,
+    personal_principal,
 )
 from app.schemas.intelligence import (
     CapabilityRead,
@@ -21,9 +22,12 @@ from app.schemas.intelligence import (
     FindingRead,
     JobAuthorizeIn,
     JobControlIn,
+    JobLedgerRead,
     JobPreviewIn,
     JobPreviewRead,
     JobRead,
+    JobReauthorizeIn,
+    JobUnitRead,
     ManualFindingIn,
 )
 from app.services.intelligence import adoption, analysis, findings
@@ -164,7 +168,8 @@ async def preview_job(
     authorization: Auth = None,
 ) -> JobPreviewRead:
     """Freeze an immutable analysis manifest; no model is called."""
-    owner = await personal_owner(db, authorization, "write")
+    actor = await personal_principal(db, authorization, "write")
+    owner = actor.user_id
     from app.services import personal_decision_model as gateway
 
     rows = [_ref_to_dict(ref) for ref in payload.refs]
@@ -176,7 +181,7 @@ async def preview_job(
     try:
         result = await analysis.preview(
             db, owner, refs=rows, level=payload.level, purpose=payload.purpose,
-            target=target_dict, budget=payload.budget,
+            target=target_dict, budget=payload.budget, token_id=actor.token_id,
         )
     except (analysis.AnalysisError, refs.RefError, ValueError) as exc:
         raise _error(exc) from exc
@@ -196,7 +201,8 @@ async def authorize_job(
     authorization: Auth = None,
 ) -> JobRead:
     """Authorise a previewed manifest. Re-reads sources; changes yield 409."""
-    owner = await personal_owner(db, authorization, "write")
+    actor = await personal_principal(db, authorization, "write")
+    owner = actor.user_id
     from app.services import personal_decision_model as gateway
 
     rows = [_ref_to_dict(ref) for ref in payload.refs]
@@ -210,7 +216,7 @@ async def authorize_job(
     try:
         current = await analysis.preview(
             db, owner, refs=rows, level=payload.level, purpose=payload.purpose,
-            target=target_dict, budget=payload.budget,
+            target=target_dict, budget=payload.budget, token_id=actor.token_id,
         )
         if current["fingerprint"] != payload.fingerprint:
             raise HTTPException(409, "资料在预览后发生变化，请重新预览")
@@ -251,6 +257,62 @@ async def control_job(
     except (analysis.AnalysisError, LookupError, ValueError) as exc:
         raise _error(exc) from exc
     return JobRead(**result)
+
+
+@router.post("/jobs/{job_id}/reauthorize", response_model=JobRead)
+async def reauthorize_job(
+    job_id: str,
+    payload: JobReauthorizeIn,
+    db: Session,
+    authorization: Auth = None,
+) -> JobRead:
+    """Re-preview and explicitly confirm the current authority before resuming."""
+    from app.services import personal_decision_model as gateway
+
+    owner = await personal_owner(db, authorization, "write")
+    target = gateway.model_target()
+    target_dict = {
+        "provider": target.provider, "model": target.model,
+        "endpoint": target.endpoint, "max_output_tokens": target.max_output_tokens,
+    } if target else {}
+    try:
+        result = await analysis.reauthorize_job(
+            db, owner, job_id,
+            request_key=payload.request_key, fingerprint=payload.fingerprint,
+            refs=[_ref_to_dict(item) for item in payload.refs],
+            level=payload.level, purpose=payload.purpose, budget=payload.budget,
+            target=target_dict,
+        )
+        await db.commit()
+    except (analysis.AnalysisError, refs.RefError, ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+    return JobRead(**result)
+
+
+@router.get("/jobs/{job_id}/units", response_model=list[JobUnitRead])
+async def get_job_units(
+    job_id: str,
+    db: Session,
+    authorization: Auth = None,
+) -> list[JobUnitRead]:
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return [JobUnitRead(**row) for row in await analysis.job_units(db, owner, job_id)]
+    except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/jobs/{job_id}/ledger", response_model=JobLedgerRead)
+async def get_job_ledger(
+    job_id: str,
+    db: Session,
+    authorization: Auth = None,
+) -> JobLedgerRead:
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return JobLedgerRead(**await analysis.job_ledger(db, owner, job_id))
+    except LookupError as exc:
+        raise _error(exc) from exc
 
 
 def _ref_to_dict(ref) -> dict:

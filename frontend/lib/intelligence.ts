@@ -91,3 +91,82 @@ export function createManualFinding(input: {
 export function listCapabilities(signal?: AbortSignal) {
   return personalArchiveRequest<Capability[]>(`${ROOT}/capabilities`, { signal });
 }
+
+export type JobPreview = {
+  fingerprint: string;
+  level: string;
+  purpose: string;
+  target_count: number;
+  segment_count: number;
+  budget: number;
+  pipeline_version: string;
+  model_fingerprint: string;
+  excluded: string[];
+};
+
+export type Job = {
+  id: string;
+  fingerprint: string;
+  level: string;
+  execution_state: string;
+  review_state: string;
+  billing_state: string;
+  budget: number;
+  recipient: string | null;
+  created_at: string;
+};
+
+export type JobUnit = {
+  id: string;
+  position: number;
+  status: string;
+  attempt_no: number;
+  coverage_key: string;
+  target_count: number;
+};
+
+export type JobInput = {
+  refs: SourceRef[];
+  level: "L0" | "L1" | "L2";
+  purpose: "self" | "planning";
+  budget: number;
+};
+
+export function previewJob(input: JobInput) {
+  return personalArchivePost<JobPreview>(`${ROOT}/jobs/preview`, input);
+}
+
+export function authorizeJob(input: JobInput & { request_key: string; fingerprint: string }) {
+  return personalArchivePost<Job>(`${ROOT}/jobs`, input);
+}
+
+export function listJobs(signal?: AbortSignal) {
+  return personalArchiveRequest<Job[]>(`${ROOT}/jobs`, { signal });
+}
+
+export function readJob(id: string, signal?: AbortSignal) {
+  return personalArchiveRequest<Job>(`${ROOT}/jobs/${encodeURIComponent(id)}`, { signal });
+}
+
+export function readJobUnits(id: string, signal?: AbortSignal) {
+  return personalArchiveRequest<JobUnit[]>(`${ROOT}/jobs/${encodeURIComponent(id)}/units`, { signal });
+}
+
+export function controlJob(id: string, action: "pause" | "resume" | "cancel") {
+  return personalArchivePost<Job>(`${ROOT}/jobs/${encodeURIComponent(id)}/control`, { action });
+}
+
+export function reauthorizeJob(
+  id: string,
+  input: JobInput & { request_key: string; fingerprint: string },
+) {
+  return personalArchivePost<Job>(
+    `${ROOT}/jobs/${encodeURIComponent(id)}/reauthorize`, input,
+  );
+}
+
+export async function sha256(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (item) => item.toString(16).padStart(2, "0")).join("");
+}

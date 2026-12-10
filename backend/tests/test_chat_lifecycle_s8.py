@@ -121,6 +121,9 @@ async def test_review_snapshot_finds_period_insight_beyond_recent_48(session_fac
             db.add(row)
             db.add(ChatInsightCitation(insight_id=row.id, message_id=message.id, start=0, end=2))
         await db.commit()
+        from app.services.intelligence import migration
+
+        await migration.migrate_chat_insights(db, OWNER, limit=100)
         found = await personal_reflection._chat_insight_snapshot(
             db, OWNER, date(2026, 6, 15), date(2026, 6, 21), "Asia/Shanghai"
         )

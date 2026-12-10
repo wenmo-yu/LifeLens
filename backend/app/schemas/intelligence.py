@@ -178,3 +178,30 @@ class JobRead(BaseModel):
 
 class JobControlIn(StrictModel):
     action: Literal["pause", "resume", "cancel", "reauthorize"]
+
+
+class JobReauthorizeIn(StrictModel):
+    request_key: str = Field(min_length=1, max_length=36)
+    fingerprint: str = Field(min_length=64, max_length=64)
+    refs: list[SourceRefIn] = Field(min_length=1, max_length=120)
+    level: Literal["L0", "L1", "L2"] = "L1"
+    purpose: Literal["self", "planning"] = "self"
+    budget: int = Field(default=4000, ge=500, le=100000)
+
+
+class JobUnitRead(BaseModel):
+    id: str
+    position: int
+    status: str
+    attempt_no: int
+    coverage_key: str
+    target_count: int
+
+
+class JobLedgerRead(BaseModel):
+    budget: int
+    attempts: int
+    reserved: int
+    actual_in: int
+    actual_out: int
+    spent: int

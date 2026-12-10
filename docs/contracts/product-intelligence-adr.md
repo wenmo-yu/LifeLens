@@ -60,3 +60,17 @@ M0 基线 → M1 资料→自述 → M2 认知→访谈→变化 → M3 认知�
 6. **Canonical API** `/api/v1/personal/intelligence`：`findings/manual`（L0）、`findings`、`findings/{id}`、`findings/{id}/decision`、`jobs/preview`、`jobs`、`jobs/{id}`、`capabilities`。旧 insight 路由在切换完成前保持兼容读取，最终委托同一生产事务。
 7. **原文不复制。** `FindingCitation` 只存精确引用与 span hash，正文仍在聊天/导入/记录/访谈各自的领域表；决策时逐条回权威源重验。隐私导出/删除已覆盖全部新表（`privacy.export_intelligence_data` / `purge_intelligence`），删除不留正文副本。
 8. **原文引用为 Unicode code point 半开区间**，`span_hash=sha256(text[start:end])`。跨账号统一 not_found，deny 结果不携带任何正文/引句。
+
+## M1 正式切换补充决策（2026-12-10，基于 55c7c11e）
+
+1. **已发布迁移不可变。** `m1a1b2c3d4e5` 恢复为 d25ca3aa 原文；后续字段由独立 revision
+   `m2b2c3d4e5f6` 添加，覆盖全新库、S8 非空库和上一版 M1 非空库三条升级路径。
+2. **兼容发生在适配层与读取层。** 旧 `/analysis/*` API、旧 worker 名称、旧洞察路由都保留公开形状，
+   但内部统一委托 `IntelligenceJob`/Finding；旧表不再产生新认知，只保留历史读取与隐私清理。
+3. **授权与覆盖彻底分离。** 预览指纹绑定 token、接收方、预算、用途、来源版本与删除代次；
+   覆盖键只判断材料是否已成功处理。派发前在独立事务重验当前权限与来源，`sent` 回执使
+   租约过期不得免费重试。
+4. **认知类与目标类分流。** AI 候选中的 preference/reflection/fact/hypothesis 等进入 Finding；
+   goal/career/event 等仍由目标服务产出，不伪装成 Finding 或 Claim。
+5. **来源失效是精确事务。** 聊天、导入、访谈来源删除/身份变更时，沿
+   `source → finding → claim → derived target` 精确传播，保留不相交的历史区间与真实行动。

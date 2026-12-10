@@ -73,11 +73,20 @@ async def validate(
     for entry in candidates:
         if not isinstance(entry, dict):
             raise ExtractionError("候选格式无效")
-        ref = by_id.get(str(entry.get("input_id") or ""))
+        # ``message_id``/``kind`` are the legacy producer's field names. They
+        # map to the same authorised input and category; no new authority is
+        # granted by accepting the alias.
+        input_key = str(entry.get("input_id") or entry.get("message_id") or "")
+        ref = by_id.get(input_key)
         if ref is None:
             raise ExtractionError("候选引用了未授权的输入")
-        category = entry.get("category", ref.get("category", "self_report"))
-        modality = entry.get("modality", ref.get("modality", "assertion"))
+        category = entry.get("category") or entry.get("kind") or ref.get("category", "self_report")
+        modality = entry.get("modality") or ref.get("modality", "assertion")
+        # Legacy producer vocabulary maps to the unified schema; it never
+        # widens the authorised source set.
+        category = {"constraint": "fact", "self-report": "self_report"}.get(
+            str(category), str(category)
+        )
         if category not in KINDS or modality not in MODALITIES:
             raise ExtractionError("候选类别或模态无效")
         # Re-resolve from the authoritative source; a stale/deleted source aborts

@@ -732,21 +732,26 @@ async def test_inbox_counts_are_exact_beyond_page_size(session_factory):
 
     async with session_factory() as db:
         owner = "s8-inbox"
+        from datetime import UTC
+        from datetime import datetime as _dt
+
+        from app.models.personal_finding import PersonalFinding, PersonalFindingVersion
+
         for index in range(1005):
+            fid = str(uuid4())
             db.add(
-                ChatInsight(
-                    id=str(uuid4()),
-                    user_id=owner,
-                    run_id=str(uuid4()),
-                    identity=str(uuid4()),
-                    kind="preference",
-                    statement=f"候选 {index}",
-                    limitation="",
-                    status="needs_review",
-                    revision=1,
-                    evidence_revision=1,
-                    history=[],
-                    created_at=_stamp(),
+                PersonalFinding(
+                    id=fid, user_id=owner, identity_key=str(uuid4()),
+                    kind="atomic", current_revision=1, status="needs_review",
+                    created_at=_dt.now(UTC), updated_at=_dt.now(UTC),
+                )
+            )
+            db.add(
+                PersonalFindingVersion(
+                    finding_id=fid, revision=1, user_id=owner,
+                    statement=f"候选 {index}", category="preference",
+                    modality="assertion", known_from=_dt.now(UTC),
+                    statement_hash=str(uuid4()), status_snapshot="needs_review",
                 )
             )
         await db.flush()
@@ -784,13 +789,14 @@ async def test_synthesis_keeps_exact_spans_roles_and_independent_sources(session
         await db.flush()
         result = await synthesis.synthesize_topic(db, owner, "工作节奏")
         assert result["status"] == "created"
+        from app.models.personal_finding import FindingCitation
         citations = (await db.scalars(
-            __import__("sqlalchemy").select(ChatInsightCitation).where(
-                ChatInsightCitation.insight_id == result["id"]
+            __import__("sqlalchemy").select(FindingCitation).where(
+                FindingCitation.finding_id == result["id"]
             )
         )).all()
         assert len(citations) == 2
-        assert all(0 <= item.start < item.end <= 30 for item in citations)
+        assert all(0 <= item.span_start < item.span_end <= 30 for item in citations)
         assert all(item.span_hash and item.source_version for item in citations)
         again = await synthesis.synthesize_topic(db, owner, "工作节奏")
         assert again["status"] == "reused"

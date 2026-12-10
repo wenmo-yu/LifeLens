@@ -262,6 +262,15 @@ async def create(
         finding_revision=revision, effect_key=key,
         effect=effect, reason_code=None, created_at=now,
     ))
+    # Register the exact source -> finding edge so deletion of a source
+    # propagates to the finding and every artifact derived from it.
+    from app.services import personal_dependency as dependency
+
+    for item in evidence:
+        await dependency.register(
+            db, owner, item["source_kind"], item["source_id"],
+            item["source_version"], "finding", existing.id, revision, "source_support",
+        )
     await db.flush()
     return {
         "finding_id": existing.id, "revision": revision, "status": existing.status,
@@ -345,7 +354,14 @@ async def list_findings(
             "id": row.id, "revision": row.current_revision, "status": row.status,
             "statement": version.statement if version else "",
             "category": version.category if version else "",
-            "quality_state": version.quality_state if version else "",
+            "modality": version.modality if version else "assertion",
+            "quality_state": version.quality_state if version else "experimental",
+            "applicability": version.applicability if version else "unknown",
+            "scene_scope": version.scene_scope if version else None,
+            "statement_hash": version.statement_hash if version else "",
+            "evidence_revision": version.evidence_revision if version else 1,
+            "claim_id": row.claim_id,
+            "citations": [],
             "updated_at": row.updated_at.isoformat(),
         })
     return result
@@ -380,3 +396,89 @@ async def verify_current_citations(
     if not verified:
         raise FindingError("认知已失去可核对的证据")
     return verified
+
+
+async def invalidate_sources(
+    db, owner: str, source_kind: str, source_ids: list[str], reason: str = "来源已失效"
+) -> int:
+    """Invalidate Findings and their projected Claims when exact sources die."""
+    from sqlalchemy import func, update
+
+    from app.models.personal_finding import FindingCitation, PersonalFinding
+
+    if not source_ids:
+        return 0
+    rows = await db.execute(
+        select(PersonalFinding.id).where(
+            PersonalFinding.user_id == owner,
+            PersonalFinding.id.in_(
+                select(FindingCitation.finding_id).where(
+                    FindingCitation.source_kind == source_kind,
+                    FindingCitation.source_id.in_(source_ids),
+                    FindingCitation.state == "active",
+                )
+            ),
+        )
+    )
+    finding_ids = list(rows.scalars().all())
+    for finding_id in finding_ids:
+        remaining = await db.scalar(
+            select(func.count()).where(
+                FindingCitation.finding_id == finding_id,
+                FindingCitation.state == "active",
+                FindingCitation.source_id.notin_(source_ids),
+            )
+        ) or 0
+        await db.execute(
+            update(FindingCitation)
+            .where(
+                FindingCitation.finding_id == finding_id,
+                FindingCitation.source_kind == source_kind,
+                FindingCitation.source_id.in_(source_ids),
+                FindingCitation.state == "active",
+            )
+            .values(state="invalidated")
+        )
+        finding = await db.get(PersonalFinding, finding_id, populate_existing=True)
+        if finding is None:
+            continue
+        finding.updated_at = _utc()
+        if remaining:
+            if finding.status in ("confirmed", "needs_review"):
+                finding.status = "needs_revalidation"
+        else:
+            from app.models.personal_dependency import PersonalDependency
+            from app.services import personal_model_adoption as adoption_base
+            from app.services import personal_profile as profile
+
+            children = await db.execute(
+                select(PersonalDependency.child_kind, PersonalDependency.child_id).where(
+                    PersonalDependency.owner_id == owner,
+                    PersonalDependency.parent_kind == "finding",
+                    PersonalDependency.parent_id == finding_id,
+                )
+            )
+            for kind, identifier in children.all():
+                await adoption_base.forget_candidate(
+                    db, owner, {"kind": kind, "id": identifier}
+                )
+            if finding.claim_id:
+                await profile.withdraw_source_claims(db, owner, f"finding:{finding_id}")
+            finding.status, finding.claim_id = "withdrawn", None
+    await db.flush()
+    return len(finding_ids)
+
+
+async def proposal_ids(
+    db, user_id: str, saved_ids: list[str] | None
+) -> list[str]:
+    """Stable Finding ids for legacy import-proposal receipts."""
+    if not saved_ids:
+        return []
+    return list((await db.scalars(
+        select(PersonalFinding.id).where(
+            PersonalFinding.user_id == user_id,
+            PersonalFinding.id.in_(saved_ids),
+            PersonalFinding.status.notin_(("withdrawn", "deleted")),
+        )
+    )).all())

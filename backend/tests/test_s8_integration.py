@@ -118,6 +118,9 @@ async def _seed(db):
             event_date=None,
         )
     )
+    from app.services.intelligence import migration
+
+    await migration.migrate_chat_insights(db, OWNER, limit=100)
     await db.commit()
     return {"insight": insight.id, "claim": claim.id, "record": record.id, "message": message.id}
 
@@ -172,10 +175,13 @@ async def test_evidence_registry_resolves_only_owned_current_sources(session_fac
 
 async def test_inbox_aggregates_chat_review_without_duplicates(session_factory):
     async with session_factory() as db:
-        ids = await _seed(db)
+        await _seed(db)
         result = await personal_inbox.page(db, OWNER, 0, 20)
         assert result["total"] >= 1
-        item = next(row for row in result["items"] if row["id"] == ids["insight"])
+        item = next(
+            row for row in result["items"]
+            if row["title"] == "我更喜欢上午整理。"[:120]
+        )
         assert item["type"] == "chat_insight" and item["action_url"].startswith("/insights")
 
 

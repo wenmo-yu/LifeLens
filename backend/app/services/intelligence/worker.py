@@ -54,7 +54,12 @@ def _fence(job: IntelligenceJob, unit: IntelligenceUnit) -> str:
 
 
 async def _recover_leases(db: AsyncSession) -> int:
-    """Return stale leased units to queued; their late results will be fenced out."""
+    """Recover stale leases without turning a sent request into a free retry.
+
+    A request that was actually dispatched has an unknown outcome: its hold is
+    settled as ``unknown`` and the unit becomes terminal. Only an unsent claim
+    may be returned to the queue.
+    """
     now = _now()
     stale = await db.scalars(
         select(IntelligenceUnit).where(
@@ -65,21 +70,47 @@ async def _recover_leases(db: AsyncSession) -> int:
     )
     count = 0
     for unit in stale.all():
-        unit.status = "queued"
-        unit.lease_id, unit.lease_until = None, None
-        count += 1
-        await db.execute(
-            update(IntelligenceAttempt)
-            .where(
+        attempts = (await db.scalars(
+            select(IntelligenceAttempt).where(
                 IntelligenceAttempt.unit_id == unit.id,
+                IntelligenceAttempt.attempt_no == unit.attempt_no,
                 IntelligenceAttempt.billing_state == "held",
             )
-            .values(billing_state="cancelled", dispatch_state="expired",
-                    error_code="lease_expired", finished_at=now)
-        )
+        )).all()
+        sent = any(item.dispatch_state == "sent" for item in attempts)
+        for attempt in attempts:
+            attempt.billing_state = "unknown" if sent else "cancelled"
+            attempt.dispatch_state = "unknown_result" if sent else "expired"
+            attempt.error_code = "lease_expired_unknown" if sent else "lease_expired"
+            attempt.finished_at = now
+        unit.status = "unknown" if sent else "queued"
+        unit.lease_id, unit.lease_until = None, None
+        count += 1
     if count:
         await db.flush()
     return count
+
+
+async def _expire_jobs(db: AsyncSession) -> int:
+    """Move expired authorisations out of the dispatchable queue."""
+    now = _now()
+    expired = (await db.scalars(
+        select(IntelligenceJob).where(
+            IntelligenceJob.execution_state.in_(("queued", "running")),
+            IntelligenceJob.authorization_expiry.is_not(None),
+            IntelligenceJob.authorization_expiry <= now,
+        )
+    )).all()
+    for job in expired:
+        job.execution_state = "expired"
+        await db.execute(
+            update(IntelligenceUnit)
+            .where(IntelligenceUnit.job_id == job.id, IntelligenceUnit.status == "queued")
+            .values(status="expired")
+        )
+    if expired:
+        await db.flush()
+    return len(expired)
 
 
 async def _claim(db: AsyncSession) -> dict | None:
@@ -89,20 +120,24 @@ async def _claim(db: AsyncSession) -> dict | None:
     rows still in ``queued`` state and the rowcount is authoritative.
     """
     await _recover_leases(db)
+    await _expire_jobs(db)
+    # The queue contains units of many jobs. A non-executable job must never
+    # block later jobs, so only units with a dispatchable parent are selected.
     unit = await db.scalar(
         select(IntelligenceUnit)
-        .where(IntelligenceUnit.status == "queued")
-        .order_by(IntelligenceUnit.position, IntelligenceUnit.created_at, IntelligenceUnit.id)
+        .join(IntelligenceJob, IntelligenceJob.id == IntelligenceUnit.job_id)
+        .where(
+            IntelligenceUnit.status == "queued",
+            IntelligenceJob.execution_state.in_(("queued", "running")),
+            IntelligenceJob.level.in_(analysis.DISPATCHABLE_LEVELS),
+        )
+        .order_by(IntelligenceUnit.created_at, IntelligenceUnit.job_id, IntelligenceUnit.position)
         .limit(1)
     )
     if unit is None:
         return None
     job = await db.get(IntelligenceJob, unit.job_id, populate_existing=True)
     if job is None or job.execution_state not in ("queued", "running"):
-        return None
-    if job.authorization_expiry and _aware(job.authorization_expiry) <= _now():
-        job.execution_state = "expired"
-        await db.flush()
         return None
 
     spent = await db.scalar(
@@ -153,17 +188,16 @@ async def _claim(db: AsyncSession) -> dict | None:
     await db.flush()
 
     # Re-verify the complete send authority BEFORE any network call. Changed
-    # model/recipient/budget/scope/expiry must abort dispatch, not merely block
-    # the write after the data has already left the device.
+    # model/recipient/budget/scope/expiry/token/sources must abort dispatch,
+    # not merely block the write after data has already left the device.
     live_target = gateway.model_target()
-    verdict = analysis.verify_dispatch(unit.user_id, job, live_target)
-    if verdict is not None or live_target is None:
-        reason = verdict or "model_unavailable"
-        unit.status = "cancelled" if verdict == "l0_manual_only" else "expired"
+    verdict = await analysis.verify_dispatch_live(db, unit.user_id, job, live_target)
+    if verdict is not None:
+        unit.status = "cancelled" if verdict == "l0_manual_only" else "needs_reauthorize"
         unit.lease_id, unit.lease_until = None, None
         attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
-        attempt.error_code, attempt.finished_at = reason, _now()
-        if reason != "l0_manual_only":
+        attempt.error_code, attempt.finished_at = verdict, _now()
+        if verdict != "l0_manual_only":
             job.execution_state = "needs_reauthorize"
         await db.flush()
         return None
@@ -175,8 +209,12 @@ async def _claim(db: AsyncSession) -> dict | None:
         for index, ref in enumerate(unit.target_refs):
             resolved = await refs.resolve(db, unit.user_id, ref)
             text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
+            input_id = str(ref.get("input_id") or index)
             payload_items.append({
-                "input_id": str(ref.get("input_id") or index),
+                "input_id": input_id,
+                # ``id`` is the legacy producer's alias; it addresses the same
+                # authorised input and grants no additional scope.
+                "id": input_id,
                 "text": text,
             })
     except (refs.RefError, ValueError, KeyError, TypeError):
@@ -197,9 +235,15 @@ async def _claim(db: AsyncSession) -> dict | None:
             },
         },
     )
+    # Dispatch receipt: from here on the call is "sent" and its outcome is
+    # unknown until settle. Lease recovery must not retry it as an unsent claim.
+    attempt.dispatch_state = "sent"
+    attempt.finished_at = None
+    await db.flush()
     return {
         "unit_id": unit.id, "job_id": job.id, "attempt_id": attempt.id,
         "owner": unit.user_id, "fence": fence, "lease": lease,
+        "job_revision": job.revision,
         "target": live_target, "payload": payload, "refs": unit.target_refs,
         "level": job.level, "deletion_epoch": job.deletion_epoch,
         "coverage_key": unit.coverage_key,
@@ -216,6 +260,18 @@ async def process_one(factory) -> bool:
     if call is None:
         return False
 
+    async def before_dispatch() -> None:
+        """Re-check send authority in a fresh transaction, immediately before egress."""
+        async with factory.begin() as db:
+            current = await db.get(IntelligenceJob, call["job_id"], populate_existing=True)
+            if current is None:
+                raise StaleInput("job_missing")
+            verdict = await analysis.verify_dispatch_live(
+                db, call["owner"], current, call["target"]
+            )
+            if verdict is not None:
+                raise StaleInput(verdict)
+
     output = None
     usage: dict = {}
     error: str | None = None
@@ -225,8 +281,17 @@ async def process_one(factory) -> bool:
             messages=call["payload"], operation=OPERATION,
             max_output_tokens=call["target"].max_output_tokens,
             max_response_bytes=gateway.MAX_RESPONSE_BYTES,
+            before_dispatch=before_dispatch,
         )
         output = result
+    except StaleInput:
+        # Authority changed before egress: release the unsent hold without a retry.
+        async with factory.begin() as db:
+            attempt = await db.get(IntelligenceAttempt, call["attempt_id"], populate_existing=True)
+            if attempt is not None and attempt.billing_state == "held":
+                attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
+                attempt.error_code, attempt.finished_at = "authorization_revoked", _now()
+        return False
     except ModelUnavailable as exc:
         error = "模型没有返回可核对结果"
         uncertain = exc.reason in ("timeout", "connection_error")
@@ -235,10 +300,9 @@ async def process_one(factory) -> bool:
 
     try:
         async with factory.begin() as db:
-            await _settle(db, call, output, usage, error, uncertain)
+            return await _settle(db, call, output, usage, error, uncertain)
     except (StaleInput, WorkerError, LookupError):
         return False
-    return True
 
 
 def _aggregate_job_state(units: list[IntelligenceUnit]) -> str:
@@ -254,49 +318,57 @@ def _aggregate_job_state(units: list[IntelligenceUnit]) -> str:
         return "paused"
     if "needs_reauthorize" in statuses:
         return "needs_reauthorize"
-    if statuses and statuses <= {"completed"}:
+    if statuses and statuses <= {"completed", "covered"}:
         return "completed"
     if statuses and statuses <= {"cancelled"}:
         return "cancelled"
     if statuses and statuses <= {"expired"}:
         return "expired"
-    if statuses and statuses.issubset({"completed", "failed", "unknown", "insufficient_budget"}):
+    if statuses and statuses.issubset(
+        {"completed", "covered", "failed", "unknown", "insufficient_budget"}
+    ):
         return "completed_with_exceptions"
     return "completed"
 
 
 async def _settle(
     db: AsyncSession, call: dict, output, usage: dict, error: str | None, uncertain: bool
-) -> None:
+) -> bool:
     owner = call["owner"]
     unit = await db.get(IntelligenceUnit, call["unit_id"], populate_existing=True)
     job = await db.get(IntelligenceJob, call["job_id"], populate_existing=True)
     attempt = await db.get(IntelligenceAttempt, call["attempt_id"], populate_existing=True)
     if unit is None or job is None or attempt is None:
-        return
+        return False
 
-    # A replaced lease or re-authorised job must never let a late result write.
+    # A replaced lease, pause, cancel, re-authorisation or deletion must never
+    # let a late result publish. The fence is derived from the *current* job
+    # revision, so a re-authorised job always rejects the old attempt.
     stale = (
         unit.lease_id != call["lease"] or unit.fence != call["fence"]
         or job.deletion_epoch != call["deletion_epoch"]
-        or job.execution_state not in ("running", "paused", "needs_reauthorize")
+        or job.revision != call["job_revision"]
+        or job.execution_state != "running"
+        or attempt.dispatch_state != "sent"
     )
     try:
         await check_write_scope(db, owner, expected_deletion=call["deletion_epoch"])
     except StaleInput:
         stale = True
     if stale:
-        # Settle fees for the attempt, but publish NOTHING and leave current state alone.
-        attempt.billing_state = "unknown" if not usage else attempt.billing_state
+        # The call was already sent: its fee is unknown, never silently freed.
+        attempt.billing_state = "unknown"
         attempt.dispatch_state = "stale"
         attempt.error_code = "fence_rejected"
         attempt.finished_at = _now()
         await db.flush()
-        return
+        return False
 
     incoming, outgoing = usage.get("input_tokens"), usage.get("output_tokens")
     if isinstance(incoming, int) and isinstance(outgoing, int) and min(incoming, outgoing) >= 0:
         attempt.actual_in, attempt.actual_out = incoming, outgoing
+        # The budget ledger records what was actually consumed, not the reserve.
+        attempt.reserved_tokens = incoming + outgoing
         attempt.billing_state = "settled"
     else:
         attempt.billing_state = "unknown"
@@ -315,7 +387,14 @@ async def _settle(
                 db, owner, output, call["refs"], level=call["level"]
             )
         except (extraction.ExtractionError, ValueError, KeyError, TypeError):
-            error = "模型输出存在非法引句或来源，已拒绝整个片段"
+            source_gone = False
+            for ref in call["refs"]:
+                try:
+                    await refs.resolve(db, owner, ref)
+                except (refs.RefError, ValueError, KeyError, TypeError):
+                    source_gone = True
+                    break
+            error = "source_unavailable" if source_gone else "模型输出存在非法引句，已拒绝整个片段"
     if validated is not None and not error:
         for candidate in validated.candidates:
             await findings.create(
@@ -328,6 +407,8 @@ async def _settle(
             )
             published += 1
 
+    if published:
+        job.review_state = "pending"
     coverage_state = "stale" if error else "success"
     existing = await db.scalar(
         select(IntelligenceCoverage).where(
@@ -349,10 +430,24 @@ async def _settle(
             .values(state="stale", updated_at=_now())
         )
 
-    unit.status = "unknown" if uncertain else "failed" if error else "completed"
+    unit.status = (
+        "cancelled" if error == "source_unavailable"
+        else "unknown" if uncertain else "failed" if error else "completed"
+    )
     unit.lease_id, unit.lease_until = None, None
     siblings = await db.scalars(
         select(IntelligenceUnit).where(IntelligenceUnit.job_id == job.id)
     )
     job.execution_state = _aggregate_job_state(siblings.all())
+    # Budget is settled over the whole Job: unknown results stay conservative.
+    ledger = await db.scalar(
+        select(func.coalesce(func.sum(IntelligenceAttempt.reserved_tokens), 0)).where(
+            IntelligenceAttempt.job_id == job.id,
+            IntelligenceAttempt.billing_state.in_(("held", "settled", "unknown")),
+        )
+    ) or 0
+    job.billing_state = "exhausted" if ledger >= job.budget else "available"
     await db.flush()
+    # A rejected unit stops the drain loop for this tick; the next scheduler
+    # tick continues with the remaining executable units.
+    return error != "source_unavailable"

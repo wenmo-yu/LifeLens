@@ -890,6 +890,18 @@ async def _withdraw_claims(
     deleted_at = datetime.now(UTC)
     for claim in claims:
         claim.deleted_at = deleted_at
+    from sqlalchemy import update
+
+    from app.models.personal_finding import PersonalFinding
+
+    await session.execute(
+        update(PersonalFinding)
+        .where(
+            PersonalFinding.user_id == user_id,
+            PersonalFinding.claim_id.in_(ids),
+        )
+        .values(status="withdrawn", claim_id=None, updated_at=datetime.now(UTC))
+    )
     await session.execute(
         delete(PersonalClaimVersion).where(
             PersonalClaimVersion.user_id == user_id,

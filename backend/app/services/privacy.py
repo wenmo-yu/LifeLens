@@ -201,9 +201,18 @@ async def export_intelligence_data(session: AsyncSession, user_id: str) -> dict:
     findings = list(await session.scalars(
         select(PersonalFinding).where(PersonalFinding.user_id == user_id)
     ))
-    versions = list(await session.scalars(
-        select(PersonalFindingVersion).where(PersonalFindingVersion.user_id == user_id)
+    live_findings = set(await session.scalars(
+        select(PersonalFinding.id).where(
+            PersonalFinding.user_id == user_id,
+            PersonalFinding.status.notin_(("withdrawn", "deleted")),
+        )
     ))
+    versions = [
+        row for row in await session.scalars(
+            select(PersonalFindingVersion).where(PersonalFindingVersion.user_id == user_id)
+        )
+        if row.finding_id in live_findings
+    ]
     citations = list(await session.scalars(
         select(FindingCitation).where(FindingCitation.user_id == user_id)
     ))

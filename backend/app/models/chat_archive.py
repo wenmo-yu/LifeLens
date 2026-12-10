@@ -395,6 +395,7 @@ class ChatInsight(Base):
     topic_id: Mapped[str | None] = mapped_column(String(36), index=True)
     semantic_level: Mapped[str] = mapped_column(String(20), default="self_report")
     confidence_band: Mapped[str] = mapped_column(String(20), default="unverified")
+    migration_state: Mapped[str | None] = mapped_column(String(64), default="")
 
 
 class ChatInsightTopic(Base):

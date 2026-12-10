@@ -10,9 +10,11 @@ import {
   type Citation, type Insight, type TimelineEntry,
 } from "@/lib/chat-archive";
 import {
-  decideFinding, listCapabilities, listFindings,
-  type Capability, type Finding,
+  authorizeJob, controlJob, decideFinding, listCapabilities, listFindings, listJobs,
+  previewJob, readJobUnits, reauthorizeJob, sha256,
+  type Capability, type Finding, type Job, type JobInput, type JobUnit, type SourceRef,
 } from "@/lib/intelligence";
+import { listPersonalRecords, type PersonalRecord } from "@/lib/api";
 import styles from "../records/records.module.css";
 
 const kinds: Record<string, string> = {
@@ -25,6 +27,7 @@ export default function InsightsPage() {
   return <main className="site-page">
     <SiteHeader active="profile" />
     <div className={styles.workspace}><h1>个人认知中心</h1>
+      <AnalysisTaskPanel key={`jobs-${session}`} />
       <UnifiedFindingPanel key={`finding-${session}`} />
       <Review key={session} />
     </div>
@@ -356,4 +359,120 @@ function FindingCandidate({ item, onDecision }: { item: Finding; onDecision: () 
     </div>
     {error && <p role="alert" className={styles.error}>{error}</p>}
   </article>;
+}
+
+function AnalysisTaskPanel() {
+  const [records, setRecords] = useState<PersonalRecord[]>([]);
+  const [selected, setSelected] = useState("");
+  const [input, setInput] = useState<JobInput | null>(null);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [units, setUnits] = useState<Record<string, JobUnit[]>>({});
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = () => {
+    void listJobs().then((rows) => {
+      setJobs(rows);
+      for (const job of rows) {
+        void readJobUnits(job.id).then((items) =>
+          setUnits((previous) => ({ ...previous, [job.id]: items }))
+        , () => {});
+      }
+    }, () => {});
+  };
+
+  useEffect(() => {
+    void listPersonalRecords(0, 20).then((rows) => {
+      setRecords(rows);
+      if (rows.length) setSelected(rows[0].id);
+    }, (failure) => setError(describe(failure)));
+    refresh();
+  }, []);
+
+  const buildInput = async (): Promise<JobInput> => {
+    const record = records.find((item) => item.id === selected);
+    if (!record) throw new Error("请选择一条个人记录");
+    const end = record.body.length;
+    const ref: SourceRef = {
+      kind: "record", source_id: record.id, source_version: String(record.revision),
+      span_start: 0, span_end: end, span_hash: await sha256(record.body),
+      subject: "self", role: "support",
+    };
+    return { refs: [ref], level: "L1", purpose: "self", budget: 4000 };
+  };
+
+  const preview = async () => {
+    setBusy(true); setError("");
+    try {
+      setInput(await buildInput());
+    } catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  };
+
+  const submit = async () => {
+    if (!input) return;
+    setBusy(true); setError("");
+    try {
+      const frozen = await previewJob(input);
+      await authorizeJob({ ...input, request_key: crypto.randomUUID(), fingerprint: frozen.fingerprint });
+      setInput(null);
+      refresh();
+    } catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  };
+
+  const reauthorize = async (job: Job) => {
+    setBusy(true); setError("");
+    try {
+      const current = await buildInput();
+      const frozen = await previewJob(current);
+      await reauthorizeJob(job.id, {
+        ...current, request_key: crypto.randomUUID(), fingerprint: frozen.fingerprint,
+      });
+      refresh();
+    } catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  };
+
+  const act = async (job: Job, action: "pause" | "resume" | "cancel") => {
+    setBusy(true); setError("");
+    try { await controlJob(job.id, action); refresh(); }
+    catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  };
+
+  return <section className={styles.panel} aria-label="分析任务">
+    <h2>分析任务（预览 → 授权 → 执行）</h2>
+    <p className={styles.muted}>仅处理你明确选择的原文片段；L1 只保存本人原句。</p>
+    <label>选择个人记录
+      <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+        {records.map((record) => (
+          <option key={record.id} value={record.id}>
+            {record.body.slice(0, 40)}{record.body.length > 40 ? "…" : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+    <div className={styles.actions}>
+      <button type="button" disabled={busy || !selected} onClick={() => void preview()}>预览外发内容</button>
+      <button type="button" disabled={busy || !input} onClick={() => void submit()}>确认授权并提交</button>
+      <button type="button" className="secondary" onClick={refresh}>刷新任务</button>
+    </div>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    <ul className={styles.list}>{jobs.map((job) => (
+      <li key={job.id}>
+        <strong>{job.level}</strong> · {job.execution_state} · 预算 {job.budget}
+        {" · 片段 "}{(units[job.id] || []).map((unit) => unit.status).join("/")}
+        <div className={styles.actions}>
+          {(job.execution_state === "queued" || job.execution_state === "running") &&
+            <button type="button" disabled={busy} onClick={() => void act(job, "pause")}>暂停</button>}
+          {job.execution_state === "paused" &&
+            <button type="button" disabled={busy} onClick={() => void act(job, "resume")}>继续</button>}
+          {(job.execution_state === "expired" || job.execution_state === "needs_reauthorize") &&
+            <button type="button" disabled={busy} onClick={() => void reauthorize(job)}>重新授权</button>}
+          <button type="button" className="secondary" disabled={busy} onClick={() => void act(job, "cancel")}>取消</button>
+        </div>
+      </li>
+    ))}</ul>
+  </section>;
 }

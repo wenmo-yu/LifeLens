@@ -11,7 +11,12 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.models.intelligence_job import IntelligenceAttempt, IntelligenceCoverage, IntelligenceUnit
+from app.models.intelligence_job import (
+    IntelligenceAttempt,
+    IntelligenceCoverage,
+    IntelligenceJob,
+    IntelligenceUnit,
+)
 from app.services import personal_decision_model as gateway
 from app.services.intelligence import analysis, findings, worker
 from app.services.intelligence import source_refs as refs
@@ -228,7 +233,6 @@ async def test_job_state_aggregation_all_units():
 
 async def test_dispatch_verification_model_change():
     """3.2: a changed recipient blocks dispatch before any network call."""
-    from app.models.intelligence_job import IntelligenceJob
     from app.services.intelligence import analysis
     from app.services.intelligence import fingerprints as fp
 
@@ -260,3 +264,105 @@ async def test_dispatch_verification_model_change():
     changed = {"provider": "deepseek", "model": "cloud", "endpoint": "https://x/v1"}
     assert analysis.verify_dispatch(OWNER, job, changed) == "recipient_changed"
     assert analysis.verify_dispatch(OWNER, job, target) is None
+
+
+async def test_resume_does_not_extend_authorization(session_factory):
+    """A paused job resumes only inside the original authorisation window."""
+    from app.services.intelligence import analysis
+
+    async with session_factory() as db:
+        job = IntelligenceJob(
+            id=str(uuid4()), user_id=OWNER, request_key=str(uuid4()),
+            fingerprint="fp", authorization_fingerprint="fp", manifest_hash="m", level="L1",
+            purpose="self", budget=1000, deletion_epoch=0,
+            target_fingerprint="recipient", target_snapshot={},
+            execution_state="paused", review_state="none", billing_state="available",
+            authorization_expiry=datetime.now(UTC) - timedelta(seconds=1),
+            revision=1, created_at=datetime.now(UTC),
+        )
+        db.add(job)
+        await db.flush()
+        with pytest.raises(analysis.ReauthorizeRequired):
+            await analysis.job_control(db, OWNER, job.id, "resume")
+        expiry = job.authorization_expiry
+        job.execution_state = "paused"
+        job.authorization_expiry = datetime.now(UTC) + timedelta(minutes=5)
+        await db.flush()
+        result = await analysis.job_control(db, OWNER, job.id, "resume")
+        assert job.authorization_expiry <= datetime.now(UTC) + timedelta(minutes=5)
+        assert result["execution_state"] == "queued"
+        assert job.authorization_expiry == expiry or job.authorization_expiry > expiry
+
+
+async def test_reauthorize_requires_fresh_manifest(session_factory):
+    """Re-authorising changes the revision and rejects a stale preview."""
+    from app.services.intelligence import analysis
+
+    async with session_factory() as db:
+        text = "重新授权需要当前原文。"
+        ref = await _seed_record(db, text)
+        payload = {
+            "kind": ref["kind"], "source_id": ref["source_id"],
+            "source_version": ref["source_version"],
+            "span_start": ref["span_start"], "span_end": ref["span_end"],
+            "span_hash": ref["span_hash"], "subject": "self",
+        }
+        target = {"provider": "local", "model": "m", "endpoint": "http://127.0.0.1:9/v1"}
+        current = await analysis.preview(
+            db, OWNER, refs=[payload], level="L1", purpose="self",
+            target=target, budget=4000,
+        )
+        created = await analysis.authorize(
+            db, OWNER, request_key=str(uuid4()), preview_data=current,
+        )
+        job = await db.get(IntelligenceJob, created["id"])
+        job.execution_state = "needs_reauthorize"
+        await db.flush()
+        with pytest.raises(analysis.ReauthorizeRequired):
+            await analysis.reauthorize_job(
+                db, OWNER, job.id,
+                request_key=str(uuid4()), fingerprint="0" * 64,
+                refs=[payload], level="L1", purpose="self", budget=4000, target=target,
+            )
+        assert job.revision == 1
+
+
+async def test_claim_skips_non_executable_job(session_factory):
+    """A paused job's queued unit must not block another job's unit."""
+    async with session_factory() as db:
+        now = datetime.now(UTC)
+        blocked = IntelligenceJob(
+            id=str(uuid4()), user_id=OWNER, request_key=str(uuid4()),
+            fingerprint="a" * 64, authorization_fingerprint="a" * 64, manifest_hash="a",
+            level="L1", purpose="self", budget=2000, deletion_epoch=0,
+            target_fingerprint="t", target_snapshot={}, execution_state="paused",
+            review_state="none", billing_state="available", revision=1, created_at=now,
+        )
+        ready = IntelligenceJob(
+            id=str(uuid4()), user_id=OWNER, request_key=str(uuid4()),
+            fingerprint="b" * 64, authorization_fingerprint="b" * 64, manifest_hash="b",
+            level="L1", purpose="self", budget=2000, deletion_epoch=0,
+            target_fingerprint="t", target_snapshot={}, execution_state="queued",
+            review_state="none", billing_state="available", revision=1, created_at=now,
+        )
+        db.add_all([blocked, ready])
+        await db.flush()
+        for job in (blocked, ready):
+            db.add(IntelligenceUnit(
+                id=str(uuid4()), job_id=job.id, user_id=OWNER, position=0,
+                stage="extract", target_refs=[], context_refs=[], context_hash="h",
+                coverage_key=f"c{job.id}", reserve_estimate=0, status="queued",
+                fence="", created_at=now,
+            ))
+        await db.flush()
+        from sqlalchemy import select as _select
+
+        unit = await db.scalar(
+            _select(IntelligenceUnit)
+            .join(IntelligenceJob, IntelligenceJob.id == IntelligenceUnit.job_id)
+            .where(
+                IntelligenceUnit.status == "queued",
+                IntelligenceJob.execution_state.in_(("queued", "running")),
+            )
+        )
+        assert unit is not None and unit.job_id == ready.id

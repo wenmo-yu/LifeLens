@@ -11,11 +11,17 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.intelligence_job import IntelligenceJob, IntelligenceUnit
+from app.models.intelligence_job import (
+    IntelligenceAttempt,
+    IntelligenceCoverage,
+    IntelligenceJob,
+    IntelligenceUnit,
+)
 from app.runtime.store import DELETION, check_write_scope, read_scope
+from app.security.auth import load_run_token
 from app.services import intelligence_capability as capability
 from app.services.intelligence import fingerprints as fp
 from app.services.intelligence import segment as segmenter
@@ -36,8 +42,30 @@ class AnalysisError(ValueError):
     pass
 
 
+class ReauthorizeRequired(AnalysisError):
+    """The job must be re-previewed and explicitly confirmed before resuming."""
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+async def _covered_keys(db: AsyncSession, owner: str, keys: list[str]) -> set[str]:
+    """Coverage is a real incremental gate, not just a stored hash.
+
+    Only a successful, source-validated coverage receipt excludes a unit. Stale
+    or failed coverage never suppresses re-analysis.
+    """
+    if not keys:
+        return set()
+    rows = await db.scalars(
+        select(IntelligenceCoverage.coverage_key).where(
+            IntelligenceCoverage.user_id == owner,
+            IntelligenceCoverage.coverage_key.in_(keys),
+            IntelligenceCoverage.state == "success",
+        )
+    )
+    return set(rows.all())
 
 
 async def _verify_refs(db, owner: str, refs: list[dict]) -> list[dict]:
@@ -48,6 +76,7 @@ async def _verify_refs(db, owner: str, refs: list[dict]) -> list[dict]:
         resolved = await source_refs.resolve(db, owner, ref)
         verified.append({
             "input_id": str(ref.get("input_id") or len(verified)),
+            "origin_hint": ref.get("origin_hint"),
             "kind": resolved["kind"],
             "source_id": resolved["source_id"],
             "source_version": resolved["source_version"],
@@ -75,6 +104,7 @@ async def preview(
     token_id: str | None = None,
     budget: int = DEFAULT_BUDGET,
     report: dict | None = None,
+    max_refs: int = 12,
 ) -> dict:
     """Build a frozen, fully-bound manifest. No model call is made here."""
     await check_write_scope(db, owner)
@@ -102,7 +132,19 @@ async def preview(
         prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
         deletion_epoch=deletion_epoch,
     )
-    segments = segmenter.segment(verified)
+    segments = segmenter.segment(verified, max_refs=max_refs)
+    segment_keys = [
+        segmenter.coverage_key(
+            owner, target_refs=segment["refs"], context_refs=[], level=level,
+            purpose=purpose, pipeline_version=PIPELINE_VERSION,
+            prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
+            model_fingerprint=recipient, redaction_policy=REDACTION_POLICY,
+        )
+        for segment in segments
+    ]
+    covered = await _covered_keys(db, owner, segment_keys)
+    for segment, key in zip(segments, segment_keys, strict=True):
+        segment["excluded"] = key in covered
     return {
         "fingerprint": auth_fp,
         "authorization_fingerprint": auth_fp,
@@ -111,6 +153,7 @@ async def preview(
         "purpose": purpose,
         "target_refs": verified,
         "segments": segments,
+        "excluded": sorted(covered),
         "recipient": recipient,
         "model_fingerprint": recipient,  # legacy alias for older preview clients
         "budget": budget,
@@ -151,7 +194,11 @@ async def authorize(
         target_snapshot={"target_refs": current["target_refs"]},
         policy=PIPELINE_VERSION, prompt_version=PROMPT_VERSION,
         schema_version=SCHEMA_VERSION, pipeline_version=PIPELINE_VERSION,
-        selection={"segments": len(current["segments"]), "coverage": current["coverage_key"]},
+        selection={
+            "segments": len(current["segments"]),
+            "coverage": current["coverage_key"],
+            "excluded": current.get("excluded", []),
+        },
         manifest_hash=current["coverage_key"], token_id=token_id or current.get("token_id"),
         authorization_expiry=now + JOB_TTL,
         deletion_epoch=current["deletion_epoch"],
@@ -174,11 +221,18 @@ async def authorize(
             id=str(uuid4()), job_id=job.id, user_id=owner, position=position,
             target_refs=refs, context_refs=[], context_hash=ck, coverage_key=ck,
             group_key=segment["group_key"], reserve_estimate=min(600, current["budget"]),
-            status="queued" if current["dispatchable"] else "manual_only",
+            # Successfully covered material is excluded from dispatch; a stale
+            # or failed receipt never suppresses a new analysis.
+            status=(
+                "covered" if segment.get("excluded") else
+                ("queued" if current["dispatchable"] else "manual_only")
+            ),
             fence="", created_at=now,
         ))
     await db.flush()
-    return _job_view(job)
+    result = _job_view(job)
+    result["excluded"] = current.get("excluded", [])
+    return result
 
 
 def verify_dispatch(
@@ -220,6 +274,116 @@ def verify_dispatch(
     return None
 
 
+async def verify_dispatch_live(
+    db: AsyncSession,
+    owner: str,
+    job: IntelligenceJob,
+    live_target: dict | None,
+) -> str | None:
+    """Re-read the *current* authority state immediately before dispatch.
+
+    ``verify_dispatch`` checks the frozen manifest; this additionally checks
+    that the issuing token is still usable, the account has not bumped its
+    deletion epoch, the capability gate still passes, and every authorised
+    source still resolves to the same version/identity/span.
+    """
+    verdict = verify_dispatch(owner, job, live_target)
+    if verdict is not None:
+        return verdict
+    if live_target is None:
+        return "model_unavailable"
+    try:
+        capability.require_capability(live_target, job.level)
+    except capability.CapabilityError as exc:
+        return f"capability_{(str(exc)[:40])}"
+    if job.token_id:
+        token = await load_run_token(db, job.token_id, owner)
+        if token is None or not {"write", "manage"}.intersection(token.scopes):
+            return "authorization_token_revoked"
+    if await read_scope(db, owner, DELETION) != job.deletion_epoch:
+        return "account_changed"
+    for ref in (job.target_snapshot or {}).get("target_refs") or []:
+        try:
+            resolved = await source_refs.resolve(db, owner, ref)
+        except (source_refs.RefError, ValueError, KeyError, TypeError):
+            return "source_unavailable"
+        if (
+            resolved["source_version"] != ref.get("source_version")
+            or resolved.get("identity_revision") != ref.get("identity_revision")
+            or resolved["span_hash"] != ref.get("span_hash")
+            or resolved["span_start"] != ref.get("span_start")
+            or resolved["span_end"] != ref.get("span_end")
+        ):
+            return "source_changed"
+    return None
+
+
+async def reauthorize_job(
+    db: AsyncSession,
+    owner: str,
+    job_id: str,
+    *,
+    request_key: str,
+    fingerprint: str,
+    refs: list[dict],
+    level: str,
+    purpose: str,
+    budget: int,
+    target: dict | None,
+    token_id: str | None = None,
+) -> dict:
+    """Re-preview and explicitly confirm a changed authority before resuming.
+
+    Never extends the original authorisation in place: a new preview is
+    recomputed against live sources and recipient, the caller must echo its
+    fingerprint, and the job revision advances so every in-flight fence is
+    invalidated.
+    """
+    await check_write_scope(db, owner)
+    job = await db.scalar(
+        select(IntelligenceJob).where(
+            IntelligenceJob.id == job_id, IntelligenceJob.user_id == owner
+        )
+    )
+    if job is None:
+        raise LookupError("找不到分析任务")
+    if job.execution_state not in ("expired", "needs_reauthorize", "paused", "cancelled"):
+        raise AnalysisError("该状态不允许重新授权")
+    current = await preview(
+        db, owner, refs=refs, level=level, purpose=purpose,
+        target=target, budget=budget,
+    )
+    if current["fingerprint"] != fingerprint:
+        raise ReauthorizeRequired("资料、接收方或预算已变化，请重新预览并确认")
+    now = _now()
+    job.authorization_fingerprint = current["authorization_fingerprint"]
+    job.fingerprint = current["authorization_fingerprint"]
+    job.target_fingerprint = current["recipient"]
+    job.target_snapshot = {"target_refs": current["target_refs"]}
+    job.purpose = current["purpose"]
+    job.level = current["level"]
+    job.budget = current["budget"]
+    job.token_id = token_id
+    job.deletion_epoch = current["deletion_epoch"]
+    job.authorization_expiry = now + JOB_TTL
+    job.execution_state = "queued"
+    job.revision += 1
+    job.review_state = "none"
+    job.billing_state = "available"
+    await db.execute(
+        update(IntelligenceUnit)
+        .where(
+            IntelligenceUnit.job_id == job.id,
+            IntelligenceUnit.status.in_(("queued", "paused", "expired", "needs_reauthorize")),
+        )
+        .values(status="queued", lease_id=None, lease_until=None, fence="")
+    )
+    await db.flush()
+    result = _job_view(job)
+    result["excluded"] = current.get("excluded", [])
+    return result
+
+
 def _job_view(job: IntelligenceJob) -> dict:
     return {
         "id": job.id,
@@ -230,6 +394,11 @@ def _job_view(job: IntelligenceJob) -> dict:
         "billing_state": job.billing_state,
         "budget": job.budget,
         "recipient": job.target_fingerprint,
+        "revision": job.revision,
+        "excluded": (job.selection or {}).get("excluded", []),
+        "authorization_expiry": (
+            job.authorization_expiry.isoformat() if job.authorization_expiry else None
+        ),
         "created_at": job.created_at.isoformat(),
     }
 
@@ -267,20 +436,124 @@ async def job_control(
         raise AnalysisError("该状态不允许此操作")
     if action == "pause":
         job.execution_state = "paused"
+        await db.execute(
+            update(IntelligenceUnit)
+            .where(IntelligenceUnit.job_id == job.id, IntelligenceUnit.status == "queued")
+            .values(status="paused")
+        )
     elif action == "resume":
+        # Resuming an execution NEVER extends the original send authority. An
+        # expired authorisation must go through reauthorize_job() instead.
+        if job.authorization_expiry and _aware(job.authorization_expiry) <= _now():
+            raise ReauthorizeRequired("原授权已过期，必须重新预览并确认")
         job.execution_state = "queued"
-        job.authorization_expiry = _now() + JOB_TTL
+        await db.execute(
+            update(IntelligenceUnit)
+            .where(IntelligenceUnit.job_id == job.id, IntelligenceUnit.status == "paused")
+            .values(status="queued")
+        )
     elif action == "cancel":
         job.execution_state = "cancelled"
         await db.execute(
-            __import__("sqlalchemy").update(IntelligenceUnit)
-            .where(IntelligenceUnit.job_id == job.id, IntelligenceUnit.status == "queued")
+            update(IntelligenceUnit)
+            .where(
+                IntelligenceUnit.job_id == job.id,
+                IntelligenceUnit.status.in_(("queued", "paused")),
+            )
             .values(status="cancelled")
         )
     elif action == "reauthorize":
-        job.execution_state = "queued"
-        job.authorization_expiry = _now() + JOB_TTL
-        job.revision += 1
-    job.review_state = "none" if action in ("resume", "reauthorize") else job.review_state
+        raise ReauthorizeRequired("重新授权必须提交当前预览指纹，调用重新授权端点")
+    job.review_state = "none" if action == "resume" else job.review_state
+    await db.flush()
+    return _job_view(job)
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+async def job_units(db: AsyncSession, owner: str, job_id: str) -> list[dict]:
+    """Unit-level view for legacy task queries and progress reporting."""
+    job = await db.scalar(
+        select(IntelligenceJob).where(
+            IntelligenceJob.id == job_id, IntelligenceJob.user_id == owner
+        )
+    )
+    if job is None:
+        raise LookupError("找不到分析任务")
+    rows = await db.scalars(
+        select(IntelligenceUnit)
+        .where(IntelligenceUnit.job_id == job.id)
+        .order_by(IntelligenceUnit.position)
+    )
+    return [{
+        "id": unit.id, "position": unit.position, "status": unit.status,
+        "attempt_no": unit.attempt_no, "coverage_key": unit.coverage_key,
+        "target_count": len(unit.target_refs),
+        "group_key": unit.group_key,
+    } for unit in rows.all()]
+
+
+async def job_ledger(db: AsyncSession, owner: str, job_id: str) -> dict:
+    """Budget is settled across the entire Job, not an individual attempt."""
+    job = await db.scalar(
+        select(IntelligenceJob).where(
+            IntelligenceJob.id == job_id, IntelligenceJob.user_id == owner
+        )
+    )
+    if job is None:
+        raise LookupError("找不到分析任务")
+    rows = await db.execute(
+        select(
+            func.count(),
+            func.coalesce(func.sum(IntelligenceAttempt.reserved_tokens), 0),
+            func.coalesce(func.sum(IntelligenceAttempt.actual_in), 0),
+            func.coalesce(func.sum(IntelligenceAttempt.actual_out), 0),
+        ).where(IntelligenceAttempt.job_id == job.id)
+    )
+    count, reserved, actual_in, actual_out = rows.one()
+    return {
+        "budget": job.budget, "attempts": count, "reserved": int(reserved),
+        "actual_in": int(actual_in), "actual_out": int(actual_out),
+        "spent": int(actual_in or 0) + int(actual_out or 0),
+    }
+
+
+async def job_retry(db: AsyncSession, owner: str, job_id: str) -> dict:
+    """Re-queue only units with a recoverable failure, under the current authority."""
+    await check_write_scope(db, owner)
+    job = await db.scalar(
+        select(IntelligenceJob).where(
+            IntelligenceJob.id == job_id, IntelligenceJob.user_id == owner
+        )
+    )
+    if job is None:
+        raise LookupError("找不到分析任务")
+    if job.execution_state not in ("completed", "completed_with_exceptions", "paused"):
+        raise AnalysisError("该状态不允许此操作")
+    if job.authorization_expiry and _aware(job.authorization_expiry) <= _now():
+        raise ReauthorizeRequired("原授权已过期，必须重新预览并确认")
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(IntelligenceAttempt.reserved_tokens), 0)).where(
+            IntelligenceAttempt.job_id == job.id,
+            IntelligenceAttempt.billing_state.in_(("held", "settled", "unknown")),
+        )
+    ) or 0
+    if spent >= job.budget:
+        raise AnalysisError("预算已用尽，请重新授权")
+    result = await db.execute(
+        update(IntelligenceUnit)
+        .where(
+            IntelligenceUnit.job_id == job.id,
+            IntelligenceUnit.status.in_(("failed", "unknown", "insufficient_budget")),
+        )
+        .values(status="queued", lease_id=None, lease_until=None, fence="")
+    )
+    if not result.rowcount:
+        raise AnalysisError("没有可重试的片段")
+    job.revision += 1
+    job.execution_state = "queued"
+    job.review_state = "none"
     await db.flush()
     return _job_view(job)

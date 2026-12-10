@@ -100,9 +100,14 @@ async def confirm_finding(
     purposes: list[str] | None = None,
     privacy_scope: str = "personal",
     edit_mode: str = "same_meaning",
+    claim_kind: str | None = None,
+    claim_subject_key: str | None = None,
+    extra_source_refs: list[str] | None = None,
 ) -> dict:
     """Run one idempotent review decision in the caller's transaction."""
     await check_write_scope(db, owner)
+    if privacy_scope == "sensitive" and any(purpose != "self" for purpose in purposes):
+        raise AdoptionError("私密认知只可用于个人助手")
     _validate_decision(decision, purposes)
     purposes = purposes or []
     if edit_mode not in ("same_meaning", "independent_self_report"):
@@ -259,7 +264,19 @@ async def confirm_finding(
             raise AdoptionError("档案陈述已在其他窗口更新，请重新核对")
 
     source_refs = [f"finding:{finding.id}:{next_revision}"]
-    subject_key = f"custom.finding.{effective_category}"
+    # Claim entities only accept the stable ClaimKind vocabulary; broader
+    # Finding categories are projected as self_report without losing the
+    # category on the Finding version itself.
+    from app.schemas.personal_profile import ClaimKind
+
+    claim_kind = (
+        (claim_kind or effective_category)
+        if (claim_kind or effective_category) in ClaimKind.__args__
+        else "self_report"
+    )
+    subject_key = claim_subject_key or f"custom.finding.{effective_category}"
+    if extra_source_refs:
+        source_refs = [*source_refs, *extra_source_refs]
     if edit_mode == "independent_self_report":
         # User edited beyond the same meaning: this is a NEW self-report grounded
         # in its own confirmation, not a fabricated edit of the old chat evidence.
@@ -272,7 +289,7 @@ async def confirm_finding(
             finding_id=finding.id,
             statement=statement,
             subject_key=subject_key,
-            kind=effective_category,
+            kind=claim_kind,
             source_refs=source_refs,
             privacy_scope=privacy_scope,
             allowed_purposes=purposes,

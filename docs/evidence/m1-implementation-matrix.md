@@ -1,8 +1,8 @@
 # M1 实施与组合验收矩阵
 
-基线：`20f5a0d161f90a1ab1e60ae1942ee7341a073bf2`；复核基线 `d25ca3aa27590081cd05366626d69df0009bb2e1`。实施分支：`stage/product-intelligence`。
-本版依据复核报告 3.1–3.6 修正内核语义并完成 M1.4 主要切换：多 Unit 状态聚合/真正 CAS/租约恢复、三类指纹分离与派发前重验、授权区间限制、Finding 不可变版本与幂等前置、Claim CAS 前置与共享双时间区间算法、统一证据协议与 `finding:` 引用解析、历史回填与旧 Worker 退役。逐项见 [P0 修复记录](m1-p0-review-fixes.md)。
-状态：`implementation_partial → near_complete_internal`。内部可验证项基本完成；真实浏览器操作、真实模型 L2 质量、授权真实样本、PostgreSQL 环境仍按外部条件登记，不冒充通过。
+基线：`20f5a0d161f90a1ab1e60ae1942ee7341a073bf2`；复核基线 `d25ca3aa27590081cd05366626d69df0009bb2e1`；正式切换基线 `55c7c11eef47652071f5896b6a6134de06a83959`。实施分支：`stage/product-intelligence`。
+本版完成 M1 正式切换：恢复已发布迁移并新增独立 revision；旧分析 API/前端/其余生产写入口全部委托统一内核；Worker 状态机与授权契约补齐；历史迁移分页/映射/历史版本/对账完整化；消费者与前端完整接入。逐项见 [正式切换记录](m1-formal-cutover.md) 与 [P0 修复记录](m1-p0-review-fixes.md)。
+状态：**code_complete（内部实现与验收）**。后端 819 通过 / 13 跳过、覆盖率 84.70%；前端 18 单测与生产构建通过。真实浏览器操作、真实模型 L2 质量、授权真实样本、PostgreSQL 环境仍按外部条件登记，不冒充通过。
 
 状态口径：`pass`=本轮实际执行并通过；`partial`=代码路径已实现但缺外部条件/完整矩阵；`unchanged`=旧实现已满足且本轮回归通过；`pending`=尚未实施。stub provider 只替代远程网络调用，不绕过 Gateway/Worker/Policy/DB。
 
@@ -10,7 +10,7 @@
 
 | 类别 | 实际内容 | 命令与结果 |
 |---|---|---|
-| 迁移 | `m1a1b2c3d4e5` 新建 11 张表（Finding/Job 系列），单 head | `alembic heads`=`m1a1b2c3d4e5`；fresh `upgrade head` 通过 |
+| 迁移 | `m1a1b2c3d4e5` 新建 11 张表（Finding/Job 系列），单 head | `alembic heads`=`m2b2c3d4e5f6`；fresh/S8/上一版 M1 三路径升级演练通过 |
 | 核心服务 | `services/intelligence/{source_refs,findings,adoption,analysis,segment,extraction,worker}.py`、`services/intelligence_capability.py` | Ruff 通过 |
 | API | `/api/v1/personal/intelligence` 8 个 canonical 端点 | HTTP 旅程测试通过 |
 | 模型 | `models/personal_finding.py`、`models/intelligence_job.py` | 入 `Base.metadata`，`app` 导入通过 |

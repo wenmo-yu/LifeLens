@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingestion.conversations.archive import ArchiveError, digest
-from app.llm.provider import ModelUnavailable, json_messages
+from app.llm.provider import json_messages
 from app.models.chat_archive import ChatAnalysisAttempt as Attempt
 from app.models.chat_archive import ChatAnalysisCoverage as Coverage
 from app.models.chat_archive import ChatAnalysisJob as Job
@@ -24,7 +24,7 @@ from app.models.chat_archive import ChatArchiveMessage as Message
 from app.models.chat_archive import ChatInsight as Insight
 from app.models.chat_archive import ChatInsightCitation as Citation
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
-from app.runtime.store import StaleInput, check_write_scope
+from app.runtime.store import check_write_scope
 from app.schemas.chat_archive import (
     AnalysisConfirm,
     AnalysisJobConfirm,
@@ -1176,103 +1176,12 @@ async def _store_candidates(
     values: Extracted,
     messages: dict[str, Message],
 ) -> None:
-    from app.core.config import get_settings
+    """Compatibility shim: the unified worker owns candidate persistence.
 
-    if get_settings().m1_unified_writes:
-        await _store_unified_findings(db, run, values, messages)
-    citations = []
-    effects: dict[str, str] = {}
-    revisions: dict[str, int] = {}
-    for entry in values.candidates:
-        original = messages.get(entry.message_id)
-        quote = entry.quote.strip()
-        offset = _quote_context(original.text, quote) if original and quote else None
-        if (
-            original is None
-            or entry.kind not in KINDS
-            or len(quote) < 2
-            or offset is None
-            or quote not in _redact(original.text)
-            or "[已遮盖]" in quote
-        ):
-            raise ArchiveError("结果存在无效引句或来源，已拒绝整个片段")
-        citations.append((entry, original, offset, quote))
-    for entry, original, start, quote in citations:
-        identity = digest(entry.kind, "".join(quote.casefold().split()))
-        insight = await db.scalar(
-            select(Insight).where(
-                Insight.user_id == run.user_id,
-                Insight.identity == identity,
-            )
-        )
-        created = insight is None
-        if insight is None:
-            topic, stance = _preference_stance(entry.kind, quote)
-            insight = Insight(
-                id=str(uuid4()),
-                user_id=run.user_id,
-                run_id=run.id,
-                identity=identity,
-                kind=entry.kind,
-                topic_key=topic,
-                stance=stance,
-                statement=quote,
-                limitation=_support_limitation(entry.kind, quote),
-                status="needs_review",
-                level="self_report",
-                temporal_scope="未确认适用范围",
-                scene_scope="所选聊天片段",
-                observed_from=archives.utc(original.occurred_at),
-                observed_to=archives.utc(original.occurred_at),
-                last_supported_at=datetime.now(UTC),
-                evidence_revision=1,
-                counter_evidence_count=0,
-                revision=1,
-                history=[],
-                created_at=datetime.now(UTC),
-            )
-            db.add(insight)
-            await db.flush()
-        if insight.status in {"withdrawn", "rejected"}:
-            continue
-        added = False
-        if await db.get(Citation, (insight.id, original.id)) is None:
-            db.add(
-                Citation(
-                    insight_id=insight.id,
-                    message_id=original.id,
-                    start=start,
-                    end=start + len(quote),
-                )
-            )
-            await db.flush()
-            added = True
-        if added and not created:
-            insight.evidence_revision += 1
-        if added or created:
-            insight.last_supported_at = datetime.now(UTC)
-        effect = "created" if created else "evidence_added" if added else "reused"
-        if effects.get(insight.id) in ("created", "evidence_added"):
-            effect = effects[insight.id]
-        elif added:
-            effect = "evidence_added"
-        effects[insight.id] = effect
-        revisions[insight.id] = insight.revision
-    for insight_id, effect in effects.items():
-        link = await db.get(RunInsight, (run.id, insight_id))
-        if link is None:
-            db.add(
-                RunInsight(
-                    run_id=run.id,
-                    insight_id=insight_id,
-                    effect=effect,
-                    insight_revision=revisions[insight_id],
-                    review_needed=True,
-                )
-            )
-        elif effect == "evidence_added" and link.effect == "reused":
-            link.effect, link.insight_revision = effect, revisions[insight_id]
-    await db.flush()
+    New production code must use ``IntelligenceJob``; this function exists only
+    for callers that still reference the old name and writes no legacy row.
+    """
+    await _store_unified_findings(db, run, values, messages)
 
 
 async def _write_coverage(
@@ -1452,90 +1361,15 @@ async def _held(db: AsyncSession, call: Dispatch) -> tuple[Run, Shard]:
 
 
 async def process_one(factory) -> bool:
-    try:
-        async with factory.begin() as db:
-            call = await _claim(db)
-    except StaleInput:
-        return False
-    if call is None:
-        return False
+    """Compatibility entry point: the real worker is the unified kernel.
 
-    async def before_dispatch():
-        async with factory.begin() as db:
-            await _held(db, call)
+    Historical callers that still invoke the old worker name now execute the
+    same production code path as the Scheduler. This function never creates a
+    legacy ChatInsight; it only drains unified IntelligenceJobs.
+    """
+    from app.services.intelligence import worker as intelligence_worker
 
-    usage: dict = {}
-    output = None
-    error = None
-    uncertain = False
-    try:
-        result, usage = await gateway._provider(call.target).generate_json_with_usage(
-            messages=call.payload,
-            operation="personal.chat_archive_extract",
-            max_output_tokens=call.target.max_output_tokens,
-            max_response_bytes=gateway.MAX_RESPONSE_BYTES,
-            before_dispatch=before_dispatch,
-        )
-        output = Extracted.model_validate(result)
-    except ModelUnavailable as exc:
-        error = "模型没有返回可核对结果"
-        uncertain = exc.reason in ("timeout", "connection_error")
-    except ValidationError:
-        error = "模型结构校验失败"
-    except (ArchiveError, LookupError, StaleInput):
-        return False
-    try:
-        async with factory.begin() as db:
-            run, shard = await _held(db, call)
-            incoming, outgoing = usage.get("input_tokens"), usage.get("output_tokens")
-            if type(incoming) is int and type(outgoing) is int and min(incoming, outgoing) >= 0:
-                run.prompt_tokens += incoming
-                run.completion_tokens += outgoing
-                if (
-                    incoming + outgoing <= shard.reserve
-                    and outgoing <= call.target.max_output_tokens
-                ):
-                    run.charged -= shard.reserve - incoming - outgoing
-                else:
-                    error = "模型返回用量超过已授权额度"
-                    run.charged += max(0, incoming + outgoing - shard.reserve)
-            else:
-                run.unknown_usage += 1
-            if output is not None and not error:
-                try:
-                    await _store_candidates(db, run, output, call.messages)
-                except ArchiveError as exc:
-                    error = str(exc)
-            shard.status = "unknown" if uncertain else "failed" if error else "completed"
-            shard.error, shard.lease, shard.lease_until = error, None, None
-            attempt = await db.get(Attempt, call.attempt_id, populate_existing=True)
-            if attempt is not None:
-                actual = (usage.get("input_tokens") or 0) + (usage.get("output_tokens") or 0)
-                attempt.actual_usage = actual if usage else None
-                attempt.usage_status = "settled" if usage else "unknown"
-                attempt.dispatch_state = shard.status
-                attempt.error_code = error[:80] if error else None
-                attempt.finished_at = datetime.now(UTC)
-            coverage_status = (
-                "unknown"
-                if uncertain
-                else "failed"
-                if error
-                else "completed"
-                if output and output.candidates
-                else "no_candidate"
-            )
-            await _write_coverage(
-                db, run, shard, call.messages, coverage_status, attempt_id=call.attempt_id
-            )
-            if uncertain:
-                run.status, run.error = "paused", error
-            else:
-                run.error = error or run.error
-                await _finish(db, run)
-    except (ArchiveError, LookupError, StaleInput):
-        return False
-    return True
+    return await intelligence_worker.process_one(factory)
 
 
 def insight_view(row: Insight, count: int) -> dict:
@@ -1921,6 +1755,11 @@ async def invalidate_messages(
     )
     for identifier in message_ids:
         await dependency.invalidate(db, owner, "chat_message", identifier, reason)
+    from app.services.intelligence import findings as unified_findings
+
+    await unified_findings.invalidate_sources(
+        db, owner, "chat_message", message_ids, reason
+    )
     await withdraw_evidence(db, owner, message_ids)
 
 

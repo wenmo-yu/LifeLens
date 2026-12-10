@@ -1239,6 +1239,64 @@ async def adopt_decision_analysis(
     return artifact
 
 
+async def _unified_ref(
+    db: AsyncSession, owner: str, selection, source_id: str, category: str
+) -> dict | None:
+    """Build a verified, span-bound ref for an AI-adopted candidate."""
+    from app.services.intelligence import source_refs as refs
+
+    ref: dict | None = None
+    if isinstance(selection, ImportSelection):
+        row = await db.get(PersonalImportMessage, source_id, populate_existing=True)
+        if row is not None and row.user_id == owner:
+            ref = {
+                "kind": "import_item", "source_id": row.id,
+                "source_version": row.content_version,
+                "span_start": 0, "span_end": len(row.content or ""),
+                "span_hash": refs.span_hash(row.content or "", 0, len(row.content or "")),
+                "subject": "self", "role": "support",
+                "category": category, "modality": "assertion",
+            }
+    elif isinstance(selection, RecordSelection):
+        from app.models.personal_record import PersonalRecord, PersonalRecordVersion
+
+        row = await db.get(PersonalRecord, source_id, populate_existing=True)
+        if row is not None and row.user_id == owner and row.deleted_at is None:
+            version = await db.get(PersonalRecordVersion, (row.id, row.revision))
+            if version is not None:
+                ref = {
+                    "kind": "record", "source_id": row.id,
+                    "source_version": str(version.revision),
+                    "span_start": 0, "span_end": len(version.body or ""),
+                    "span_hash": refs.span_hash(version.body or "", 0, len(version.body or "")),
+                    "subject": getattr(version, "material_subject", "self") or "self",
+                    "role": "support", "category": category, "modality": "assertion",
+                }
+    elif isinstance(selection, InterviewSelection):
+        from app.models.personal_interview import PersonalInterview
+
+        interview_id = str(selection.source_id)
+        row = await db.get(PersonalInterview, interview_id, populate_existing=True)
+        answer = (row.answers or {}).get(source_id) if row is not None else None
+        if row is not None and row.user_id == owner and answer and not answer.get("skipped"):
+            text = str(answer.get("answer") or "")
+            ref = {
+                "kind": "interview_answer", "source_id": f"{interview_id}:{source_id}",
+                "source_version": str(answer.get("revision", 1)),
+                "span_start": 0, "span_end": len(text),
+                "span_hash": refs.span_hash(text, 0, len(text)),
+                "subject": "self", "role": "support",
+                "category": category, "modality": "assertion",
+            }
+    if ref is None:
+        return None
+    try:
+        await refs.resolve(db, owner, ref)
+    except (refs.RefError, ValueError, KeyError, TypeError):
+        return None
+    return ref
+
+
 async def adopt_extraction(
     db: AsyncSession, actor: Principal, task_id: str, data: ExtractAdoption,
 ):
@@ -1283,13 +1341,59 @@ async def adopt_extraction(
         sources = {
             str(key): f"interview:{selection.source_id}:{key}" for key in selection.question_ids
         }
+    from app.services.intelligence import adoption as finding_adoption
+    from app.services.intelligence import findings as finding_service
+    from app.services.personal_model_adoption import _candidate_key
+
     for entry in pending:
         candidate = data.result.candidates[entry.index]
         source_id = str(candidate.source_id)
-        receipts[entry.index] = {
-            **await adoption.apply_candidate(db, actor, sources[source_id], candidate, entry),
-            "source_item": source_id, "index": entry.index, "approval_digest": digests[entry.index],
+        category = candidate.kind
+        cognitive = category in {
+            "fact", "self_report", "preference", "reflection",
+            "hypothesis", "intention", "experience",
         }
+        ref = (
+            await _unified_ref(db, actor.user_id, selection, source_id, category)
+            if cognitive else None
+        )
+        if ref is not None:
+            created = await finding_service.create(
+                db, actor.user_id, refs=[ref], statement=entry.text.strip(),
+                category=category, modality="assertion", quality_state="manual",
+                effect_key=_candidate_key(actor.user_id, sources[source_id], candidate, entry),
+            )
+            claim = entry.claim
+            result = await finding_adoption.confirm_finding(
+                db, actor.user_id,
+                request_key=_candidate_key(
+                    actor.user_id, "confirm:" + sources[source_id], candidate, entry
+                ),
+                finding_id=created["finding_id"],
+                expected_finding_revision=created["revision"],
+                decision="confirm", approved_statement=entry.text.strip(),
+                purposes=claim.allowed_purposes if claim else [],
+                privacy_scope=claim.privacy_scope if claim else "personal",
+                valid_from=claim.valid_from if claim else None,
+                valid_to=claim.valid_to if claim else None,
+                date_precision=claim.date_precision if claim else "unknown",
+                claim_kind=claim.kind if claim and claim.kind else None,
+                claim_subject_key=claim.subject_key if claim and claim.subject_key else None,
+                extra_source_refs=[sources[source_id]],
+            )
+            receipts[entry.index] = {
+                "kind": "claim", "id": result.get("claim_id"),
+                "approval_status": "confirmed", "source_item": source_id,
+                "index": entry.index, "approval_digest": digests[entry.index],
+            }
+        else:
+            # Non-cognitive artifacts (goals, events, career entries) are
+            # produced directly; they are not Finding candidates.
+            receipts[entry.index] = {
+                **await adoption.apply_candidate(db, actor, sources[source_id], candidate, entry),
+                "source_item": source_id, "index": entry.index,
+                "approval_digest": digests[entry.index],
+            }
     task.authorization = {
         **task.authorization, "applied_targets": [receipts[index] for index in sorted(receipts)],
     }

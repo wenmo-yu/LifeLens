@@ -588,17 +588,15 @@ async def commit_source(
         create_proposals = existing.summary.get("create_proposals", draft.create_proposals)
         if create_proposals != draft.create_proposals:
             raise ImportError("本次导入请求已用于其他候选设置")
-        from app.services.personal_profile import import_proposal_ids
+        from app.services.intelligence import findings as finding_service
 
-        proposals = await import_proposal_ids(
-            session, user_id, existing.id, existing.summary.get("proposal_ids"),
+        proposals = await finding_service.proposal_ids(
+            session, user_id, existing.summary.get("proposal_ids"),
         )
         stored = existing.summary.get("message_count", len(parsed.messages))
         return batch_view(existing), 0, stored, proposals
 
     from uuid import uuid4
-
-    from app.services.personal_profile import create_claim
 
     batch = PersonalImportBatch(
         id=str(uuid4()), user_id=user_id, request_key=key,
@@ -665,15 +663,25 @@ async def commit_source(
                 or not row["primary_branch"]
             ):
                 continue
-            claim = await create_claim(session, user_id, {
-                "subject_key": "self_report.import",
-                "kind": "self_report",
-                "value": {"text": row["content"][:2000]},
-                "date_precision": "unknown",
-                "privacy_scope": "sensitive",
-                "source_refs": [f"import:{batch.id}:{row['identity']}"],
-            }, approved=False)
-            proposal_ids.append(claim.id)
+            from app.services.intelligence import findings as finding_service
+            from app.services.intelligence import source_refs as refs
+
+            content = row["content"] or ""
+            ref = {
+                "kind": "import_item", "source_id": row["id"],
+                "source_version": row["content_version"],
+                "span_start": 0, "span_end": len(content),
+                "span_hash": refs.span_hash(content, 0, len(content)),
+                "subject": "self", "role": "support",
+                "category": "self_report", "modality": "assertion",
+            }
+            created = await finding_service.create(
+                session, user_id, refs=[ref],
+                statement=content[:2000], category="self_report",
+                modality="assertion", quality_state="manual",
+                effect_key=f"import-proposal:{batch.id}:{row['id']}",
+            )
+            proposal_ids.append(created["finding_id"])
     batch.summary = {**batch.summary, "proposal_ids": proposal_ids}
     return batch_view(batch), saved, len(parsed.messages) - saved, proposal_ids
 
@@ -713,6 +721,14 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
         raise LookupError("找不到该导入批次")
     await withdraw_source_claims(session, user_id, f"import:{batch_id}")
     await withdraw_source_claims(session, user_id, f"import-item:{batch_id}")
+    from app.services.intelligence import findings as finding_service
+
+    source_ids = list(await session.scalars(
+        select(PersonalImportMessage.id).where(PersonalImportMessage.batch_id == batch_id)
+    ))
+    await finding_service.invalidate_sources(
+        session, user_id, "import_item", source_ids, "导入来源已撤回"
+    )
     await forget_source(session, user_id, batch_id, ("import_extract",))
     from app.models.personal_profile import PersonalImportMessageSource
 

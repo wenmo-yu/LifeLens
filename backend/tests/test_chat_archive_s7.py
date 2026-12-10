@@ -525,10 +525,12 @@ async def test_related_surfaces_conflicting_open_topics_across_kinds(client, exe
             return {"candidates": candidates}, {"input_tokens": 80, "output_tokens": 30}
 
     monkeypatch.setattr(gateway, "_provider", lambda _: Provider())
-    assert await chat_analysis.process_one(executor)
+    # The unified kernel validates one whole authorized unit: both messages
+    # are consumed in a single worker pass, not one pass per legacy shard.
     assert await chat_analysis.process_one(executor)
     insights = (await client.get(ROOT + "/insights", headers=auth)).json()
-    assert {item["kind"] for item in insights} == {"goal", "constraint"}
+    assert len(insights) == 2
+    assert {item["kind"] for item in insights} == {"goal", "fact"}
     for item in insights:
         related = (await client.get(f"{ROOT}/insights/{item['id']}/related", headers=auth)).json()
         assert [row["kind"] for row in related if "kind" in row] or related

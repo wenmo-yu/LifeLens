@@ -2,7 +2,7 @@
 
 from sqlalchemy import func, select
 
-from app.models.chat_archive import ChatInsight
+from app.models.personal_finding import PersonalFinding, PersonalFindingVersion
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 from app.services import personal_source_review as source_review
 
@@ -19,22 +19,34 @@ def _sort(item: dict):
 
 
 async def _insights(db, owner: str, offset: int, limit: int) -> tuple[int, list[dict]]:
-    base = select(ChatInsight).where(
-        ChatInsight.user_id == owner, ChatInsight.status.in_(_ACTIVE)
+    """The review queue reads authoritative Findings, not legacy insights."""
+    base = select(PersonalFinding).where(
+        PersonalFinding.user_id == owner, PersonalFinding.status.in_(_ACTIVE)
     )
-    total = await db.scalar(
-        select(func.count()).select_from(base.subquery())
-    ) or 0
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
     rows = (await db.scalars(
-        base.order_by(ChatInsight.created_at.desc(), ChatInsight.id).offset(offset).limit(limit)
+        base.order_by(PersonalFinding.updated_at.desc(), PersonalFinding.id)
+        .offset(offset).limit(limit)
     )).all()
-    return total, [{
-        "type": "chat_insight", "id": row.id, "revision": row.revision,
-        "title": (row.statement or "")[:120],
-        "reason": "证据变化，需重新核对" if row.status == "needs_revalidation" else "新认知待审核",
-        "source": "chat-insight:" + row.id, "purpose": "self", "status": row.status,
-        "action_url": f"/insights?insight={row.id}", "created_at": row.created_at,
-    } for row in rows]
+    result = []
+    for row in rows:
+        version = await db.scalar(
+            select(PersonalFindingVersion).where(
+                PersonalFindingVersion.finding_id == row.id,
+                PersonalFindingVersion.revision == row.current_revision,
+            )
+        )
+        result.append({
+            "type": "chat_insight", "id": row.id, "revision": row.current_revision,
+            "title": (version.statement if version else "")[:120],
+            "reason": (
+                "证据变化，需重新核对" if row.status == "needs_revalidation"
+                else "新认知待审核"
+            ),
+            "source": f"finding:{row.id}", "purpose": "self", "status": row.status,
+            "action_url": f"/insights?insight={row.id}", "created_at": row.updated_at,
+        })
+    return total, result
 
 
 async def _claims(db, owner: str, offset: int, limit: int) -> tuple[int, list[dict]]:
@@ -54,7 +66,10 @@ async def _claims(db, owner: str, offset: int, limit: int) -> tuple[int, list[di
     result = []
     for claim, version in rows:
         refs = list(version.source_refs or [])
-        if any(str(ref).startswith("chat-insight:") for ref in refs):
+        if any(
+            str(ref).startswith(("chat-insight:", "finding:"))
+            for ref in refs
+        ):
             continue
         result.append({
             "type": "profile_claim", "id": claim.id, "revision": claim.revision,
@@ -95,8 +110,8 @@ async def page(db, owner: str, offset: int, limit: int) -> dict:
 async def counts(db, owner: str) -> dict:
     insight_total = await db.scalar(
         select(func.count()).select_from(
-            select(ChatInsight.id).where(
-                ChatInsight.user_id == owner, ChatInsight.status.in_(_ACTIVE)
+            select(PersonalFinding.id).where(
+                PersonalFinding.user_id == owner, PersonalFinding.status.in_(_ACTIVE)
             ).subquery()
         )
     ) or 0

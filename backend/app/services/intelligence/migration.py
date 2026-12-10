@@ -1,140 +1,259 @@
-"""M1.4 legacy -> unified-kernel data migration (on a test DB or maintenance window).
+"""M1.4 legacy -> unified-kernel data migration (test DB or maintenance window).
 
-Migrates ChatInsight/Citation and their claim ids to the Finding authority while
-keeping old IDs and valid historical refs. Idempotent: re-running never creates
-duplicate findings or loses evidence. Never touches a live production DB unless
-the caller explicitly runs it against one during an authorised maintenance.
+Migrates ChatInsight/Citation, review history and claim links into the Finding
+authority. It is idempotent, paginated by a stable cursor, reuses the kernel's
+exact-evidence identity (so a native Finding from the same span is reused, not
+duplicated), and never fabricates a citation. Invalid legacy rows are
+quarantined on the read-only legacy table and reported, not promoted.
+
+Never run against a live production database without an authorised maintenance
+window and a verified backup.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.chat_archive import ChatArchiveMessage, ChatInsight, ChatInsightCitation
+from app.models.chat_archive import (
+    ChatArchiveMessage,
+    ChatArchiveSession,
+    ChatInsight,
+    ChatInsightCitation,
+)
 from app.models.personal_finding import FindingCitation, PersonalFinding, PersonalFindingVersion
+from app.models.personal_profile import PersonalClaim
 
-PIPELINE = "m1-legacy-migration-1"
+PIPELINE = "m1-legacy-migration-2"
+NAMESPACE = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+STATUS_MAP = {
+    "needs_review": "needs_review",
+    "confirmed": "confirmed",
+    "rejected": "rejected",
+    "withdrawn": "withdrawn",
+}
 
 
-def _legacy_identity(row: ChatInsight) -> str:
-    # Preserve the old identity as a stable bridge, but namespace it so a
-    # migrated finding cannot collide with a native one created from the same span.
-    return "legacy:" + row.identity
-
-
-def _utc(value: datetime | None) -> datetime:
+def _utc(value: datetime | str | None) -> datetime:
     if value is None:
         return datetime.now(UTC)
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
+def _migrated_id(owner: str, legacy_id: str) -> str:
+    """Stable old->new ID so historical deep links keep resolving."""
+    return str(uuid5(NAMESPACE, f"finding:{owner}:{legacy_id}"))
+
+
+async def _verified_refs(db: AsyncSession, owner: str, row: ChatInsight) -> list[dict]:
+    """Only exact, currently-owned, self-attributed quotes may migrate."""
+    from app.services.intelligence.source_refs import span_hash
+
+    refs: list[dict] = []
+    for cite in (
+        await db.scalars(
+            select(ChatInsightCitation).where(ChatInsightCitation.insight_id == row.id)
+        )
+    ).all():
+        message = await db.get(ChatArchiveMessage, cite.message_id)
+        if message is None or message.forgotten:
+            continue
+        session = await db.get(ChatArchiveSession, message.session_id)
+        if session is None or session.user_id != owner:
+            continue
+        if not (session.self_sender and message.sender == session.self_sender):
+            continue
+        text = message.text
+        start, end = int(cite.start), int(cite.end)
+        if not (0 <= start < end <= len(text)):
+            continue
+        refs.append({
+            "kind": "chat_message", "source_id": message.id,
+            "source_version": message.content_hash,
+            "span_start": start, "span_end": end,
+            "span_hash": span_hash(text, start, end),
+            "subject": "self", "role": cite.role or "support",
+            "identity_revision": session.identity_revision,
+            "category": row.kind, "modality": "assertion",
+        })
+    return refs
+
+
+async def _write_once(
+    db: AsyncSession, owner: str, row: ChatInsight, refs: list[dict], *, finding_id: str
+) -> str:
+    """Write one Finding with version history; reuse the kernel's identity."""
+    from app.services.intelligence import findings as kernel
+
+    evidence, identity = await kernel._resolve_refs(db, owner, refs)
+    existing = await db.scalar(
+        select(PersonalFinding).where(
+            PersonalFinding.user_id == owner, PersonalFinding.identity_key == identity
+        )
+    )
+    if existing is not None:
+        # Still record the stable mapping in the legacy row's review marker so
+        # old deep links resolve to the reused Finding.
+        row.migration_state = f"migrated:{existing.id}"
+        return existing.id
+
+    claim = await db.get(PersonalClaim, row.claim_id) if row.claim_id else None
+    status = STATUS_MAP.get(row.status, "needs_review")
+    now = _utc(row.created_at)
+    finding = PersonalFinding(
+        id=finding_id, user_id=owner, identity_key=identity, kind="atomic",
+        current_revision=1, status=status,
+        claim_id=claim.id if claim is not None else None,
+        legacy_state=f"{row.id}|{row.status}", created_at=now, updated_at=now,
+    )
+    db.add(finding)
+    await db.flush()
+
+    statement = (row.statement or "")[:2000]
+    versions: list[tuple[int, str, datetime | None, datetime | None, str]] = [
+        (1, statement, now, None, status),
+    ]
+    # Preserve the legacy review history as immutable prior versions.
+    for position, item in enumerate(reversed(list(row.history or [])), start=1):
+        if not isinstance(item, dict):
+            continue
+        versions.append((
+            position + 1,
+            str(item.get("statement") or statement)[:2000],
+            _utc(item.get("known_at")) if item.get("known_at") else now,
+            now,
+            str(item.get("status") or "superseded"),
+        ))
+    for revision, text, known_from, known_to, snapshot in versions:
+        db.add(PersonalFindingVersion(
+            finding_id=finding.id, revision=revision, user_id=owner,
+            statement=text, category=row.kind, modality="assertion",
+            stance=row.stance, topic_id=row.topic_id, scene_scope=row.scene_scope,
+            observed_from=_utc(row.observed_from), observed_to=_utc(row.observed_to),
+            date_precision="day", applicability=row.applicability or "unknown",
+            valid_from=row.valid_from, valid_to=row.valid_to,
+            known_from=known_from, known_to=known_to, limitation=row.limitation,
+            evidence_revision=row.evidence_revision or 1,
+            manifest_hash="|".join(item["ref_key"] for item in evidence)[:64],
+            pipeline_version=PIPELINE, quality_state="self_report",
+            status_snapshot=snapshot,
+            statement_hash=kernel._statement_hash(text, row.kind, "assertion"),
+        ))
+    for item in evidence:
+        db.add(FindingCitation(
+            id=str(uuid4()), user_id=owner, finding_id=finding.id,
+            finding_revision=1, source_kind=item["source_kind"],
+            source_id=item["source_id"], source_version=item["source_version"],
+            origin_hint=item.get("origin_hint"), span_start=item["span_start"],
+            span_end=item["span_end"], span_hash=item["span_hash"],
+            subject=item["subject"], role=item["role"],
+            identity_revision=item.get("identity_revision"),
+            observed_at=item.get("observed_at"), ref_key=item["ref_key"],
+            state="active",
+        ))
+    row.migration_state = f"migrated:{finding.id}"
+    return finding.id
+
+
 async def migrate_chat_insights(
-    db: AsyncSession, owner: str, *, limit: int = 500
+    db: AsyncSession, owner: str, *, limit: int = 500, offset: int = 0
 ) -> dict:
+    """Migrate one pagination page; re-running with the same page is a no-op."""
     rows = (await db.scalars(
         select(ChatInsight)
         .where(ChatInsight.user_id == owner)
         .order_by(ChatInsight.created_at, ChatInsight.id)
-        .limit(limit)
+        .offset(offset).limit(limit)
     )).all()
-    stats = {"insights": len(rows), "created": 0, "reused": 0, "citations": 0, "skipped": 0}
+    stats = {
+        "insights": len(rows), "created": 0, "reused": 0,
+        "citations": 0, "quarantined": 0, "offset": offset,
+    }
     for row in rows:
-        citations = (await db.scalars(
-            select(ChatInsightCitation).where(ChatInsightCitation.insight_id == row.id)
-        )).all()
-        refs = []
-        for cite in citations:
-            message = await db.get(ChatArchiveMessage, cite.message_id)
-            if message is None or message.forgotten:
-                continue
-            text = message.text
-            start, end = int(cite.start), int(cite.end)
-            if not (0 <= start < end <= len(text)):
-                continue
-            from app.services.intelligence.source_refs import span_hash
-
-            refs.append({
-                "kind": "chat_message", "source_id": message.id,
-                "source_version": message.content_hash,
-                "span_start": start, "span_end": end,
-                "span_hash": span_hash(text, start, end),
-                "subject": cite.subject or "self", "role": cite.role or "support",
-            })
-        # No fabricated evidence: an insight without a verifiable citation cannot
-        # become an authoritative finding. It stays on the legacy read-only table.
-        if not refs or any(ref["subject"] != "self" for ref in refs):
-            stats["skipped"] += 1
+        refs = await _verified_refs(db, owner, row)
+        if not refs:
+            # No fabricated evidence: the row stays legacy-only and is marked
+            # so its consumers can be blocked explicitly.
+            row.migration_state = "m1_quarantined_no_valid_evidence"
+            stats["quarantined"] += 1
             continue
-        existing = await db.scalar(
-            select(PersonalFinding).where(
-                PersonalFinding.user_id == owner,
-                PersonalFinding.identity_key == _legacy_identity(row),
-            )
-        )
-        if existing is None:
-            now = _utc(row.created_at)
-            finding = PersonalFinding(
-                id=str(uuid4()), user_id=owner, identity_key=_legacy_identity(row),
-                kind="atomic", current_revision=1,
-                status={"needs_review": "needs_review", "confirmed": "confirmed",
-                        "rejected": "rejected", "withdrawn": "withdrawn"}.get(
-                            row.status, "needs_review"),
-                claim_id=row.claim_id, legacy_state=row.status,
-                created_at=now, updated_at=now,
-            )
-            db.add(finding)
-            await db.flush()
-            from app.services.intelligence.findings import _statement_hash
-
-            statement = row.statement[:2000]
-            digest = _statement_hash(statement, row.kind, "assertion")
-            db.add(PersonalFindingVersion(
-                finding_id=finding.id, revision=1, user_id=owner,
-                statement=statement, category=row.kind, modality="assertion",
-                stance=row.stance, topic_id=row.topic_id,
-                scene_scope=row.scene_scope,
-                observed_from=_utc(row.observed_from), observed_to=_utc(row.observed_to),
-                date_precision="day", applicability=row.applicability or "unknown",
-                valid_from=row.valid_from, valid_to=row.valid_to,
-                known_from=now, known_to=None, limitation=row.limitation,
-                evidence_revision=row.evidence_revision or 1,
-                manifest_hash="|".join(ref["span_hash"] for ref in refs)[:64],
-                pipeline_version=PIPELINE, quality_state="self_report",
-                status_snapshot=finding.status, statement_hash=digest,
-            ))
-            for ref in refs:
-                db.add(FindingCitation(
-                    id=str(uuid4()), user_id=owner, finding_id=finding.id,
-                    finding_revision=1,
-                    source_kind=ref["kind"], source_id=ref["source_id"],
-                    source_version=ref["source_version"],
-                    origin_hint=None,
-                    span_start=ref["span_start"], span_end=ref["span_end"],
-                    span_hash=ref["span_hash"], subject=ref["subject"],
-                    role=ref["role"], identity_revision=None,
-                    observed_at=_utc(row.observed_from),
-                    ref_key=ref["span_hash"], state="active",
-                ))
-                stats["citations"] += 1
+        stable_id = _migrated_id(owner, row.id)
+        if (row.migration_state or "").startswith("migrated:"):
+            stats["reused"] += 1
+            continue
+        if await db.get(PersonalFinding, stable_id) is not None:
+            stats["reused"] += 1
+            continue
+        finding_id = await _write_once(db, owner, row, refs, finding_id=stable_id)
+        if finding_id == stable_id:
             stats["created"] += 1
         else:
             stats["reused"] += 1
+        stats["citations"] += len(refs)
     await db.flush()
     return stats
 
 
+async def migrate_all(
+    db: AsyncSession, owner: str, *, batch: int = 500
+) -> dict:
+    """Page through every legacy insight until exhaustion."""
+    total = {
+        "insights": 0, "created": 0, "reused": 0,
+        "citations": 0, "quarantined": 0, "pages": 0,
+    }
+    offset = 0
+    while True:
+        page = await migrate_chat_insights(db, owner, limit=batch, offset=offset)
+        total["pages"] += 1
+        for key in ("insights", "created", "reused", "citations", "quarantined"):
+            total[key] += page[key]
+        if page["insights"] < batch:
+            break
+        offset += batch
+    return total
+
+
+async def reconcile(db: AsyncSession, owner: str) -> dict:
+    """Data-integrity report; never changes state."""
+    legacy = await db.scalar(
+        select(func.count()).where(ChatInsight.user_id == owner)
+    )
+    migrated = await db.scalar(
+        select(func.count()).where(
+            PersonalFinding.user_id == owner,
+            PersonalFinding.legacy_state.isnot(None),
+        )
+    )
+    quarantined = await db.scalar(
+        select(func.count()).where(
+            ChatInsight.user_id == owner,
+            ChatInsight.migration_state == "m1_quarantined_no_valid_evidence",
+        )
+    )
+    orphan_citations = await db.scalar(
+        select(func.count()).where(
+            FindingCitation.user_id == owner,
+            FindingCitation.state == "active",
+        )
+    )
+    return {
+        "legacy_insights": int(legacy or 0),
+        "migrated_findings": int(migrated or 0),
+        "quarantined": int(quarantined or 0),
+        "active_citations": int(orphan_citations or 0),
+        "balanced": int(legacy or 0) == int(migrated or 0) + int(quarantined or 0),
+    }
+
+
 async def retire_legacy_runs(db: AsyncSession) -> int:
-    """M1.4: cancel queued legacy analysis runs; they require reauthorisation.
-
-    Historical runs/shards/attempts stay readable. No legacy shard is dispatched
-    after this, so a late result cannot create new cognition through the old path.
-    """
-    from sqlalchemy import update
-
+    """Cancel queued legacy analysis runs; they require re-authorisation."""
     from app.models.chat_archive import ChatAnalysisRun, ChatAnalysisShard
 
     result = await db.execute(
@@ -155,16 +274,27 @@ async def _cli() -> None:
     import argparse
 
     from app.core.database import SessionFactory
-    from app.services.intelligence.migration import migrate_chat_insights
 
-    parser = argparse.ArgumentParser(description="Backfill legacy ChatInsight rows into Findings")
+    parser = argparse.ArgumentParser(
+        description="Backfill legacy ChatInsight rows into the unified Finding kernel"
+    )
     parser.add_argument("--owner", required=True, help="user_id to migrate")
     parser.add_argument("--limit", type=int, default=500)
+    parser.add_argument("--offset", type=int, default=0)
+    parser.add_argument("--all", action="store_true", help="page until exhausted")
+    parser.add_argument("--reconcile", action="store_true", help="read-only integrity report")
     args = parser.parse_args()
     async with SessionFactory() as db:
         async with db.begin():
-            result = await migrate_chat_insights(db, args.owner, limit=args.limit)
-        print(result)
+            if args.reconcile:
+                result = await reconcile(db, args.owner)
+            elif args.all:
+                result = await migrate_all(db, args.owner, batch=args.limit)
+            else:
+                result = await migrate_chat_insights(
+                    db, args.owner, limit=args.limit, offset=args.offset
+                )
+        print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

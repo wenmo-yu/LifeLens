@@ -43,6 +43,7 @@ from app.services import chat_insight_synthesis as synthesis
 from app.services import intelligence_assistant as assistant
 from app.services import intelligence_interview as interview
 from app.services import intelligence_topics as topics
+from app.services.intelligence import legacy_adapter
 from app.services.personal_decision_model import DecisionTaskConflict
 from app.services.personal_profile import ClaimError
 
@@ -451,9 +452,9 @@ async def forget_message(
 
 @router.post("/analysis/preview")
 async def analysis_preview(payload: AnalysisSelection, db: Session, authorization: Auth = None):
-    owner = await personal_owner(db, authorization, "manage")
+    actor = await personal_principal(db, authorization, "manage")
     try:
-        return (await analysis.preview(db, owner, payload)).public
+        return await legacy_adapter.preview(db, actor.user_id, payload, actor.token_id)
     except (archive.ArchiveError, LookupError) as exc:
         raise _error(exc) from exc
 
@@ -462,9 +463,9 @@ async def analysis_preview(payload: AnalysisSelection, db: Session, authorizatio
 async def analysis_job_preview(
     payload: AnalysisJobSelection, db: Session, authorization: Auth = None
 ):
-    owner = await personal_owner(db, authorization, "manage")
+    actor = await personal_principal(db, authorization, "manage")
     try:
-        return await analysis.job_preview(db, owner, payload)
+        return await legacy_adapter.job_preview(db, actor.user_id, payload, actor.token_id)
     except (archive.ArchiveError, LookupError) as exc:
         raise _error(exc) from exc
 
@@ -473,7 +474,7 @@ async def analysis_job_preview(
 async def start_analysis_job(payload: AnalysisJobConfirm, db: Session, authorization: Auth = None):
     actor = await personal_principal(db, authorization, "manage")
     try:
-        result = await analysis.authorize_job(db, actor, payload)
+        result = await legacy_adapter.authorize_job(db, actor, payload)
         await db.commit()
         return result
     except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
@@ -485,14 +486,14 @@ async def list_analysis_jobs(
     db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 20
 ):
     owner = await personal_owner(db, authorization, "read")
-    return await analysis.job_page(db, owner, offset, limit)
+    return await legacy_adapter.job_page(db, owner, offset, limit)
 
 
 @router.get("/analysis/jobs/{identifier}")
 async def read_analysis_job(identifier: UUID, db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "read")
     try:
-        return await analysis.job_view(db, await analysis.owned_job(db, owner, str(identifier)))
+        return await legacy_adapter.job_view(db, owner, str(identifier))
     except LookupError as exc:
         raise _error(exc) from exc
 
@@ -501,8 +502,8 @@ async def read_analysis_job(identifier: UUID, db: Session, authorization: Auth =
 async def read_analysis_job_sessions(identifier: UUID, db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "read")
     try:
-        await analysis.owned_job(db, owner, str(identifier))
-        return {"items": await analysis.job_sessions(db, owner, str(identifier))}
+        await legacy_adapter.owned_job(db, owner, str(identifier))
+        return {"items": await legacy_adapter.job_sessions(db, owner, str(identifier))}
     except LookupError as exc:
         raise _error(exc) from exc
 
@@ -516,7 +517,7 @@ async def control_analysis_job(
 ):
     actor = await personal_principal(db, authorization, "manage")
     try:
-        result = await analysis.control_job(db, actor, str(identifier), action)
+        result = await legacy_adapter.control_job(db, actor, str(identifier), action)
         await db.commit()
         return result
     except (archive.ArchiveError, LookupError) as exc:
@@ -532,7 +533,7 @@ async def analysis_coverage(
     status: Search = "",
 ):
     owner = await personal_owner(db, authorization, "read")
-    return await analysis.coverage_page(db, owner, offset, limit, status)
+    return await legacy_adapter.coverage_page(db, owner, offset, limit, status)
 
 
 @router.get("/analysis/run-insights")
@@ -540,14 +541,14 @@ async def analysis_run_insights(
     db: Session, authorization: Auth = None, offset: Offset = 0, limit: Limit = 50
 ):
     owner = await personal_owner(db, authorization, "read")
-    return await analysis.run_insights_page(db, owner, offset, limit)
+    return await legacy_adapter.run_insights_page(db, owner, offset, limit)
 
 
 @router.post("/analysis/runs", status_code=201)
 async def start_analysis(payload: AnalysisConfirm, db: Session, authorization: Auth = None):
     actor = await personal_principal(db, authorization, "manage")
     try:
-        result = await analysis.authorize(db, actor, payload)
+        result = await legacy_adapter.authorize(db, actor, payload)
         await db.commit()
         return result
     except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
@@ -562,14 +563,14 @@ async def list_analysis(
     limit: Limit = 20,
 ):
     owner = await personal_owner(db, authorization, "read")
-    return await analysis.run_page(db, owner, offset, limit)
+    return await legacy_adapter.run_page(db, owner, offset, limit)
 
 
 @router.get("/analysis/runs/{identifier}")
 async def read_analysis(identifier: UUID, db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "read")
     try:
-        return await analysis.run_view(db, await analysis.owned_run(db, owner, str(identifier)))
+        return await legacy_adapter.run_view(db, owner, str(identifier))
     except LookupError as exc:
         raise _error(exc) from exc
 
@@ -583,7 +584,7 @@ async def control_analysis(
 ):
     actor = await personal_principal(db, authorization, "manage")
     try:
-        result = await analysis.control(db, actor, str(identifier), action)
+        result = await legacy_adapter.control(db, actor, str(identifier), action)
         await db.commit()
         return result
     except (archive.ArchiveError, LookupError, DecisionTaskConflict) as exc:
@@ -606,7 +607,7 @@ async def model_capabilities(db: Session, authorization: Auth = None):
 @router.get("/insights/overview")
 async def insights_overview(db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "read")
-    return await analysis.insight_overview(db, owner)
+    return await legacy_adapter.insight_overview(db, owner)
 
 
 @router.get("/evidence/resolve")
@@ -706,7 +707,7 @@ async def list_insights(
     status: Literal["", "needs_review", "confirmed", "rejected", "withdrawn"] = "",
 ):
     owner = await personal_owner(db, authorization, "read")
-    return await analysis.insight_page(db, owner, status, offset, limit)
+    return await legacy_adapter.insight_page(db, owner, status, offset, limit)
 
 
 @router.get("/insights/{identifier}/evidence")
@@ -719,7 +720,7 @@ async def read_insight_evidence(
 ):
     owner = await personal_owner(db, authorization, "read")
     try:
-        return await analysis.evidence(db, owner, str(identifier), offset, limit)
+        return await legacy_adapter.evidence(db, owner, str(identifier), offset, limit)
     except LookupError as exc:
         raise _error(exc) from exc
 
@@ -728,7 +729,7 @@ async def read_insight_evidence(
 async def read_related_insights(identifier: UUID, db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "read")
     try:
-        return await analysis.related(db, owner, str(identifier))
+        return await legacy_adapter.related(db, owner, str(identifier))
     except LookupError as exc:
         raise _error(exc) from exc
 
@@ -742,7 +743,7 @@ async def decide_insight(
 ):
     owner = await personal_owner(db, authorization, "write")
     try:
-        result = await analysis.decide(db, owner, str(identifier), payload)
+        result = await legacy_adapter.decide(db, owner, str(identifier), payload)
         await db.commit()
         return result
     except (archive.ArchiveError, LookupError, ClaimError) as exc:
@@ -758,7 +759,7 @@ async def project_insight(
 ):
     actor = await personal_principal(db, authorization, "write")
     try:
-        result = await analysis.project(db, actor, str(identifier), payload)
+        result = await legacy_adapter.project(db, actor, str(identifier), payload)
         await db.commit()
         return result
     except (ValueError, LookupError) as exc:

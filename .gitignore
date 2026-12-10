@@ -57,3 +57,6 @@ frontend/out/
 frontend/.desktop-export/
 # Generated Windows installer payload
 desktop/.bundle/
+
+# local migration drill artifacts
+.staging/**/*.db

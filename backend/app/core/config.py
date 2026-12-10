@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     personal_workspace_enabled: bool = False
     # M1 cutover: when true (default), new cognition writes go through the unified
     # Finding kernel. Legacy rows remain readable for old links/consumers.
-    m1_unified_writes: bool = True
     # Long-running local processes (worker, scheduler) write rotating files here.
     # Empty means stdout only, which is what CI and tests want.
     log_dir: str = "logs"
