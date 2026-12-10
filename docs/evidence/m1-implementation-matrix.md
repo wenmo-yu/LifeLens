@@ -2,7 +2,7 @@
 
 基线：`20f5a0d161f90a1ab1e60ae1942ee7341a073bf2`；复核基线 `d25ca3aa27590081cd05366626d69df0009bb2e1`；正式切换基线 `55c7c11eef47652071f5896b6a6134de06a83959`。实施分支：`stage/product-intelligence`。
 本版完成 M1 正式切换：恢复已发布迁移并新增独立 revision；旧分析 API/前端/其余生产写入口全部委托统一内核；Worker 状态机与授权契约补齐；历史迁移分页/映射/历史版本/对账完整化；消费者与前端完整接入。逐项见 [正式切换记录](m1-formal-cutover.md) 与 [P0 修复记录](m1-p0-review-fixes.md)。
-状态：**code_complete（内部实现与验收）**。后端 822 通过 / 13 跳过、覆盖率 84.76%；前端 18 单测与生产构建通过；Playwright 公开 10 项与登录态 10 项通过。真实模型 L2 质量、授权真实样本、PostgreSQL 环境仍按外部条件登记，不冒充通过。
+状态：**code_complete（内部实现与远端必需门禁均已通过）**。后端 822 通过 / 13 跳过、覆盖率 84.76%；前端 18 单测与生产构建通过；Playwright 公开 10 项与登录态 10 项通过；GitHub `LifeLens required checks` 聚合检查 success。真实模型 L2 质量、授权真实样本、PostgreSQL 环境仍按外部条件登记，不冒充通过。
 
 状态口径：`pass`=本轮实际执行并通过；`partial`=代码路径已实现但缺外部条件/完整矩阵；`unchanged`=旧实现已满足且本轮回归通过；`pending`=尚未实施。stub provider 只替代远程网络调用，不绕过 Gateway/Worker/Policy/DB。
 
@@ -19,6 +19,7 @@
 | 调度 | scheduler 新增独立认知 tick (`_intelligence_once`) | 随后端全量通过 |
 | 后端全量 | 822 通过 / 13 跳过，覆盖率 84.76% | `COVERAGE_CORE=sysmon pytest -q --cov --cov-fail-under=78`，最终收尾完整回归 |
 | 浏览器 E2E | 公开 10 项、登录态 10 项通过 | Playwright 按 GitHub CI 两段配置分别运行；登录态包含导入→认知中心→确认→档案完整旅程 |
+| 远端门禁 | `LifeLens required checks` = success | [运行 48494145763](https://github.com/wenmo-yu/LifeLens/actions/runs/48494145763)：backend/frontend-quality、e2e、docker-smoke、Windows jobs 全部成功 |
 
 ## 新增测试与覆盖的验收点
 
