@@ -172,4 +172,9 @@ class JobRead(BaseModel):
     review_state: str
     billing_state: str
     budget: int
+    recipient: str | None = None
     created_at: str
+
+
+class JobControlIn(StrictModel):
+    action: Literal["pause", "resume", "cancel", "reauthorize"]

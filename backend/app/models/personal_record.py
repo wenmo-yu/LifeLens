@@ -34,3 +34,6 @@ class PersonalRecordVersion(Base):
     body: Mapped[str] = mapped_column(Text)
     event_date: Mapped[date | None] = mapped_column(Date)
     source_note: Mapped[str | None] = mapped_column(String(120))
+    # Independent subject classification. Personal records are self-authored by
+    # default; source_note stays free text and never decides identity.
+    material_subject: Mapped[str] = mapped_column(String(16), default="self")

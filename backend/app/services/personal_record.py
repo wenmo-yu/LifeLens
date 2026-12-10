@@ -27,6 +27,7 @@ def record_view(row: PersonalRecord, version: PersonalRecordVersion) -> RecordRe
         else (row.recorded_at.replace(tzinfo=UTC)),
         revision=version.revision,
         source_note=version.source_note,
+        material_subject=version.material_subject,
     )
 
 
@@ -154,6 +155,7 @@ async def create_record(
         body=payload.body,
         event_date=payload.event_date,
         source_note=payload.source_note,
+        material_subject=payload.material_subject,
     )
     session.add(version)
     return record_view(row, version)
@@ -207,6 +209,7 @@ async def edit_record(
         body=payload.body,
         event_date=payload.event_date,
         source_note=payload.source_note,
+        material_subject=payload.material_subject,
     )
     session.add(version)
     return record_view(row, version)

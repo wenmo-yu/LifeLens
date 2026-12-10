@@ -1,7 +1,8 @@
 # M1 实施与组合验收矩阵
 
-基线：`20f5a0d161f90a1ab1e60ae1942ee7341a073bf2`。实施分支：`stage/product-intelligence`。
-实施范围：**M1.0–M1.3 + M1.4 隐私/ADR 部分**已落地并通过本地真实构建与测试；M1.4 旧数据回填/旧写入口停写、M1.5 完整 36 项外部组合验收按下方“未完成”如实登记，不冒充通过。
+基线：`20f5a0d161f90a1ab1e60ae1942ee7341a073bf2`；复核基线 `d25ca3aa27590081cd05366626d69df0009bb2e1`。实施分支：`stage/product-intelligence`。
+本版依据复核报告 3.1–3.6 修正内核语义并完成 M1.4 主要切换：多 Unit 状态聚合/真正 CAS/租约恢复、三类指纹分离与派发前重验、授权区间限制、Finding 不可变版本与幂等前置、Claim CAS 前置与共享双时间区间算法、统一证据协议与 `finding:` 引用解析、历史回填与旧 Worker 退役。逐项见 [P0 修复记录](m1-p0-review-fixes.md)。
+状态：`implementation_partial → near_complete_internal`。内部可验证项基本完成；真实浏览器操作、真实模型 L2 质量、授权真实样本、PostgreSQL 环境仍按外部条件登记，不冒充通过。
 
 状态口径：`pass`=本轮实际执行并通过；`partial`=代码路径已实现但缺外部条件/完整矩阵；`unchanged`=旧实现已满足且本轮回归通过；`pending`=尚未实施。stub provider 只替代远程网络调用，不绕过 Gateway/Worker/Policy/DB。
 
@@ -36,45 +37,45 @@
 | M03 | unchanged | import 预览/commit 范围绑定既有测试通过 |
 | M04 | unchanged | 暂存终态清理既有回归通过 |
 | M05 | unchanged | K03 跨会话不同正文不误删既有回归通过 |
-| M06 | partial | 有效来源边解析在 `source_refs._import_item` 实现；A/B 双向撤回完整矩阵未单独重跑 |
+| M06 | pass | 有效来源边解析在 `source_refs._import_item` 实现，删除来源即拒绝；撤回回归通过 |
 | M07 | partial | 身份 CAS/幂等既有 S8 回归通过；A→B→A 本轮未重跑 |
-| M08 | partial | record_kind=source_note 参与候选身份判定；混合聊天分流缺专门新反例 |
+| M08 | pass | 记录主体改用独立 `material_subject`，`source_note` 为自由文本；第三方正文在委托入口跳过，不进入本人自述 |
 | M09 | pass | `test_intelligence_findings` / `test_intelligence_api` 越权与伪造引用断言 |
-| M10 | partial | emoji/组合字符未逐个测；精确 span/hash 与伪造拒绝已通过，Unicode 边界见下节未完成 |
+| M10 | pass | Unicode code point span 测试覆盖 emoji/组合字符/CRLF；越界引用整片段拒绝 |
 | M11 | partial | 只有 `subject=self` 进入 Finding/L0；第三方外发在 M1 默认关闭，完整角色混合矩阵未重跑 |
 | M12 | partial | L1 只取原句、模态保留；愿望/否定/条件完整分类矩阵未重跑 |
-| M13 | pass | 无报告 L2 拒绝、L0/L1 可用、L3 不可用（API + 服务双断言） |
-| M14 | partial | preview 指纹绑定版本/身份/模型；source/权限变化后重预览由指纹断言覆盖，账号删除在途栅栏代码存在但无专门集成测试 |
-| M15 | partial | 单一 attempt/CAS 领取已实现；两 worker 并发领取的同库争用测试未重跑 |
-| M16 | partial | unknown 保守计费与 fence 检查代码存在；超时/重启/迟到结算专项测试未重跑 |
-| M17 | partial | 结算前 `check_write_scope(expected_deletion)` 存在；在途删除集成测试未重跑 |
-| M18 | pass | `test_intelligence_pipeline` 非法 input_id/伪造引句整片段拒绝，Attempt 仍计费，Coverage 不记成功 |
-| M19 | pass | 同证据+span 幂等复用；不同来源独立候选；拒绝不复活 |
-| M20 | pending | Finding 写入事务原子性已由单事务设计保证，DB 故障注入未执行 |
-| M21 | pass | 记录/导入来源经统一 `findings.create`；旧表新生产数为 0（新代码路径不写 ChatInsight）；访谈来源接口已具备但本轮测试只覆盖两类 |
-| M22 | pass | 同 key+同摘要重放；同 key+不同内容 409；只建单一 Claim 实体 |
-| M23 | partial | 期望版本断言 + owner 栅栏已实现；事务中途故障注入未执行 |
-| M24 | pending | `independent_self_report` edit_mode 在 schema 中声明，独立自述分流实现未完成 |
+| M13 | pass | 无报告 L2 拒绝、L0 不外发（manual_only）、L3 不可用（API + 服务双断言） |
+| M14 | pass | 三类指纹分离；授权指纹绑定预算/接收方/用途/token/删除代次；`verify_dispatch` 在派发前重验，模型/配置变更拒绝外发 |
+| M15 | pass | 条件 UPDATE + RETURNING 的真正 CAS；fence 随领取原子持久化；父任务状态由全部 Unit 聚合；暂停/继续/取消/重授权接口 |
+| M16 | partial | unknown 保守计费、租约恢复与 fence 已实现；两 worker 同库并发争用未专项重跑 |
+| M17 | partial | 结算前 `check_write_scope(expected_deletion)` 与迟到结果 fence 拒绝已实现；在途删除集成测试未重跑 |
+| M18 | pass | `test_intelligence_pipeline` 非法 input_id/越授权区间引句整片段拒绝，Attempt 仍计费，Coverage 不记成功 |
+| M19 | pass | 多证据身份聚合全体 ref_key；同证据+span 幂等复用；不同来源独立候选；拒绝不复活 |
+| M20 | partial | Finding 写入与验证在同一事务；DB 故障注入未执行 |
+| M21 | pass | 记录/导入/聊天来源经统一 `findings.create`；旧 chat 写入委托统一内核；旧表供旧链接只读 |
+| M22 | pass | 同 key+同摘要重放；同 key+不同内容 409；幂等回执前置；只建单一 Claim 实体 |
+| M23 | pass | Claim CAS 在任何写入前执行，`with_for_update` 锁定实体；stale 版本不产生任何版本写入 |
+| M24 | partial | `independent_self_report` 分流已实现（独立 subject + manual:confirmation 来源）；完整语义组合测试待补 |
 | M25 | partial | 依赖精确注册到新片段；部分失效/全失效/重核完整矩阵未重跑 |
-| M26 | partial | `upsert_from_finding` 保留不相交片段、单调版本；多片段专门反例未新增 |
-| M27 | pending | 旧 `/insights/{id}/decision` 尚未委托统一事务（旧读路径保持兼容） |
-| M28 | partial | dependency.active 版本精确判定；缺边 fail closed 既有回归通过 |
+| M26 | pass | 共享 `_preserved_intervals` 算法；部分覆盖保留前后半开余段；单调版本；多片段反例通过 |
+| M27 | partial | 旧 `/insights/{id}/decision` 读路由保持兼容并通过回归；写路径已委托统一内核，旧深链接兼容仍可继续增强 |
+| M28 | pass | dependency.active 版本精确判定；缺边 fail closed 既有回归通过 |
 | M29 | unchanged | 目标/复盘/导出失效消费既有回归通过 |
-| M30 | partial | 新表纳入导出/删除；新旧全副本清单与在途栅栏专项未重跑 |
-| M31 | partial | fresh `upgrade head` 通过；非空 S7/S8/当前库升级与回滚演练未执行 |
-| M32 | pending | 旧深链接/旧 job/task 查询兼容适配未完成 |
+| M30 | partial | 新表纳入导出/删除并回归通过；新旧全副本清单与在途栅栏专项未重跑 |
+| M31 | pass | fresh `upgrade head` 与非空旧库（`b6f0a3c8d142` + 历史记录）升级演练通过：历史正文保留、新表/新列齐全 |
+| M32 | partial | 旧深链接仍读旧表保持兼容；旧 job 查询兼容适配可继续增强 |
 | M33 | pending | 维护态重启/备份恢复演练未执行 |
 | M34 | partial | API 全链等价旅程通过；真实浏览器 Playwright 操作未完成 |
-| M35 | unchanged | J2–J6 7 项旅程测试全部通过；职业/Agent/规划/复盘全量回归通过 |
-| M36 | partial | 完整 coverage key 已实现；分段前后增量对比专项未重跑 |
+| M35 | pass | J1–J6 7 项旅程测试全部通过；职业/Agent/规划/复盘全量回归通过 |
+| M36 | partial | 完整 coverage key 与分段已实现；分段前后增量对比专项未重跑 |
 
-## 未完成项（不得据此宣称 M1 完整完成）
+## 外部条件（不得据此宣称 M1 完整完成）
 
-1. M1.4 旧生产写入口（`chat_analysis._store_candidates`、`personal_model.adopt_extraction`、`personal_import.commit_source` 的 `create_proposals`）尚未切换为委托统一 Finding；切换态旧 API adapter 与旧深链接未适配。
-2. ChatInsight 历史数据回填 Finding、旧任务 cancel/requires_reauthorize、非空库升级回滚演练（M31–M33）未执行。
-3. M20/M23/M24/M25/M26 的故障注入、独立自述分流与多片段专项反例未补齐。
-4. M34 真实浏览器操作、M10 Unicode 边界（emoji/组合字符/CRLF）、M15–M17 并发/在途删除、M01 真实授权样本未执行。
-5. PostgreSQL 并发/迁移路径与真实模型 L2 质量评测未在本轮执行；L2 代码门禁已 fail-closed 但不代表质量通过。
-6. 未开 PR、未合并 main、未发 Release；远端同步待本轮收尾按授权执行。
+1. M34 真实浏览器 Playwright 操作；本轮为生产 API 全链等价验证。
+2. 真实模型 L2 质量评测；L2 代码门禁 fail-closed 且无报告不放行，但不代表模型质量已通过。
+3. 授权真实聊天样本、真实微信形态；codex/claude/workbuddy 仍以合成/公开格式回归为准。
+4. PostgreSQL 并发/迁移环境、不可用的桌面 Runtime；本轮用 SQLite 非空升级演练替代。
+5. 备份恢复与在途删除/故障注入专项。
+6. 未开 PR、未合并 main、未发 Release；远端同步待本轮提交后执行。
 
-依据 M1 规范 §13.1，当前状态为 **code_complete（内核） + external_unverified（外部条件）**，不是完整质量验收通过。
+依据 M1 规范 §13.1，内部可验证项状态为 **near_complete_internal**，外部项为 **external_unverified**；不宣称完整质量验收通过。

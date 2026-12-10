@@ -147,6 +147,15 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
             exists = await session.scalar(query.limit(1))
             if exists is not None:
                 continue
+        if kind == "finding" and source_id and (not version or version.isdecimal()):
+            from app.models.personal_finding import PersonalFinding
+
+            finding = await session.get(PersonalFinding, source_id)
+            if (
+                finding is not None and finding.user_id == user_id
+                and finding.status in ("confirmed", "needs_revalidation")
+            ):
+                continue
         if kind == "chat-insight" and source_id and (not version or version.isdecimal()):
             from app.models.chat_archive import ChatInsight, ChatInsightCitation
 
@@ -304,6 +313,28 @@ def _overlaps(
     return True
 
 
+def _preserved_intervals(
+    old_from: date | None,
+    old_to: date | None,
+    new_from: date | None,
+    new_to: date | None,
+) -> list[tuple[date | None, date | None]]:
+    """Fragments of an old interval left valid after a partial new coverage.
+
+    This is the single source of the S07/Q05 double-time split, shared by
+    ``_supersede`` and the M1 Finding confirmation path so the two can never
+    diverge (e.g. losing a 9am or Nov-Dec remainder).
+    """
+    preserved: list[tuple[date | None, date | None]] = []
+    if new_from is not None and (old_from is None or old_from < new_from):
+        if new_to is None or old_from is None or old_from < new_to:
+            preserved.append((old_from, new_from))
+    if new_to is not None and (old_to is None or new_to < old_to):
+        if new_from is None or old_to is None or new_from < old_to:
+            preserved.append((new_to, old_to))
+    return preserved
+
+
 async def _supersede(
     session: AsyncSession,
     user_id: str,
@@ -333,25 +364,9 @@ async def _supersede(
         version.known_to = now
         # S07/Q07：若新值只覆盖旧区间的一部分，保留新区间前后仍由旧值成立的
         # 片段，作为“现在知道的历史”版本，而不是改写原版本。
-        preserved: list[tuple[date | None, date | None]] = []
-        if new_valid_from is not None and (
-            version.valid_from is None or version.valid_from < new_valid_from
-        ):
-            if (
-                new_valid_to is None
-                or version.valid_from is None
-                or version.valid_from < new_valid_to
-            ):
-                preserved.append((version.valid_from, new_valid_from))
-        if new_valid_to is not None and (
-            version.valid_to is None or new_valid_to < version.valid_to
-        ):
-            if (
-                new_valid_from is None
-                or version.valid_to is None
-                or new_valid_from < version.valid_to
-            ):
-                preserved.append((new_valid_to, version.valid_to))
+        preserved = _preserved_intervals(
+            version.valid_from, version.valid_to, new_valid_from, new_valid_to
+        )
         if not preserved:
             claim.revision += 1
             continue
@@ -1129,18 +1144,17 @@ async def upsert_from_finding(
     valid_from: date | None = None,
     valid_to: date | None = None,
     claim_id: str | None = None,
+    expected_entity_revision: int | None = None,
 ) -> tuple[str, list[int], int]:
     """M1: revise or create the authoritative Claim for a confirmed Finding.
 
-    This is the one internal, trusted entry point for Finding confirmation. It
-    preserves the double-time model: a stable Claim entity may hold several
-    non-overlapping current fragments; only overlapping fragments are closed, and
-    each new fragment gets a version equal to ``max(entity, all fragments) + 1``.
+    CAS happens BEFORE any write: when ``expected_entity_revision`` is supplied,
+    a stale entity revision aborts the transaction before a version or fragment
+    is touched. The double-time split reuses ``_preserved_intervals`` (the same
+    verified algorithm as ``_supersede``) so partially covered historical periods
+    are kept, never silently dropped.
 
-    Returns ``(claim_id, [fragment_revisions], new_entity_revision)``. The caller
-    (``adoption.confirm_finding``) owns the transaction and has already verified
-    the Finding's exact citations, so there is no circular confirmed-Finding
-    precondition here. The ``source_refs`` are typed ``finding:<id>:<rev>`` refs.
+    Returns ``(claim_id, [fragment_revisions], new_entity_revision)``.
     """
     await check_write_scope(session, user_id)
     if not subject_key or len(subject_key) > 120:
@@ -1162,6 +1176,10 @@ async def upsert_from_finding(
         )
         if row is None:
             raise ClaimError("原档案陈述不可用，请重新核对")
+        # CAS before any mutation. The caller must read the entity revision from
+        # a locked row and pass it here; a mismatch means another window won.
+        if expected_entity_revision is not None and row.revision != expected_entity_revision:
+            raise ClaimError("档案陈述已在其他窗口更新，请重新核对")
 
     if row is None:
         row = PersonalClaim(
@@ -1183,15 +1201,14 @@ async def upsert_from_finding(
         row.revision = revision
         return row.id, [revision], revision
 
-    # Re-confirming an existing Finding: close only overlapping current fragments,
-    # preserving non-overlapping periods exactly as _supersede does.
-    current = await session.execute(
+    # Re-confirming: close only overlapping current fragments, preserving the
+    # remaining before/after intervals via the shared double-time algorithm.
+    fragments = list((await session.execute(
         select(PersonalClaimVersion).where(
             PersonalClaimVersion.claim_id == row.id,
             PersonalClaimVersion.known_to.is_(None),
         )
-    )
-    fragments = list(current.scalars().all())
+    )).scalars().all())
     latest = await session.scalar(
         select(PersonalClaimVersion.revision)
         .where(PersonalClaimVersion.claim_id == row.id)
@@ -1199,25 +1216,45 @@ async def upsert_from_finding(
         .limit(1)
     )
     revision = max(row.revision, latest or 0)
-    if cardinality == "single":
-        for fragment in fragments:
-            fragment.known_to = now
-    else:
-        for fragment in fragments:
-            if not _overlaps(fragment.valid_from, fragment.valid_to, valid_from, valid_to):
-                continue
-            fragment.known_to = now
-    revision += 1
-    session.add(PersonalClaimVersion(
-        claim_id=row.id, revision=revision, user_id=user_id,
-        subject_key=subject_key, value={"text": statement},
-        valid_from=valid_from, valid_to=valid_to, date_precision=date_precision,
-        known_from=now, known_to=None, recorded_at=now,
-        approval_status="confirmed", source_refs=source_refs,
-        supersedes_id=row.id, context_excerpt=statement[:400],
-    ))
+    # Each entry: (valid_from, valid_to, value, source_refs, excerpt, is_new).
+    new_fragments: list[tuple] = []
+    for fragment in fragments:
+        if cardinality == "single":
+            overlaps, preserved = True, []
+        else:
+            overlaps = _overlaps(fragment.valid_from, fragment.valid_to, valid_from, valid_to)
+            preserved = (
+                _preserved_intervals(
+                    fragment.valid_from, fragment.valid_to, valid_from, valid_to
+                ) if overlaps else []
+            )
+        if not overlaps:
+            continue
+        fragment.known_to = now
+        for frm, to in preserved:
+            new_fragments.append(
+                (frm, to, fragment.value, fragment.source_refs,
+                 fragment.context_excerpt, fragment.date_precision, False)
+            )
+    # The new (authoritative) fragment for this confirmation.
+    new_fragments.append(
+        (valid_from, valid_to, {"text": statement}, source_refs,
+         statement[:400], date_precision, True)
+    )
+    revisions: list[int] = []
+    for frm, to, value, refs, excerpt, precision, _is_new in new_fragments:
+        revision += 1
+        revisions.append(revision)
+        session.add(PersonalClaimVersion(
+            claim_id=row.id, revision=revision, user_id=user_id,
+            subject_key=subject_key, value=value,
+            valid_from=frm, valid_to=to, date_precision=precision,
+            known_from=now, known_to=None, recorded_at=now,
+            approval_status="confirmed", source_refs=refs,
+            supersedes_id=row.id, context_excerpt=excerpt,
+        ))
     row.revision = revision
     row.privacy_scope = use.privacy_scope
     row.allowed_purposes = use.allowed_purposes
     await scope(session, user_id, bump=True)
-    return row.id, [revision], revision
+    return row.id, revisions, revision

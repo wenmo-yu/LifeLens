@@ -11,6 +11,7 @@ class RecordInput(BaseModel):
     body: str = Field(min_length=1, max_length=65_536, strict=True)
     event_date: date | None = None
     source_note: str | None = Field(default=None, max_length=120)
+    material_subject: Literal["self", "other"] = "self"
 
     @field_validator("event_date", mode="before")
     @classmethod
@@ -45,6 +46,7 @@ class RecordRead(BaseModel):
     recorded_at: datetime
     revision: int
     source_note: str | None = None
+    material_subject: Literal["self", "other"] = "self"
 
 
 class RecordSelection(BaseModel):

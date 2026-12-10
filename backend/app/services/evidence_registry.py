@@ -35,6 +35,7 @@ PREFIXES = (
     "chat_message:",
     "chat_insight:",
     "interview_answer:",
+    "finding:",
 )
 _BUSINESS = {"assistant", "planning", "review", "export", "model_self_evidence"}
 
@@ -52,6 +53,8 @@ async def resolve(db, owner: str, reference: str, use: object | None = None) -> 
     action = getattr(use, "action", "local_view")
     if kind in ("chat-insight", "chat_insight"):
         result = await _insight(db, owner, identifier)
+    elif kind == "finding":
+        result = await _finding(db, owner, identifier)
     elif kind == "record":
         result = await _record(db, owner, identifier)
     elif kind == "claim":
@@ -157,6 +160,75 @@ async def _insight(db, owner: str, identifier: str) -> dict:
         "claim_allowed": allowed,
         "allowed_purposes": list(claim.allowed_purposes or []) if claim else [],
         "evidence_revision": row.evidence_revision,
+    }
+
+
+async def _finding(db, owner: str, identifier: str) -> dict:
+    """Resolve a confirmed Finding through its exact citations to live sources.
+
+    A finding is never itself a fact authority: it only carries the claim/version
+    it was confirmed into and the exact source refs used for that confirmation.
+    Business use therefore depends on the claim's purposes and the source gate.
+    """
+    from app.models.personal_finding import FindingCitation, PersonalFinding
+    from app.models.personal_profile import PersonalClaim
+
+    finding_id, _, version = identifier.partition(":")
+    row = await db.get(PersonalFinding, finding_id, populate_existing=True)
+    if row is None or row.user_id != owner or row.status in ("rejected", "withdrawn", "deleted"):
+        raise LookupError("认知不存在或已撤回")
+    claim = await db.get(PersonalClaim, row.claim_id) if row.claim_id else None
+    allowed = row.status == "confirmed" and bool(claim) and profile.allows_purpose(claim, "self")
+    citations = await db.execute(
+        select(FindingCitation)
+        .where(
+            FindingCitation.finding_id == row.id,
+            FindingCitation.finding_revision == int(version) if version.isdecimal()
+            else FindingCitation.finding_revision == row.current_revision,
+            FindingCitation.state == "active",
+            FindingCitation.role == "support",
+        )
+        .limit(50)
+    )
+    excerpts = []
+    from app.services.intelligence import source_refs
+
+    for item in citations.scalars().all():
+        try:
+            resolved = await source_refs.resolve(db, owner, {
+                "kind": item.source_kind, "source_id": item.source_id,
+                "source_version": item.source_version,
+                "span_start": item.span_start, "span_end": item.span_end,
+                "span_hash": item.span_hash, "subject": item.subject,
+            })
+        except (source_refs.RefError, ValueError, KeyError, TypeError):
+            continue
+        excerpts.append({
+            "source_kind": item.source_kind, "source_id": item.source_id,
+            "span_start": item.span_start, "span_end": item.span_end,
+            "role": item.role, "quote": resolved["quote"],
+        })
+    if not excerpts:
+        raise LookupError("认知已失去可核对的原文依据")
+    return {
+        "kind": "finding",
+        "source_id": row.id,
+        "source_version": version or str(row.current_revision),
+        "owner": owner,
+        "subject": "self",
+        "evidence_allowed": allowed,
+        "subject_allowed": True,
+        "observed_at": None,
+        "known_at": row.updated_at,
+        "purpose": "self",
+        "privacy_scope": claim.privacy_scope if claim else "private",
+        "status": row.status,
+        "level": "self_report",
+        "excerpt": _short(excerpts[0]["quote"]),
+        "excerpts": excerpts,
+        "claim_id": row.claim_id,
+        "claim_allowed": allowed,
+        "allowed_purposes": list(claim.allowed_purposes or []) if claim else [],
     }
 
 

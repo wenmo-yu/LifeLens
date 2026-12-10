@@ -158,8 +158,7 @@ async def _record(db: AsyncSession, owner: str, source_id: str, version: str) ->
     item = await db.get(PersonalRecordVersion, (row.id, wanted))
     if item is None:
         raise RefError("记录版本不可用")
-    note = getattr(item, "source_note", None) or "self_note"
-    subject = "self" if note in {"self_note", "experience"} else "other"
+    subject = getattr(item, "material_subject", "self") or "self"
     return {
         "kind": "record",
         "source_id": row.id,

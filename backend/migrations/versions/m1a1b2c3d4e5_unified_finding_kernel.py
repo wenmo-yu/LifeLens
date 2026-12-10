@@ -38,6 +38,27 @@ def _idx(table: str, name: str, columns: list[str]) -> None:
 def upgrade() -> None:
     existing = _tables()
 
+    # Follow-up columns needed by the corrected kernel semantics. Guarded so a
+    # database that already ran the initial M1 migration upgrades in place.
+    insp = sa.inspect(op.get_bind())
+    job_cols = (
+        {c["name"] for c in insp.get_columns("intelligence_jobs")}
+        if "intelligence_jobs" in existing else set()
+    )
+    if "intelligence_jobs" in existing and "authorization_fingerprint" not in job_cols:
+        op.add_column(
+            "intelligence_jobs",
+            sa.Column("authorization_fingerprint", sa.String(64), nullable=False,
+                      server_default=""),
+        )
+    rec_cols = {c["name"] for c in insp.get_columns("personal_record_versions")}
+    if "material_subject" not in rec_cols:
+        op.add_column(
+            "personal_record_versions",
+            sa.Column("material_subject", sa.String(16), nullable=False,
+                      server_default="self"),
+        )
+
     if "personal_findings" not in existing:
         op.create_table(
             "personal_findings",
@@ -221,6 +242,9 @@ def upgrade() -> None:
             sa.Column("user_id", sa.String(128), nullable=False),
             sa.Column("request_key", sa.String(36), nullable=False),
             sa.Column("fingerprint", sa.String(64), nullable=False),
+            sa.Column(
+                "authorization_fingerprint", sa.String(64), nullable=False, server_default=""
+            ),
             sa.Column("level", sa.String(8), nullable=False, server_default="L1"),
             sa.Column("mode", sa.String(24), nullable=False, server_default="extraction"),
             sa.Column("purpose", sa.String(64), nullable=False, server_default="self"),

@@ -1121,12 +1121,65 @@ def _quote_context(text: str, quote: str) -> int | None:
     return offset
 
 
+async def _store_unified_findings(
+    db: AsyncSession, run: Run, values: Extracted, messages: dict[str, Message]
+) -> None:
+    """M1.4: delegate chat candidates to the unified Finding authority.
+
+    Runs in the same transaction as the legacy rows, so the Finding kernel is
+    the single authoritative production path while old insight links keep
+    working. Invalid quotes reject the whole batch (same rule as legacy).
+    """
+    from app.services.intelligence import findings
+    from app.services.intelligence import source_refs as refs
+
+    for entry in values.candidates:
+        original = messages.get(entry.message_id)
+        quote = entry.quote.strip()
+        offset = _quote_context(original.text, quote) if original and quote else None
+        if (
+            original is None or entry.kind not in KINDS or len(quote) < 2
+            or offset is None or quote not in _redact(original.text) or "[已遮盖]" in quote
+        ):
+            raise ArchiveError("结果存在无效引句或来源，已拒绝整个片段")
+        start = offset
+        end = start + len(quote)
+        ref = {
+            "kind": "chat_message", "source_id": original.id,
+            "source_version": original.content_hash,
+            "span_start": start, "span_end": end,
+            "span_hash": refs.span_hash(original.text, start, end),
+            "subject": "self", "role": "support",
+        }
+        # Third-party/AI/system text is not self evidence: skip it in the new
+        # authority (legacy row stays for old links) rather than aborting the run.
+        try:
+            resolved = await refs.resolve(db, run.user_id, ref)
+            if resolved["subject"] != "self":
+                continue
+        except (refs.RefError, ValueError, KeyError, TypeError):
+            continue
+        try:
+            await findings.create(
+                db, run.user_id, refs=[ref], statement=quote,
+                category=entry.kind, modality="assertion",
+                quality_state="experimental",
+                job_id=getattr(run, "job_id", None),
+            )
+        except findings.FindingError:
+            continue
+
+
 async def _store_candidates(
     db: AsyncSession,
     run: Run,
     values: Extracted,
     messages: dict[str, Message],
 ) -> None:
+    from app.core.config import get_settings
+
+    if get_settings().m1_unified_writes:
+        await _store_unified_findings(db, run, values, messages)
     citations = []
     effects: dict[str, str] = {}
     revisions: dict[str, int] = {}

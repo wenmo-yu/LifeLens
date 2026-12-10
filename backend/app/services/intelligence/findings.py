@@ -86,19 +86,17 @@ async def _resolve_refs(db: AsyncSession, owner: str, refs: list[dict]) -> tuple
             ).hexdigest(),
         })
     evidence.sort(key=lambda e: e["ref_key"])
+    # Identity must aggregate the WHOLE evidence set (ordered ref_keys), never
+    # the loop's last ``item``. Two different evidence combinations must not
+    # collapse onto the same finding merely because their last ref matches.
+    manifest = "|".join(item["ref_key"] for item in evidence)
     identity = hashlib.sha256(
-        "|".join([
+        json.dumps([
             owner,
-            item["kind"],
-            item["source_id"],
-            item["source_version"],
-            str(item.get("identity_revision") or ""),
-            str(item["span_start"]),
-            str(item["span_end"]),
-            item["span_hash"],
+            manifest,
             str(refs[0].get("category", "self_report")),
             str(refs[0].get("modality", "assertion")),
-        ]).encode()
+        ], ensure_ascii=False).encode()
     ).hexdigest()
     return evidence, identity
 
@@ -118,7 +116,13 @@ async def create(
     effect_key: str | None = None,
     pipeline_version: str = PIPELINE,
 ) -> dict:
-    """Create or reuse one atomic Finding and record a body-free effect."""
+    """Create or reuse one atomic Finding and record a body-free effect.
+
+    Version semantics are immutable: a version's statement and evidence set never
+    change after it is written. A changed statement OR evidence set creates a new
+    version and puts the Finding back into ``needs_revalidation`` (a confirmed
+    Finding never silently becomes a new fact). An exact replay changes nothing.
+    """
     await check_write_scope(db, owner)
     if category not in KINDS or modality not in MODALITIES:
         raise FindingError("认知类别或模态无效")
@@ -127,119 +131,143 @@ async def create(
         raise FindingError("候选陈述无效")
     evidence, identity = await _resolve_refs(db, owner, refs)
     digest = _statement_hash(statement, category, modality)
+    manifest_hash = hashlib.sha256(
+        "|".join(item["ref_key"] for item in evidence).encode()
+    ).hexdigest()
     now = _utc()
+
+    # Idempotency is checked FIRST, before any finding/version/citation is written.
+    if effect_key is not None:
+        prior = await db.scalar(
+            select(FindingEffect).where(
+                FindingEffect.user_id == owner, FindingEffect.effect_key == effect_key
+            )
+        )
+        if prior is not None:
+            return {
+                "finding_id": prior.finding_id, "revision": prior.finding_revision,
+                "status": "replayed", "statement": statement, "category": category,
+                "modality": modality, "quality_state": quality_state,
+                "evidence_revision": 0, "statement_hash": digest, "effect": "replayed",
+            }
+
     existing = await db.scalar(
         select(PersonalFinding).where(
-            PersonalFinding.user_id == owner,
-            PersonalFinding.identity_key == identity,
+            PersonalFinding.user_id == owner, PersonalFinding.identity_key == identity,
         )
     )
+    # A rejected or withdrawn finding is terminal: a later analysis must not
+    # resurrect and mutate it. A genuinely new signal needs a new identity.
+    if existing is not None and existing.status in ("rejected", "withdrawn", "deleted"):
+        raise FindingError("该认知候选已拒绝或撤回，不能再次写入")
+
     effect = "reused"
     if existing is None:
         existing = PersonalFinding(
             id=str(uuid4()), user_id=owner, identity_key=identity,
-            kind="atomic", current_revision=1, status="needs_review",
+            kind="atomic", current_revision=0, status="needs_review",
             created_at=now, updated_at=now,
         )
         db.add(existing)
         await db.flush()
-        effect = "created"
     version = await db.scalar(
         select(PersonalFindingVersion).where(
             PersonalFindingVersion.finding_id == existing.id,
             PersonalFindingVersion.revision == existing.current_revision,
         )
     )
-    if version is None or version.statement_hash != digest:
-        # Close the previous current version before writing the new one.
-        await db.execute(
-            update(PersonalFindingVersion)
-            .where(
-                PersonalFindingVersion.finding_id == existing.id,
-                PersonalFindingVersion.known_to.is_(None),
+    # Exact replay: statement, category, modality AND evidence manifest unchanged.
+    if (
+        version is not None
+        and version.statement_hash == digest
+        and version.manifest_hash == manifest_hash
+    ):
+        key = effect_key or hashlib.sha256(
+            "|".join([owner, existing.id, str(existing.current_revision),
+                      "replayed", attempt_id or "manual"]).encode()
+        ).hexdigest()
+        if await db.scalar(
+            select(FindingEffect.id).where(
+                FindingEffect.user_id == owner, FindingEffect.effect_key == key
             )
-            .values(known_to=now)
+        ) is None:
+            db.add(FindingEffect(
+                id=str(uuid4()), user_id=owner, job_id=job_id, unit_id=unit_id,
+                attempt_id=attempt_id, finding_id=existing.id,
+                finding_revision=existing.current_revision, effect_key=key,
+                effect="reused", reason_code=None, created_at=now,
+            ))
+            await db.flush()
+        return {
+            "finding_id": existing.id, "revision": existing.current_revision,
+            "status": existing.status, "statement": version.statement,
+            "category": version.category, "modality": version.modality,
+            "quality_state": version.quality_state,
+            "evidence_revision": version.evidence_revision,
+            "statement_hash": version.statement_hash, "effect": "reused",
+        }
+
+    # Immutable version: close the current one and append a new revision.
+    await db.execute(
+        update(PersonalFindingVersion)
+        .where(
+            PersonalFindingVersion.finding_id == existing.id,
+            PersonalFindingVersion.known_to.is_(None),
         )
-        revision = existing.current_revision + 1
-        version = PersonalFindingVersion(
-            finding_id=existing.id, revision=revision, user_id=owner,
-            statement=statement, category=category, modality=modality,
-            stance=None, topic_id=None,
-            scene_scope=refs[0].get("scene_scope"),
-            observed_from=_utc(evidence[0]["observed_at"]) if evidence[0]["observed_at"] else None,
-            observed_to=None,
-            date_precision=refs[0].get("date_precision", "unknown"),
-            applicability=refs[0].get("applicability", "unknown"),
-            valid_from=refs[0].get("valid_from"),
-            valid_to=refs[0].get("valid_to"),
-            known_from=now, known_to=None,
-            limitation=refs[0].get("limitation"),
-            evidence_revision=1,
-            manifest_hash=hashlib.sha256(
-                "|".join(item["ref_key"] for item in evidence).encode()
-            ).hexdigest(),
-            pipeline_version=pipeline_version,
-            quality_state=quality_state,
-            status_snapshot="needs_review",
-            statement_hash=digest,
-        )
-        db.add(version)
-        existing.current_revision = revision
-        existing.updated_at = now
-        for item in evidence:
-            item["finding_id"] = existing.id
-            item["finding_revision"] = revision
-            db.add(FindingCitation(id=str(uuid4()), state="active", **item))
-        effect = "revised" if effect != "created" else "created"
-        await db.flush()
-    else:
-        # Identical replay: add evidence edges that are not present yet.
-        current_keys = set(
-            await db.scalars(
-                select(FindingCitation.ref_key).where(
-                    FindingCitation.finding_id == existing.id,
-                    FindingCitation.finding_revision == version.revision,
-                )
-            )
-        )
-        for item in evidence:
-            if item["ref_key"] in current_keys:
-                continue
-            item["finding_id"] = existing.id
-            item["finding_revision"] = version.revision
-            db.add(FindingCitation(id=str(uuid4()), state="active", **item))
-            version.evidence_revision += 1
-            effect = "evidence_added"
-        await db.flush()
+        .values(known_to=now)
+    )
+    revision = existing.current_revision + 1
+    version = PersonalFindingVersion(
+        finding_id=existing.id, revision=revision, user_id=owner,
+        statement=statement, category=category, modality=modality,
+        stance=None, topic_id=None,
+        scene_scope=refs[0].get("scene_scope"),
+        observed_from=_utc(evidence[0]["observed_at"]) if evidence[0]["observed_at"] else None,
+        observed_to=None,
+        date_precision=refs[0].get("date_precision", "unknown"),
+        applicability=refs[0].get("applicability", "unknown"),
+        valid_from=refs[0].get("valid_from"),
+        valid_to=refs[0].get("valid_to"),
+        known_from=now, known_to=None,
+        limitation=refs[0].get("limitation"),
+        evidence_revision=1,
+        manifest_hash=manifest_hash,
+        pipeline_version=pipeline_version,
+        quality_state=quality_state,
+        status_snapshot="needs_review",
+        statement_hash=digest,
+    )
+    db.add(version)
+    for item in evidence:
+        item["finding_id"] = existing.id
+        item["finding_revision"] = revision
+        db.add(FindingCitation(id=str(uuid4()), state="active", **item))
+    # Entity status and current version status move together. A re-analysis of a
+    # confirmed finding requires explicit revalidation, never a silent new fact.
+    effect = "created" if revision == 1 else "revised"
+    existing.current_revision = revision
+    existing.updated_at = now
+    existing.status = (
+        "needs_review" if revision == 1 else
+        "needs_revalidation" if existing.status == "confirmed" else "needs_review"
+    )
+    version.status_snapshot = existing.status
     key = effect_key or hashlib.sha256(
-        "|".join([
-            owner, existing.id, str(existing.current_revision),
-            effect, attempt_id or "manual",
-        ]).encode()
+        "|".join([owner, existing.id, str(revision), effect,
+                  attempt_id or "manual"]).encode()
     ).hexdigest()
-    if await db.scalar(
-        select(FindingEffect.id).where(
-            FindingEffect.user_id == owner, FindingEffect.effect_key == key
-        )
-    ) is None:
-        db.add(FindingEffect(
-            id=str(uuid4()), user_id=owner, job_id=job_id, unit_id=unit_id,
-            attempt_id=attempt_id, finding_id=existing.id,
-            finding_revision=existing.current_revision, effect_key=key,
-            effect=effect, reason_code=None, created_at=now,
-        ))
-        await db.flush()
+    db.add(FindingEffect(
+        id=str(uuid4()), user_id=owner, job_id=job_id, unit_id=unit_id,
+        attempt_id=attempt_id, finding_id=existing.id,
+        finding_revision=revision, effect_key=key,
+        effect=effect, reason_code=None, created_at=now,
+    ))
+    await db.flush()
     return {
-        "finding_id": existing.id,
-        "revision": existing.current_revision,
-        "status": existing.status,
-        "statement": version.statement,
-        "category": version.category,
-        "modality": version.modality,
-        "quality_state": version.quality_state,
-        "evidence_revision": version.evidence_revision,
-        "statement_hash": version.statement_hash,
-        "effect": effect,
+        "finding_id": existing.id, "revision": revision, "status": existing.status,
+        "statement": statement, "category": category, "modality": modality,
+        "quality_state": quality_state, "evidence_revision": 1,
+        "statement_hash": digest, "effect": effect,
     }
 
 

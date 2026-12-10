@@ -86,10 +86,11 @@ def _reference(ref: EvidenceRef) -> str:
         "claim": "claim",
         "import_item": "import-item",
         "interview_answer": "interview",
+        "finding": "finding",
     }
     base = prefixes[ref.kind]
     identifier = ref.source_id
-    if ref.kind in ("chat_insight", "record", "claim"):
+    if ref.kind in ("chat_insight", "record", "claim", "finding"):
         identifier = f"{identifier}:{ref.source_version}"
     if ref.kind == "import_item":
         batch, _, message = ref.source_id.partition(":")

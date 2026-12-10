@@ -182,6 +182,9 @@ async def answer_question(
         "skipped": data.skipped,
         "request_key": key,
         "answered_at": _now().isoformat(),
+        # Per-answer version, maintained by this service and used by canonical
+        # interview_answer source refs to detect stale evidence.
+        "revision": int(previous.get("revision", 0)) + 1,
     }
     row.answers = answers
     row.revision += 1

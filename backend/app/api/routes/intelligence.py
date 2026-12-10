@@ -20,6 +20,7 @@ from app.schemas.intelligence import (
     FindingDecisionIn,
     FindingRead,
     JobAuthorizeIn,
+    JobControlIn,
     JobPreviewIn,
     JobPreviewRead,
     JobRead,
@@ -184,7 +185,7 @@ async def preview_job(
         purpose=result["purpose"], target_count=len(result["target_refs"]),
         segment_count=len(result["segments"]), budget=result["budget"],
         pipeline_version=result["pipeline_version"],
-        model_fingerprint=result["model_fingerprint"],
+        model_fingerprint=result["recipient"],
     )
 
 
@@ -233,6 +234,23 @@ async def get_job(
         return JobRead(**await analysis.job_view(db, owner, job_id))
     except LookupError as exc:
         raise _error(exc) from exc
+
+
+@router.post("/jobs/{job_id}/control", response_model=JobRead)
+async def control_job(
+    job_id: str,
+    payload: "JobControlIn",
+    db: Session,
+    authorization: Auth = None,
+) -> JobRead:
+    """Pause, resume, cancel or re-authorise a job under a revision fence."""
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await analysis.job_control(db, owner, job_id, payload.action)
+        await db.commit()
+    except (analysis.AnalysisError, LookupError, ValueError) as exc:
+        raise _error(exc) from exc
+    return JobRead(**result)
 
 
 def _ref_to_dict(ref) -> dict:

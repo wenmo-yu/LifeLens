@@ -1,8 +1,9 @@
 """M1.3 model output validation and candidate conversion.
 
 The server verifies every candidate's input_id, quote, exact span and identity
-against the authorised target refs before it becomes a Finding. A single clearly
-illegal candidate rejects the whole unit; semantically uncertain ones abstain.
+against the authorised target refs BEFORE it becomes a Finding. A single illegal
+candidate rejects the whole unit. Quotes are searched only inside the span the
+user actually authorised, never in the rest of the source body.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ class Validated:
 
 
 def _quote_offsets(text: str, quote: str, occurrence: int) -> tuple[int, int] | None:
+    """Find a quote's half-open offsets inside ``text`` (the authorised slice)."""
     quote = quote.strip()
     if not quote or quote not in text:
         return None
@@ -58,7 +60,7 @@ async def validate(
     *,
     level: str = "L1",
 ) -> Validated:
-    """Validate an extraction response against the authorised target refs only."""
+    """Validate an extraction response against authorised spans only."""
     if not isinstance(output, dict):
         raise ExtractionError("模型输出格式无效")
     candidates = output.get("candidates")
@@ -71,24 +73,37 @@ async def validate(
     for entry in candidates:
         if not isinstance(entry, dict):
             raise ExtractionError("候选格式无效")
-        input_id = str(entry.get("input_id") or "")
-        ref = by_id.get(input_id)
+        ref = by_id.get(str(entry.get("input_id") or ""))
         if ref is None:
             raise ExtractionError("候选引用了未授权的输入")
         category = entry.get("category", ref.get("category", "self_report"))
         modality = entry.get("modality", ref.get("modality", "assertion"))
         if category not in KINDS or modality not in MODALITIES:
             raise ExtractionError("候选类别或模态无效")
-        quote = str(entry.get("quote") or "")
+        # Re-resolve from the authoritative source; a stale/deleted source aborts
+        # the whole unit rather than degrading to a cached/text fallback.
         resolved = await source_refs.resolve(db, owner, ref)
-        offsets = _quote_offsets(resolved["text"], quote, int(entry.get("occurrence", 0) or 0))
+        auth_start, auth_end = int(ref["span_start"]), int(ref["span_end"])
+        if not (0 <= auth_start < auth_end <= len(resolved["text"])):
+            raise ExtractionError("授权区间已失效")
+        authorized_text = resolved["text"][auth_start:auth_end]
+        offsets = _quote_offsets(
+            authorized_text, str(entry.get("quote") or ""),
+            int(entry.get("occurrence", 0) or 0),
+        )
         if offsets is None:
-            raise ExtractionError("引文不能在原文中唯一定位")
-        start, end = offsets
-        # L1 is verbatim-quote only: the statement must be the exact quote.
+            raise ExtractionError("引文不在本次授权的原文区间内")
+        # Map back to absolute code point offsets, staying within the span.
+        start, end = auth_start + offsets[0], auth_start + offsets[1]
+        if not (auth_start <= start < end <= auth_end):
+            raise ExtractionError("引文越出授权区间")
+        if source_refs.span_hash(resolved["text"], start, end) != source_refs.span_hash(
+            authorized_text, offsets[0], offsets[1]
+        ):
+            raise ExtractionError("引文校验失败")
         statement = str(entry.get("statement") or "").strip()
         if level == "L1":
-            statement = quote.strip()
+            statement = str(entry.get("quote") or "").strip()
         if not statement:
             raise ExtractionError("候选陈述为空")
         key = (ref.get("source_id"), start, end, category, modality)
@@ -107,9 +122,8 @@ async def validate(
             category=category, modality=modality,
             limitation=entry.get("limitation"),
         ))
-    effect = "success" if validated else "no_candidate"
     return Validated(
         candidates=validated,
         abstentions=[str(item) for item in abstentions[:50]],
-        effect=effect,
+        effect="success" if validated else "no_candidate",
     )

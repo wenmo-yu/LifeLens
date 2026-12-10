@@ -242,9 +242,31 @@ async def confirm_finding(
     claim_version: int | None = None
     result_status = _STATUS_MAP.get(decision, decision)
 
+    # CAS is checked BEFORE any write. If the Finding already projected a Claim,
+    # the caller's expected entity revision must match the locked row; otherwise
+    # another window has already revised it and this decision must abort.
+    if finding.claim_id and expected_claim_entity_revision is not None:
+        from app.models.personal_profile import PersonalClaim
+
+        entity = await db.scalar(
+            select(PersonalClaim).where(
+                PersonalClaim.id == finding.claim_id,
+                PersonalClaim.user_id == owner,
+                PersonalClaim.deleted_at.is_(None),
+            ).with_for_update()
+        )
+        if entity is None or entity.revision != expected_claim_entity_revision:
+            raise AdoptionError("档案陈述已在其他窗口更新，请重新核对")
+
+    source_refs = [f"finding:{finding.id}:{next_revision}"]
+    subject_key = f"custom.finding.{effective_category}"
+    if edit_mode == "independent_self_report":
+        # User edited beyond the same meaning: this is a NEW self-report grounded
+        # in its own confirmation, not a fabricated edit of the old chat evidence.
+        source_refs = [f"finding:{finding.id}:{next_revision}", "manual:confirmation"]
+        subject_key = f"custom.finding.self_report.{finding.id}"
+
     if decision == "confirm":
-        subject_key = f"custom.finding.{effective_category}"
-        source_refs = [f"finding:{finding.id}:{next_revision}"]
         claim_id, versions, entity_revision = await profile.upsert_from_finding(
             db, owner,
             finding_id=finding.id,
@@ -258,30 +280,26 @@ async def confirm_finding(
             valid_from=parsed_from,
             valid_to=parsed_to,
             claim_id=finding.claim_id,
+            expected_entity_revision=expected_claim_entity_revision,
         )
         claim_version = versions[0]
-        if expected_claim_entity_revision is not None and finding.claim_id:
-            from app.models.personal_profile import PersonalClaim
-
-            entity = await db.get(PersonalClaim, finding.claim_id, populate_existing=True)
-            if entity is None or entity.revision != expected_claim_entity_revision:
-                raise AdoptionError("档案陈述已在其他窗口更新，请重新核对")
         finding.claim_id = claim_id
         finding.status = "confirmed"
         result_status = "confirmed"
-        # Register exact dependencies from the verified evidence to the new
-        # claim fragment. This is essential: deleting a source must invalidate
-        # the claim, while a re-confirmed version keeps its own valid edges.
         for item in verified:
             await dependency.register(
                 db, owner,
                 item["kind"], item["source_id"], item["source_version"],
                 "claim", claim_id, claim_version, "source_support",
             )
-    elif decision == "reject":
-        finding.status = "rejected"
-    elif decision == "withdraw":
-        finding.status = "withdrawn"
+    elif decision in ("reject", "withdraw"):
+        # A rejected/withdrawn finding must not leave a claim that still cites it
+        # as current authority. Close the claim fragments it projected.
+        if finding.claim_id:
+            await profile.withdraw_source_claims(
+                db, owner, f"finding:{finding.id}"
+            )
+        finding.status = "rejected" if decision == "reject" else "withdrawn"
 
     receipt = FindingDecision(
         user_id=owner, request_key=request_key, finding_id=finding.id,

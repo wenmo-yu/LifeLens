@@ -250,3 +250,77 @@ async def test_multifragment_claim_preserved(session_factory):
         assert len(current) >= 2
         periods = {(item.valid_from, item.valid_to) for item in current}
         assert (date(2025, 1, 1), date(2025, 6, 1)) in periods
+
+
+async def test_partial_interval_preserves_remainder(session_factory):
+    """3.5: re-confirming a partially overlapping period keeps the old remainder."""
+    from datetime import date
+
+    async with session_factory() as db:
+        text = "我的学习时段会有变化。"
+        _rid, ref = await _seed_record(db, OWNER, text)
+        created = await findings.create(
+            db, OWNER, refs=[ref], statement="长期上午学习", category="preference")
+        first = await adoption.confirm_finding(
+            db, OWNER, request_key="interval-1",
+            finding_id=created["finding_id"],
+            expected_finding_revision=created["revision"],
+            decision="confirm", approved_statement="长期上午学习",
+            applicability="bounded", valid_from=date(2025, 1, 1),
+            valid_to=date(2025, 12, 31), purposes=["self"],
+        )
+        # Re-confirm only for the middle of the period (Jul-Aug).
+        detail = await findings.detail(db, OWNER, created["finding_id"])
+        second = await adoption.confirm_finding(
+            db, OWNER, request_key="interval-2",
+            finding_id=created["finding_id"],
+            expected_finding_revision=detail["revision"],
+            decision="confirm", approved_statement="夏季改晚上学习",
+            applicability="bounded", valid_from=date(2025, 7, 1),
+            valid_to=date(2025, 8, 31), purposes=["self"],
+        )
+        assert second["claim_id"] == first["claim_id"]
+        live = (await db.scalars(
+            select(PersonalClaimVersion).where(
+                PersonalClaimVersion.claim_id == first["claim_id"],
+                PersonalClaimVersion.known_to.is_(None),
+            )
+        )).all()
+        periods = {(v.valid_from, v.valid_to) for v in live if v.value and "text" in v.value}
+        # Half-open remainders before/after the new Jul-Aug segment are kept.
+        assert (date(2025, 1, 1), date(2025, 7, 1)) in periods
+        assert (date(2025, 8, 31), date(2025, 12, 31)) in periods
+        assert (date(2025, 7, 1), date(2025, 8, 31)) in periods
+
+
+async def test_stale_entity_revision_aborts_before_write(session_factory):
+    """3.5: a stale Claim entity CAS must abort before any version is written."""
+    from app.services import personal_profile as profile
+
+    async with session_factory() as db:
+        text = "CAS 前置检查。"
+        _rid, ref = await _seed_record(db, OWNER, text)
+        created = await findings.create(
+            db, OWNER, refs=[ref], statement="CAS 测试", category="fact")
+        first = await adoption.confirm_finding(
+            db, OWNER, request_key="cas-1",
+            finding_id=created["finding_id"],
+            expected_finding_revision=created["revision"],
+            decision="confirm", approved_statement="CAS 测试",
+            purposes=["self"],
+        )
+        claim_id = first["claim_id"]
+        before = len((await db.scalars(
+            select(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim_id)
+        )).all())
+        with pytest.raises(profile.ClaimError):
+            await profile.upsert_from_finding(
+                db, OWNER, finding_id=created["finding_id"],
+                statement="不应写入", subject_key="custom.finding.fact", kind="fact",
+                source_refs=[f"finding:{created['finding_id']}:1"],
+                claim_id=claim_id, expected_entity_revision=999,
+            )
+        after = len((await db.scalars(
+            select(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim_id)
+        )).all())
+        assert after == before, "CAS 失败后不得写入任何版本"

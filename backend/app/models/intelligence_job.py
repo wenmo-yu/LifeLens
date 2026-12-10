@@ -30,6 +30,9 @@ class IntelligenceJob(Base):
     user_id: Mapped[str] = mapped_column(String(128), index=True)
     request_key: Mapped[str] = mapped_column(String(36))
     fingerprint: Mapped[str] = mapped_column(String(64))
+    # Binds owner + exact material versions/spans + purpose + budget + recipient +
+    # capability to one authorisation. Re-verified before every dispatch.
+    authorization_fingerprint: Mapped[str] = mapped_column(String(64), default="")
     level: Mapped[str] = mapped_column(String(8), default="L1")
     mode: Mapped[str] = mapped_column(String(24), default="extraction")
     purpose: Mapped[str] = mapped_column(String(64), default="self")

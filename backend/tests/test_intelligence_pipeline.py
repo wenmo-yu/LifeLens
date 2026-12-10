@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -164,3 +164,99 @@ async def _run_worker_l1(session_factory, monkeypatch):
             )
         )).all()
         assert coverage and coverage[0].state == "success"
+
+
+async def test_quote_outside_authorized_span_rejected(session_factory):
+    """3.3: a quote from outside the authorised span must reject the whole unit."""
+    from app.services.intelligence import extraction
+
+    full = "我喜欢上午学习。但我的密码是 secret123，工资是 20000。"
+    async with session_factory() as db:
+        ref = await _seed_record(db, full)
+        # Authorise only the first clause, not the credential/later text.
+        authorized = {**ref, "span_start": 0, "span_end": full.index("。") + 1,
+                      "span_hash": refs.span_hash(full, 0, full.index("。") + 1)}
+        bad = {"candidates": [{
+            "input_id": ref["input_id"], "quote": "密码是 secret123",
+            "category": "fact", "modality": "assertion",
+        }]}
+        with pytest.raises(extraction.ExtractionError):
+            await extraction.validate(db, OWNER, bad, [authorized], level="L1")
+
+
+async def test_authorization_fingerprint_binds_budget_and_recipient():
+    """3.2: budget and recipient changes must change the authorisation fingerprint."""
+    from app.services.intelligence import fingerprints as fp
+
+    base = fp.authorization_fingerprint(
+        "u", target_refs=[{"kind": "record", "source_id": "r", "source_version": "1",
+                           "span_start": 0, "span_end": 3, "span_hash": "h"}],
+        purpose="self", budget=4000, level="L1", token_id=None,
+        recipient="rec-a", pipeline_version="p", prompt_version="q",
+        schema_version="s", deletion_epoch=0,
+    )
+    more = fp.authorization_fingerprint(
+        "u", target_refs=[{"kind": "record", "source_id": "r", "source_version": "1",
+                           "span_start": 0, "span_end": 3, "span_hash": "h"}],
+        purpose="self", budget=8000, level="L1", token_id=None,
+        recipient="rec-a", pipeline_version="p", prompt_version="q",
+        schema_version="s", deletion_epoch=0,
+    )
+    other = fp.authorization_fingerprint(
+        "u", target_refs=[{"kind": "record", "source_id": "r", "source_version": "1",
+                           "span_start": 0, "span_end": 3, "span_hash": "h"}],
+        purpose="self", budget=4000, level="L1", token_id=None,
+        recipient="rec-b", pipeline_version="p", prompt_version="q",
+        schema_version="s", deletion_epoch=0,
+    )
+    assert base != more and base != other
+
+
+async def test_job_state_aggregation_all_units():
+    """3.1: one failed unit must not make a multi-unit job terminal."""
+    from app.models.intelligence_job import IntelligenceUnit
+    from app.services.intelligence.worker import _aggregate_job_state
+
+    def unit(status):
+        return IntelligenceUnit(status=status)
+
+    assert _aggregate_job_state([unit("completed"), unit("queued")]) == "running"
+    assert _aggregate_job_state([unit("failed"), unit("leased")]) == "running"
+    assert _aggregate_job_state([unit("completed"), unit("failed")]) == "completed_with_exceptions"
+    assert _aggregate_job_state([unit("completed"), unit("completed")]) == "completed"
+
+
+async def test_dispatch_verification_model_change():
+    """3.2: a changed recipient blocks dispatch before any network call."""
+    from app.models.intelligence_job import IntelligenceJob
+    from app.services.intelligence import analysis
+    from app.services.intelligence import fingerprints as fp
+
+    target = {"provider": "local", "model": "m", "endpoint": "http://127.0.0.1:9/v1"}
+    recipient = fp.model_fingerprint(target)
+    refs_snapshot = [{
+        "kind": "record", "source_id": "r", "source_version": "1",
+        "span_start": 0, "span_end": 3, "span_hash": "h", "role": "support",
+    }]
+    from app.services.intelligence.analysis import (
+        PIPELINE_VERSION,
+        PROMPT_VERSION,
+        SCHEMA_VERSION,
+    )
+    auth = fp.authorization_fingerprint(
+        OWNER, target_refs=refs_snapshot, purpose="self", budget=100, level="L1",
+        token_id=None, recipient=recipient, pipeline_version=PIPELINE_VERSION,
+        prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION, deletion_epoch=0,
+    )
+    job = IntelligenceJob(
+        user_id=OWNER, level="L1", execution_state="queued",
+        target_fingerprint=recipient, authorization_fingerprint=auth,
+        purpose="self", budget=100, deletion_epoch=0,
+        authorization_expiry=datetime.now(UTC) + timedelta(minutes=5),
+        target_snapshot={"target_refs": refs_snapshot},
+        pipeline_version=PIPELINE_VERSION, prompt_version=PROMPT_VERSION,
+        schema_version=SCHEMA_VERSION,
+    )
+    changed = {"provider": "deepseek", "model": "cloud", "endpoint": "https://x/v1"}
+    assert analysis.verify_dispatch(OWNER, job, changed) == "recipient_changed"
+    assert analysis.verify_dispatch(OWNER, job, target) is None

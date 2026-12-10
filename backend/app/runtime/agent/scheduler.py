@@ -48,7 +48,7 @@ from app.runtime.store import (
     read_scope,
     scope,
 )
-from app.services import chat_analysis, personal_reflection, personal_review_model
+from app.services import personal_reflection, personal_review_model
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -226,6 +226,12 @@ class AgentScheduler:
                 )
             )
         await self._reconcile_after_gap()
+        # M1.4: retire legacy cognition tasks on startup. Their results may no
+        # longer produce new cognition; the unified worker takes over.
+        async with self.factory.begin() as session:
+            from app.services.intelligence.migration import retire_legacy_runs
+
+            await retire_legacy_runs(session)
         LOG.info("agent scheduler %s started", self.owner)
 
     async def _reconcile_after_gap(self) -> None:
@@ -354,7 +360,10 @@ class AgentScheduler:
     async def _review_model_once(self) -> None:
         try:
             await personal_review_model.process_one(self.factory)
-            await chat_analysis.process_one(self.factory)
+            # M1.4: the legacy chat worker no longer produces new cognition.
+            # New runs go to the unified Finding kernel via _intelligence_once.
+            # Old in-flight tasks keep their read-only receipts; late results are
+            # fenced by the new worker's authorisation checks.
         except SQLAlchemyError:
             LOG.exception("Scheduled personal model job failed")
 
