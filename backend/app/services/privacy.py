@@ -13,9 +13,24 @@ from app.models.career_documents import CareerDocumentVersion, CareerDossier
 from app.models.career_report import CareerReport
 from app.models.conversation import ConversationMessage, ConversationThread
 from app.models.evidence import Evidence
+from app.models.intelligence_job import (
+    IntelligenceAttempt,
+    IntelligenceCoverage,
+    IntelligenceJob,
+    IntelligenceUnit,
+)
 from app.models.job_analysis import JobAnalysis
 from app.models.learning import LearningProgress, SavedJob
 from app.models.parsed_block import ParsedBlock
+from app.models.personal_finding import (
+    FindingCitation,
+    FindingDecision,
+    FindingEffect,
+    PersonalFinding,
+    PersonalFindingVersion,
+    PersonalTopic,
+    TopicMembership,
+)
 from app.models.personal_profile import PersonalClaim, PersonalImportBatch
 from app.models.personal_record import PersonalRecord
 from app.models.personal_week import PersonalWeek
@@ -173,6 +188,81 @@ async def _redact_conversation_references(
     return 0
 
 
+def _serialize_rows(rows, fields: tuple[str, ...]) -> list[dict]:
+    return [_serialize(item, fields) for item in rows]
+
+
+async def export_intelligence_data(session: AsyncSession, user_id: str) -> dict:
+    """M1: export findings, citations and job receipts for account portability.
+
+    Findings carry candidate statements; citations carry no body but record exact
+    source provenance. This is an account-data access right, not a business share.
+    """
+    findings = list(await session.scalars(
+        select(PersonalFinding).where(PersonalFinding.user_id == user_id)
+    ))
+    versions = list(await session.scalars(
+        select(PersonalFindingVersion).where(PersonalFindingVersion.user_id == user_id)
+    ))
+    citations = list(await session.scalars(
+        select(FindingCitation).where(FindingCitation.user_id == user_id)
+    ))
+    jobs = list(await session.scalars(
+        select(IntelligenceJob).where(IntelligenceJob.user_id == user_id)
+    ))
+    return {
+        "findings": _serialize_rows(findings, (
+            "id", "identity_key", "kind", "current_revision", "status",
+            "claim_id", "created_at", "updated_at",
+        )),
+        "finding_versions": _serialize_rows(versions, (
+            "finding_id", "revision", "statement", "category", "modality",
+            "quality_state", "status_snapshot", "statement_hash", "known_from", "known_to",
+        )),
+        "citations": _serialize_rows(citations, (
+            "finding_id", "finding_revision", "source_kind", "source_id",
+            "source_version", "span_start", "span_end", "role", "state",
+        )),
+        "jobs": _serialize_rows(jobs, (
+            "id", "level", "purpose", "execution_state", "budget", "created_at",
+        )),
+    }
+
+
+async def purge_intelligence(session: AsyncSession, user_id: str) -> dict[str, int]:
+    """M1: erase all new-kernel rows for an owner; keep no body-bearing copies."""
+    finding_ids = set(await session.scalars(
+        select(PersonalFinding.id).where(PersonalFinding.user_id == user_id)
+    ))
+    job_ids = set(await session.scalars(
+        select(IntelligenceJob.id).where(IntelligenceJob.user_id == user_id)
+    ))
+    counts = {
+        "personal_findings": len(finding_ids),
+        "intelligence_jobs": len(job_ids),
+    }
+    # Child tables first (no FK constraints on user_id in every case, but order
+    # keeps the operation correct on PostgreSQL too).
+    for model in (
+        FindingCitation, FindingEffect, FindingDecision, PersonalFindingVersion,
+        PersonalTopic,
+        IntelligenceAttempt, IntelligenceCoverage, IntelligenceUnit,
+    ):
+        result = await session.execute(delete(model).where(model.user_id == user_id))
+        counts[model.__tablename__] = result.rowcount or 0
+    # TopicMembership has no owner column; purge via the owner's findings/topics.
+    if finding_ids:
+        result = await session.execute(
+            delete(TopicMembership).where(TopicMembership.finding_id.in_(finding_ids))
+        )
+        counts[TopicMembership.__tablename__] = result.rowcount or 0
+    for model in (PersonalFinding, IntelligenceJob):
+        result = await session.execute(delete(model).where(model.user_id == user_id))
+        counts[model.__tablename__] = result.rowcount or 0
+    _ = finding_ids, job_ids
+    return counts
+
+
 async def export_user_data(
     session: AsyncSession, *, principal: Principal
 ) -> dict:
@@ -181,6 +271,7 @@ async def export_user_data(
     personal_records = await export_record_history(session, user_id)
     personal_weeks = await export_week_data(session, user_id)
     personal_profile = await export_profile_data(session, user_id)
+    intelligence_data = await export_intelligence_data(session, user_id)
     personal_planning_data = await export_planning_data(session, user_id)
     personal_interview_data = await export_interview_data(session, user_id)
     personal_reflection_data = await export_reflection_data(session, user_id)
@@ -279,6 +370,7 @@ async def export_user_data(
         "personal_weeks": personal_weeks,
         "personal_calendar_rules": await export_rules(session, user_id),
         "personal_profile": personal_profile,
+        "intelligence": intelligence_data,
         "personal_planning": personal_planning_data,
         "personal_interviews": personal_interview_data,
         "personal_reflection": personal_reflection_data,
@@ -806,6 +898,7 @@ async def delete_user_account(
     await purge_weeks(session, user_id)
     await purge_records(session, user_id)
     await purge_claims(session, user_id)
+    deleted_counts.update(await purge_intelligence(session, user_id))
     await purge_batches(session, user_id)
     await purge_chat_archive(session, user_id)
     await purge_planning(session, user_id)

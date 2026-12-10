@@ -53,3 +53,5 @@
 @media (max-width: 850px) {
   .columns { grid-template-columns: minmax(0, 1fr); }
 }
+
+.muted { color: #5b6472; font-size: .9rem; }

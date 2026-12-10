@@ -9,6 +9,10 @@ import {
   listTopicTimeline, localZone, projectInsight, readInsightEvidence, synthesizeTopic,
   type Citation, type Insight, type TimelineEntry,
 } from "@/lib/chat-archive";
+import {
+  decideFinding, listCapabilities, listFindings,
+  type Capability, type Finding,
+} from "@/lib/intelligence";
 import styles from "../records/records.module.css";
 
 const kinds: Record<string, string> = {
@@ -20,7 +24,10 @@ export default function InsightsPage() {
   const session = usePersonalSessionRevision();
   return <main className="site-page">
     <SiteHeader active="profile" />
-    <div className={styles.workspace}><h1>个人认知中心</h1><Review key={session} /></div>
+    <div className={styles.workspace}><h1>个人认知中心</h1>
+      <UnifiedFindingPanel key={`finding-${session}`} />
+      <Review key={session} />
+    </div>
   </main>;
 }
 
@@ -281,4 +288,72 @@ function ProjectionForm({ item, onSaved }: { item: Insight; onSaved: () => void 
     </form>
     {error && <p role="alert" className={styles.error}>{error}</p>}
   </details>;
+}
+
+function UnifiedFindingPanel() {
+  const [items, setItems] = useState<Finding[]>([]);
+  const [caps, setCaps] = useState<Capability[]>([]);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void listFindings("needs_review", controller.signal).then((value) => {
+      if (!controller.signal.aborted) { setItems(value); setError(""); }
+    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
+    void listCapabilities(controller.signal).then((value) => {
+      if (!controller.signal.aborted) setCaps(value);
+    }, () => {});
+    return () => controller.abort();
+  }, [refresh]);
+  return <section className={styles.panel} aria-label="统一认知候选">
+    <h2>统一认知候选（精确证据）</h2>
+    <p className={styles.muted}>能力等级：{caps.map((c) => `${c.level}${c.available ? "✓" : "✗"}`).join(" / ") || "读取中"}</p>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {!items.length && !error && <p>暂无待核对的统一认知候选。</p>}
+    <ul className={styles.list}>{items.map((item) => (
+      <FindingCandidate key={item.id + ":" + item.revision} item={item}
+        onDecision={() => setRefresh((value) => value + 1)} />
+    ))}</ul>
+  </section>;
+}
+
+function FindingCandidate({ item, onDecision }: { item: Finding; onDecision: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [statement, setStatement] = useState(item.statement);
+  const decide = async (decision: "confirm" | "reject") => {
+    setBusy(true); setError("");
+    try {
+      await decideFinding(item.id, {
+        request_key: crypto.randomUUID(),
+        expected_finding_revision: item.revision,
+        expected_statement_hash: item.statement_hash,
+        decision,
+        approved_statement: statement,
+        applicability: "unknown",
+        purposes: decision === "confirm" ? ["self"] : [],
+      });
+      onDecision();
+    } catch (failure) { setError(describe(failure)); }
+    finally { setBusy(false); }
+  };
+  return <article>
+    <p><strong>{item.statement}</strong></p>
+    <p className={styles.muted}>
+      类别 {item.category} · 模态 {item.modality} · {item.quality_state}
+      {item.scene_scope ? ` · 场景 ${item.scene_scope}` : ""}
+    </p>
+    <ul>{item.citations.map((cite) => (
+      <li key={cite.source_id + cite.span_start}>
+        {cite.source_kind} · {cite.role} · [{cite.span_start},{cite.span_end})
+      </li>
+    ))}</ul>
+    <label>核对后的陈述<input value={statement} maxLength={2000}
+      onChange={(event) => setStatement(event.target.value)} /></label>
+    <div className={styles.actions}>
+      <button type="button" disabled={busy} onClick={() => void decide("confirm")}>确认并写入档案</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void decide("reject")}>拒绝</button>
+    </div>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+  </article>;
 }

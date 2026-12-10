@@ -26,6 +26,12 @@ from app.models.evaluation import EvaluationRun
 from app.models.evidence import Evidence
 from app.models.heartbeat import RuntimeHeartbeat
 from app.models.index_generation import IndexGeneration
+from app.models.intelligence_job import (
+    IntelligenceAttempt,
+    IntelligenceCoverage,
+    IntelligenceJob,
+    IntelligenceUnit,
+)
 from app.models.job_analysis import JobAnalysis
 from app.models.learning import LearningProgress, SavedJob
 from app.models.mcp_connector import AgentMcpConnector
@@ -34,6 +40,15 @@ from app.models.notification import AgentNotificationRead
 from app.models.parsed_block import ParsedBlock
 from app.models.personal_calendar import PersonalCalendarRule
 from app.models.personal_dependency import PersonalDependency
+from app.models.personal_finding import (
+    FindingCitation,
+    FindingDecision,
+    FindingEffect,
+    PersonalFinding,
+    PersonalFindingVersion,
+    PersonalTopic,
+    TopicMembership,
+)
 from app.models.personal_interview import PersonalInterview
 from app.models.personal_profile import (
     PersonalClaim,
@@ -82,6 +97,10 @@ __all__ = [
     "Evidence",
     "EvidenceIndexWork",
     "IndexGeneration",
+    "IntelligenceJob",
+    "IntelligenceUnit",
+    "IntelligenceAttempt",
+    "IntelligenceCoverage",
     "JobAnalysis",
     "LearningProgress",
     "SavedJob",
@@ -96,6 +115,13 @@ __all__ = [
     "AgentWakeReport",
     "ParsedBlock",
     "PersonalDependency",
+    "PersonalFinding",
+    "PersonalFindingVersion",
+    "FindingCitation",
+    "FindingEffect",
+    "FindingDecision",
+    "PersonalTopic",
+    "TopicMembership",
     "PersonalClaim",
     "PersonalClaimVersion",
     "PersonalImportBatch",

@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 产品级重构 M1 统一认知内核（分支 `stage/product-intelligence`）：新增 Finding 权威数据模型与迁移 `m1a1b2c3d4e5`（Finding/Version/Citation/Effect/Decision、Topic、通用 IntelligenceJob/Unit/Attempt/Coverage）；实现精确证据引用与 code point span 校验、L0 人工选句、统一确认事务（幂等回执、期望版本断言、逐条重验引文、双时间 Claim 片段修订、精确依赖登记）；实现通用预览/授权/分段/worker 流水线，L1 只存本人原句、L2 无合格报告 fail-closed、L3 不可用；新增 `/api/v1/personal/intelligence` canonical API、前端统一候选审核面板、隐私导出/删除覆盖新表、Scheduler 独立认知 tick。J1 确认事务取消 skip 改为真实旅程；后端全量 805 通过/13 跳过、覆盖率 85.63%，前端 18 单测与 Web 构建通过。旧生产写入口切换、非空数据回填、并发/浏览器矩阵按证据矩阵登记为未完成，不宣称 M1 完整质量验收通过。
 - 产品级重构 Q02 评测器真实性（分支 `stage/product-intelligence`）：修复评测器把错误 message_id 候选当作合规弃权、导致模型靠伪造错 ID 逃避越权扣分拿满分的问题；错误 ID 计入 invalid_ids/unauthorised 并阻断通过，正确弃权仍得满分。补 2 项反例。
 - 产品级重构 J5/J6 旅程（分支 `stage/product-intelligence`）：把认知→目标→账本、来源失效→派生撤回两条闭环做成真实 API 端到端旅程（导入→分析→确认→投影→删来源），J1–J6 中除 J1 确认事务（M1 内核）外全部真实通过。
 - 产品级重构 J4 助手平衡上下文（分支 `stage/product-intelligence`）：助手在已选陈述范围内逐条过用途/隐私/依赖 Gate，按主题去重重复表述并合并精确来源，把被取代的旧陈述作为反例与支持分离，不调用模型、不冒充语义综合；新增生产 API、反例与浏览器 E2E。

@@ -44,9 +44,55 @@ async def test_j1_real_material_to_reviewable_messages():
     assert any(message.occurred_at is not None for message in preview.messages)
 
 
-@pytest.mark.skip(reason="M1：Finding 权威与确认事务尚未落地")
-async def test_j1_to_confirmed_claim():
-    pass
+async def test_j1_to_confirmed_claim(session_factory):
+    """J1 完整旅程：真实记录→L0 精确选句→Finding→统一确认事务→Claim。
+
+    不预造 Finding/Claim，全部经统一生产服务写入。API/浏览器等价链路另见
+    test_intelligence_api.py，模型生产链路见 test_intelligence_pipeline.py。
+    """
+    from datetime import date, datetime
+    from uuid import uuid4
+
+    from app.models.personal_record import PersonalRecord, PersonalRecordVersion
+    from app.services.intelligence import adoption, findings
+    from app.services.intelligence import source_refs as refs
+
+    owner = "j1-unified-kernel"
+    text = "我喜欢上午集中学习。"
+    async with session_factory() as db:
+        record_id = str(uuid4())
+        db.add(PersonalRecord(
+            id=record_id, user_id=owner, request_key=str(uuid4()),
+            recorded_at=datetime.now(UTC), revision=1,
+        ))
+        db.add(PersonalRecordVersion(
+            record_id=record_id, revision=1, body=text,
+            event_date=date(2026, 9, 8), source_note="self_note",
+        ))
+        await db.flush()
+        ref = {
+            "kind": "record", "source_id": record_id, "source_version": "1",
+            "span_start": 0, "span_end": len(text),
+            "span_hash": refs.span_hash(text, 0, len(text)),
+            "subject": "self", "role": "support",
+        }
+        created = await findings.create(
+            db, owner, refs=[ref], statement="用户偏好上午学习",
+            category="preference", modality="assertion",
+        )
+        assert created["status"] == "needs_review"
+        result = await adoption.confirm_finding(
+            db, owner, request_key="j1-confirm",
+            finding_id=created["finding_id"],
+            expected_finding_revision=created["revision"],
+            decision="confirm", approved_statement="我更适合上午集中学习。",
+            purposes=["self"],
+        )
+        assert result["status"] == "confirmed" and result["claim_id"]
+
+        from app.services import personal_profile as profile
+        claims = await profile.list_claims(db, owner)
+        assert any(item.id == result["claim_id"] for item in claims)
 
 
 async def test_j2_cross_source_cognition_and_change(session_factory):

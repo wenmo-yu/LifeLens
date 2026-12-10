@@ -2615,3 +2615,11 @@ export async function personalArchiveRequest<T>(path: string, options?: RequestI
   const response = await localPersonalFetch(path, options);
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
+
+export async function personalArchivePost<T>(path: string, body: unknown) {
+  return personalArchiveRequest<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}

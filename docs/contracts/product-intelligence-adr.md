@@ -47,3 +47,16 @@
 
 M0 基线 → M1 资料→自述 → M2 认知→访谈→变化 → M3 认知→建议→行动→复盘 → M4 完善与真实能力验证。
 不变量 I01–I20 与验收 A01–Q08 以规范为准；每项须有可观察证据，`pass` 不从 collect-only 数量推断。
+
+## M1 实施补充决策（2026-12-10，代码基线 20f5a0d + 本轮 M1 提交）
+
+状态：Accepted（M1 内核实施）｜适用分支：`stage/product-intelligence`。本节记录实施中确定的具体契约，与上文 M0 冻结决策一致，不新增第二权威。
+
+1. **通用任务采用新表，不伪造聊天会话。** 新增 `IntelligenceJob/Unit/Attempt/Coverage`（迁移 `m1a1b2c3d4e5`），复用现有租约/预算算法与 `personal_decision_model` 网关，不继承 `ChatAnalysisRun.session_id` 的聊天专用外键。旧聊天任务表保存历史回执；新 Scheduler 认知 tick 与 review tick 分离（`_intelligence_once`）。迁移切换期旧 worker 仍服务既有 J5/J6，切换完成后按 M1.4 停写。
+2. **Finding 是候选与审核谱系唯一权威；Claim 是正式知识唯一权威。** 新增 `personal_findings/versions`、`finding_citations/effects/decisions`、`personal_topics/topic_memberships`。候选身份由精确证据 `(owner, source_kind, source_id, source_version, identity_revision, span_start, span_end, span_hash, category, modality)` 派生，绝不使用生成文字、文件名或 run id。`statement` 变化推进 `revision`，证据集合变化推进 `evidence_revision`，无变化重放两者不变。
+3. **确认事务消除循环依赖。** `personal_profile.upsert_from_finding` 是内部受信入口，接收当前事务已验证的 typed proof；`adoption.confirm_finding` 按固定顺序执行：owner 写栅栏→幂等回执→当前版本 for update→期望版本/哈希断言→逐条重验引文→写新 Finding 审核版本→upsert Claim 片段→登记精确依赖→写回执。`Finding.status` 与新版本/引用/回执同事务提交。外部 API 不可指定 bypass。
+4. **双时间语义保留。** 一个稳定 `PersonalClaim` 可有多个 `known_to=NULL` 且有效期不相交的片段；只有重叠片段被关闭，每个新片段版本取 `max(entity_revision, 所有片段 revision)+1`，依赖绑定到**具体新片段版本**，旧失效边不会封锁新版本。
+5. **能力门禁 fail-closed。** 新 `intelligence_capability.require_capability` 与 API/预览/派发/结算共用：L0 人工与 L1 试验原句始终可用；L2 必须有目标指纹匹配且通过的完整评测报告，**无报告不得放行 L2**；L3 在 M1 明确不可用。L1 只保存验证后的本人原句，不采用模型自由推断。
+6. **Canonical API** `/api/v1/personal/intelligence`：`findings/manual`（L0）、`findings`、`findings/{id}`、`findings/{id}/decision`、`jobs/preview`、`jobs`、`jobs/{id}`、`capabilities`。旧 insight 路由在切换完成前保持兼容读取，最终委托同一生产事务。
+7. **原文不复制。** `FindingCitation` 只存精确引用与 span hash，正文仍在聊天/导入/记录/访谈各自的领域表；决策时逐条回权威源重验。隐私导出/删除已覆盖全部新表（`privacy.export_intelligence_data` / `purge_intelligence`），删除不留正文副本。
+8. **原文引用为 Unicode code point 半开区间**，`span_hash=sha256(text[start:end])`。跨账号统一 not_found，deny 结果不携带任何正文/引句。

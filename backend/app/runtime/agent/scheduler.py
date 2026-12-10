@@ -204,6 +204,7 @@ class AgentScheduler:
         self.processes: dict[str, CliProcess] = {}
         self.tasks: set[asyncio.Task] = set()
         self.personal_review_task: asyncio.Task | None = None
+        self.intelligence_task: asyncio.Task | None = None
         self.last_review_poll = 0.0
         self.stopping = asyncio.Event()
         self.started_at = time.time()
@@ -268,6 +269,9 @@ class AgentScheduler:
         if self.personal_review_task is not None:
             self.personal_review_task.cancel()
             await asyncio.gather(self.personal_review_task, return_exceptions=True)
+        if self.intelligence_task is not None:
+            self.intelligence_task.cancel()
+            await asyncio.gather(self.intelligence_task, return_exceptions=True)
         for process in list(self.processes.values()):
             await process.stop()
         self.processes.clear()
@@ -296,6 +300,10 @@ class AgentScheduler:
         ):
             self.last_review_poll = now
             self.personal_review_task = asyncio.create_task(self._review_model_once())
+        if now - self.last_review_poll >= 5.0 and (
+            self.intelligence_task is None or self.intelligence_task.done()
+        ):
+            self.intelligence_task = asyncio.create_task(self._intelligence_once())
         try:
             async with self.factory.begin() as session:
                 await multi.reconcile_finished_children(session)
@@ -349,6 +357,16 @@ class AgentScheduler:
             await chat_analysis.process_one(self.factory)
         except SQLAlchemyError:
             LOG.exception("Scheduled personal model job failed")
+
+    async def _intelligence_once(self) -> None:
+        """M1 unified cognition worker, on its own tick (spec §5.4)."""
+        try:
+            from app.services.intelligence import worker as intelligence_worker
+
+            while await intelligence_worker.process_one(self.factory):
+                pass
+        except SQLAlchemyError:
+            LOG.exception("Scheduled intelligence job failed")
 
     async def _retire_deleted_sessions(self) -> None:
         idle = self.pool.idle_bound()

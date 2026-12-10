@@ -1112,3 +1112,112 @@ async def purge_claims(session: AsyncSession, user_id: str) -> None:
         delete(PersonalClaimVersion).where(PersonalClaimVersion.claim_id.in_(owner))
     )
     await session.execute(delete(PersonalClaim).where(PersonalClaim.user_id == user_id))
+
+
+async def upsert_from_finding(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    finding_id: str,
+    statement: str,
+    subject_key: str,
+    kind: str,
+    source_refs: list[str],
+    privacy_scope: str = "personal",
+    allowed_purposes: list[str] | None = None,
+    date_precision: str = "unknown",
+    valid_from: date | None = None,
+    valid_to: date | None = None,
+    claim_id: str | None = None,
+) -> tuple[str, list[int], int]:
+    """M1: revise or create the authoritative Claim for a confirmed Finding.
+
+    This is the one internal, trusted entry point for Finding confirmation. It
+    preserves the double-time model: a stable Claim entity may hold several
+    non-overlapping current fragments; only overlapping fragments are closed, and
+    each new fragment gets a version equal to ``max(entity, all fragments) + 1``.
+
+    Returns ``(claim_id, [fragment_revisions], new_entity_revision)``. The caller
+    (``adoption.confirm_finding``) owns the transaction and has already verified
+    the Finding's exact citations, so there is no circular confirmed-Finding
+    precondition here. The ``source_refs`` are typed ``finding:<id>:<rev>`` refs.
+    """
+    await check_write_scope(session, user_id)
+    if not subject_key or len(subject_key) > 120:
+        raise ClaimError("主体键无效")
+    cardinality = _cardinality(subject_key)
+    use = ClaimUse(privacy_scope=privacy_scope, allowed_purposes=allowed_purposes)  # type: ignore[arg-type]
+    now = datetime.now(UTC)
+    if valid_from and valid_to and valid_from >= valid_to:
+        raise ClaimError("有效区间顺序错误")
+
+    row = None
+    if claim_id:
+        row = await session.scalar(
+            select(PersonalClaim).where(
+                PersonalClaim.id == claim_id,
+                PersonalClaim.user_id == user_id,
+                PersonalClaim.deleted_at.is_(None),
+            )
+        )
+        if row is None:
+            raise ClaimError("原档案陈述不可用，请重新核对")
+
+    if row is None:
+        row = PersonalClaim(
+            id=str(uuid4()), user_id=user_id, request_key=str(uuid4()),
+            subject_key=subject_key, kind=kind, privacy_scope=use.privacy_scope,
+            allowed_purposes=use.allowed_purposes, revision=1, created_at=now,
+        )
+        session.add(row)
+        await session.flush()
+        revision = 1
+        session.add(PersonalClaimVersion(
+            claim_id=row.id, revision=revision, user_id=user_id,
+            subject_key=subject_key, value={"text": statement},
+            valid_from=valid_from, valid_to=valid_to, date_precision=date_precision,
+            known_from=now, known_to=None, recorded_at=now,
+            approval_status="confirmed", source_refs=source_refs, supersedes_id=None,
+            context_excerpt=statement[:400],
+        ))
+        row.revision = revision
+        return row.id, [revision], revision
+
+    # Re-confirming an existing Finding: close only overlapping current fragments,
+    # preserving non-overlapping periods exactly as _supersede does.
+    current = await session.execute(
+        select(PersonalClaimVersion).where(
+            PersonalClaimVersion.claim_id == row.id,
+            PersonalClaimVersion.known_to.is_(None),
+        )
+    )
+    fragments = list(current.scalars().all())
+    latest = await session.scalar(
+        select(PersonalClaimVersion.revision)
+        .where(PersonalClaimVersion.claim_id == row.id)
+        .order_by(PersonalClaimVersion.revision.desc())
+        .limit(1)
+    )
+    revision = max(row.revision, latest or 0)
+    if cardinality == "single":
+        for fragment in fragments:
+            fragment.known_to = now
+    else:
+        for fragment in fragments:
+            if not _overlaps(fragment.valid_from, fragment.valid_to, valid_from, valid_to):
+                continue
+            fragment.known_to = now
+    revision += 1
+    session.add(PersonalClaimVersion(
+        claim_id=row.id, revision=revision, user_id=user_id,
+        subject_key=subject_key, value={"text": statement},
+        valid_from=valid_from, valid_to=valid_to, date_precision=date_precision,
+        known_from=now, known_to=None, recorded_at=now,
+        approval_status="confirmed", source_refs=source_refs,
+        supersedes_id=row.id, context_excerpt=statement[:400],
+    ))
+    row.revision = revision
+    row.privacy_scope = use.privacy_scope
+    row.allowed_purposes = use.allowed_purposes
+    await scope(session, user_id, bump=True)
+    return row.id, [revision], revision
