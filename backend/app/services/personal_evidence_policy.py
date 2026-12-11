@@ -50,6 +50,13 @@ async def resolve_ref(db, owner: str, ref: EvidenceRef, use: EvidenceUse) -> dic
         source = await registry.resolve(db, owner, reference, use)
     except LookupError:
         return _result({}, use.action, False, "source_unavailable", "")
+    # A3: current-use actions may not consume a retained historical version;
+    # local history review is the only path allowed to read old versions.
+    if (
+        source.get("is_current") is False
+        and use.action not in _LOCAL
+    ):
+        return _result(source, use.action, False, "historical_version", "")
     excerpt = source.get("excerpt") or ""
     if source.get("subject") == "other" and use.action in _MODEL | {"model_self_evidence"}:
         return _result(source, use.action, False, "subject_other", "")
@@ -87,10 +94,11 @@ def _reference(ref: EvidenceRef) -> str:
         "import_item": "import-item",
         "interview_answer": "interview",
         "finding": "finding",
+        "review_feedback": "review_feedback",
     }
     base = prefixes[ref.kind]
     identifier = ref.source_id
-    if ref.kind in ("chat_insight", "record", "claim", "finding"):
+    if ref.kind in ("chat_insight", "record", "claim", "finding", "review_feedback"):
         identifier = f"{identifier}:{ref.source_version}"
     if ref.kind == "import_item":
         batch, _, message = ref.source_id.partition(":")

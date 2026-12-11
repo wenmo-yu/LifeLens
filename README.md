@@ -56,3 +56,7 @@ LifeLens 的本地 Web 使用 localhost:3100，API 使用 localhost:8100。通�
 ## 发布候选状态
 
 候选版本、安装与升级、隐私数据流和逐项验收结果见发布文档。[发布候选文档](docs/release/README.md) · [场景矩阵](docs/release/SCENARIO_MATRIX.md) · [第二轮组合验收](docs/release/SECOND_AUDIT_Q_MATRIX.md) · [第三轮组合验收](docs/release/THIRD_AUDIT_Z_MATRIX.md) · [第四轮产品价值验收](docs/release/FOURTH_AUDIT_W_MATRIX.md)
+
+## 架构收敛
+
+整体架构与业务链路收敛的统一契约、调用点清单和逐项实施记录见架构文档。[收敛实施矩阵](docs/evidence/convergence-implementation-matrix.md) · [产品智能 ADR](docs/contracts/product-intelligence-adr.md) · [用户使用说明](docs/user-guide.md)

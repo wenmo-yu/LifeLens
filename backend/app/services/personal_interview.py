@@ -142,9 +142,6 @@ async def answer_question(
     interview_id: str,
     data: InterviewAnswerInput,
 ) -> InterviewRead:
-    from app.services.personal_model import mark_source_stale
-    from app.services.personal_profile import flag_source_claims
-
     await check_write_scope(db, user_id)
     row = await _owned(db, user_id, interview_id)
     answers = dict(row.answers or {})
@@ -170,12 +167,21 @@ async def answer_question(
 
     previous = answers.get(data.question_id, {})
     if previous.get("answer") and previous["answer"] != answer:
-        # S10：这是答案修正，不是隐私撤回。把派生陈述转为待复核，并标记模型
-        # 成果的来源已过期；已独立确认的目标、决策和职业条目继续保留。
-        await flag_source_claims(db, user_id, f"interview:{row.id}:{data.question_id}")
-        await mark_source_stale(
-            db, user_id, row.id, ("interview_extract",), source_item=data.question_id,
-        )
+        # A1/S10：答案修正是 correct，不是隐私撤回。统一契约在原事务内把派生
+        # Claim/Finding/依赖/模型回执转待复核；独立确认的目标等继续保留。
+        from app.services.intelligence.source_changes import SourceChange, propagate
+
+        source_id = f"{row.id}:{data.question_id}"
+        await propagate(db, SourceChange(
+            owner=user_id, kind="interview_answer", source_id=source_id,
+            change_kind="correct",
+            old_version=str(previous.get("revision", 1)),
+            new_version=str(int(previous.get("revision", 1)) + 1),
+            refs=(f"interview_answer:{source_id}:{previous.get('revision', 1)}",),
+            source_prefix=f"interview:{row.id}:{data.question_id}",
+            source_item=data.question_id,
+            reason="访谈答案已修正",
+        ))
         await check_write_scope(db, user_id, bump=True)
     answers[data.question_id] = {
         "answer": answer,
@@ -215,30 +221,31 @@ async def set_status(
 async def forget_interview(
     db: AsyncSession, user_id: str, interview_id: str, revision: int,
 ) -> None:
-    from app.services.personal_model import forget_source
-    from app.services.personal_profile import withdraw_source_claims
+    from app.services.intelligence.source_changes import SourceChange, propagate
 
     await check_write_scope(db, user_id)
     row = await _owned(db, user_id, interview_id)
     if row.revision != revision:
         raise InterviewConflict("访谈已更新，请重新读取后再删除")
-    answer_sources = [
-        f"{interview_id}:{question_id}" for question_id in dict.fromkeys([
-            *list((row.answers or {}).keys()),
-            *[item["id"] for item in row.questions],
-        ])
-    ]
+    question_ids = list(dict.fromkeys([
+        *list((row.answers or {}).keys()),
+        *[item["id"] for item in row.questions],
+    ]))
+    # A1 erase：统一契约按精确题目引用清理 Claim/Finding/依赖/模型副本；
+    # 题目正文随访谈删除，不再保留任何可回灌的正文副本。
+    await propagate(db, SourceChange(
+        owner=user_id, kind="interview_answer", source_id=interview_id,
+        change_kind="erase",
+        refs=tuple(f"interview_answer:{interview_id}:{qid}" for qid in question_ids),
+        citation_ids={"interview_answer": [f"{interview_id}:{qid}" for qid in question_ids]},
+        source_prefix=f"interview:{interview_id}",
+        source_item=None,
+        reason="访谈已隐私撤回",
+    ))
     row.deleted_at = row.updated_at = _now()
     row.topic = ""
     row.questions = []
     row.answers = {}
-    await forget_source(db, user_id, interview_id, ("interview_followup", "interview_extract"))
-    await withdraw_source_claims(db, user_id, f"interview:{interview_id}")
-    from app.services.intelligence import findings as finding_service
-
-    await finding_service.invalidate_sources(
-        db, user_id, "interview_answer", answer_sources, "interview_withdrawn",
-    )
 
 
 async def append_followup(

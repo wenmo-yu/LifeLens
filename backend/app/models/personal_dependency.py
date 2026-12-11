@@ -38,6 +38,11 @@ class PersonalDependency(Base):
     child_id: Mapped[str] = mapped_column(String(64))
     child_version: Mapped[str] = mapped_column(String(64))
     edge_kind: Mapped[str] = mapped_column(String(32))
+    # A4: provenance decides whether the absence of input edges is legal.
+    # manual_independent / derived / legacy_unknown (default = legacy_unknown).
+    provenance: Mapped[str] = mapped_column(String(24), default="legacy_unknown", index=True)
+    # support / counter / context - the evidence role this edge carries.
+    role: Mapped[str] = mapped_column(String(16), default="support")
     state: Mapped[str] = mapped_column(String(20), default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -85,24 +85,28 @@ async def recommend(
         raise ValueError("该用途不支持助手候选推荐")
     if not 1 <= limit <= MAX_CANDIDATES:
         raise ValueError("候选数量无效")
-    # Local recall does its own token/bigram scoring; the generic source search
-    # only supplies currently usable, paginated domain material.
-    raw = await personal_tools.search_personal_sources(
-        db, owner,
-        {"query": "", "purpose": purpose, "offset": 0, "limit": personal_tools.MAX_SEARCH},
-        None,
-    )
-    claims = await _claim_details(
-        db, owner,
-        [item for item in raw["items"] if item["source_type"] == "claim"], purpose,
-    )
+    # D1: score the FULL currently-usable candidate pool across bounded pages,
+    # then truncate. An early single-page cut let relevant material outside the
+    # first page never compete. Pages and total pool are explicitly bounded.
+    page_size = personal_tools.MAX_SEARCH
+    max_pool = page_size * 8
+    pool: list[dict] = []
+    for offset in range(0, max_pool, page_size):
+        page = await personal_tools.search_personal_sources(
+            db, owner,
+            {"query": "", "purpose": purpose, "offset": offset, "limit": page_size},
+            None,
+        )
+        pool.extend(page["items"])
+        if not page.get("next_offset"):
+            break
+    claim_items = [item for item in pool if item["source_type"] == "claim"]
+    claims = await _claim_details(db, owner, claim_items, purpose)
     pending = await review.pending_ids(db, owner)
     terms = _terms(query)
     today = date.today()
-    candidates: list[dict] = []
-    seen_text: set[str] = set()
-    per_group: dict[str, int] = {}
-    for item in raw["items"]:
+    scored: list[dict] = []
+    for item in pool:
         kind = item["source_type"]
         identifier = str(item["id"])
         if identifier in pending.get(kind, set()):
@@ -115,41 +119,42 @@ async def recommend(
             if details is None:
                 continue
             text = details["statement"] or text
-            counter = details["superseded"] or bool(details["valid_to"])
+            # D1: counter-evidence comes from a real supersede relation, never
+            # from a validity end date (a time-bounded statement is not a counter).
+            counter = bool(details["superseded"])
             source_refs = details["source_refs"]
             version = item.get("revision")
         else:
             if not await dependency.active(db, owner, kind, identifier):
                 continue
-            counter = kind == "decision" and bool(item.get("valid_to"))
+            counter = False
             source_refs = [f"{kind}:{identifier}"]
             version = item.get("revision")
-        if text in seen_text:
-            continue
         lowered = text.casefold()
         hits = sum(1 for term in terms if term in lowered)
-        score = min(8, hits * 2) + (3 if query.casefold() in lowered else 0)
+        exact = query.casefold() in lowered
+        score = min(8, hits * 2) + (3 if exact else 0)
         score += 2 if counter else 0
         score += 1 if kind in {"goal", "decision"} else 0
         if topic_key and topic_key.casefold() in f"{item.get('label')} {text}".casefold():
             score += 2
         if not terms and kind == "claim":
             score += 1
-        group = f"{kind}:{item.get('label')}"
-        if per_group.get(group, 0) >= 2:
-            continue
-        seen_text.add(text)
-        per_group[group] = per_group.get(group, 0) + 1
-        reasons = []
-        if hits:
+        reasons: list[str] = []
+        if exact:
+            reasons.append("与问题精确匹配")
+        elif hits:
             reasons.append(f"与问题匹配 {hits} 个关键词")
         if counter:
-            reasons.append("包含相反或时间受限的陈述")
+            reasons.append("已被更新的陈述取代，作为反例供核对")
         if kind in {"goal", "decision"}:
             reasons.append("与当前目标或决策相关")
+        if topic_key and topic_key.casefold() in f"{item.get('label')} {text}".casefold():
+            reasons.append("与当前主题相关")
         if not reasons:
-            reasons.append("已确认且与问题同属一个主题")
-        candidates.append({
+            # D1: no fabricated relevance when nothing matched.
+            reasons.append("当前可用来源，与问题未见明确关键词或主题匹配")
+        scored.append({
             "source_type": kind,
             "id": identifier,
             "revision": version,
@@ -166,14 +171,38 @@ async def recommend(
             "score": score,
             "why": reasons,
             "selected": False,
+            # D1: equivalence key for duplicate grouping (semantic text + scope
+            # + source kind). Text equality alone was removed before scoring.
+            "dedupe_key": f"{kind}|{text.strip().casefold()}|{item.get('label')}",
         })
-    # Balanced ordering: exact query hits first, then counter-evidence, then
-    # deterministic id order. Duplicate statements were removed above.
-    candidates.sort(key=lambda item: (
+    # Balanced ordering: exact hits first, then counter-evidence, then id.
+    scored.sort(key=lambda item: (
         -item["score"], not item["counter_evidence"],
         item["source_type"], item["id"],
     ))
+    # D1: deduplicate AFTER scoring, keeping the whole duplicate group visible
+    # via duplicate_group so equally-valid sources of different origin/scope are
+    # not silently dropped. Group cap still keeps the result bounded/balanced.
+    candidates: list[dict] = []
+    group_members: dict[str, list[str]] = {}
+    for item in scored:
+        group_members.setdefault(item["dedupe_key"], []).append(item["id"])
+    per_group: dict[str, int] = {}
+    seen_groups: set[str] = set()
+    for item in scored:
+        key = item["dedupe_key"]
+        if key in seen_groups:
+            continue
+        group = f"{item['source_type']}:{item.get('label')}"
+        if per_group.get(group, 0) >= 2:
+            continue
+        item["duplicate_group"] = group_members.get(key, [item["id"]])
+        seen_groups.add(key)
+        per_group[group] = per_group.get(group, 0) + 1
+        candidates.append(item)
     selected = candidates[:limit]
+    for item in selected:
+        item.pop("dedupe_key", None)
     by_kind: dict[str, list[str]] = {}
     versions: dict[str, int] = {}
     for item in selected:

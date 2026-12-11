@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.llm.provider import ModelUnavailable, json_messages
 from app.models.personal_planning import PersonalDecisionModelTask as Task
+from app.models.personal_planning import PersonalPlan
 from app.models.personal_profile import (
     PersonalClaimVersion,
     PersonalImportBatch,
@@ -961,6 +962,63 @@ async def recover(db: AsyncSession, actor: Principal, task_id: str) -> dict:
     return state
 
 
+async def mark_source_stale_for_change(
+    db: AsyncSession, owner: str, kind: str, source_id: str, *,
+    source_item: str | None = None,
+) -> int:
+    """Correct/reclassify: mark ModelTask applied targets stale (never delete)."""
+    operations = {
+        "record": ("record_extract", "interview_extract"),
+        "import_item": ("import_extract",),
+        "interview_answer": ("interview_extract",),
+        "import_batch": ("import_extract",),
+    }.get(kind, ())
+    if not operations:
+        return 0
+    # Interview source ids are "<interview>:<question>"; the ModelTask receipt
+    # stores only the question id as source_item.
+    item = source_item
+    task_source_id = source_id
+    if kind == "interview_answer" and ":" in source_id:
+        interview_id, question_id = source_id.split(":", 1)
+        task_source_id = interview_id  # ModelTask.decision_id is the interview
+        if item is None:
+            item = question_id
+    return await mark_source_stale(db, owner, task_source_id, operations, source_item=item)
+
+
+async def forget_source_for_change(
+    db: AsyncSession, owner: str, kind: str, source_id: str, refs: list[str],
+) -> int:
+    """Erase (A1) a source across legacy ModelTask receipts and redactable runs.
+
+    This adapts the existing ModelTask/receipt cleanup to the unified change
+    contract; it does not create a second authority. Returns the number of
+    task operations touched for body-free receipts.
+    """
+    operations = {
+        "record": ("record_extract",),
+        "import_item": ("import_extract",),
+        "interview_answer": ("interview_extract", "interview_followup"),
+        "import_batch": ("import_extract",),
+    }.get(kind, ())
+    touched = 0
+    if operations:
+        result = await forget_source(db, owner, source_id, operations)
+        touched += int(result or 0)
+    fields = {
+        "record": "record_ids",
+        "import_item": "record_ids",
+        "interview_answer": "record_ids",
+        "import_batch": "record_ids",
+        "review_feedback": "record_ids",
+    }
+    field = fields.get(kind)
+    if field:
+        await forget_recoverable_source(db, owner, field, source_id)
+    return touched
+
+
 async def forget_recoverable_source(
     db: AsyncSession, owner: str, selection_field: str, source_id: str | set[str],
 ) -> None:
@@ -1089,6 +1147,42 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
         ))
     if draft.feasibility != "feasible":
         raise Conflict("账本或目标已变化，请重新校验方案")
+    # D3: a model-tasks plan adoption carries the same exact input dependency
+    # set as the assistant path. Goals and the capacity/ledger revisions are
+    # registered as required inputs, so later changes put the draft to review.
+    from app.services import personal_dependency as dependency
+
+    inputs: list[dict] = []
+    for goal_id, revision in (data.result.revisions.goal_revisions or {}).items():
+        await dependency.register(
+            db, actor.user_id, "goal", str(goal_id), revision,
+            "plan", draft.id, draft.revision, "analysis_input",
+        )
+        inputs.append({"kind": "goal", "source_id": str(goal_id), "source_version": str(revision)})
+    for kind, version in (
+        ("capacity", data.result.revisions.capacity_revision),
+        ("ledger", data.result.revisions.ledger_revision),
+    ):
+        await dependency.register(
+            db, actor.user_id, kind, str(selection.week), version,
+            "plan", draft.id, draft.revision, "analysis_input",
+        )
+        inputs.append({
+            "kind": kind, "source_id": str(selection.week), "source_version": str(version),
+        })
+    stored_plan = await db.get(PersonalPlan, draft.id, populate_existing=True)
+    if stored_plan is not None:
+        stored_plan.input_revision_set = {
+            **(stored_plan.input_revision_set or {}),
+            "evidence_refs": inputs,
+            "provenance": "derived" if inputs else "manual_independent",
+            "advice": {
+                "manifest_fingerprint": task.authorization.get("fingerprint"),
+                "statement": "模型方案采纳为可编辑草稿",
+                "limitations": ["需用户显式校验账本后才能激活"],
+                "pipeline": "model-task-plan-adoption-1",
+            },
+        }
     task.status = "applied"
     task.authorization = {
         key: value for key, value in task.authorization.items() if key != "saved_result"
@@ -1357,6 +1451,18 @@ async def adopt_extraction(
             await _unified_ref(db, actor.user_id, selection, source_id, category)
             if cognitive else None
         )
+        if cognitive and ref is None:
+            # C1: a cognitive candidate whose exact source can no longer be
+            # verified must NOT fall back to the legacy direct-write path.
+            # Silently creating a Claim here would fabricate evidence-backed
+            # status; reject the candidate with a body-free receipt instead.
+            receipts[entry.index] = {
+                "kind": "candidate", "id": None, "approval_status": "rejected",
+                "source_item": source_id, "index": entry.index,
+                "approval_digest": digests[entry.index],
+                "error": "source_unavailable",
+            }
+            continue
         if ref is not None:
             created = await finding_service.create(
                 db, actor.user_id, refs=[ref], statement=entry.text.strip(),

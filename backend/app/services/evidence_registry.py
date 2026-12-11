@@ -35,6 +35,7 @@ PREFIXES = (
     "chat_message:",
     "chat_insight:",
     "interview_answer:",
+    "review_feedback:",
     "finding:",
 )
 _BUSINESS = {"assistant", "planning", "review", "export", "model_self_evidence"}
@@ -65,11 +66,19 @@ async def resolve(db, owner: str, reference: str, use: object | None = None) -> 
         result = await _interview(db, owner, identifier)
     elif kind == "chat_message":
         result = await _chat_message(db, owner, identifier)
+    elif kind == "review_feedback":
+        result = await _review_feedback(db, owner, identifier)
     else:
         raise LookupError("该来源类型尚未提供只读解析器")
     allowed = result.get("evidence_allowed", False)
-    if action in _BUSINESS and not allowed:
-        result["excerpt"] = ""
+    if action in _BUSINESS:
+        if not allowed:
+            result["excerpt"] = ""
+        # A3: current-use actions never consume a retained historical version.
+        if result.get("is_current") is False:
+            result["excerpt"] = ""
+            result["evidence_allowed"] = False
+            result["status"] = "historical"
     return result
 
 
@@ -195,11 +204,16 @@ async def _finding(db, owner: str, identifier: str) -> dict:
 
     for item in citations.scalars().all():
         try:
+            # A3: bind the exact identity_revision recorded with the citation.
+            # A historical version must never be authorised by the entity's
+            # *current* state; source_refs checks owner, deletion, version and
+            # identity under one gate and refuses to return text on mismatch.
             resolved = await source_refs.resolve(db, owner, {
                 "kind": item.source_kind, "source_id": item.source_id,
                 "source_version": item.source_version,
                 "span_start": item.span_start, "span_end": item.span_end,
                 "span_hash": item.span_hash, "subject": item.subject,
+                "identity_revision": item.identity_revision,
             })
         except (source_refs.RefError, ValueError, KeyError, TypeError):
             continue
@@ -281,6 +295,7 @@ async def _record(db, owner: str, identifier: str) -> dict:
         "excerpt": _short(item.body),
         "source_note": getattr(item, "source_note", None),
         "allowed_purposes": [],
+        "is_current": wanted == row.revision,
     }
 
 
@@ -317,6 +332,7 @@ async def _claim(db, owner: str, identifier: str) -> dict:
         "level": "self_report",
         "excerpt": _short(item.context_excerpt or profile._excerpt(item.value)),
         "allowed_purposes": list(row.allowed_purposes or []),
+        "is_current": item.known_to is None,
     }
 
 
@@ -392,4 +408,56 @@ async def _interview(db, owner: str, identifier: str) -> dict:
         "level": "self_report",
         "excerpt": _short(str(answer["answer"])),
         "allowed_purposes": [],
+    }
+
+
+async def _review_feedback(db, owner: str, identifier: str) -> dict:
+    """A review feedback revision is an exact, user-authored source (A3/D4)."""
+
+    from sqlalchemy import select
+
+    from app.models.personal_reflection import PersonalReviewFeedback
+    from app.services.intelligence import source_refs
+
+    feedback_id, _, version = identifier.partition(":")
+    if not feedback_id:
+        raise LookupError("复盘反馈引用不完整")
+    query = select(PersonalReviewFeedback).where(
+        PersonalReviewFeedback.user_id == owner,
+        PersonalReviewFeedback.feedback_id == feedback_id,
+        PersonalReviewFeedback.deleted_at.is_(None),
+    )
+    if version.isdecimal():
+        query = query.where(PersonalReviewFeedback.revision == int(version))
+    row = await db.scalar(query.order_by(PersonalReviewFeedback.revision.desc()))
+    if row is None:
+        raise LookupError("复盘反馈不存在或已撤回")
+    text = row.reason
+    try:
+        resolved = await source_refs.resolve(db, owner, {
+            "kind": "review_feedback", "source_id": feedback_id,
+            "source_version": str(row.revision),
+            "span_start": 0, "span_end": len(text),
+            "span_hash": source_refs.span_hash(text, 0, len(text)),
+            "subject": "self",
+        })
+    except (source_refs.RefError, ValueError, KeyError, TypeError) as exc:
+        raise LookupError("复盘反馈引用无效") from exc
+    return {
+        "kind": "review_feedback",
+        "source_id": feedback_id,
+        "source_version": resolved["source_version"],
+        "owner": owner,
+        "subject": "self",
+        "evidence_allowed": True,
+        "subject_allowed": True,
+        "observed_at": row.created_at,
+        "known_at": row.created_at,
+        "purpose": "self",
+        "privacy_scope": "personal",
+        "status": "active",
+        "level": "self_report",
+        "excerpt": _short(text),
+        "allowed_purposes": [],
+        "is_current": resolved.get("is_current", True),
     }

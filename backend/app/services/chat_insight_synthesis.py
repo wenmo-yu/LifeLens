@@ -47,7 +47,7 @@ async def synthesize_topic(db: AsyncSession, owner: str, topic_key: str) -> dict
     legacy cognition is produced. A single illegal citation rejects the whole
     summary.
     """
-    from app.models.personal_finding import PersonalTopic, TopicMembership
+    from app.models.personal_finding import PersonalTopic
     from app.services.intelligence import findings as kernel
     from app.services.intelligence import source_refs as refs
 
@@ -134,41 +134,37 @@ async def synthesize_topic(db: AsyncSession, owner: str, topic_key: str) -> dict
         + (f"和 {len(counter)} 条反例" if counter else "")
         + "；不是人格判断，不代表跨场景稳定规律，适用范围待确认。"
     )
-    created = await kernel.create(
-        db, owner,
-        refs=[{
+    # E3: the legacy reader supplies historical ChatInsight evidence, but
+    # publication goes through the single synthesis handler. No second Finding
+    # or TopicMembership write path is kept here.
+    from app.services.intelligence import synthesis as unified_synthesis
+
+    def as_ref(item: dict) -> dict:
+        return {
             "kind": item["source_kind"], "source_id": item["source_id"],
             "source_version": item["source_version"],
             "span_start": item["span_start"], "span_end": item["span_end"],
-            "span_hash": item["span_hash"], "subject": "self",
-            "role": item["role"], "identity_revision": item.get("identity_revision"),
+            "span_hash": item["span_hash"], "subject": "self", "role": item["role"],
+            "identity_revision": item.get("identity_revision"),
             "category": "reflection", "modality": "assertion",
-        } for item in evidence],
-        statement=statement[:700], category="reflection", modality="assertion",
-        quality_state="experimental", effect_key=identity,
-    )
-    from app.models.personal_finding import PersonalFindingVersion
+        }
 
-    version = await db.get(
-        PersonalFindingVersion,
-        (created["finding_id"], created["revision"]),
+    manifest = {
+        "topic_id": topic.topic_id,
+        "support": [as_ref(item) for item in evidence if item["role"] == "support"],
+        "counter": [as_ref(item) for item in evidence if item["role"] == "counter"],
+        "independent": True,
+    }
+    published = await unified_synthesis._store_observation(
+        db, owner, manifest, statement[:700], level="observation",
+        limitation=limitation, questions=[],
+        pipeline=unified_synthesis.LOCAL_PIPELINE,
+        effect_key=identity,
     )
-    if version is not None:
-        version.limitation = limitation
-    seen: set[tuple[str, int, str]] = set()
-    for item in evidence:
-        key = (created["finding_id"], created["revision"], item["role"])
-        if key in seen:
-            continue
-        seen.add(key)
-        db.add(TopicMembership(
-            id=str(uuid4()), topic_id=topic.topic_id,
-            finding_id=created["finding_id"], finding_revision=created["revision"],
-            relation=item["role"], stance=None, review_state="pending", revision=1,
-        ))
-    await db.flush()
-    return {"status": "created", "id": created["finding_id"], "level": "observation",
-            "evidence_count": len(support), "counter_count": len(counter)}
+    return {
+        "status": published["status"], "id": published["id"], "level": "observation",
+        "evidence_count": len(support), "counter_count": len(counter),
+    }
 
 
 async def synthesize_page(db: AsyncSession, owner: str, offset: int, limit: int) -> dict:

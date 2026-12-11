@@ -10,14 +10,13 @@ body; fees are settled honestly and no failed call is retried automatically.
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.llm.provider import ModelUnavailable, json_messages
+from app.llm.provider import ModelUnavailable
 from app.models.intelligence_job import (
     IntelligenceAttempt,
     IntelligenceCoverage,
@@ -26,7 +25,7 @@ from app.models.intelligence_job import (
 )
 from app.runtime.store import StaleInput, check_write_scope
 from app.services import personal_decision_model as gateway
-from app.services.intelligence import analysis, extraction, findings
+from app.services.intelligence import analysis, extraction, findings, outbound, synthesis
 from app.services.intelligence import source_refs as refs
 
 LEASE_TTL = timedelta(minutes=3)
@@ -36,6 +35,19 @@ TERMINAL_UNIT = {"completed", "failed", "unknown", "expired", "cancelled", "insu
 
 class WorkerError(ValueError):
     pass
+
+
+def _render_spec(job: IntelligenceJob) -> tuple[str, dict]:
+    """Prompt/schema for this job's operation handler (B1)."""
+    if job.operation == "synthesis":
+        return synthesis.SYSTEM_PROMPT, synthesis.SCHEMA
+    return extraction.SYSTEM_PROMPT, {
+        "type": "object",
+        "properties": {
+            "candidates": {"type": "array"},
+            "abstentions": {"type": "array"},
+        },
+    }
 
 
 def _now() -> datetime:
@@ -128,6 +140,9 @@ async def _claim(db: AsyncSession) -> dict | None:
         .join(IntelligenceJob, IntelligenceJob.id == IntelligenceUnit.job_id)
         .where(
             IntelligenceUnit.status == "queued",
+            # B3: only units bound to the job's current authorisation revision
+            # may dispatch; a stale unit from a re-authorised manifest is dead.
+            IntelligenceUnit.authorized_revision == IntelligenceJob.revision,
             IntelligenceJob.execution_state.in_(("queued", "running")),
             IntelligenceJob.level.in_(analysis.DISPATCHABLE_LEVELS),
         )
@@ -138,6 +153,8 @@ async def _claim(db: AsyncSession) -> dict | None:
         return None
     job = await db.get(IntelligenceJob, unit.job_id, populate_existing=True)
     if job is None or job.execution_state not in ("queued", "running"):
+        return None
+    if unit.authorized_revision != job.revision:
         return None
 
     spent = await db.scalar(
@@ -207,7 +224,9 @@ async def _claim(db: AsyncSession) -> dict | None:
     payload_items = []
     try:
         for index, ref in enumerate(unit.target_refs):
-            resolved = await refs.resolve(db, unit.user_id, ref)
+            # Outbound model context may never consume a retained historical
+            # version; a corrected source aborts dispatch (A3).
+            resolved = await refs.resolve(db, unit.user_id, ref, require_current=True)
             text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
             input_id = str(ref.get("input_id") or index)
             payload_items.append({
@@ -224,17 +243,12 @@ async def _claim(db: AsyncSession) -> dict | None:
         attempt.error_code, attempt.finished_at = "source_unavailable", _now()
         await db.flush()
         return None
-    payload = json_messages(
-        extraction.SYSTEM_PROMPT,
-        json.dumps(payload_items, ensure_ascii=False),
-        {
-            "type": "object",
-            "properties": {
-                "candidates": {"type": "array"},
-                "abstentions": {"type": "array"},
-            },
-        },
-    )
+    # B2: one renderer produces the frozen outbound payload. Redaction is
+    # applied here (not only in a preview), and the digest binds exactly what is
+    # sent; the attempt records the same digest via payload_hash.
+    prompt, schema = _render_spec(job)
+    rendered = outbound.render(prompt, payload_items, schema=schema)
+    payload = rendered.messages
     # Dispatch receipt: from here on the call is "sent" and its outcome is
     # unknown until settle. Lease recovery must not retry it as an unsent claim.
     attempt.dispatch_state = "sent"
@@ -243,10 +257,13 @@ async def _claim(db: AsyncSession) -> dict | None:
     return {
         "unit_id": unit.id, "job_id": job.id, "attempt_id": attempt.id,
         "owner": unit.user_id, "fence": fence, "lease": lease,
-        "job_revision": job.revision,
+        "job_revision": job.revision, "unit_revision": unit.authorized_revision,
+        "unit_refs": unit.target_refs,
         "target": live_target, "payload": payload, "refs": unit.target_refs,
         "level": job.level, "deletion_epoch": job.deletion_epoch,
-        "coverage_key": unit.coverage_key,
+        "coverage_key": unit.coverage_key, "operation": job.operation,
+        "payload_digest": rendered.digest,
+        "redaction_map": rendered.redaction_map,
     }
 
 
@@ -261,7 +278,7 @@ async def process_one(factory) -> bool:
         return False
 
     async def before_dispatch() -> None:
-        """Re-check send authority in a fresh transaction, immediately before egress."""
+        """Re-check send authority and the frozen payload immediately before egress."""
         async with factory.begin() as db:
             current = await db.get(IntelligenceJob, call["job_id"], populate_existing=True)
             if current is None:
@@ -271,6 +288,42 @@ async def process_one(factory) -> bool:
             )
             if verdict is not None:
                 raise StaleInput(verdict)
+            # B3: the unit must still belong to this authorisation revision and
+            # its refs must be a subset of the job's frozen target set.
+            live_unit = await db.get(IntelligenceUnit, call["unit_id"])
+            frozen_refs = (current.target_snapshot or {}).get("target_refs") or []
+            frozen_keys = {
+                (r.get("kind"), r.get("source_id"), r.get("source_version"),
+                 r.get("span_start"), r.get("span_end"))
+                for r in frozen_refs
+            }
+            if (
+                live_unit is None
+                or live_unit.authorized_revision != current.revision
+                or live_unit.lease_id != call["lease"]
+                or any(
+                    (r.get("kind"), r.get("source_id"), r.get("source_version"),
+                     r.get("span_start"), r.get("span_end")) not in frozen_keys
+                    for r in call["unit_refs"]
+                )
+            ):
+                raise StaleInput("unit_revision_or_refs_changed")
+            # B2: re-resolve and re-render the exact authorised text under the
+            # current gate; if bytes differ from the frozen digest, do not send.
+            live_items = []
+            try:
+                for index, ref in enumerate(call["refs"]):
+                    resolved = await refs.resolve(db, call["owner"], ref, require_current=True)
+                    live_items.append({
+                        "input_id": str(ref.get("input_id") or index),
+                        "text": resolved["text"][resolved["span_start"]:resolved["span_end"]],
+                    })
+            except (refs.RefError, ValueError, KeyError, TypeError) as exc:
+                raise StaleInput("source_unavailable_before_dispatch") from exc
+            prompt, schema = _render_spec(current)
+            live_rendered = outbound.render(prompt, live_items, schema=schema)
+            if live_rendered.digest != call["payload_digest"]:
+                raise StaleInput("payload_changed_before_dispatch")
 
     output = None
     usage: dict = {}
@@ -285,12 +338,17 @@ async def process_one(factory) -> bool:
         )
         output = result
     except StaleInput:
-        # Authority changed before egress: release the unsent hold without a retry.
+        # before_dispatch runs before the HTTP call: nothing actually left the
+        # device, so release the hold as cancelled (never charge an unsent call).
         async with factory.begin() as db:
             attempt = await db.get(IntelligenceAttempt, call["attempt_id"], populate_existing=True)
-            if attempt is not None and attempt.billing_state == "held":
+            unit = await db.get(IntelligenceUnit, call["unit_id"], populate_existing=True)
+            if attempt is not None:
                 attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
                 attempt.error_code, attempt.finished_at = "authorization_revoked", _now()
+            if unit is not None and unit.lease_id == call["lease"]:
+                unit.status = "needs_reauthorize"
+                unit.lease_id, unit.lease_until = None, None
         return False
     except ModelUnavailable as exc:
         error = "模型没有返回可核对结果"
@@ -353,6 +411,7 @@ async def _settle(
         unit.lease_id != call["lease"] or unit.fence != call["fence"]
         or job.deletion_epoch != call["deletion_epoch"]
         or job.revision != call["job_revision"]
+        or unit.authorized_revision != job.revision
         or job.execution_state != "running"
         or attempt.dispatch_state != "sent"
     )
@@ -386,7 +445,15 @@ async def _settle(
     # same transaction as the attempt/coverage receipts.
     published = 0
     validated = None
-    if output is not None and not error:
+    if output is not None and not error and call.get("operation") == "synthesis":
+        # B1: synthesis operation validates against its frozen manifest subset
+        # and stores only model-adopted evidence, never the whole snapshot.
+        try:
+            result = await synthesis.publish_from_job(db, owner, job, unit, output)
+            published = 1 if result.get("status") == "created" else 0
+        except (synthesis.SynthesisError, ValueError, KeyError, TypeError) as exc:
+            error = f"综合输出未通过校验：{str(exc)[:60]}"
+    elif output is not None and not error:
         try:
             validated = await extraction.validate(
                 db, owner, output, call["refs"], level=call["level"]

@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -36,6 +36,26 @@ from app.services.intelligence_capability import (
 PIPELINE = "intelligence-synthesis-1"
 LOCAL_PIPELINE = "intelligence-local-summary-1"
 MIN_INDEPENDENT = 2
+
+# B1: the L3 operation handler shares the extraction worker's authorisation,
+# lease, budget and receipt protocol; only prompt/schema/validation differ.
+SYSTEM_PROMPT = (
+    "只允许使用给定精确证据；不得推断稳定人格、因果或标签。每个支持或反例"
+    "必须给出给定的精确 ID。未找到充分依据时说明不足，不强行得出结论。"
+)
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "statement": {"type": "string"},
+        "level": {"enum": ["observation", "hypothesis"]},
+        "support_ids": {"type": "array", "items": {"type": "string"}},
+        "counter_ids": {"type": "array", "items": {"type": "string"}},
+        "scope": {"type": "object"},
+        "limitations": {"type": "array"},
+        "question_candidates": {"type": "array"},
+    },
+    "required": ["statement", "support_ids", "counter_ids"],
+}
 
 
 class SynthesisError(ValueError):
@@ -102,19 +122,23 @@ async def build_manifest(
             PersonalFindingVersion.user_id == owner,
             PersonalFindingVersion.known_to.is_(None),
             PersonalFindingVersion.rejected.is_(False),
+            # C3: a derived observation/hypothesis is never independent original
+            # evidence for a later synthesis; only source-backed findings are.
+            PersonalFindingVersion.pipeline_version.notin_((PIPELINE, LOCAL_PIPELINE)),
         )
     )
+    # C2: one active-membership authority shared with timeline/interview.
+    from app.services.intelligence import topics as topic_service
+
     members = {
-        (finding_id, revision)
-        for finding_id, revision in (await db.execute(
-            select(TopicMembership.finding_id, TopicMembership.finding_revision)
-            .where(TopicMembership.topic_id == topic.topic_id)
-        )).all()
+        finding_id
+        for finding_id, placed_topic in (await topic_service.active_memberships(db, owner)).items()
+        if placed_topic == topic.topic_id
     }
     evidence: dict[str, dict] = {}
     selected: list[dict] = []
     for finding, version in rows.all():
-        if (finding.id, version.revision) not in members and version.topic_id != topic.topic_id:
+        if finding.id not in members:
             continue
         citations = (await db.scalars(
             select(FindingCitation).where(
@@ -332,11 +356,30 @@ async def synthesize_model(
     limitations = "; ".join(validated["limitations"]) or (
         "基于所选快照；记录覆盖有限，当前适用性待用户确认。"
     )
+    # C3: store ONLY the model-adopted subset, recompute independence on it.
+    # Map model IDs back to the exact frozen ref dicts (no lossy string parsing).
+    ref_by_key = {_manifest_ref_key(item): item for item in (
+        manifest["support"] + manifest["counter"]
+    )}
+    adopted = {
+        "topic_id": manifest["topic_id"],
+        "support": [ref_by_key[key] for key in validated["support_ids"] if key in ref_by_key],
+        "counter": [ref_by_key[key] for key in validated["counter_ids"] if key in ref_by_key],
+    }
+    adopted["independent"] = _independent([
+        {**item, "observed_at": _parse_time(item.get("observed_at"))}
+        for item in adopted["support"]
+    ])
+    level = validated["level"]
+    if level == "observation" and (
+        len(adopted["support"]) < MIN_INDEPENDENT or not adopted["independent"]
+    ):
+        level = "hypothesis"
     digest = hashlib.sha256(
         (validated["statement"] + manifest["manifest_hash"]).encode()
     ).hexdigest()[:16]
     return await _store_observation(
-        db, owner, manifest, validated["statement"], level=validated["level"],
+        db, owner, adopted, validated["statement"], level=level,
         limitation=limitations, questions=validated["questions"],
         pipeline=PIPELINE,
         effect_key=f"synthesis-l3:{manifest['manifest_hash']}:{digest}",
@@ -374,3 +417,204 @@ async def synthesize_page(db: AsyncSession, owner: str, offset: int, limit: int)
         "next_offset": offset + limit if len(items) == limit else None,
         "items": items,
     }
+
+
+# ---------------------------------------------------------------------------
+# B1: L3 synthesis as an operation handler on the shared job/worker protocol.
+# The API no longer calls the provider directly: it creates an authorised job
+# that carries the same Manifest/Grant/fence/budget as extraction.
+# ---------------------------------------------------------------------------
+
+SYNTH_PIPELINE = "m1-extraction-2"  # reuse ledger policy version for the gate
+SYNTH_PROMPT_VERSION = "synthesis-prompt-1"
+SYNTH_SCHEMA_VERSION = "synthesis-schema-1"
+SYNTH_REDACTION = "alias-redact-1"
+SYNTH_BUDGET_DEFAULT = 4000
+SYNTH_JOB_TTL = timedelta(minutes=10)
+
+
+def synthesis_refs(manifest: dict) -> list[dict]:
+    """Exact refs the model is allowed to see, from the frozen manifest."""
+    refs: list[dict] = []
+    for item in [*manifest["support"], *manifest["counter"]]:
+        ref = {key: item.get(key) for key in (
+            "kind", "source_id", "source_version", "span_start", "span_end",
+            "span_hash", "subject", "role", "identity_revision",
+        )}
+        ref["category"] = "reflection"
+        ref["modality"] = "assertion"
+        refs.append(ref)
+    return refs
+
+
+async def authorization_preview(
+    db: AsyncSession, owner: str, topic_id: str, *, target: dict,
+    report: dict | None = None, budget: int = SYNTH_BUDGET_DEFAULT,
+    token_id: str | None = None,
+) -> dict:
+    """Read-only L3 authorisation preview: real bounded payload + recipient.
+
+    No model call and no write. The returned fingerprint is what the user must
+    echo in POST /synthesis to explicitly authorise this exact payload.
+    """
+    from app.runtime.store import DELETION, read_scope
+    from app.services.intelligence import fingerprints as fp
+
+    try:
+        require_capability(target, "L3", report=report)
+    except CapabilityError as exc:
+        raise SynthesisError(str(exc)) from exc
+    manifest = await build_manifest(db, owner, topic_id)
+    refs = synthesis_refs(manifest)
+    recipient = fp.model_fingerprint(target)
+    fingerprint = fp.authorization_fingerprint(
+        owner, target_refs=refs, purpose="self", budget=budget, level="L3",
+        token_id=token_id, recipient=recipient, pipeline_version=SYNTH_PIPELINE,
+        prompt_version=SYNTH_PROMPT_VERSION, schema_version=SYNTH_SCHEMA_VERSION,
+        deletion_epoch=await read_scope(db, owner, DELETION), mode="synthesis",
+    )
+    return {
+        "topic_id": topic_id, "topic_label": manifest["topic_label"],
+        "fingerprint": fingerprint, "recipient": recipient, "budget": budget,
+        "support_count": len(manifest["support"]), "counter_count": len(manifest["counter"]),
+        "findings": manifest["findings"], "is_semantic_synthesis": False,
+        "note": "只读授权预览；实际综合由统一任务队列在授权后执行。",
+    }
+
+
+async def prepare_job(
+    db: AsyncSession, owner: str, topic_id: str, *, target: dict,
+    report: dict | None = None, request_key: str, budget: int = SYNTH_BUDGET_DEFAULT,
+    token_id: str | None = None, expected_fingerprint: str | None = None,
+) -> dict:
+    """Gate, bound and authorise an L3 synthesis without any model call.
+
+    Returns a view of the created IntelligenceJob. The frozen topic manifest is
+    stored in ``target_snapshot['synthesis']`` so the worker's synthesis handler
+    can validate model IDs against the exact snapshot at settle time.
+    """
+    from uuid import uuid4
+
+    from app.models.intelligence_job import IntelligenceJob, IntelligenceUnit
+    from app.runtime.store import DELETION, check_write_scope, read_scope
+    from app.services.intelligence import fingerprints as fp
+    from app.services.intelligence import segment as segmenter
+
+    await check_write_scope(db, owner)
+    try:
+        require_capability(target, "L3", report=report)
+    except CapabilityError as exc:
+        raise SynthesisError(str(exc)) from exc
+    if not 500 <= budget <= 100_000:
+        raise SynthesisError("预算超出允许范围")
+
+    manifest = await build_manifest(db, owner, topic_id)
+    refs = synthesis_refs(manifest)
+    if not refs:
+        raise SynthesisError("没有可综合的精确证据")
+    recipient = fp.model_fingerprint(target)
+    deletion_epoch = await read_scope(db, owner, DELETION)
+    manifest_view = {
+        "topic_id": manifest["topic_id"], "topic_label": manifest["topic_label"],
+        "findings": manifest["findings"],
+        "support_ids": [_manifest_ref_key(item) for item in manifest["support"]],
+        "counter_ids": [_manifest_ref_key(item) for item in manifest["counter"]],
+        "independent": manifest["independent"],
+    }
+    auth_fp = fp.authorization_fingerprint(
+        owner, target_refs=refs, purpose="self", budget=budget, level="L3",
+        token_id=token_id, recipient=recipient, pipeline_version=SYNTH_PIPELINE,
+        prompt_version=SYNTH_PROMPT_VERSION, schema_version=SYNTH_SCHEMA_VERSION,
+        deletion_epoch=deletion_epoch, mode="synthesis",
+    )
+    if expected_fingerprint is not None and expected_fingerprint != auth_fp:
+        raise SynthesisError("授权预览已变化，请重新预览并授权")
+    now = datetime.now(UTC)
+    existing = await db.scalar(
+        select(IntelligenceJob).where(
+            IntelligenceJob.user_id == owner, IntelligenceJob.request_key == request_key
+        )
+    )
+    if existing is not None:
+        return {"job_id": existing.id, "fingerprint": existing.authorization_fingerprint,
+                "replayed": True, "topic_id": topic_id}
+    job = IntelligenceJob(
+        id=str(uuid4()), user_id=owner, request_key=request_key,
+        fingerprint=auth_fp, authorization_fingerprint=auth_fp,
+        level="L3", operation="synthesis", mode="synthesis", purpose="self",
+        target_fingerprint=recipient,
+        target_snapshot={"target_refs": refs, "synthesis": manifest_view,
+                         "manifest_hash": manifest["manifest_hash"]},
+        policy=SYNTH_PIPELINE, prompt_version=SYNTH_PROMPT_VERSION,
+        schema_version=SYNTH_SCHEMA_VERSION, pipeline_version=PIPELINE,
+        selection={"topic_id": topic_id}, manifest_hash=manifest["manifest_hash"],
+        token_id=token_id, authorization_expiry=now + SYNTH_JOB_TTL,
+        deletion_epoch=deletion_epoch, execution_state="queued",
+        review_state="none", billing_state="available", revision=1,
+        budget=budget, created_at=now,
+    )
+    db.add(job)
+    await db.flush()
+    ck = segmenter.coverage_key(
+        owner, target_refs=refs, context_refs=[], level="L3", purpose="self",
+        pipeline_version=SYNTH_PIPELINE, prompt_version=SYNTH_PROMPT_VERSION,
+        schema_version=SYNTH_SCHEMA_VERSION, model_fingerprint=recipient,
+        redaction_policy=SYNTH_REDACTION, mode="synthesis",
+    )
+    db.add(IntelligenceUnit(
+        id=str(uuid4()), job_id=job.id, user_id=owner, position=0,
+        authorized_revision=1, target_refs=refs, context_refs=[],
+        context_hash=ck, coverage_key=ck, reserve_estimate=min(600, budget),
+        status="queued", fence="", created_at=now,
+    ))
+    await db.flush()
+    return {"job_id": job.id, "fingerprint": auth_fp, "replayed": False, "topic_id": topic_id}
+
+
+async def publish_from_job(
+    db: AsyncSession, owner: str, job, unit, output: dict,
+) -> dict:
+    """Settlement handler: validate model IDs against the frozen manifest and store."""
+    snapshot = job.target_snapshot or {}
+    manifest_view = snapshot.get("synthesis") or {}
+    support_ids = set(manifest_view.get("support_ids") or [])
+    counter_ids = set(manifest_view.get("counter_ids") or [])
+    chosen_support = list(dict.fromkeys(output.get("support_ids") or []))
+    chosen_counter = list(dict.fromkeys(output.get("counter_ids") or []))
+    if not set(chosen_support) <= support_ids or not set(chosen_counter) <= counter_ids:
+        raise SynthesisError("综合引用了快照外或角色错误的证据")
+    if not chosen_support:
+        raise SynthesisError("综合观察缺少支持证据")
+    statement = str(output.get("statement") or "").strip()
+    if not statement or len(statement) > 1200:
+        raise SynthesisError("综合陈述无效")
+    level = output.get("level", "hypothesis")
+    if level not in ("observation", "hypothesis"):
+        level = "hypothesis"
+    # Independent is recomputed on the ACTUALLY adopted support subset. Map
+    # IDs back to exact frozen ref dicts; never lose subject/span via a string.
+    ref_by_key = {_manifest_ref_key(item): item for item in snapshot.get("target_refs", [])}
+    adopted_support = [ref_by_key[key] for key in chosen_support if key in ref_by_key]
+    adopted_counter = [ref_by_key[key] for key in chosen_counter if key in ref_by_key]
+    independent = _independent([
+        {**item, "observed_at": _parse_time(item.get("observed_at"))}
+        for item in adopted_support
+    ])
+    if level == "observation" and (len(chosen_support) < MIN_INDEPENDENT or not independent):
+        level = "hypothesis"
+    manifest = {
+        "topic_id": manifest_view.get("topic_id"),
+        "manifest_hash": snapshot.get("manifest_hash"),
+        # Only the model-adopted subset is stored; never the whole manifest.
+        "support": adopted_support,
+        "counter": adopted_counter,
+        "independent": independent,
+    }
+    limitations = [str(item) for item in (output.get("limitations") or [])][:5]
+    return await _store_observation(
+        db, owner, manifest, statement, level=level,
+        limitation="; ".join(limitations) or "基于所选快照；当前适用性待用户确认。",
+        questions=[str(item) for item in (output.get("question_candidates") or [])][:5],
+        pipeline=PIPELINE,
+        effect_key=f"synthesis-job:{job.id}:{unit.id}",
+    )

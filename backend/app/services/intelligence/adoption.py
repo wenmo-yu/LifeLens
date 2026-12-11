@@ -221,24 +221,33 @@ async def confirm_finding(
     # re-reviews can re-verify the exact evidence at the current revision.
     from uuid import uuid4
 
-    old_citations = await db.scalars(
-        select(FindingCitation).where(
-            FindingCitation.finding_id == finding.id,
-            FindingCitation.finding_revision == version.revision,
-            FindingCitation.state == "active",
+    # C1: an independent new self-report is a NEW statement grounded in the
+    # user's fresh confirmation, not an edit of the old citations. It carries
+    # no inherited evidence; the link to the old finding is audit-only.
+    if edit_mode != "independent_self_report":
+        old_citations = await db.scalars(
+            select(FindingCitation).where(
+                FindingCitation.finding_id == finding.id,
+                FindingCitation.finding_revision == version.revision,
+                FindingCitation.state == "active",
+            )
         )
-    )
-    for citation in old_citations.all():
-        db.add(FindingCitation(
-            id=str(uuid4()), user_id=owner,
-            finding_id=finding.id, finding_revision=next_revision,
-            source_kind=citation.source_kind, source_id=citation.source_id,
-            source_version=citation.source_version, origin_hint=citation.origin_hint,
-            span_start=citation.span_start, span_end=citation.span_end,
-            span_hash=citation.span_hash, subject=citation.subject,
-            role=citation.role, identity_revision=citation.identity_revision,
-            observed_at=citation.observed_at, ref_key=citation.ref_key, state="active",
-        ))
+        for citation in old_citations.all():
+            db.add(FindingCitation(
+                id=str(uuid4()), user_id=owner,
+                finding_id=finding.id, finding_revision=next_revision,
+                source_kind=citation.source_kind, source_id=citation.source_id,
+                source_version=citation.source_version, origin_hint=citation.origin_hint,
+                span_start=citation.span_start, span_end=citation.span_end,
+                span_hash=citation.span_hash, subject=citation.subject,
+                role=citation.role, identity_revision=citation.identity_revision,
+                observed_at=citation.observed_at, ref_key=citation.ref_key, state="active",
+            ))
+    else:
+        review_version.evidence_revision = version.evidence_revision + 1
+        review_version.limitation = (
+            (version.limitation or "") + "；用户独立新自述，不继承原发现证据。"
+        ).strip("；")
 
     finding.current_revision = next_revision
     finding.updated_at = now
@@ -278,9 +287,10 @@ async def confirm_finding(
     if extra_source_refs:
         source_refs = [*source_refs, *extra_source_refs]
     if edit_mode == "independent_self_report":
-        # User edited beyond the same meaning: this is a NEW self-report grounded
-        # in its own confirmation, not a fabricated edit of the old chat evidence.
-        source_refs = [f"finding:{finding.id}:{next_revision}", "manual:confirmation"]
+        # C1: a new independent self-report has its own manual source. It keeps
+        # an audit link to the finding id but neither reuses the finding ref as
+        # evidence nor registers the old originals as support dependencies.
+        source_refs = [f"manual:independent_self_report:{finding.id}"]
         subject_key = f"custom.finding.self_report.{finding.id}"
 
     if decision == "confirm":
@@ -303,12 +313,13 @@ async def confirm_finding(
         finding.claim_id = claim_id
         finding.status = "confirmed"
         result_status = "confirmed"
-        for item in verified:
-            await dependency.register(
-                db, owner,
-                item["kind"], item["source_id"], item["source_version"],
-                "claim", claim_id, claim_version, "source_support",
-            )
+        if edit_mode != "independent_self_report":
+            for item in verified:
+                await dependency.register(
+                    db, owner,
+                    item["kind"], item["source_id"], item["source_version"],
+                    "claim", claim_id, claim_version, "source_support",
+                )
     elif decision in ("reject", "withdraw"):
         # A rejected/withdrawn finding must not leave a claim that still cites it
         # as current authority. Close the claim fragments it projected.

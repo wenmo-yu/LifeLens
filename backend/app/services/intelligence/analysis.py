@@ -35,7 +35,9 @@ JOB_TTL = timedelta(minutes=10)
 DEFAULT_BUDGET = 4000
 # L0 is manual-only: selecting exact source spans and confirming by the user.
 # It never dispatches to an external model.
-DISPATCHABLE_LEVELS = {"L1", "L2"}
+# L3 synthesis jobs are dispatchable only through the shared worker, and still
+# gated by a matching L3 capability report in verify_dispatch_live (fail-closed).
+DISPATCHABLE_LEVELS = {"L1", "L2", "L3"}
 
 
 class AnalysisError(ValueError):
@@ -261,6 +263,17 @@ async def authorize(
     )
     db.add(job)
     await db.flush()
+    await _create_units(db, owner, job, current, now, revision=1)
+    result = _job_view(job)
+    result["excluded"] = current.get("excluded", [])
+    return result
+
+
+async def _create_units(
+    db: AsyncSession, owner: str, job: IntelligenceJob, current: dict,
+    now, *, revision: int,
+) -> None:
+    """Create one immutable unit set bound to an authorisation revision (B3)."""
     for position, segment in enumerate(current["segments"]):
         refs = segment["refs"]
         ck = segmenter.coverage_key(
@@ -272,6 +285,7 @@ async def authorize(
         )
         db.add(IntelligenceUnit(
             id=str(uuid4()), job_id=job.id, user_id=owner, position=position,
+            authorized_revision=revision,
             target_refs=refs, context_refs=[], context_hash=ck, coverage_key=ck,
             group_key=segment["group_key"],
             reserve_estimate=segment.get("reserve_estimate", min(600, current["budget"])),
@@ -285,9 +299,6 @@ async def authorize(
             fence="", created_at=now,
         ))
     await db.flush()
-    result = _job_view(job)
-    result["excluded"] = current.get("excluded", [])
-    return result
 
 
 def verify_dispatch(
@@ -436,14 +447,22 @@ async def reauthorize_job(
     job.revision += 1
     job.review_state = "none"
     job.billing_state = "available"
+    # B3: never reuse an old unit's target_refs under a new authorisation. Void
+    # every not-yet-settled unit of the old revision, then create a fresh frozen
+    # unit set from the new preview. Settled/completed units keep their history
+    # and cost receipts untouched.
     await db.execute(
         update(IntelligenceUnit)
         .where(
             IntelligenceUnit.job_id == job.id,
-            IntelligenceUnit.status.in_(("queued", "paused", "expired", "needs_reauthorize")),
+            IntelligenceUnit.authorized_revision < job.revision,
+            IntelligenceUnit.status.in_((
+                "queued", "paused", "expired", "needs_reauthorize", "leased",
+            )),
         )
-        .values(status="queued", lease_id=None, lease_until=None, fence="")
+        .values(status="superseded", lease_id=None, lease_until=None, fence="")
     )
+    await _create_units(db, owner, job, current, now, revision=job.revision)
     await db.flush()
     result = _job_view(job)
     result["excluded"] = current.get("excluded", [])

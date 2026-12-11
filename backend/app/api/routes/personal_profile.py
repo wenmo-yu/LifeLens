@@ -25,7 +25,9 @@ Auth = Annotated[str | None, Header()]
 
 
 def _error(exc: Exception) -> HTTPException:
-    return HTTPException(404 if isinstance(exc, LookupError) else 409, str(exc))
+    from app.api.errors import api_error
+
+    return api_error(exc)
 
 
 @router.get("/claims", response_model=list[ClaimRead])

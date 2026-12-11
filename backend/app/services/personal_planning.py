@@ -1192,7 +1192,12 @@ async def update_draft(db: AsyncSession, user_id: str, data: PlanDraftUpdate) ->
         status="draft",
         goal_ids=list(dict.fromkeys(data.goal_ids)),
         actions=actions,
-        input_revision_set=data.revisions.model_dump(),
+        # D3: a new draft version inherits the evidence dependencies of the
+        # version it revises; editing may not silently drop invalidation limits.
+        input_revision_set={
+            **data.revisions.model_dump(),
+            "evidence_refs": (current.input_revision_set or {}).get("evidence_refs", []),
+        },
         feasibility=feasibility,
         created_at=_now(),
     )
@@ -1244,7 +1249,12 @@ async def _commit_activation(db: AsyncSession, row: PersonalPlan, revisions: Pla
     row.status = "active"
     row.was_activated = True
     row.feasibility = "feasible"
-    row.input_revision_set = revisions.model_dump()
+    # D3: activation keeps the evidence dependency set; it is not a chance to
+    # forget why the draft was constrained.
+    row.input_revision_set = {
+        **revisions.model_dump(),
+        "evidence_refs": (row.input_revision_set or {}).get("evidence_refs", []),
+    }
     await db.flush()
 
 
@@ -1255,7 +1265,12 @@ async def activate(db: AsyncSession, user_id: str, data: PlanActivate) -> PlanRe
         raise LookupError("找不到该计划版本")
     if row.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
-    evidence = (row.input_revision_set or {}).get("evidence_refs") or []
+    inputs = row.input_revision_set or {}
+    evidence = inputs.get("evidence_refs") or []
+    if inputs.get("provenance") == "derived" and not evidence:
+        # D3: a plan declared as derived from advice but carrying no input
+        # dependencies is ungrounded; do not let an editing path launder it.
+        raise PlanConflict("派生计划缺少认知依据，请重新从建议采纳")
     if evidence:
         from app.services import personal_dependency as dependency
 
@@ -1514,7 +1529,12 @@ async def adopt_career_learning(
         status="draft",
         goal_ids=list(row.goal_ids),
         actions=actions,
-        input_revision_set=data.revisions.model_dump(),
+        # D3: a career-learning adoption revises the same plan lineage and must
+        # preserve the evidence constraints already attached to it.
+        input_revision_set={
+            **data.revisions.model_dump(),
+            "evidence_refs": (row.input_revision_set or {}).get("evidence_refs", []),
+        },
         feasibility=feasibility,
         created_at=_now(),
     )

@@ -57,9 +57,9 @@ router = APIRouter(
 
 
 def _error(exc: Exception) -> HTTPException:
-    if isinstance(exc, LookupError):
-        return HTTPException(404, str(exc))
-    return HTTPException(409, str(exc))
+    from app.api.errors import api_error
+
+    return api_error(exc)
 
 
 @router.post("/findings/manual", status_code=201, response_model=FindingRead)
@@ -270,6 +270,32 @@ async def list_synthesis(
     return await synthesis_service.synthesize_page(db, owner, offset, limit)
 
 
+@router.post("/synthesis/prepare")
+async def prepare_synthesis(
+    payload: SynthesisIn, db: Session, authorization: Auth = None,
+):
+    """Read-only L3 authorisation preview: real bounded payload + recipient.
+
+    No provider call and no database write. The fingerprint must be echoed by
+    the user in POST /synthesis before any synthesis task is created.
+    """
+    owner = await personal_owner(db, authorization, "read")
+    from app.services import personal_decision_model as gateway
+
+    target = gateway.model_target()
+    target_dict = {
+        "provider": target.provider, "model": target.model,
+        "endpoint": target.endpoint, "max_output_tokens": target.max_output_tokens,
+    } if target else {}
+    try:
+        return await synthesis_service.authorization_preview(
+            db, owner, payload.topic_id, target=target_dict,
+            token_id=getattr(authorization, "token_id", None),
+        )
+    except (LookupError, ValueError) as exc:
+        raise _error(exc) from exc
+
+
 @router.post("/synthesis")
 async def create_synthesis(
     payload: SynthesisIn, db: Session, authorization: Auth = None,
@@ -283,11 +309,21 @@ async def create_synthesis(
         "endpoint": target.endpoint, "max_output_tokens": target.max_output_tokens,
     } if target else {}
     try:
-        result = await synthesis_service.synthesize_model(
-            db, owner, payload.topic_id, target=target_dict
-        ) if payload.level == "L3" else await synthesis_service.synthesize_local(
-            db, owner, payload.topic_id
-        )
+        if payload.level == "L3":
+            # B1: L3 no longer calls the provider inline. It creates an
+            # authorised IntelligenceJob on the shared worker/budget protocol.
+            if not payload.fingerprint or not payload.request_key:
+                raise synthesis_service.SynthesisError(
+                    "L3 需要先预览并显式授权（需 fingerprint 与 request_key）"
+                )
+            result = await synthesis_service.prepare_job(
+                db, owner, payload.topic_id, target=target_dict,
+                request_key=str(payload.request_key),
+                expected_fingerprint=payload.fingerprint,
+                token_id=getattr(authorization, "token_id", None),
+            )
+        else:
+            result = await synthesis_service.synthesize_local(db, owner, payload.topic_id)
         await db.commit()
         return result
     except (LookupError, ValueError) as exc:

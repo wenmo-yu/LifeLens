@@ -97,3 +97,20 @@ M0 基线 → M1 资料→自述 → M2 认知→访谈→变化 → M3 认知�
 5. **访谈答案是新的精确自述来源。** 追问候选来自 Finding 的冲突、时效、时间未知与证据不足；
    保存答案后以 `interview_answer:<interview>:<question>` 与原 revision 生成独立 Finding，
    答案编辑与访谈删除沿统一失效协议撤回派生认知，不修改旧结论正文。
+
+## 整体收敛决策（基于 7af5ac1）
+
+11. **来源变更只有一套契约。** 所有记录、导入、访谈、复盘反馈的修改/删除经
+    `SourceChange(append/correct/reclassify/unlink/erase)` 在原事务传播到 Claim/Finding/依赖/ModelTask，
+    历史回查与当前派发由 `require_current` 区分；证据资格只经 `personal_evidence_policy`，拒绝不返回正文。
+12. **派生输入必须有精确依赖。** 依赖边带 provenance/role 并绑定实体版本；manual 独立无边合法，
+    derived 缺边 fail-closed；失效按精确版本节点传播，不误伤重新确认的新版本。
+13. **外发只有一条协议与一次渲染。** Manifest/Grant/DispatchGuard/BudgetLedger 统一授权与预算；
+    `outbound.render` 的冻结 payload 同时用于预览与派发；重授权以 Unit.authorized_revision 冻结新集合，
+    旧 Attempt 成本不可篡改。L3 是同一执行器的 operation handler，API 不再直连 Provider。
+14. **TopicMembership 是组织关系唯一权威。** 时间线、综合、访谈、助手共用 active membership；
+    category 经显式 membership 兼容，未归类为 ungrouped；merge/split 同事务发布新快照。
+15. **采纳委托单一领域函数。** Advice receipt 绑定 ContextManifest，计划创建/编辑/激活/恢复继承依赖，
+    真实投入由账本保留；来源失效只阻断后续派生使用，不抹去已发生行为。
+16. **升级与运行时不抢跑。** Scheduler 只退役对账平衡 owner 的旧任务；旧模块仅作兼容 facade，
+    不再写第二套 Finding/TopicMembership；错误语义与能力来源统一。

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat_archive import ChatArchiveMessage, ChatArchiveSession
@@ -41,11 +41,18 @@ def span_hash(text: str, start: int, end: int) -> str:
     return hashlib.sha256(text[start:end].encode("utf-8")).hexdigest()
 
 
-async def resolve(db: AsyncSession, owner: str, ref: dict) -> dict:
+async def resolve(
+    db: AsyncSession, owner: str, ref: dict, *, require_current: bool = False,
+) -> dict:
     """Resolve a canonical ref to its authoritative text and identity metadata.
 
     ``ref`` keys: kind, source_id, source_version, span_start, span_end,
     subject (requested), identity_revision. Raises ``RefError`` on any mismatch.
+
+    A3: ``require_current`` is set by business/model actions. It refuses a
+    historical version: the ref must name the entity's currently effective
+    version. Local history review leaves it False and may read retained old
+    versions, which are explicitly marked ``is_current=False``.
     """
     kind = ref.get("kind")
     if kind not in SUPPORTED:
@@ -87,6 +94,9 @@ async def resolve(db: AsyncSession, owner: str, ref: dict) -> dict:
         and ref["identity_revision"] != result["identity_revision"]
     ):
         raise RefError("身份代次与当前原文不符")
+    # A3: current-use actions may not consume a retained historical version.
+    if require_current and result.get("is_current") is False:
+        raise RefError("历史版本只能用于本地回查，不能作为当前使用依据")
     result.update({"span_start": start, "span_end": end, "span_hash": computed})
     result["quote"] = text[start:end]
     return result
@@ -109,6 +119,7 @@ async def _chat_message(db: AsyncSession, owner: str, source_id: str) -> dict:
         "identity_revision": session.identity_revision,
         "observed_at": message.occurred_at,
         "origin_hint": f"{session.source_key}:{message.source_key}",
+        "is_current": True,
     }
 
 
@@ -143,6 +154,7 @@ async def _import_item(db: AsyncSession, owner: str, source_id: str) -> dict:
         "identity_revision": None,
         "observed_at": message.occurred_at,
         "origin_hint": f"import:{message.batch_id}:{message.identity}",
+        "is_current": True,
     }
 
 
@@ -172,6 +184,7 @@ async def _record(db: AsyncSession, owner: str, source_id: str, version: str) ->
         "identity_revision": None,
         "observed_at": None,
         "origin_hint": f"record:{row.id}:{item.revision}",
+        "is_current": item.revision == row.revision,
     }
 
 
@@ -194,6 +207,7 @@ async def _interview_answer(db: AsyncSession, owner: str, source_id: str) -> dic
         "identity_revision": None,
         "observed_at": None,
         "origin_hint": f"interview:{source_id}",
+        "is_current": True,
     }
 
 
@@ -219,7 +233,17 @@ async def _review_feedback(
         "identity_revision": None,
         "observed_at": row.created_at,
         "origin_hint": f"review_feedback:{source_id}:{row.revision}",
+        "is_current": row.revision == await _review_feedback_latest(db, owner, source_id),
     }
+
+
+async def _review_feedback_latest(db: AsyncSession, owner: str, source_id: str) -> int:
+    value = await db.scalar(select(func.max(PersonalReviewFeedback.revision)).where(
+        PersonalReviewFeedback.user_id == owner,
+        PersonalReviewFeedback.feedback_id == source_id,
+        PersonalReviewFeedback.deleted_at.is_(None),
+    ))
+    return int(value or 0)
 
 
 def canonical_ref_key(ref: dict, resolved: dict) -> str:

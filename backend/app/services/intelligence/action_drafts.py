@@ -46,19 +46,44 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         request_key=data.request_key, week_start=data.week_start,
         goal_ids=data.goal_ids, actions=data.actions, revisions=data.revisions,
     ))
-    refs = []
-    for claim in claims:
+    # D3: register dependencies for EVERY input in the frozen manifest, not only
+    # claims. A goal/decision/career/ledger input that later changes must also
+    # put this draft into needs-review and block new activation.
+    refs: list[dict] = []
+    for ref in frozen["manifest"].get("refs", []):
+        kind = str(ref.get("kind") or "")
+        identifier = str(ref.get("id") or "")
+        if not kind or not identifier:
+            continue
+        if kind == "claim":
+            matched = next((c for c in claims if c.id == identifier), None)
+            version = matched.version_revision if matched else ref.get("version")
+        else:
+            version = ref.get("version")
+        # Non-versioned entities (goal/decision/ledger) are tracked at entity
+        # level: version "0" means "any revision", invalidated by id.
+        edge_version = version if version is not None else "0"
         await dependency.register(
-            db, owner, "claim", claim.id, claim.version_revision,
+            db, owner, kind, identifier, edge_version,
             "plan", plan.id, plan.revision, "analysis_input",
         )
-        refs.append({
-            "kind": "claim", "source_id": claim.id,
-            "source_version": str(claim.version_revision),
-        })
+        refs.append({"kind": kind, "source_id": identifier, "source_version": str(edge_version)})
     stored = await db.get(PersonalPlan, plan.id, populate_existing=True)
+    # D2: the Advice receipt binds the frozen ContextManifest actually used to
+    # produce this draft: what was selected, its budget/target and the exact
+    # authorisation fingerprint. It is body-free and survives source changes.
+    advice = {
+        "manifest_fingerprint": data.manifest_fingerprint,
+        "manifest": frozen["manifest"],
+        "statement": "采纳为可编辑计划草稿",
+        "limitations": ["本地确定性建议，需用户编辑并显式授权后才能外发或激活"],
+        "pipeline": PIPELINE,
+    }
     stored.input_revision_set = {
-        **(stored.input_revision_set or {}), "evidence_refs": refs,
+        **(stored.input_revision_set or {}),
+        "evidence_refs": refs,
+        "provenance": "derived" if refs else "manual_independent",
+        "advice": advice,
     }
     await db.flush()
     return {
@@ -67,6 +92,7 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         "provenance": "dependent",
         "evidence_refs": refs,
         "manifest": frozen["manifest"],
+        "advice": advice,
     }
 
 

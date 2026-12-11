@@ -51,14 +51,16 @@ def _statement_hash(statement: str, category: str, modality: str) -> str:
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
 
 
-async def _resolve_refs(db: AsyncSession, owner: str, refs: list[dict]) -> tuple[list[dict], str]:
+async def _resolve_refs(
+    db: AsyncSession, owner: str, refs: list[dict], *, require_current: bool = False,
+) -> tuple[list[dict], str]:
     if not refs or len(refs) > 50:
         raise FindingError("需要 1 到 50 条证据引用")
     resolved = []
     for ref in refs:
         if ref.get("subject") != "self":
             raise FindingError("只有本人证据可以生成认知候选")
-        item = await source_refs.resolve(db, owner, ref)
+        item = await source_refs.resolve(db, owner, ref, require_current=require_current)
         resolved.append(item)
     evidence = []
     for item, ref in zip(resolved, refs, strict=True):
@@ -129,7 +131,9 @@ async def create(
     statement = statement.strip()
     if not statement or len(statement) > 2000:
         raise FindingError("候选陈述无效")
-    evidence, identity = await _resolve_refs(db, owner, refs)
+    # New findings are always grounded in currently effective sources; migrated
+    # historical rows call _resolve_refs directly with require_current=False.
+    evidence, identity = await _resolve_refs(db, owner, refs, require_current=True)
     digest = _statement_hash(statement, category, modality)
     manifest_hash = hashlib.sha256(
         "|".join(item["ref_key"] for item in evidence).encode()
@@ -238,6 +242,33 @@ async def create(
         statement_hash=digest,
     )
     db.add(version)
+    # C2 compatibility: a newly created finding with no explicit topic is placed
+    # under its declared category via an EXPLICIT TopicMembership. Category is
+    # not used as an implicit grouping key at read time; the membership becomes
+    # the single organisation authority consumers query.
+    if revision == 1:
+        from app.models.personal_finding import PersonalTopic, TopicMembership
+
+        topic_id = version.topic_id or str(refs[0].get("category") or "ungrouped")
+        if topic_id not in ("ungrouped", ""):
+            topic = await db.scalar(
+                select(PersonalTopic).where(
+                    PersonalTopic.user_id == owner,
+                    PersonalTopic.topic_id == topic_id,
+                    PersonalTopic.status == "active",
+                ).order_by(PersonalTopic.revision.desc()).limit(1)
+            )
+            if topic is None:
+                db.add(PersonalTopic(
+                    id=str(uuid4()), user_id=owner, topic_id=topic_id,
+                    label=topic_id, aliases=[], semantic_key=None,
+                    revision=1, status="active", created_at=now,
+                ))
+            db.add(TopicMembership(
+                id=str(uuid4()), topic_id=topic_id,
+                finding_id=existing.id, finding_revision=revision,
+                relation="support", stance=None, review_state="pending", revision=1,
+            ))
     for item in evidence:
         item["finding_id"] = existing.id
         item["finding_revision"] = revision
@@ -398,18 +429,86 @@ async def verify_current_citations(
     return verified
 
 
+async def mark_sources_stale(
+    db, owner: str, source_kind: str, refs: list[str], *, reason: str = "来源已修正"
+) -> int:
+    """Correct/reclassify: put current Findings that cite these sources into
+    needs-revalidation without rewriting any immutable version.
+
+    ``refs`` are canonical strings ``kind:id[:version]``. Only citations whose
+    exact source kind/id (and version when given) match are affected, and only
+    on the *current* Finding revision. Confirmed Facts are never auto-edited.
+    """
+    if not refs:
+        return 0
+    parsed: list[tuple[str, str, str | None]] = []
+    for raw in refs:
+        parts = str(raw).split(":")
+        if len(parts) < 2:
+            continue
+        parsed.append((parts[0], parts[1], parts[2] if len(parts) > 2 else None))
+    if not parsed:
+        return 0
+    current = (await db.execute(
+        select(PersonalFinding.id, PersonalFindingVersion.revision)
+        .join(
+            PersonalFindingVersion,
+            (PersonalFindingVersion.finding_id == PersonalFinding.id)
+            & (PersonalFindingVersion.known_to.is_(None)),
+        )
+        .where(
+            PersonalFinding.user_id == owner,
+            PersonalFinding.status.in_(("confirmed", "needs_review", "needs_revalidation")),
+        )
+    )).all()
+    affected = 0
+    for finding_id, revision in current:
+        citations = (await db.scalars(
+            select(FindingCitation).where(
+                FindingCitation.user_id == owner,
+                FindingCitation.finding_id == finding_id,
+                FindingCitation.finding_revision == revision,
+                FindingCitation.state == "active",
+            )
+        )).all()
+        hit = False
+        for cite in citations:
+            for kind, sid, version in parsed:
+                if cite.source_kind != kind or cite.source_id != sid:
+                    continue
+                if version is not None and cite.source_version != version:
+                    continue
+                hit = True
+                break
+            if hit:
+                break
+        if not hit:
+            continue
+        finding = await db.get(PersonalFinding, finding_id, populate_existing=True)
+        if finding is not None and finding.status in ("confirmed", "needs_review"):
+            finding.status = "needs_revalidation"
+            finding.updated_at = _utc()
+            affected += 1
+    await db.flush()
+    return affected
+
+
 async def invalidate_sources(
     db, owner: str, source_kind: str, source_ids: list[str], reason: str = "来源已失效"
 ) -> int:
-    """Invalidate Findings and their projected Claims when exact sources die."""
-    from sqlalchemy import func, update
+    """Invalidate Findings and their projected Claims when exact sources die.
 
-    from app.models.personal_finding import FindingCitation, PersonalFinding
+    A4: the remaining-support test is scoped to the finding's *current revision*
+    and to active ``support`` citations, and distinguishes source kind. Old
+    revisions, counter/context roles or a same id of a different kind can no
+    longer make a current candidate look still-supported.
+    """
+    from sqlalchemy import func, update
 
     if not source_ids:
         return 0
     rows = await db.execute(
-        select(PersonalFinding.id).where(
+        select(PersonalFinding.id, PersonalFinding.current_revision).where(
             PersonalFinding.user_id == owner,
             PersonalFinding.id.in_(
                 select(FindingCitation.finding_id).where(
@@ -420,11 +519,14 @@ async def invalidate_sources(
             ),
         )
     )
-    finding_ids = list(rows.scalars().all())
-    for finding_id in finding_ids:
+    finding_rows = list(rows.all())
+    for finding_id, current_revision in finding_rows:
         remaining = await db.scalar(
             select(func.count()).where(
+                FindingCitation.user_id == owner,
                 FindingCitation.finding_id == finding_id,
+                FindingCitation.finding_revision == current_revision,
+                FindingCitation.role == "support",
                 FindingCitation.state == "active",
                 FindingCitation.source_id.notin_(source_ids),
             )
@@ -432,7 +534,9 @@ async def invalidate_sources(
         await db.execute(
             update(FindingCitation)
             .where(
+                FindingCitation.user_id == owner,
                 FindingCitation.finding_id == finding_id,
+                FindingCitation.finding_revision == current_revision,
                 FindingCitation.source_kind == source_kind,
                 FindingCitation.source_id.in_(source_ids),
                 FindingCitation.state == "active",
@@ -444,6 +548,8 @@ async def invalidate_sources(
             continue
         finding.updated_at = _utc()
         if remaining:
+            # Some support survives: revalidation, not withdrawal. Counter/context
+            # loss is handled the same way but never counts as support.
             if finding.status in ("confirmed", "needs_review"):
                 finding.status = "needs_revalidation"
         else:
@@ -466,7 +572,7 @@ async def invalidate_sources(
                 await profile.withdraw_source_claims(db, owner, f"finding:{finding_id}")
             finding.status, finding.claim_id = "withdrawn", None
     await db.flush()
-    return len(finding_ids)
+    return len(finding_rows)
 
 
 async def proposal_ids(

@@ -27,6 +27,10 @@ def _text(value: object) -> str:
     return str(value)
 
 
+PROVENANCES = {"manual_independent", "derived", "legacy_unknown"}
+ROLES = {"support", "counter", "context"}
+
+
 async def register(
     db,
     owner: str,
@@ -37,9 +41,22 @@ async def register(
     child_id: str,
     child_version: object,
     edge_kind: str,
+    *,
+    provenance: str = "derived",
+    role: str = "support",
 ) -> PersonalDependency:
+    """Register an exact dependency edge.
+
+    ``provenance`` records how the child was produced; ``role`` records what the
+    parent contributes. Both default to the conservative derived/support so
+    existing callers cannot accidentally register an ungrounded fact as manual.
+    """
     if edge_kind not in ACTIVE_EDGES:
         raise ValueError("不支持的依赖类型")
+    if provenance not in PROVENANCES:
+        raise ValueError("不支持的依赖来源")
+    if role not in ROLES:
+        raise ValueError("不支持的证据角色")
     existing = await db.scalar(
         select(PersonalDependency).where(
             PersonalDependency.owner_id == owner,
@@ -53,6 +70,11 @@ async def register(
         )
     )
     if existing is not None:
+        # Keep the stronger provenance if a later caller registers explicit manual.
+        if provenance == "manual_independent" and existing.provenance != provenance:
+            existing.provenance = provenance
+        if role != "support" and existing.role == "support":
+            existing.role = role
         return existing
     row = PersonalDependency(
         id=str(uuid4()),
@@ -64,6 +86,8 @@ async def register(
         child_id=_text(child_id),
         child_version=_text(child_version),
         edge_kind=edge_kind,
+        provenance=provenance,
+        role=role,
         state="active",
         created_at=datetime.now(UTC),
     )
@@ -104,42 +128,114 @@ async def active(
 
 
 async def invalidate(
-    db, owner: str, parent_kind: str, parent_id: str, reason: str, *, mode: str = "propagate"
+    db, owner: str, parent_kind: str, parent_id: str, reason: str, *,
+    mode: str = "propagate", parent_version: object | None = None,
 ) -> int:
-    """Mark all current descendants stale in the same transaction."""
+    """Propagate invalidation from one parent *node*.
+
+    A4: the node is ``(owner, kind, id, version)``. When a version is supplied,
+    only edges from that exact parent version are invalidated; deleting a whole
+    entity (version omitted) enumerates all of its versions explicitly. Older
+    versions never leak into a re-confirmed newer version's edge set.
+    """
     now = datetime.now(UTC)
-    frontier = [(parent_kind, _text(parent_id))]
+    version_text = _text(parent_version) if parent_version is not None else None
+    frontier: list[tuple[str, str, str | None]] = [
+        (parent_kind, _text(parent_id), version_text)
+    ]
     seen = set(frontier)
     total = 0
     while frontier:
-        kind, identifier = frontier.pop(0)
+        kind, identifier, version = frontier.pop(0)
+        conditions = [
+            PersonalDependency.owner_id == owner,
+            PersonalDependency.parent_kind == kind,
+            PersonalDependency.parent_id == identifier,
+            PersonalDependency.state == "active",
+        ]
+        if version is not None:
+            conditions.append(PersonalDependency.parent_version == version)
         result = await db.execute(
-            update(PersonalDependency)
-            .where(
-                PersonalDependency.owner_id == owner,
-                PersonalDependency.parent_kind == kind,
-                PersonalDependency.parent_id == identifier,
-                PersonalDependency.state == "active",
+            update(PersonalDependency).where(*conditions).values(
+                state="invalidated", invalidated_at=now, reason=reason[:200]
             )
-            .values(state="invalidated", invalidated_at=now, reason=reason[:200])
         )
         total += result.rowcount or 0
         if mode != "propagate":
             continue
-        children = await db.execute(
-            select(PersonalDependency.child_kind, PersonalDependency.child_id).where(
-                PersonalDependency.owner_id == owner,
-                PersonalDependency.parent_kind == kind,
-                PersonalDependency.parent_id == identifier,
-            )
+        child_query = select(
+            PersonalDependency.child_kind, PersonalDependency.child_id,
+            PersonalDependency.child_version,
+        ).where(
+            PersonalDependency.owner_id == owner,
+            PersonalDependency.parent_kind == kind,
+            PersonalDependency.parent_id == identifier,
         )
-        for child_kind, child_id in children.all():
-            node = (child_kind, child_id)
+        if version is not None:
+            child_query = child_query.where(PersonalDependency.parent_version == version)
+        children = await db.execute(child_query)
+        for child_kind, child_id, child_version in children.all():
+            node = (child_kind, child_id, child_version)
             if node not in seen:
                 seen.add(node)
                 frontier.append(node)
     await db.flush()
     return total
+
+
+async def invalidate_edge(
+    db, owner: str, parent_kind: str, parent_id: str, parent_version: object, reason: str,
+) -> int:
+    """Invalidate only edges from one exact parent version, without propagation.
+
+    Used by source-correct flows where the entity still exists and only one
+    version's evidence was corrected; other versions must stay untouched.
+    """
+    result = await db.execute(
+        update(PersonalDependency).where(
+            PersonalDependency.owner_id == owner,
+            PersonalDependency.parent_kind == parent_kind,
+            PersonalDependency.parent_id == _text(parent_id),
+            PersonalDependency.parent_version == _text(parent_version),
+            PersonalDependency.state == "active",
+        ).values(state="invalidated", invalidated_at=datetime.now(UTC), reason=reason[:200])
+    )
+    await db.flush()
+    return result.rowcount or 0
+
+
+async def assert_required(
+    db,
+    owner: str,
+    child_kind: str,
+    child_id: str,
+    child_version: object,
+    *,
+    declared_provenance: str | None = None,
+) -> None:
+    """Fail closed for a derived entity whose inputs are missing or stale.
+
+    ``manual_independent`` declarations are legal with no edges and pass. Any
+    other derivation with no live edges is rejected; legacy entities without a
+    declaration are preserved (they predate provenance) and are not blocked.
+    """
+    if declared_provenance == "manual_independent":
+        return
+    rows = (await db.scalars(
+        select(PersonalDependency).where(
+            PersonalDependency.owner_id == owner,
+            PersonalDependency.child_kind == child_kind,
+            PersonalDependency.child_id == _text(child_id),
+            PersonalDependency.child_version == _text(child_version),
+        )
+    )).all()
+    if not rows:
+        if declared_provenance == "derived":
+            raise ValueError("派生对象缺少必要的输入依赖")
+        # legacy_unknown: preserved read-only compatibility, no silent promotion.
+        return
+    if not any(row.state == "active" for row in rows):
+        raise ValueError("输入依赖已失效，请重新确认")
 
 
 async def assert_registered(

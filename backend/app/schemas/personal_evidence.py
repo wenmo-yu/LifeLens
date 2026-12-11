@@ -19,6 +19,7 @@ class EvidenceRef(StrictModel):
         "import_item",
         "interview_answer",
         "finding",
+        "review_feedback",
     ]
     source_id: str = Field(min_length=1, max_length=128)
     source_version: str = Field(min_length=1, max_length=64)

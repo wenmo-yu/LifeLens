@@ -239,11 +239,27 @@ export function listM2Synthesis(signal?: AbortSignal) {
   }>(`${ROOT}/synthesis`, { signal });
 }
 
-export function createSynthesis(topicId: string, level: "local" | "L3") {
+export function prepareSynthesis(topicId: string) {
   return personalArchivePost<{
-    status: string; id: string; revision: number; level: string;
-    topic_id: string; support_count: number; counter_count: number;
-  }>(`${ROOT}/synthesis`, { topic_id: topicId, level });
+    topic_id: string; topic_label: string; fingerprint: string; recipient: string;
+    budget: number; support_count: number; counter_count: number;
+    findings: unknown[]; is_semantic_synthesis: boolean; note: string;
+  }>(`${ROOT}/synthesis/prepare`, { topic_id: topicId, level: "L3" });
+}
+
+export function createSynthesis(
+  topicId: string, level: "local" | "L3", authorization?: { fingerprint: string; requestKey: string },
+) {
+  return personalArchivePost<{
+    status?: string; id?: string; revision?: number; level?: string;
+    topic_id?: string; support_count?: number; counter_count?: number;
+    job_id?: string; fingerprint?: string; replayed?: boolean;
+  }>(`${ROOT}/synthesis`, {
+    topic_id: topicId, level,
+    ...(level === "L3" && authorization
+      ? { fingerprint: authorization.fingerprint, request_key: authorization.requestKey }
+      : {}),
+  });
 }
 
 export function listInterviewQuestions(signal?: AbortSignal) {

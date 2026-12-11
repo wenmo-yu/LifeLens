@@ -226,12 +226,15 @@ class AgentScheduler:
                 )
             )
         await self._reconcile_after_gap()
-        # M1.4: retire legacy cognition tasks on startup. Their results may no
-        # longer produce new cognition; the unified worker takes over.
+        # E2: legacy cognition runs are retired only for owners whose migration
+        # reconciles. Unmigrated/failed owners keep readable history and their
+        # runs untouched; startup never retires ahead of migration.
         async with self.factory.begin() as session:
-            from app.services.intelligence.migration import retire_legacy_runs
+            from app.services.intelligence.migration import retire_migrated_owners
 
-            await retire_legacy_runs(session)
+            retired = await retire_migrated_owners(session)
+        if retired:
+            LOG.info("agent scheduler retired migrated legacy runs: %s", retired)
         LOG.info("agent scheduler %s started", self.owner)
 
     async def _reconcile_after_gap(self) -> None:

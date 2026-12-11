@@ -20,10 +20,49 @@ from app.models.personal_interview import PersonalInterview
 from app.services.intelligence import findings as kernel
 from app.services.intelligence import source_refs as refs
 
-PIPELINE = "intelligence-interview-policy-1"
+PIPELINE = "interview-policy-2"
 STALE_DAYS = 365
+
+# C4: typed relations between two current statements. Text difference alone is
+# not a contradiction; only opposing claims with overlapping scope are.
+_OPPOSITES = (
+    ("更喜欢", "不喜欢"), ("喜欢", "不喜欢"), ("偏好", "不偏好"),
+    ("更合适", "不合适"), ("可以", "不可以"), ("能", "不能"),
+)
+
+
+def _relation(left, right) -> str:
+    """Classify the relation of two current finding versions (C4)."""
+    a, b = left.statement, right.statement
+    if a == b:
+        return "support"
+    opposite = any(
+        (pos in a and neg in b) or (pos in b and neg in a)
+        for pos, neg in _OPPOSITES
+    ) or any(
+        token in a and token in b
+        for token in ("不", "没", "否")
+    ) and a.strip("不，。 ") == b.strip("不，。 ")
+    if not opposite:
+        return "complements"
+    # Overlapping applicability: both lack a bounding validity, or their
+    # [valid_from, valid_to] intervals intersect, or they share a scene.
+    la, lb = left.valid_from, right.valid_from
+    ua, ub = left.valid_to, right.valid_to
+    overlap = (
+        (la is None and ua is None) or (lb is None and ub is None)
+        or (ua is None or lb is None or lb <= ua)
+        or (la is None or ub is None or la <= ub)
+    )
+    scene_overlap = (
+        not left.scene_scope or not right.scene_scope or left.scene_scope == right.scene_scope
+    )
+    return "contradict_same_scope" if overlap and scene_overlap else "unresolved"
+
+
 _TRIGGERS = {
     "conflict": "你现在更倾向哪种说法？能不能说清各自适用的时间或场景？",
+    "unresolved": "这两种说法看起来可能冲突，也可能适用于不同情况；能否说明各自的时间或场景？",
     "no_precise_source": "能不能补一条能回看的具体记录，说明这个说法来自哪件事？",
     "time_unknown": "这件事大概发生在什么时候？方便的话给一个大致时间。",
     "stale_evidence": "之前提到的这个情况，现在还适用吗？",
@@ -61,9 +100,14 @@ async def question_candidates(
         .order_by(PersonalTopic.revision.desc())
     )).all():
         topics.setdefault(row.topic_id, row.label)
+    # C2/C4: group by the same active topic membership authority used by
+    # timeline and synthesis; ungrouped findings are not a category topic.
+    from app.services.intelligence import topics as topic_service
+
+    membership = await topic_service.active_memberships(db, owner)
     grouped: dict[str, list[tuple[PersonalFinding, PersonalFindingVersion]]] = {}
     for finding, version in rows.all():
-        grouped.setdefault(version.topic_id or version.category, []).append((finding, version))
+        grouped.setdefault(membership.get(finding.id) or "ungrouped", []).append((finding, version))
 
     candidates = []
     now = datetime.now(UTC)
@@ -79,8 +123,18 @@ async def question_candidates(
         )).all()
         evidence_refs = list(dict.fromkeys(item.ref_key for item in citations))
         triggers = set()
-        if len(statements) > 1:
+        # C4: only a true same-scope contradiction (or an ambiguous pair that
+        # needs human disambiguation) becomes a conflict question. Complementary
+        # statements at different times/scenes are not treated as contradictions.
+        versions = [version for _finding, version in entries]
+        relations = [
+            _relation(versions[i], versions[j])
+            for i in range(len(versions)) for j in range(i + 1, len(versions))
+        ]
+        if any(rel == "contradict_same_scope" for rel in relations):
             triggers.add("conflict")
+        elif any(rel == "unresolved" for rel in relations):
+            triggers.add("unresolved")
         if not evidence_refs:
             triggers.add("no_precise_source")
         if all(
@@ -93,10 +147,22 @@ async def question_candidates(
         ) if value is not None]
         if known and all(value < stale_before for value in known):
             triggers.add("stale_evidence")
+        finding_revisions = sorted(
+            f"{finding.id}:{version.revision}" for finding, version in entries
+        )
+        topic_revision = await db.scalar(
+            select(func.max(PersonalTopic.revision)).where(
+                PersonalTopic.user_id == owner, PersonalTopic.topic_id == topic_id
+            )
+        ) or 1
         for trigger in sorted(triggers):
-            digest = hashlib.sha256(
-                "|".join([owner, topic_id, trigger, *statements]).encode()
-            ).hexdigest()
+            # C4: the question id binds owner + topic revision + exact finding
+            # revisions + trigger. Any source/topic change yields a new id, so
+            # an answered/stale question never silently persists.
+            binding_text = "|".join(
+                [owner, topic_id, str(topic_revision), trigger, *finding_revisions]
+            )
+            digest = hashlib.sha256(binding_text.encode()).hexdigest()
             candidates.append({
                 "question_id": str(uuid5(NAMESPACE_URL, digest)),
                 "question_version": 1,
@@ -111,6 +177,11 @@ async def question_candidates(
                 ],
                 "evidence_refs": evidence_refs,
                 "statements": statements[:5],
+                "binding": {
+                    "topic_revision": topic_revision,
+                    "finding_revisions": finding_revisions,
+                    "relations": sorted(set(relations)),
+                },
             })
     window = candidates[offset:offset + limit]
     return {

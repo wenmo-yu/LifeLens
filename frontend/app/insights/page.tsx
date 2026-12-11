@@ -11,7 +11,7 @@ import {
   type Citation, type Insight,
 } from "@/lib/chat-archive";
 import {
-  authorizeJob, controlJob, createSynthesis, decideFinding, listCapabilities,
+  authorizeJob, controlJob, createSynthesis, decideFinding, listCapabilities, prepareSynthesis,
   listChanges, listFindings, listInterviewQuestions, listJobs, listM2Synthesis,
   listTopics, previewJob, readJobUnits, reauthorizeJob, sha256, topicTimeline,
   type Capability, type Finding, type Job, type JobInput, type JobUnit, type SourceRef,
@@ -205,7 +205,25 @@ function M2SynthesisPanel() {
     {l3 && !l3.available && <p role="status" className={styles.muted}>L3 不可用：{l3.reason_code}</p>}
     <form className={styles.form} onSubmit={(event) => {
       event.preventDefault(); setError(""); setNotice("");
-      void createSynthesis(topicId, level).then((result) => {
+      if (level === "L3") {
+        // E1/D2: show the real bounded payload + recipient before authorising.
+        void prepareSynthesis(topicId).then((plan) => {
+          const detail = `接收方 ${plan.recipient} · 预算 ${plan.budget} tokens · `
+            + `支持 ${plan.support_count} 条 / 反例 ${plan.counter_count} 条`;
+          if (!window.confirm(`即将把以下冻结证据交给模型综合：\n${detail}\n确认授权？`)) {
+            setNotice("已取消，没有资料外发。");
+            return;
+          }
+          void createSynthesis(topicId, "L3", {
+            fingerprint: plan.fingerprint, requestKey: crypto.randomUUID(),
+          }).then((result) => {
+            setNotice(result.job_id ? "已创建授权综合任务，等待统一执行器处理。" : "该观察已存在。");
+            refresh();
+          }, (failure) => setError(describe(failure)));
+        }, (failure) => setError(describe(failure)));
+        return;
+      }
+      void createSynthesis(topicId, "local").then((result) => {
         setNotice(result.status === "created" ? "已生成待审核观察。" : "该观察已存在，复用原候选。");
         refresh();
       }, (failure) => setError(describe(failure)));

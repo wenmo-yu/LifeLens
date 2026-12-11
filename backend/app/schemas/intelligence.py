@@ -226,6 +226,10 @@ class TopicSplitIn(StrictModel):
 class SynthesisIn(StrictModel):
     topic_id: str = Field(min_length=1, max_length=120)
     level: Literal["local", "L3"] = "local"
+    # L3 requires the fingerprint echoed from POST /synthesis/prepare; the
+    # user must explicitly authorise the exact bounded payload and recipient.
+    fingerprint: str | None = None
+    request_key: UUID | None = None
 
 
 class ActionDraftIn(StrictModel):

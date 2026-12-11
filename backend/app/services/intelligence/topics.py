@@ -26,6 +26,35 @@ from app.runtime.store import check_write_scope
 
 PIPELINE = "intelligence-topic-timeline-1"
 ACTIVE_STATUSES = ("needs_review", "needs_revalidation", "confirmed")
+# C2: TopicMembership is the sole organisation authority. Only these relations
+# place a finding in a topic; `moved` is the historical trace of a merge/split.
+ACTIVE_MEMBER_RELATIONS = ("support", "counter", "context")
+
+
+async def active_memberships(
+    db: AsyncSession, owner: str, topic_id: str | None = None,
+) -> dict[str, str]:
+    """Current finding_id -> topic_id from active memberships (C2).
+
+    Topic placement belongs to a finding across revisions: a review/version
+    change does not move it. The newest active membership wins, so a merge/split
+    snapshot replaces prior placement in one view without losing current rows.
+    """
+    query = (
+        select(TopicMembership)
+        .join(PersonalFinding, PersonalFinding.id == TopicMembership.finding_id)
+        .where(
+            PersonalFinding.user_id == owner,
+            TopicMembership.relation.in_(ACTIVE_MEMBER_RELATIONS),
+        )
+        .order_by(TopicMembership.revision.desc(), TopicMembership.finding_revision.desc())
+    )
+    if topic_id is not None:
+        query = query.where(TopicMembership.topic_id == topic_id)
+    result: dict[str, str] = {}
+    for row in (await db.scalars(query)).all():
+        result.setdefault(row.finding_id, row.topic_id)
+    return result
 
 
 def _utc(value: datetime | None) -> str | None:
@@ -57,6 +86,7 @@ async def topic_timeline(
     """Group current and historical Finding versions by stable topic id."""
 
     topics = await _topics_by_id(db, owner)
+    membership = await active_memberships(db, owner)
     rows = await db.execute(
         select(PersonalFinding, PersonalFindingVersion)
         .join(
@@ -81,8 +111,11 @@ async def topic_timeline(
         if version.known_to is not None:
             historical[finding.id].append(version.statement)
             continue
-        topic = topics.get(version.topic_id) if version.topic_id else None
-        key = _key(version, topic)
+        # C2: organisation is owned by active TopicMembership, not the legacy
+        # version.topic_id/category. Ungrouped findings are explicit, not a
+        # fabricated category topic.
+        key = membership.get(finding.id) or "ungrouped"
+        topic = topics.get(key)
         citations = (await db.scalars(
             select(FindingCitation).where(
                 FindingCitation.user_id == owner,
@@ -243,20 +276,15 @@ async def list_topics(db: AsyncSession, owner: str) -> list[dict]:
         }
         for topic in topics.values()
     }
-    implicit = (await db.execute(
-        select(PersonalFindingVersion.topic_id, PersonalFindingVersion.category)
-        .join(PersonalFinding, PersonalFinding.id == PersonalFindingVersion.finding_id)
-        .where(
-            PersonalFinding.user_id == owner,
-            PersonalFinding.status.in_(ACTIVE_STATUSES),
-            PersonalFindingVersion.user_id == owner,
-            PersonalFindingVersion.known_to.is_(None),
-        )
-    )).all()
-    for topic_id, category in implicit:
-        key = topic_id or category
-        result.setdefault(key, {
-            "topic_id": key, "label": topics[key].label if key in topics else key,
+    # C2: no implicit category topics. A category is not a topic authority;
+    # only explicit PersonalTopic rows (incl. those referenced by active
+    # memberships) appear. Findings with no active membership are ungrouped,
+    # which is a state, not a topic.
+    for topic_id in set((await active_memberships(db, owner)).values()):
+        if topic_id in topics or topic_id == "ungrouped":
+            continue
+        result.setdefault(topic_id, {
+            "topic_id": topic_id, "label": topic_id,
             "revision": 1, "status": "active", "aliases": [], "semantic_key": None,
         })
     return sorted(result.values(), key=lambda item: item["label"])
@@ -335,10 +363,16 @@ async def merge_topics(
         )
     ) or 0
     for index, membership in enumerate(memberships, start=1):
+        # C2: retire the old placement in the same transaction; a moved member
+        # must not still appear under the source topic in any consumer.
+        prior_relation = membership.relation
+        if prior_relation in ACTIVE_MEMBER_RELATIONS:
+            membership.relation = "moved"
         db.add(TopicMembership(
             id=str(uuid4()), topic_id=target.topic_id,
             finding_id=membership.finding_id, finding_revision=membership.finding_revision,
-            relation=membership.relation, stance=membership.stance,
+            relation=prior_relation if prior_relation in ACTIVE_MEMBER_RELATIONS else "support",
+            stance=membership.stance,
             review_state="pending", revision=max_revision + index,
         ))
     replacement = PersonalTopic(
@@ -384,10 +418,14 @@ async def split_topic(
         revision=1, status="active", created_at=datetime.now(UTC),
     ))
     for membership in memberships:
+        prior_relation = membership.relation
+        if prior_relation in ACTIVE_MEMBER_RELATIONS:
+            membership.relation = "moved"
         db.add(TopicMembership(
             id=str(uuid4()), topic_id=new_topic_id,
             finding_id=membership.finding_id, finding_revision=membership.finding_revision,
-            relation=membership.relation, stance=membership.stance,
+            relation=prior_relation if prior_relation in ACTIVE_MEMBER_RELATIONS else "support",
+            stance=membership.stance,
             review_state="pending", revision=1,
         ))
     source_revision = await _next_revision(db, owner, source.topic_id)

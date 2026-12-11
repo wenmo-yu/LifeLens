@@ -34,6 +34,9 @@ class IntelligenceJob(Base):
     # capability to one authorisation. Re-verified before every dispatch.
     authorization_fingerprint: Mapped[str] = mapped_column(String(64), default="")
     level: Mapped[str] = mapped_column(String(8), default="L1")
+    # B1: the operation handler that renders/validates this job's model call.
+    # extraction (default) or synthesis; both share one authorisation/budget.
+    operation: Mapped[str] = mapped_column(String(24), default="extraction")
     mode: Mapped[str] = mapped_column(String(24), default="extraction")
     purpose: Mapped[str] = mapped_column(String(64), default="self")
     target_fingerprint: Mapped[str] = mapped_column(String(64))
@@ -70,6 +73,9 @@ class IntelligenceUnit(Base):
     user_id: Mapped[str] = mapped_column(String(128), index=True)
     position: Mapped[int] = mapped_column(Integer)
     stage: Mapped[str] = mapped_column(String(16), default="extract")
+    # B3: the job revision whose frozen manifest this unit belongs to. A
+    # re-authorised job must not dispatch a unit from the old revision.
+    authorized_revision: Mapped[int] = mapped_column(Integer, default=1)
     target_refs: Mapped[list] = mapped_column(JSON, default=list)
     context_refs: Mapped[list] = mapped_column(JSON, default=list)
     context_hash: Mapped[str] = mapped_column(String(64))

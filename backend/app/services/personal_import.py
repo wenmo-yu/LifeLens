@@ -706,8 +706,17 @@ async def purge_batches(session: AsyncSession, user_id: str) -> None:
 
 
 async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> None:
-    from app.services.personal_model import forget_source
-    from app.services.personal_profile import withdraw_source_claims
+    """Remove one import batch with effective-source-edge authority (A2).
+
+    Effective ``PersonalImportMessageSource`` edges plus the live physical
+    anchor are the sole ownership authority. Order inside one transaction:
+    invalidate findings -> remove THIS batch's edges and mark it deleted ->
+    recompute remaining effective edges -> delete message bodies only when the
+    last effective source is gone. Both deletion orders converge, and a later
+    import can never resurrect a message the user permanently withdrew.
+    """
+    from app.models.personal_profile import PersonalImportMessageSource
+    from app.services.intelligence.source_changes import SourceChange, propagate
 
     await check_write_scope(session, user_id)
     batch = await session.scalar(
@@ -719,29 +728,33 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
     )
     if batch is None:
         raise LookupError("找不到该导入批次")
-    await withdraw_source_claims(session, user_id, f"import:{batch_id}")
-    await withdraw_source_claims(session, user_id, f"import-item:{batch_id}")
-    from app.services.intelligence import findings as finding_service
 
-    source_ids = list(await session.scalars(
+    # Physical messages anchored in this batch, plus messages linked only via
+    # this batch's secondary source edges.
+    anchored = list(await session.scalars(
         select(PersonalImportMessage.id).where(PersonalImportMessage.batch_id == batch_id)
     ))
-    await finding_service.invalidate_sources(
-        session, user_id, "import_item", source_ids, "导入来源已撤回"
-    )
-    await forget_source(session, user_id, batch_id, ("import_extract",))
-    from app.models.personal_profile import PersonalImportMessageSource
-
-    still_sourced = select(PersonalImportMessageSource.message_id).where(
-        PersonalImportMessageSource.owner_id == user_id
-    )
-    await session.execute(
-        delete(PersonalImportMessage)
-        .where(
-            PersonalImportMessage.batch_id == batch_id,
-            PersonalImportMessage.id.not_in(still_sourced),
+    via_edges = list(await session.scalars(
+        select(PersonalImportMessageSource.message_id).where(
+            PersonalImportMessageSource.owner_id == user_id,
+            PersonalImportMessageSource.batch_id == batch_id,
         )
-    )
+    ))
+    affected_ids = sorted(set(anchored) | set(via_edges))
+
+    # unlink: findings revalidate using exact remaining support, not wholesale
+    # withdrawal; the unified contract handles claim/dependency roles.
+    # Deleting the whole batch is erase (privacy withdrawal), not a mere unlink:
+    # derived Goal/Claim/Finding bodies must be withdrawn, not just re-reviewed.
+    await propagate(session, SourceChange(
+        owner=user_id, kind="import_batch", source_id=batch_id, change_kind="erase",
+        refs=tuple(f"import_item:{sid}" for sid in affected_ids),
+        source_prefix=f"import:{batch_id}",
+        reason="导入来源已撤回",
+    ))
+
+    # Step 1: remove this batch's edges and mark the batch deleted BEFORE
+    # computing remaining ownership (the old code computed while edges remained).
     await session.execute(
         delete(PersonalImportMessageSource).where(
             PersonalImportMessageSource.owner_id == user_id,
@@ -749,5 +762,30 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
         )
     )
     batch.deleted_at = datetime.now(UTC)
+    await session.flush()
+
+    # Step 2: a message stays if its physical anchor batch is still live OR it
+    # still has an effective source edge to a live batch.
+    live_batches = select(PersonalImportBatch.id).where(
+        PersonalImportBatch.user_id == user_id,
+        PersonalImportBatch.deleted_at.is_(None),
+    )
+    anchored_elsewhere = select(PersonalImportMessage.id).where(
+        PersonalImportMessage.id.in_(affected_ids),
+        PersonalImportMessage.batch_id.in_(live_batches),
+    )
+    edge_sourced = select(PersonalImportMessageSource.message_id).where(
+        PersonalImportMessageSource.owner_id == user_id,
+        PersonalImportMessageSource.message_id.in_(affected_ids),
+        PersonalImportMessageSource.batch_id.in_(live_batches),
+    )
+    still_sourced = set((await session.scalars(anchored_elsewhere)).all()) | set(
+        (await session.scalars(edge_sourced)).all()
+    )
+    to_delete = [sid for sid in affected_ids if sid not in still_sourced]
+    if to_delete:
+        await session.execute(
+            delete(PersonalImportMessage).where(PersonalImportMessage.id.in_(to_delete))
+        )
     await scope(session, user_id, PERSONAL_IMPORT_DELETION, bump=True)
     await scope(session, user_id, bump=True)

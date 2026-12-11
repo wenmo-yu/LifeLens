@@ -252,22 +252,53 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
     }
 
 
-async def retire_legacy_runs(db: AsyncSession) -> int:
-    """Cancel queued legacy analysis runs; they require re-authorisation."""
+async def retire_legacy_runs(db: AsyncSession, owner: str | None = None) -> int:
+    """Cancel queued legacy analysis runs; they require re-authorisation.
+
+    E2: when ``owner`` is given, only that owner's runs are touched. Never call
+    the owner-less form from a startup path - it would retire users whose
+    history has not been migrated and reconciled.
+    """
     from app.models.chat_archive import ChatAnalysisRun, ChatAnalysisShard
 
+    run_query = update(ChatAnalysisRun).where(
+        ChatAnalysisRun.status.in_(("queued", "running", "dispatched"))
+    )
+    shard_query = update(ChatAnalysisShard).where(
+        ChatAnalysisShard.status.in_(("queued", "leased"))
+    )
+    if owner is not None:
+        owned_runs = select(ChatAnalysisRun.id).where(ChatAnalysisRun.user_id == owner)
+        run_query = run_query.where(ChatAnalysisRun.user_id == owner)
+        shard_query = shard_query.where(ChatAnalysisShard.run_id.in_(owned_runs))
     result = await db.execute(
-        update(ChatAnalysisRun)
-        .where(ChatAnalysisRun.status.in_(("queued", "running", "dispatched")))
-        .values(status="requires_reauthorize", error="m1_unified_kernel_cutover")
+        run_query.values(status="requires_reauthorize", error="m1_unified_kernel_cutover")
     )
     await db.execute(
-        update(ChatAnalysisShard)
-        .where(ChatAnalysisShard.status.in_(("queued", "leased")))
-        .values(status="cancelled", error="m1_unified_kernel_cutover", lease=None)
+        shard_query.values(status="cancelled", error="m1_unified_kernel_cutover", lease=None)
     )
     await db.flush()
     return result.rowcount or 0
+
+
+async def retire_migrated_owners(db: AsyncSession) -> dict:
+    """Startup-safe retirement: only owners whose migration reconciles (E2).
+
+    Unmigrated or failed owners keep their legacy history readable and their
+    runs untouched - never hidden, never silently retired, never double-written.
+    """
+    from app.models.chat_archive import ChatAnalysisRun
+
+    owners = list((await db.scalars(
+        select(ChatAnalysisRun.user_id).distinct()
+    )).all())
+    retired: dict[str, int] = {}
+    for owner in owners:
+        report = await reconcile(db, owner)
+        if not report["balanced"]:
+            continue
+        retired[owner] = await retire_legacy_runs(db, owner)
+    return retired
 
 
 async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict:
@@ -284,7 +315,7 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
         raise RuntimeError(
             "M1 migration reconcile is not balanced; legacy runs were not retired"
         )
-    retired = await retire_legacy_runs(db)
+    retired = await retire_legacy_runs(db, owner)
     return {
         "migration": migrated,
         "reconcile": report,

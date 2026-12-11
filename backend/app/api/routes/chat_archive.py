@@ -53,8 +53,10 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Search = Annotated[str, Query(max_length=150)]
 
 
-def _error(exc: Exception):
-    return HTTPException(404 if isinstance(exc, LookupError) else 409, str(exc))
+def _error(exc: Exception) -> HTTPException:
+    from app.api.errors import api_error
+
+    return api_error(exc)
 
 
 @router.post("/conversations/ocr/scan")
