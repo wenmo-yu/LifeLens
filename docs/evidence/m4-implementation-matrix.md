@@ -63,6 +63,6 @@
 | 评测清单 | `app/evaluation/unified_eval.py` 汇总 v2/synthesis 数据集 hash、split 与能力门禁；真实 L2/L3 保持 blocked | `test_intelligence_quality.py` 3 项通过；`q01-q02-evaluation-manifest.json` |
 | 性能 | `scripts/performance_benchmark.py` 100k 消息解析 + 10k SQLite 分页 | `q08-performance.json`，见 Q08 |
 | 用户说明 | `docs/user-guide.md` 覆盖导入、身份、分析、访谈、助手、行动、复盘、隐私与外部边界 | 随本轮提交 |
-| 全量门禁 | Ruff 全绿；Alembic 单 head `m3a1b2c3d4e5`；后端 839 通过 / 13 跳过、覆盖率 84.54%；前端 18 单测、lint、生产构建通过 | Playwright 公开 11 项、登录态 13 项全部通过；远端 Required Checks 待提交后回填 |
+| 全量门禁 | Ruff 全绿；Alembic 单 head `m3a1b2c3d4e5`；后端 839 通过 / 13 跳过、覆盖率 84.54%；前端 18 单测、lint、生产构建通过 | Playwright 公开 11 项、登录态 13 项全部通过；远端运行 `48730638725`，聚合检查 `LifeLens required checks` = success（含 E2E、backend/frontend-quality、docker-smoke 与 Windows jobs） |
 
 真实模型质量、真实来源样本、PostgreSQL、实机桌面与累计 1M 容量仍按证据登记，不以合成测试冒充通过。
