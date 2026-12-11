@@ -4,7 +4,7 @@ The production route for finding creation, review and capability reporting.
 Legacy insight routes will delegate here after the M1.4 switchover.
 """
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -16,10 +16,13 @@ from app.api.routes.personal_records import (
     personal_principal,
 )
 from app.schemas.intelligence import (
+    ActionDraftActivateIn,
+    ActionDraftIn,
     CapabilityRead,
     DecisionRead,
     FindingDecisionIn,
     FindingRead,
+    IndependentGoalIn,
     JobAuthorizeIn,
     JobControlIn,
     JobLedgerRead,
@@ -29,12 +32,20 @@ from app.schemas.intelligence import (
     JobReauthorizeIn,
     JobUnitRead,
     ManualFindingIn,
+    ReviewFeedbackIn,
     SynthesisIn,
     TopicMergeIn,
     TopicRenameIn,
     TopicSplitIn,
 )
-from app.services.intelligence import adoption, analysis, changes, findings
+from app.services.intelligence import (
+    action_drafts,
+    adoption,
+    analysis,
+    changes,
+    findings,
+    reflection_loop,
+)
 from app.services.intelligence import interview_policy as interview
 from app.services.intelligence import source_refs as refs
 from app.services.intelligence import synthesis as synthesis_service
@@ -449,6 +460,75 @@ async def get_job_ledger(
     try:
         return JobLedgerRead(**await analysis.job_ledger(db, owner, job_id))
     except LookupError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/action-drafts", status_code=201)
+async def create_action_draft(
+    payload: ActionDraftIn, db: Session, authorization: Auth = None,
+) -> dict:
+    """Adopt user-edited advice as a draft; activation stays a separate choice."""
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await action_drafts.create_draft(db, owner, payload)
+        await db.commit()
+        return result
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/action-drafts/activate")
+async def activate_action_draft(
+    payload: ActionDraftActivateIn, db: Session, authorization: Auth = None,
+) -> dict:
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await action_drafts.activate(db, owner, payload)
+        await db.commit()
+        return result
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/goals/independently-adopt", status_code=201)
+async def independently_adopt_goal(
+    payload: IndependentGoalIn, db: Session, authorization: Auth = None,
+) -> dict:
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await action_drafts.independently_adopt(db, owner, payload)
+        await db.commit()
+        return result
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/review-feedback", status_code=201)
+async def record_review_feedback(
+    payload: ReviewFeedbackIn, db: Session, authorization: Auth = None,
+) -> dict:
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await reflection_loop.record_feedback(db, owner, payload)
+        await db.commit()
+        return result
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/review-changes")
+async def review_changes(
+    db: Session,
+    authorization: Auth = None,
+    review_id: str | None = None,
+    purpose: Annotated[Literal["review", "export"], Query()] = "review",
+) -> dict:
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await reflection_loop.change_summary(
+            db, owner, review_id=review_id, purpose=purpose,
+        )
+    except (ValueError, LookupError) as exc:
         raise _error(exc) from exc
 
 

@@ -340,25 +340,68 @@ def agent_target() -> dict:
     return {"provider": provider, "model": model, "endpoint": endpoint}
 
 
+def _manifest_refs(selection: dict) -> list[dict]:
+    """Exact, ordered refs in the authorization scope; never inferred from a query."""
+    versions = selection.get("claim_versions") or {}
+    refs = []
+    for kind, field in SELECTION_FIELDS.items():
+        for identifier in sorted(selection.get(field, [])):
+            key = str(identifier)
+            version = str(versions[key]) if kind == "claim" and key in versions else None
+            refs.append({"kind": kind, "id": key, "version": version})
+    if selection.get("ledger_week") is not None:
+        refs.append({"kind": "ledger", "id": str(selection["ledger_week"]), "version": None})
+    return refs
+
+
 async def preview_selection(db, owner: str, selection: dict) -> dict:
+    """Freeze a ContextManifest. No model call is made here."""
     snapshot = await selection_snapshot(db, owner, selection)
     target = agent_target()
+    budget = selection.get("budget", 4000)
+    if not isinstance(budget, int) or not 500 <= budget <= 100_000:
+        raise ValueError("上下文预算无效")
     scope = {
         "owner": owner, "purpose": _purpose(selection),
         "source_types": sorted(set(selection.get("source_types", []))),
         "claim_versions": selection.get("claim_versions", {}),
     }
+    refs = _manifest_refs(selection)
+    snapshot_digest = hashlib.sha256(json.dumps(
+        snapshot, ensure_ascii=False, sort_keys=True, default=str,
+    ).encode("utf-8")).hexdigest()
+    manifest = {
+        "version": "context-manifest-1",
+        "purpose": scope["purpose"],
+        "refs": refs,
+        "target": target,
+        "budget": budget,
+        "redaction": "excerpt_truncated_400" if any(
+            len(item.get("source_excerpt") or "") >= 400
+            for value in snapshot.values() if isinstance(value, list)
+            for item in value if isinstance(item, dict)
+        ) else "none",
+        "snapshot_digest": snapshot_digest,
+    }
     serialized = json.dumps(
-        [scope, snapshot, target], ensure_ascii=False, sort_keys=True, default=str,
+        [scope, snapshot, target, manifest], ensure_ascii=False, sort_keys=True, default=str,
     )
     return {
-        "snapshot": snapshot, "target": target,
+        "snapshot": snapshot, "target": target, "manifest": manifest,
         "fingerprint": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
     }
 
 
 async def selection_fingerprint(db, owner: str, selection: dict) -> str:
     return (await preview_selection(db, owner, selection))["fingerprint"]
+
+
+async def assert_current_manifest(db, owner: str, selection: dict, fingerprint: str) -> dict:
+    """Recheck the exact manifest before dispatch, publication or adoption."""
+    current = await preview_selection(db, owner, selection)
+    if current["fingerprint"] != fingerprint:
+        raise ValueError("授权上下文已变化，请重新预览并授权")
+    return current
 
 
 async def current_selection(db, run) -> bool:

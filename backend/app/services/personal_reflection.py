@@ -22,6 +22,7 @@ from app.models.personal_reflection import (
     PersonalArtifact,
     PersonalMigrationBatch,
     PersonalReview,
+    PersonalReviewFeedback,
     PersonalReviewSchedule,
 )
 from app.runtime.store import check_write_scope, scope
@@ -1485,7 +1486,10 @@ async def withdraw_migration_record(
 
 
 async def export_reflection_data(db: AsyncSession, user_id: str) -> list[dict]:
-    models = (PersonalReview, PersonalArtifact, PersonalMigrationBatch)
+    models = (
+        PersonalReview, PersonalArtifact, PersonalMigrationBatch,
+        PersonalReviewFeedback,
+    )
     result = {}
     for model in models:
         rows = await db.scalars(
@@ -1583,6 +1587,7 @@ async def purge_reflection(db: AsyncSession, user_id: str) -> None:
         PersonalReview,
         PersonalMigrationBatch,
         PersonalReviewSchedule,
+        PersonalReviewFeedback,
     ):
         await db.execute(delete(model).where(model.user_id == user_id))
 

@@ -90,3 +90,28 @@ class PersonalMigrationBatch(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PersonalReviewFeedback(Base):
+    """User feedback on a review observation; each revision is an exact source."""
+
+    __tablename__ = "personal_review_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "request_key", name="uq_personal_review_feedback_request"),
+        UniqueConstraint("user_id", "feedback_id", "revision",
+                         name="uq_personal_review_feedback_version"),
+        Index("ix_personal_review_feedback_owner", "user_id", "review_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    feedback_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    review_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    verdict: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    finding_id: Mapped[str | None] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

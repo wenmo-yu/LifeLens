@@ -105,7 +105,9 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
     from app.services.personal_record import read_record
 
     for ref in refs:
-        if ref == "manual:profile":
+        # Explicit user declarations are their own authority; they never pretend
+        # to be a deleted chat/record source.
+        if ref in {"manual:profile", "manual:independent_adoption"}:
             continue
         if not isinstance(ref, str):
             raise ClaimError("来源引用格式无效")

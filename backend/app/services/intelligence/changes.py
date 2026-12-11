@@ -38,18 +38,18 @@ async def change_feed(
         .where(PersonalFinding.user_id == owner, PersonalFindingVersion.user_id == owner)
         .order_by(PersonalFindingVersion.known_from.desc(), PersonalFinding.id)
     )
-    effects = await db.scalars(
+    effects = await db.scalar(
         select(func.count()).select_from(FindingEffect).where(
             FindingEffect.user_id == owner
         )
     )
-    success = await db.scalars(
+    success = await db.scalar(
         select(func.count()).select_from(IntelligenceCoverage).where(
             IntelligenceCoverage.user_id == owner,
             IntelligenceCoverage.state == "success",
         )
     )
-    stale = await db.scalars(
+    stale = await db.scalar(
         select(func.count()).select_from(IntelligenceCoverage).where(
             IntelligenceCoverage.user_id == owner,
             IntelligenceCoverage.state != "success",

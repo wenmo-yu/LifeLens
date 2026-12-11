@@ -255,6 +255,63 @@ export function listInterviewQuestions(signal?: AbortSignal) {
   }));
 }
 
+export function createActionDraft(input: {
+  request_key: string;
+  selection: { purpose: "self" | "planning" | "export"; claim_ids?: string[];
+    claim_versions?: Record<string, number>; budget?: number };
+  manifest_fingerprint: string;
+  week_start: string;
+  goal_ids: string[];
+  actions: { title: string; goal_ids: string[]; planned_minutes: number;
+    due_date?: string; expected_outcome?: string }[];
+  revisions: { capacity_revision: number; ledger_revision: number;
+    goal_revisions: Record<string, number> };
+}) {
+  return personalArchivePost<{
+    plan: { id: string; revision: number; status: string; review_state: string };
+    provenance: string; evidence_refs: { kind: string; source_id: string; source_version: string }[];
+  }>(`${ROOT}/action-drafts`, input);
+}
+
+export function activateActionDraft(input: {
+  plan_id: string; revision: number;
+  revisions: { capacity_revision: number; ledger_revision: number;
+    goal_revisions: Record<string, number> };
+  replaces?: string[];
+}) {
+  return personalArchivePost<{ plan: { id: string; status: string; review_state: string } }>(
+    `${ROOT}/action-drafts/activate`, input,
+  );
+}
+
+export function independentlyAdoptGoal(input: {
+  request_key: string; original_goal_id: string; statement: string;
+}) {
+  return personalArchivePost<{
+    provenance: string; goal: { id: string; status: string }; claim: { id: string };
+  }>(`${ROOT}/goals/independently-adopt`, input);
+}
+
+export function recordReviewFeedback(input: {
+  request_key: string; review_id: string; target_key: string;
+  verdict: "useful" | "not_applicable"; reason: string; create_candidate?: boolean;
+}) {
+  return personalArchivePost<{
+    feedback: { feedback_id: string; source_ref: string; finding_id: string | null };
+    finding: { id: string; status: string } | null; replayed: boolean;
+  }>(`${ROOT}/review-feedback`, input);
+}
+
+export function reviewChanges(reviewId?: string, signal?: AbortSignal) {
+  const query = reviewId ? `?review_id=${encodeURIComponent(reviewId)}` : "";
+  return personalArchiveRequest<{
+    is_semantic_synthesis: boolean;
+    cognition_changes: { finding_id: string; kind: string; statement: string }[];
+    user_feedback: { feedback_id: string; verdict: string; reason: string }[];
+    actual_logs: { id: string; date: string; actual_minutes: number | null }[];
+  }>(`${ROOT}/review-changes${query}`, { signal });
+}
+
 export async function sha256(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", bytes);

@@ -142,5 +142,43 @@ async def invalidate(
     return total
 
 
+async def assert_registered(
+    db,
+    owner: str,
+    child_kind: str,
+    child_id: str,
+    child_version: object,
+    refs: list[dict] | None,
+) -> None:
+    """Fail closed when an input manifest has no live, exact dependency edge.
+
+    An empty manifest is a manual declaration, not a missing edge; a non-empty
+    manifest must match every currently active edge. Deleted/edited sources are
+    deliberately not repaired by reviving stale edges.
+    """
+    if not refs:
+        return
+    rows = await db.scalars(
+        select(PersonalDependency).where(
+            PersonalDependency.owner_id == owner,
+            PersonalDependency.child_kind == child_kind,
+            PersonalDependency.child_id == _text(child_id),
+            PersonalDependency.child_version == _text(child_version),
+            PersonalDependency.state == "active",
+        )
+    )
+    active = {
+        (row.parent_kind, row.parent_id, row.parent_version) for row in rows.all()
+    }
+    missing = [
+        f"{ref['kind']}:{ref['source_id']}:{ref.get('source_version') or ''}"
+        for ref in refs
+        if (ref["kind"], _text(ref["source_id"]), _text(ref.get("source_version") or ""))
+        not in active
+    ]
+    if missing:
+        raise ValueError("依赖边缺失或已失效：" + "、".join(missing[:5]))
+
+
 async def purge(db, owner: str) -> None:
     await db.execute(delete(PersonalDependency).where(PersonalDependency.owner_id == owner))

@@ -5,14 +5,14 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { PersonalModelTask, usePersonalModelCapabilities } from "@/components/personal-model-task";
 import { PlanningClaims } from "@/components/planning-claims";
 import {
-  briefingLimits, choiceOf, claimVersions, PersonalSourcePicker, SourceCheckbox, sourceIds, type SourceChoice,
+  briefingLimits, claimVersions, PersonalSourcePicker, SourceCheckbox, sourceIds, type SourceChoice,
 } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 import {
-  adoptModelPlan, listGoals, listPendingSources, listPersonalRecords, searchPersonalSources,
-  type PersonalBrief, type PersonalGoal, type PersonalModelSelection, type PersonalRankingOperation,
-  type PersonalRecord, type PlanningOptions,
+  adoptModelPlan, listGoals, listPendingSources, listPersonalRecords, recommendAgentSources,
+  type AssistantCandidate, type PersonalBrief, type PersonalGoal, type PersonalModelSelection,
+  type PersonalRankingOperation, type PersonalRecord, type PlanningOptions,
 } from "@/lib/api";
 import { desktopServer } from "@/lib/desktop";
 import styles from "../records/records.module.css";
@@ -55,6 +55,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
   const [records, setRecords] = useState<PersonalRecord[]>([]);
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [selected, setSelected] = useState<SourceChoice[]>([]);
+  const [recommendation, setRecommendation] = useState<AssistantCandidate[]>([]);
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<PersonalModelSelection | null>(null);
   const week = calendar?.data?.window.week_start;
@@ -91,6 +92,14 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
     setRankSelection(null);
   }
 
+  function fromCandidate(item: AssistantCandidate): SourceChoice {
+    return {
+      kind: item.source_type, id: item.id, text: item.statement,
+      revision: item.source_type === "claim" && item.version ? Number(item.version) : undefined,
+      period: item.counter_evidence ? "含反例或时间限制" : undefined,
+    };
+  }
+
   async function findContext(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = question.trim();
@@ -102,36 +111,24 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
     setError("");
     setFollowup(null);
     setRankSelection(null);
-    const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
-    const words = Array.from(segmenter.segment(value))
-      .filter((item) => item.isWordLike && item.segment.length > 1)
-      .map((item) => item.segment);
-    const queries = [...new Set([value.slice(0, 100), ...words])].slice(0, 6);
-    const limits = briefingLimits;
-    const types = Object.keys(limits) as SourceChoice["kind"][];
     try {
-      const pages = await Promise.all(queries.map((query) => searchPersonalSources(
-        query, 0, 8, controller.signal, { purpose: "self", types },
-      )));
+      const result = await recommendAgentSources(value, controller.signal);
       if (controller.signal.aborted) return;
-      const matches = new Map<string, { item: SourceChoice; score: number }>();
-      pages.forEach((page, index) => page.items.forEach((result) => {
-        const key = result.source_type + ":" + result.id;
-        const previous = matches.get(key);
-        matches.set(key, { item: choiceOf(result), score: (previous?.score ?? 0) + (index === 0 ? 3 : 1) });
-      }));
+      const limits = briefingLimits;
       const suggestions: SourceChoice[] = [];
-      [...matches.values()].sort((a, b) => b.score - a.score).forEach(({ item }) => {
-        if (suggestions.length < 8 && sourceIds(suggestions, item.kind).length < (limits[item.kind] ?? 0)) {
-          suggestions.push(item);
+      result.candidates.forEach((item) => {
+        if (suggestions.length < 12
+          && sourceIds(suggestions, item.source_type).length < (limits[item.source_type] ?? 0)) {
+          suggestions.push(fromCandidate(item));
         }
       });
+      setRecommendation(result.candidates);
       changeSources(suggestions);
       setLookup("done");
     } catch (cause) {
       if (controller.signal.aborted) return;
       setLookup("idle");
-      setError(cause instanceof Error ? cause.message : "本地检索失败。");
+      setError(cause instanceof Error ? cause.message : "本地候选推荐失败。");
     }
   }
 
@@ -167,6 +164,12 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
     {lookup === "done" && <p role="status">{selected.length
       ? `已选 ${selected.length} 条本地资料，你可以调整选择。`
       : "没有找到匹配的本地资料。可以手工选材，或直接预览问题。"} </p>}
+    {!!recommendation.length && <ul className={styles.list} aria-label="本地候选理由">
+      {recommendation.map((item) => <li key={`${item.source_type}:${item.id}`}>
+        <strong>{item.source_type}</strong> · {item.why.join("、")}
+        {item.counter_evidence && " · 含反例或时间限制"}
+      </li>)}
+    </ul>}
     <PersonalSourcePicker purpose="self" limits={briefingLimits}
       selected={selected} onChange={changeSources} />
     <form className={styles.form} onSubmit={(event) => { void select(event); }} onChange={() => {

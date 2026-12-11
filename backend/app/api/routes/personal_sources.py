@@ -11,6 +11,7 @@ from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, 
 from app.runtime.agent import execution, personal_tools
 from app.schemas.agent import PersonalSourceSelection
 from app.services import personal_source_review
+from app.services.intelligence import context as assistant_context
 
 router = APIRouter(prefix="/personal/sources", default_response_class=PrivateJSONResponse)
 
@@ -39,6 +40,25 @@ async def search(
         args["source_types"] = list(source_types)
     try:
         return await personal_tools.search_personal_sources(db, owner, args, None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/recommend")
+async def recommend(
+    db: Session,
+    authorization: Auth = None,
+    query: str = Query(min_length=1, max_length=200),
+    purpose: Annotated[Literal["self", "planning"], Query()] = "self",
+    limit: Annotated[int, Query(ge=1, le=12)] = 12,
+    topic_key: str | None = None,
+) -> dict:
+    """Locally recall editable source candidates for a user question."""
+    owner = await personal_owner(db, authorization, "read")
+    try:
+        return await assistant_context.recommend(
+            db, owner, query=query, purpose=purpose, limit=limit, topic_key=topic_key,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

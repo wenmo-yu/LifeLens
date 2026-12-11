@@ -12,6 +12,7 @@ import {
   reviseReview, savePlanDraft, type ContextSelection, type MigrationBatch, type ModelReview,
   type GoalMilestone, type PeriodicReview, type PersonalArtifact, type PersonalGoal,
 } from "@/lib/api";
+import { recordReviewFeedback, reviewChanges } from "@/lib/intelligence";
 import { useEffect, useState, type FormEvent } from "react";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
@@ -91,6 +92,49 @@ function ReviewChatInsights({ review }: { review: PeriodicReview }) {
       <span className={styles.muted}> · {item.limitation}</span>
       <Link href={`/profile?claim=${encodeURIComponent(item.claim_id)}`}> · 查看档案陈述</Link>
     </li>)}</ul>
+  </details>;
+}
+
+function ReviewFeedbackForm({ reviewId, targets }: {
+  reviewId: string; targets: string[];
+}) {
+  const [message, setMessage] = useState("");
+  const [summary, setSummary] = useState<string[]>([]);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setMessage("");
+    try {
+      const result = await recordReviewFeedback({
+        request_key: crypto.randomUUID(), review_id: reviewId,
+        target_key: String(values.get("target") || "observation-0"),
+        verdict: String(values.get("verdict")) === "not_applicable" ? "not_applicable" : "useful",
+        reason: String(values.get("reason")),
+      });
+      const changes = await reviewChanges(reviewId);
+      setSummary([
+        result.replayed ? "该反馈已保存，未重复生成候选。" : "反馈已保存为待核对候选。",
+        `复盘反馈 ${changes.user_feedback.length} 条；真实投入 ${changes.actual_logs.length} 条。`,
+      ]);
+    } catch (cause) {
+      setMessage(errorMessage(cause));
+    }
+  }
+  return <details className={styles.extra}>
+    <summary>这条建议对我有用吗？</summary>
+    <form className={styles.form} onSubmit={(event) => { void submit(event); }}>
+      <label>建议<select name="target">
+        {(targets.length ? targets : ["本次复盘观察"]).map((item, index) =>
+          <option key={index} value={`observation-${index}`}>{item}</option>)}
+      </select></label>
+      <label>判断<select name="verdict">
+        <option value="useful">有用</option><option value="not_applicable">不适用</option>
+      </select></label>
+      <label>原因<textarea name="reason" rows={2} required maxLength={2000} /></label>
+      <button type="submit" className="secondary">保存反馈</button>
+    </form>
+    {message && <p role="alert" className={styles.error}>{message}</p>}
+    {!!summary.length && <p role="status">{summary.join(" ")}</p>}
   </details>;
 }
 
@@ -240,6 +284,8 @@ function ReviewBody() {
             <summary>排程模型生成的建议</summary>
             <ul>{reviewAdvice(review).map((item, index) => <li key={index}>{item}</li>)}</ul>
           </details>}
+          {review.status === "confirmed" && <ReviewFeedbackForm
+            reviewId={review.id} targets={reviewAdvice(review)} />}
           <button type="button" className="secondary" onClick={() => {
             void readReviewFreshness(review.id)
               .then((value) => setFreshness((current) => ({ ...current, [review.id]: value.stale })))

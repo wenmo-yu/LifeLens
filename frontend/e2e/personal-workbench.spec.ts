@@ -769,4 +769,163 @@ test("J4 assistant balanced context dedups repeats and surfaces counter evidence
   });
   expect(forbidden.ok(), await forbidden.text()).toBeTruthy();
   expect((await forbidden.json()).topics).toEqual([]);
+
+  // M3：本地问题驱动召回给出可编辑候选和授权清单，不自动全库检索。
+  const recommended = await request.get(
+    api + "/personal/sources/recommend?query=" + encodeURIComponent("学习时间") + "&limit=12",
+    { headers },
+  );
+  expect(recommended.ok(), await recommended.text()).toBeTruthy();
+  const recall = await recommended.json();
+  expect(recall.is_semantic_synthesis).toBe(false);
+  expect(recall.candidates.length).toBeGreaterThan(0);
+  expect(recall.suggested_selection.claim_versions[idA]).toBeGreaterThanOrEqual(1);
+  expect(recall.suggested_selection.claim_versions[idC]).toBeGreaterThanOrEqual(1);
+});
+
+test("M3 J6 review feedback opens a revisable candidate and a separate change view", async ({ request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `m3-review-${suffix}`, name: "M3 复盘验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const review = await request.post(api + "/personal/reviews", {
+    headers,
+    data: {
+      request_key: randomUUID(), period_type: "week", period_start: "2026-12-07",
+      findings: "尝试晚间学习。", status: "confirmed",
+    },
+  });
+  expect(review.ok(), await review.text()).toBeTruthy();
+  const reviewId = (await review.json()).id as string;
+
+  const feedback = await request.post(api + "/personal/intelligence/review-feedback", {
+    headers,
+    data: {
+      request_key: randomUUID(), review_id: reviewId, target_key: "observation-0",
+      verdict: "useful", reason: "工作日晚上一小时更符合我目前的安排。",
+    },
+  });
+  expect(feedback.ok(), await feedback.text()).toBeTruthy();
+  const saved = await feedback.json();
+  expect(saved.finding.status).toBe("needs_review");
+  expect(saved.feedback.source_ref).toContain("review_feedback:");
+
+  const changes = await request.get(
+    api + "/personal/intelligence/review-changes?review_id=" + encodeURIComponent(reviewId),
+    { headers },
+  );
+  expect(changes.ok(), await changes.text()).toBeTruthy();
+  const summary = await changes.json();
+  expect(summary.is_semantic_synthesis).toBe(false);
+  expect(summary.user_feedback).toHaveLength(1);
+  expect(summary.actual_logs.every((item: { is_fact: boolean }) => item.is_fact)).toBeTruthy();
+});
+
+test("M3 J5 advice becomes an explicit plan draft through the real ledger", async ({ request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `m3-action-${suffix}`, name: "M3 行动验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+  const week = "2026-12-14";
+
+  const capacity = await request.put(api + `/personal/weeks/${week}/capacity`, {
+    headers, data: {
+      revision: 0, time_zone: "Asia/Shanghai", goal: "完成计划验收", capacity_minutes: 600,
+    },
+  });
+  expect(capacity.ok(), await capacity.text()).toBeTruthy();
+  const capacityRevision = (await capacity.json()).revision as number;
+
+  const goal = await request.post(api + "/personal/goals", {
+    headers,
+    data: {
+      request_key: randomUUID(), title: "按授权完成学习安排", domain: "personal",
+      priority: 1, status: "active",
+    },
+  });
+  expect(goal.ok(), await goal.text()).toBeTruthy();
+  const savedGoal = await goal.json();
+
+  const record = await request.post(api + "/personal/records", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { body: "M3 学习时间来源" },
+  });
+  expect(record.ok(), await record.text()).toBeTruthy();
+  const recordId = (await record.json()).id as string;
+
+  const claim = await request.post(api + "/personal/profile/claims", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: {
+      subject_key: "custom.m3_action_e2e", kind: "intention",
+      value: { text: "工作日晚上安排一小时学习。" },
+      source_refs: [`record:${recordId}:1`], date_precision: "day",
+      allowed_purposes: ["self", "planning"],
+    },
+  });
+  expect(claim.ok(), await claim.text()).toBeTruthy();
+  const createdClaim = await claim.json();
+  const decided = await request.post(api + `/personal/profile/claims/${createdClaim.id}/decision`, {
+    headers, data: { revision: createdClaim.revision, decision: "confirm" },
+  });
+  expect(decided.ok(), await decided.text()).toBeTruthy();
+  const currentClaim = await request.get(api + `/personal/profile/claims/${createdClaim.id}`, { headers });
+  expect(currentClaim.ok(), await currentClaim.text()).toBeTruthy();
+  const claimRevision = (await currentClaim.json()).revision as number;
+
+  const selection = {
+    purpose: "planning", claim_ids: [createdClaim.id],
+    claim_versions: { [createdClaim.id]: claimRevision }, budget: 4000,
+  };
+  const preview = await request.post(api + "/personal/sources/agent-preview", {
+    headers, data: selection,
+  });
+  expect(preview.ok(), await preview.text()).toBeTruthy();
+  const frozen = await preview.json();
+
+  const ledger = await request.get(api + `/personal/plans/ledger/${week}`, { headers });
+  expect(ledger.ok(), await ledger.text()).toBeTruthy();
+  const revisions = {
+    capacity_revision: capacityRevision,
+    ledger_revision: (await ledger.json()).revision as number,
+    goal_revisions: { [savedGoal.id]: savedGoal.revision },
+  };
+  const draft = await request.post(api + "/personal/intelligence/action-drafts", {
+    headers,
+    data: {
+      request_key: randomUUID(), selection,
+      manifest_fingerprint: frozen.fingerprint, week_start: week,
+      goal_ids: [savedGoal.id], revisions,
+      actions: [{
+        title: "晚间学习一小时", goal_ids: [savedGoal.id], planned_minutes: 60,
+        expected_outcome: "完成一次有记录的学习",
+      }],
+    },
+  });
+  expect(draft.ok(), await draft.text()).toBeTruthy();
+  const created = await draft.json();
+  expect(created.plan.status).toBe("draft");
+  expect(created.provenance).toBe("dependent");
+  expect(created.evidence_refs).toHaveLength(1);
+
+  const activated = await request.post(api + "/personal/intelligence/action-drafts/activate", {
+    headers,
+    data: {
+      plan_id: created.plan.id, revision: created.plan.revision, revisions,
+    },
+  });
+  expect(activated.ok(), await activated.text()).toBeTruthy();
+  expect((await activated.json()).plan.status).toBe("active");
 });

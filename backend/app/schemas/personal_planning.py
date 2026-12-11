@@ -290,6 +290,7 @@ class PlanRead(BaseModel):
     input_revision_set: dict
     conflicts: list[str] = Field(default_factory=list)
     needs_replan: bool = False
+    review_state: Literal["current", "needs_review"] = "current"
     created_at: datetime
 
 

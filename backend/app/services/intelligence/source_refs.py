@@ -20,12 +20,14 @@ from app.models.personal_profile import (
     PersonalImportMessageSource,
 )
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
+from app.models.personal_reflection import PersonalReviewFeedback
 
 SUPPORTED = {
     "chat_message",
     "import_item",
     "record",
     "interview_answer",
+    "review_feedback",
 }
 
 SELF_ROLES = {"user", "human", "我"}
@@ -61,6 +63,8 @@ async def resolve(db: AsyncSession, owner: str, ref: dict) -> dict:
         result = await _import_item(db, owner, source_id)
     elif kind == "record":
         result = await _record(db, owner, source_id, version)
+    elif kind == "review_feedback":
+        result = await _review_feedback(db, owner, source_id, version)
     else:
         result = await _interview_answer(db, owner, source_id)
 
@@ -190,6 +194,31 @@ async def _interview_answer(db: AsyncSession, owner: str, source_id: str) -> dic
         "identity_revision": None,
         "observed_at": None,
         "origin_hint": f"interview:{source_id}",
+    }
+
+
+async def _review_feedback(
+    db: AsyncSession, owner: str, source_id: str, version: str
+) -> dict:
+    query = select(PersonalReviewFeedback).where(
+        PersonalReviewFeedback.user_id == owner,
+        PersonalReviewFeedback.feedback_id == source_id,
+        PersonalReviewFeedback.deleted_at.is_(None),
+    )
+    if version.isdecimal():
+        query = query.where(PersonalReviewFeedback.revision == int(version))
+    row = await db.scalar(query.order_by(PersonalReviewFeedback.revision.desc()))
+    if row is None:
+        raise RefError("复盘反馈不存在或已撤回")
+    return {
+        "kind": "review_feedback",
+        "source_id": source_id,
+        "source_version": str(row.revision),
+        "text": row.reason,
+        "subject": "self",
+        "identity_revision": None,
+        "observed_at": row.created_at,
+        "origin_hint": f"review_feedback:{source_id}:{row.revision}",
     }
 
 

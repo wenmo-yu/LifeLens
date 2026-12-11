@@ -2,8 +2,12 @@
 
 from datetime import date
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.schemas.agent import PersonalSourceSelection
+from app.schemas.personal_planning import PlanActionInput, PlanRevisions
 
 Category = Literal[
     "fact", "self_report", "preference", "reflection", "hypothesis",
@@ -13,7 +17,9 @@ Modality = Literal[
     "assertion", "negation", "intention", "wish", "conditional",
     "hypothesis", "quotation", "unknown",
 ]
-SourceKind = Literal["chat_message", "import_item", "record", "interview_answer"]
+SourceKind = Literal[
+    "chat_message", "import_item", "record", "interview_answer", "review_feedback"
+]
 Subject = Literal["self", "other", "unknown"]
 
 
@@ -220,6 +226,44 @@ class TopicSplitIn(StrictModel):
 class SynthesisIn(StrictModel):
     topic_id: str = Field(min_length=1, max_length=120)
     level: Literal["local", "L3"] = "local"
+
+
+class ActionDraftIn(StrictModel):
+    """User-edited advice adopted as a plan draft, never auto-activated."""
+
+    request_key: UUID
+    selection: PersonalSourceSelection
+    manifest_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    week_start: date
+    goal_ids: list[str] = Field(default_factory=list, max_length=20)
+    actions: list[PlanActionInput] = Field(default_factory=list, max_length=50)
+    revisions: PlanRevisions
+
+
+class ActionDraftActivateIn(StrictModel):
+    plan_id: str = Field(min_length=1, max_length=64)
+    revision: int = Field(ge=1)
+    revisions: PlanRevisions
+    replaces: list[str] = Field(default_factory=list, max_length=50)
+
+
+class ReviewFeedbackIn(StrictModel):
+    """User judgment on a review observation; not a fact until confirmed."""
+
+    request_key: UUID
+    review_id: str = Field(min_length=1, max_length=64)
+    target_key: str = Field(min_length=1, max_length=120)
+    verdict: Literal["useful", "not_applicable"]
+    reason: str = Field(min_length=1, max_length=2000)
+    create_candidate: bool = True
+
+
+class IndependentGoalIn(StrictModel):
+    """A new manual declaration after the original cognition lost its evidence."""
+
+    request_key: UUID
+    original_goal_id: str = Field(min_length=1, max_length=64)
+    statement: str = Field(min_length=1, max_length=500)
 
 
 class JobUnitRead(BaseModel):

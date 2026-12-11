@@ -223,6 +223,11 @@ async def _plan_view(db: AsyncSession, user_id: str, row: PersonalPlan) -> PlanR
     capacity = week.capacity_minutes
     available = capacity - spent - reserved if capacity is not None else None
     window = await calendar.require_start(db, user_id, row.week_start)
+    from app.services import personal_dependency as dependency
+
+    current = await dependency.active(
+        db, user_id, "plan", row.id, child_version=row.revision,
+    )
     return PlanRead(
         id=row.id,
         logical_key=row.logical_key,
@@ -243,6 +248,7 @@ async def _plan_view(db: AsyncSession, user_id: str, row: PersonalPlan) -> PlanR
         capacity_revision=week.revision,
         input_revision_set=dict(row.input_revision_set),
         needs_replan=available is not None and available < 0,
+        review_state="current" if current else "needs_review",
         created_at=row.created_at.astimezone(UTC),
     )
 
@@ -1249,6 +1255,16 @@ async def activate(db: AsyncSession, user_id: str, data: PlanActivate) -> PlanRe
         raise LookupError("找不到该计划版本")
     if row.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
+    evidence = (row.input_revision_set or {}).get("evidence_refs") or []
+    if evidence:
+        from app.services import personal_dependency as dependency
+
+        try:
+            await dependency.assert_registered(
+                db, user_id, "plan", row.id, row.revision, evidence,
+            )
+        except ValueError as exc:
+            raise PlanConflict(str(exc)) from exc
     replaces = await _activation_replacements(db, row, data.replaces)
     feasibility, conflicts, _ = await _validate(
         db, user_id, row.week_start, row.actions, row.goal_ids,

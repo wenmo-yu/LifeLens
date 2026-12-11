@@ -742,7 +742,38 @@ export type PersonalAgentSelection = {
   record_ids?: string[]; claim_ids?: string[]; goal_ids?: string[];
   claim_versions?: Record<string, number>;
   decision_ids?: string[]; career_entry_ids?: string[]; ledger_week?: string;
+  budget?: number;
 };
+
+export type AssistantCandidate = {
+  source_type: PersonalSourceCandidate["source_type"];
+  id: string;
+  revision: number | null;
+  version: string | null;
+  label: string;
+  statement: string;
+  source_refs: string[];
+  purpose: string;
+  privacy_scope: string;
+  includes_body: boolean;
+  counter_evidence: boolean;
+  score: number;
+  why: string[];
+};
+
+export function recommendAgentSources(
+  query: string, signal?: AbortSignal, topicKey?: string,
+) {
+  const params = new URLSearchParams({ query, limit: "12" });
+  if (topicKey) params.set("topic_key", topicKey);
+  return localPersonalFetch(`/sources/recommend?${params}`, { signal })
+    .then((response) => response.json()) as Promise<{
+      is_semantic_synthesis: boolean;
+      candidates: AssistantCandidate[];
+      total: number;
+      suggested_selection: PersonalAgentSelection;
+    }>;
+}
 
 export async function searchPersonalSources(
   query: string, offset: number, limit: number, signal?: AbortSignal,
@@ -768,6 +799,10 @@ export async function previewAgentSources(selection: PersonalAgentSelection, sig
   return response.json() as Promise<{
     fingerprint: string; snapshot: Record<string, unknown>;
     target: { provider: string; model: string | null; endpoint: string | null };
+    manifest: {
+      version: string; refs: { kind: string; id: string; version: string | null }[];
+      budget: number; snapshot_digest: string; purpose: string;
+    };
   }>;
 }
 
