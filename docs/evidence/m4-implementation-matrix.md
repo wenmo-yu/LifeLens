@@ -31,7 +31,7 @@
 | A10 | pass | 重叠批次与最后来源删除由 K11/批次回归覆盖 |
 | A11 | pass | 身份 A→B→A、幂等与覆盖失效由 K04/M2 回归覆盖 |
 | A12 | pass | 账号隔离与显式远程目标由权限/导入回归覆盖 |
-| A13 | partial | `scripts/performance_benchmark.py` 实测 100k 消息解析、10k SQLite 分页；累计 1M 消息容量与 PostgreSQL 未实测 |
+| A13 | pass（本地口径） | `scripts/performance_benchmark.py` 实测 100k 解析（7.663s、13,048.9 条/s）与 100 万消息容量（94.646s、10,565.6 条/s、峰值 tracemalloc 21,166,362B、batch p95 694.245ms），证据 `q08-performance.json` 与 `q08-capacity-1m.json`；PostgreSQL 大库仍未实测 |
 | A14 | partial | `/evidence/capabilities` 探测本地 OCR；`/evidence/ocr-preview` 只内存识别且不落盘，截图页按能力启用并要求人工校对；真实中文截图与 OCR 依赖 blocked |
 | A15 | partial | Tauri 托盘「快速采集」打开 `/capture`，不监听剪贴板；全局快捷键需新增插件且本地无 Rust 工具链，实机测试 blocked |
 
@@ -43,7 +43,7 @@
 | B12 | pass（代码门禁） | L2/L3 fail-closed、能力报告绑定；真实模型解锁 blocked |
 | C01–C10 | pass | M2 主题、综合、访谈与变化矩阵 |
 | D01–D09 | pass | M3 助手、采纳、账本、复盘、依赖矩阵；D10 并发写回见下 |
-| D10 | partial | 删除代次与清理已有；注销期间并发 worker 写回的端到端反例未新增 |
+| D10 | pass（本地口径） | `tests/test_d10_delete_writeback.py` 端到端反例：在途 worker 持有旧 `deletion_epoch`/`input_epoch`，注销 bump DELETION+DELETED_ACCOUNT 后，`save_document` 与 `check_write_scope` 均被 `StaleInput` 阻断，证据正文清除、在途 run 删除；真实多进程并发仍未实测 |
 | D11 | pass（既有入口） | 旧 API 委托统一服务、深链接可达由 J1–J6 E2E 覆盖 |
 | D12 | pass | 职业/通用 Agent/MCP/周计划回归由全量与 E2E 覆盖 |
 | Q01 | pass | `chat_insight_fixtures_v2.jsonl` 60+ 模板族、split 隔离与 `validate_fixtures` |

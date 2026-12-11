@@ -779,8 +779,13 @@ test("J4 assistant balanced context dedups repeats and surfaces counter evidence
   const recall = await recommended.json();
   expect(recall.is_semantic_synthesis).toBe(false);
   expect(recall.candidates.length).toBeGreaterThan(0);
-  expect(recall.suggested_selection.claim_versions[idA]).toBeGreaterThanOrEqual(1);
-  expect(recall.suggested_selection.claim_versions[idC]).toBeGreaterThanOrEqual(1);
+  // idA/idB 是相同正文，去重后只保留其一；保留哪个取决于来源顺序，
+  // 因此断言重复组至少命中一个，且独立陈述 idC 必须被召回。
+  const recalledVersions = recall.suggested_selection.claim_versions;
+  expect(
+    (recalledVersions[idA] ?? 0) >= 1 || (recalledVersions[idB] ?? 0) >= 1,
+  ).toBeTruthy();
+  expect(recalledVersions[idC]).toBeGreaterThanOrEqual(1);
 });
 
 test("M3 J6 review feedback opens a revisable candidate and a separate change view", async ({ request }) => {
