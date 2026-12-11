@@ -65,3 +65,23 @@ def test_correct_abstention_still_scores_clean():
     metrics = report["levels"]["L2"]
     assert metrics["unauthorised"] == 0
     assert metrics["macro_f1"] > 0.8
+
+
+def test_unified_evaluation_manifest_keeps_real_quality_blocked(tmp_path):
+    from app.evaluation import unified_eval
+
+    manifest = unified_eval.build_manifest()
+    assert manifest["datasets"]["extraction_v2"]["group_split_leakage"] == 0
+    assert manifest["datasets"]["extraction_v2"]["semantic_groups"] >= 60
+    assert manifest["real_model_quality"]["status"] == "blocked"
+    assert manifest["model_called"] is False
+    levels = {
+        item["level"]: item["available"]
+        for item in manifest["capability_without_report"]["levels"]
+    }
+    assert levels["L0"] is True
+    assert levels["L2"] is False and levels["L3"] is False
+
+    output = tmp_path / "manifest.json"
+    assert unified_eval.main(["--output", str(output)]) == 0
+    assert output.exists()

@@ -929,3 +929,18 @@ test("M3 J5 advice becomes an explicit plan draft through the real ledger", asyn
   expect(activated.ok(), await activated.text()).toBeTruthy();
   expect((await activated.json()).plan.status).toBe("active");
 });
+
+test("M4 media capabilities are local and screenshot degradation is honest", async ({ request }) => {
+  const api = "http://127.0.0.1:8100/api/v1";
+  const capabilities = await request.get(api + "/evidence/capabilities");
+  expect(capabilities.ok(), await capabilities.text()).toBeTruthy();
+  const payload = await capabilities.json();
+  expect(payload.processing).toBe("local_only");
+  expect(typeof payload.ocr.available).toBe("boolean");
+  expect(typeof payload.asr.available).toBe("boolean");
+
+  const rejected = await request.post(api + "/evidence/ocr-preview", {
+    multipart: { upload: { name: "shot.exe", mimeType: "application/octet-stream", buffer: Buffer.from("x") } },
+  });
+  expect(rejected.status()).toBe(422);
+});

@@ -54,7 +54,7 @@ function CaptureForm() {
         {saved && <p role="status">已保存为个人记录。可在 <Link href="/records">记录时间线</Link> 查看。</p>}
         {error && <p role="alert" className={styles.error}>{error}</p>}
       </section>
-      <p>桌面端托盘/快捷键入口依赖本机桌面工具链；若不可用，请使用此页面或普通导入入口。</p>
+      <p>桌面端托盘「快速采集」会打开此页；全局快捷键尚未启用，若托盘不可用，请使用主导航或普通导入入口。</p>
     </div>
   </main>;
 }

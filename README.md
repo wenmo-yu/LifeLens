@@ -23,7 +23,7 @@ LifeLens 是本地优先的开源个人成长工作台。整理经历和个人�
 
 ## Windows 桌面和自托管 Web
 
-Windows 桌面和自托管 Web 使用同一套业务服务。桌面默认使用本机工作区，也可以连接已有的 Web 服务。Web 生产构建已通过登录态个人工作台验收。生产环境隔离、模型评测和安装候选状态见发布材料。[发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
+Windows 桌面和自托管 Web 使用同一套业务服务。桌面默认使用本机工作区，也可以连接已有的 Web 服务。Web 生产构建已通过登录态个人工作台验收。生产环境隔离、模型评测和安装候选状态见发布材料。[用户使用说明](docs/user-guide.md) · [发布候选说明](docs/release/README.md) · [变更记录](CHANGELOG.md)
 
 ## 本地运行
 

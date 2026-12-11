@@ -1086,6 +1086,27 @@ export function importBrowserCapture(userId: string, file: File) {
   );
 }
 
+export type MediaCapabilities = {
+  ocr: { available: boolean; missing_dependencies: string[]; language: string };
+  asr: { available: boolean; missing_dependencies: string[]; model: string; device: string };
+  upload_max_bytes: number;
+  processing: "local_only";
+};
+
+export function mediaCapabilities(signal?: AbortSignal) {
+  return request<MediaCapabilities>("/evidence/capabilities", { signal });
+}
+
+export function ocrPreview(file: File) {
+  const form = new FormData();
+  form.append("upload", file);
+  return upload<{
+    lines: { text: string; bbox: number[] | null }[];
+    text: string;
+    warnings: string[];
+  }>("/evidence/ocr-preview", form);
+}
+
 export function importMedia(userId: string, file: File) {
   const form = new FormData();
   form.append("user_id", userId);

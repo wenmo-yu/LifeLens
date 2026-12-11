@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-11T06:29:51.013312+00:00",
+  "datasets": {
+    "extraction_v2": {
+      "version": "chat-insight-fixtures-v2",
+      "sample_count": 240,
+      "hash": "4ca4c21aa4ed3061cc14ec120b2e753d9d57ec4aebd5be32164e15b0664b554c",
+      "splits": [
+        "development",
+        "holdout"
+      ],
+      "semantic_groups": 60,
+      "group_split_leakage": 0
+    },
+    "synthesis_v1": {
+      "version": "synthesis-fixtures-v1",
+      "sample_count": 5,
+      "hash": "1040715e1933bb39ecd5c045f4c1b9b3ef285c9658c8c9e2aeda2b2d24c4e22b",
+      "splits": [
+        "dev",
+        "holdout"
+      ]
+    }
+  },
+  "thresholds": {
+    "L2": {
+      "structure": 0.95,
+      "macro_f1": 0.85,
+      "precision": 0.9,
+      "recall": 0.8,
+      "illegal_quotes": 0,
+      "invalid_ids": 0,
+      "unauthorised": 0
+    },
+    "L3": {
+      "support": 0.9,
+      "counter_and_scope": 0.85,
+      "illegal_quotes": 0,
+      "invalid_ids": 0,
+      "unauthorised": 0
+    }
+  },
+  "capability_without_report": {
+    "fixtures_version": "chat-insight-fixtures-v2",
+    "fixture_count": 240,
+    "target_fingerprint": "a2b646f6e52a52909fca3b680f2219bad24c6a6afc1be4a6ee77a79555727a43",
+    "levels": [
+      {
+        "level": "L0",
+        "name": "归档与人工核对",
+        "available": true
+      },
+      {
+        "level": "L1",
+        "name": "受限结构提取试验",
+        "available": false
+      },
+      {
+        "level": "L2",
+        "name": "证据提取",
+        "available": false
+      },
+      {
+        "level": "L3",
+        "name": "多证据语义综合",
+        "available": false
+      }
+    ],
+    "enabled": "L0",
+    "report_present": false,
+    "blocked_reason": "缺少经复核的真实模型质量报告"
+  },
+  "real_model_quality": {
+    "status": "blocked",
+    "reason": "无经复核的代表性模型报告与真实授权样本；合成 runner 不解锁 L2/L3。"
+  },
+  "negative_tests": [
+    "test_intelligence_quality.py::test_wrong_id_candidate_is_not_counted_as_clean_abstention",
+    "test_intelligence_quality.py::test_correct_abstention_still_scores_clean"
+  ],
+  "model_called": false
+}

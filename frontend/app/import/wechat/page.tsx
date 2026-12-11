@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
-import { personalApiTarget } from "@/lib/api";
+import { mediaCapabilities, ocrPreview, personalApiTarget } from "@/lib/api";
 import {
   cancelImportJob, commitImportJob, conversationLabels, describe, discardScan, formatChatTime,
   listImportJobs, listScanned, listStagedMessages, localZone, messageLabels, previewArchive,
@@ -33,7 +33,30 @@ function Wizard() {
   const [error, setError] = useState("");
   const [dropped, setDropped] = useState<File[]>([]);
   const [mode, setMode] = useState<"files" | "paste" | "screenshot">("files");
+  const [ocr, setOcr] = useState<Awaited<ReturnType<typeof mediaCapabilities>> | null>(null);
+  const [ocrText, setOcrText] = useState("");
+  const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
   const target = personalApiTarget();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void mediaCapabilities(controller.signal).then(setOcr, () => setOcr(null));
+    return () => controller.abort();
+  }, []);
+
+  async function readScreenshot(file: File | undefined) {
+    if (!file) return;
+    setError("");
+    setOcrText("");
+    setOcrWarnings([]);
+    try {
+      const result = await ocrPreview(file);
+      setOcrText(result.text);
+      setOcrWarnings(result.warnings);
+    } catch (failure) {
+      setError(describe(failure));
+    }
+  }
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -109,7 +132,9 @@ function Wizard() {
           setMode(event.target.value === "screenshot" ? "screenshot"
             : event.target.value === "paste" ? "paste" : "files");
         }}><option value="files">有聊天存档</option><option value="paste">从微信主动复制</option>
-          <option value="screenshot">聊天截图（本地 OCR 待启用）</option></select></label>
+          <option value="screenshot" disabled={!ocr?.ocr.available}>
+            聊天截图{ocr?.ocr.available ? "（本地 OCR）" : "（本地 OCR 不可用）"}
+          </option></select></label>
         <label>本地账号标签<input name="account" required maxLength={120} placeholder="例如，常用微信" /></label>
         <label>来源时区<input name="time_zone" required maxLength={128} defaultValue={localZone()} /></label>
         {mode === "files" ? <>
@@ -128,10 +153,20 @@ function Wizard() {
           <label>会话名称<input name="title" maxLength={200} placeholder="例如，与学习伙伴的对话" /></label>
           <label>粘贴聊天文字<textarea name="pasted" rows={9} required maxLength={65_000} /></label>
           <p>复制内容如缺少时间或稳定发送者标识，可归档为待核对对话；下一步可把显示名标注为本人。不会监听剪贴板。</p>
+        </> : ocr?.ocr.available ? <>
+          <label>会话名称<input name="title" maxLength={200} placeholder="例如，与学习伙伴的对话" /></label>
+          <label>选择本地截图<input type="file" accept=".png,.jpg,.jpeg,.webp,.bmp"
+            onChange={(event) => void readScreenshot(event.target.files?.[0])} /></label>
+          <label>校对识别文字<textarea name="pasted" rows={9} required maxLength={65_000}
+            value={ocrText} onChange={(event) => setOcrText(event.target.value)} /></label>
+          {!!ocrWarnings.length && <div role="status" className={styles.extra}>
+            {ocrWarnings.map((item) => <p key={item}>{item}</p>)}
+          </div>}
+          <p>截图只在本机识别，确认归档前不会保存图片或识别副本；发送者与日期必须人工校对。</p>
         </> : <>
-          <p role="status">截图入口需要本地 OCR 依赖，当前不可用。你仍可使用文件或主动复制入口。</p>
+          <p role="status">本地 OCR 依赖未就绪（{ocr?.ocr.missing_dependencies.join("、") || "检测中"}）。图片不会外发；请使用文件或主动复制入口。</p>
         </>}
-        <button type="submit" disabled={busy || mode === "screenshot"}>
+        <button type="submit" disabled={busy || (mode === "screenshot" && (!ocr?.ocr.available || !ocrText.trim()))}>
           {busy ? "正在扫描…" : "扫描所选资料"}
         </button>
       </form>

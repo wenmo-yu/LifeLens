@@ -104,3 +104,41 @@ async def test_document_upload_persists_table_and_deduplicates_locations(client)
 
     await client.delete(f"/api/v1/evidence/{evidence_ids[0]}")
     assert (await client.get(export_url)).json()["parsed_blocks"] == []
+
+
+async def test_media_capabilities_are_explicit_and_local(client):
+    response = await client.get("/api/v1/evidence/capabilities")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["processing"] == "local_only"
+    assert isinstance(payload["ocr"]["available"], bool)
+    assert isinstance(payload["asr"]["available"], bool)
+    assert payload["ocr"]["language"]
+    assert payload["upload_max_bytes"] > 0
+
+
+async def test_ocr_preview_stays_in_memory_and_rejects_other_files(client, monkeypatch):
+    from app.api.routes.evidence import OptionalMultimodalExtractor
+
+    def fake_extract(self, filename, content):
+        return [
+            {"content": "我：晚上学习。", "bbox": [1, 2, 3, 4]},
+            {"content": "对方：好的。", "bbox": [5, 6, 7, 8]},
+        ]
+
+    monkeypatch.setattr(OptionalMultimodalExtractor, "extract_blocks", fake_extract)
+    response = await client.post(
+        "/api/v1/evidence/ocr-preview",
+        files={"upload": ("shot.png", b"not-read-by-fake", "image/png")},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["text"] == "我：晚上学习。\n对方：好的。"
+    assert payload["lines"][0]["bbox"] == [1, 2, 3, 4]
+    assert any("身份" in warning for warning in payload["warnings"])
+
+    rejected = await client.post(
+        "/api/v1/evidence/ocr-preview",
+        files={"upload": ("shot.exe", b"x", "application/octet-stream")},
+    )
+    assert rejected.status_code == 422
