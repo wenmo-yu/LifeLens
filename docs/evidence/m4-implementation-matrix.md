@@ -65,4 +65,6 @@
 | 用户说明 | `docs/user-guide.md` 覆盖导入、身份、分析、访谈、助手、行动、复盘、隐私与外部边界 | 随本轮提交 |
 | 全量门禁 | Ruff 全绿；Alembic 单 head `m3a1b2c3d4e5`；后端 839 通过 / 13 跳过、覆盖率 84.54%；前端 18 单测、lint、生产构建通过 | Playwright 公开 11 项、登录态 13 项全部通过；远端运行 `48730638725`，聚合检查 `LifeLens required checks` = success（含 E2E、backend/frontend-quality、docker-smoke 与 Windows jobs） |
 
-真实模型质量、真实来源样本、PostgreSQL、实机桌面与累计 1M 容量仍按证据登记，不以合成测试冒充通过。
+收尾补强（同一分支后续提交 `ed62390c1f929667bc251234c4efed9c6e0c0368`，树 `0a49d00b6eb7e16efd256784cf397576c6c2d1c3`）：D10 端到端反例 `test_d10_delete_writeback.py` 通过；100 万消息容量 `q08-capacity-1m.json` 实测 94.646s、10,565.6 条/s、峰值 tracemalloc 21,166,362B、batch p95 694.245ms；A13/D10 按本地口径升级 pass；修复 J4 浏览器用例重复陈述去重的脆弱断言。后端 840 通过/13 跳过、覆盖率 84.52%；Playwright 公开 11 项、登录态 13 项通过；普通推送 502 后经 Git Data API 精确同步同 SHA。远端运行 `48735884006`，聚合检查 `LifeLens required checks` = success（含 E2E、backend/frontend-quality、docker-smoke 与 Windows jobs）。
+
+真实模型质量、真实来源样本、PostgreSQL 大库、实机桌面与真实多进程并发仍按证据登记，不以合成测试冒充通过。
