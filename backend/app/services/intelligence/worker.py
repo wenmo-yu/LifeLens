@@ -324,8 +324,13 @@ def _aggregate_job_state(units: list[IntelligenceUnit]) -> str:
         return "cancelled"
     if statuses and statuses <= {"expired"}:
         return "expired"
+    if statuses and statuses <= {"not_processed_budget"}:
+        return "partial_failed"
     if statuses and statuses.issubset(
-        {"completed", "covered", "failed", "unknown", "insufficient_budget"}
+        {
+            "completed", "covered", "failed", "unknown",
+            "insufficient_budget", "not_processed_budget",
+        }
     ):
         return "completed_with_exceptions"
     return "completed"

@@ -2,16 +2,17 @@
 
 One fail-closed decision shared by API, preview, dispatch, retry and settle.
 L0 (manual) and L1 (experimental verbatim quote) are always available. L2 needs
-a target-bound, complete and passing quality report; L3 is unavailable in M1.
-Absence of a report must never silently authorise L2, and a failed L1 trial
-must not be relabelled as L2.
+a target-bound, complete and passing extraction report; L3 (multi-evidence
+semantic synthesis) needs a separate target-bound synthesis report. Absence of
+a report must never silently authorise L2/L3, and a local grouping must never
+be relabelled as semantic synthesis.
 """
 
 from __future__ import annotations
 
 from app.evaluation import chat_insight_eval as evaluation
 
-L3_REASON = "L3_semantic_synthesis_not_in_m1"
+L3_REASON = "L3_requires_passing_synthesis_report"
 
 
 class CapabilityError(ValueError):
@@ -28,7 +29,14 @@ def require_capability(
     if level in ("L0", "L1"):
         return True
     if level == "L3":
-        raise CapabilityError(L3_REASON)
+        report = report if report is not None else evaluation.load_synthesis_report()
+        if report is None:
+            raise CapabilityError("缺少合格语义综合评测报告，L3 不可用")
+        if report.get("target_fingerprint") != evaluation.target_fingerprint(target):
+            raise CapabilityError("语义综合报告与当前模型目标不匹配")
+        if not evaluation._passed_synthesis(report, target):
+            raise CapabilityError("当前模型未通过 L3 质量门禁")
+        return True
     if level != "L2":
         raise CapabilityError("未知的能力等级")
     report = report if report is not None else evaluation.load_report()
@@ -53,5 +61,9 @@ def capability_snapshot(target: dict | None = None, *, report: dict | None = Non
         result.append({"level": "L2", "available": True, "reason_code": None})
     except CapabilityError as exc:
         result.append({"level": "L2", "available": False, "reason_code": str(exc)})
-    result.append({"level": "L3", "available": False, "reason_code": L3_REASON})
+    try:
+        require_capability(target or {}, "L3", report=report)
+        result.append({"level": "L3", "available": True, "reason_code": None})
+    except CapabilityError as exc:
+        result.append({"level": "L3", "available": False, "reason_code": str(exc)})
     return result

@@ -105,11 +105,14 @@ async def preview(
     budget: int = DEFAULT_BUDGET,
     report: dict | None = None,
     max_refs: int = 12,
+    mode: str = "incremental",
 ) -> dict:
     """Build a frozen, fully-bound manifest. No model call is made here."""
     await check_write_scope(db, owner)
     if level not in ("L0", "L1", "L2"):
         raise AnalysisError("未知的能力等级")
+    if mode not in ("quick", "incremental", "full"):
+        raise AnalysisError("未知的分析模式")
     capability.require_capability(target or {}, level, report=report)
     if not 500 <= budget <= 100_000:
         raise AnalysisError("预算超出允许范围")
@@ -123,14 +126,14 @@ async def preview(
         owner, target_refs=verified, context_refs=[], level=level, purpose=purpose,
         pipeline_version=PIPELINE_VERSION, prompt_version=PROMPT_VERSION,
         schema_version=SCHEMA_VERSION, model_fingerprint=recipient,
-        redaction_policy=REDACTION_POLICY,
+        redaction_policy=REDACTION_POLICY, mode=mode,
     )
     # Authorization fingerprint: the complete send authority, includes budget.
     auth_fp = fp.authorization_fingerprint(
         owner, target_refs=verified, purpose=purpose, budget=budget, level=level,
         token_id=token_id, recipient=recipient, pipeline_version=PIPELINE_VERSION,
         prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
-        deletion_epoch=deletion_epoch,
+        deletion_epoch=deletion_epoch, mode=mode,
     )
     segments = segmenter.segment(verified, max_refs=max_refs)
     segment_keys = [
@@ -138,22 +141,68 @@ async def preview(
             owner, target_refs=segment["refs"], context_refs=[], level=level,
             purpose=purpose, pipeline_version=PIPELINE_VERSION,
             prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
-            model_fingerprint=recipient, redaction_policy=REDACTION_POLICY,
+            model_fingerprint=recipient, redaction_policy=REDACTION_POLICY, mode=mode,
         )
         for segment in segments
     ]
     covered = await _covered_keys(db, owner, segment_keys)
-    for segment, key in zip(segments, segment_keys, strict=True):
-        segment["excluded"] = key in covered
+    selected_keys: set[str] = set()
+    eligible: list[str] = []
+    omitted: list[dict] = []
+    spent = 0
+    # Balanced selection: first give every distinct source one executable
+    # segment, then spend the remaining budget in stable source/time order.
+    order = sorted(
+        range(len(segments)),
+        key=lambda index: (
+            0 if segments[index]["group_key"] not in {
+                segment["group_key"] for segment in segments[:index]
+            } else 1,
+            index,
+        ),
+    )
+    if mode == "quick":
+        order = sorted(range(len(segments)), key=lambda index: index)
+    for index in order:
+        segment, key = segments[index], segment_keys[index]
+        segment["coverage_key"] = key
+        reserve = min(600, max(150, 120 * len(segment["refs"])))
+        segment["reserve_estimate"] = reserve
+        segment["excluded"] = key in covered and mode == "incremental"
+        segment["status"] = "covered" if segment["excluded"] else "eligible"
+        segment["reason"] = "already_covered" if segment["excluded"] else None
+        if segment["excluded"]:
+            continue
+        eligible.append(key)
+        if spent + reserve <= budget or (mode == "full" and not selected_keys):
+            selected_keys.add(key)
+            spent += reserve
+            segment["status"] = "selected"
+        else:
+            segment["status"] = "not_processed_budget"
+            segment["reason"] = "budget_exhausted"
+            omitted.append({
+                "coverage_key": key, "group_key": segment["group_key"],
+                "reason": "budget_exhausted", "reserve_estimate": reserve,
+            })
+    selected = [key for key in segment_keys if key in selected_keys]
+    # The authorisation binds the complete verified source set, not the current
+    # coverage selection. Replaying an old preview after coverage changed must
+    # still produce the same fingerprint (the resulting job marks covered units).
     return {
         "fingerprint": auth_fp,
         "authorization_fingerprint": auth_fp,
         "coverage_key": coverage,
         "level": level,
         "purpose": purpose,
+        "mode": mode,
         "target_refs": verified,
         "segments": segments,
+        "eligible": eligible,
+        "selected": selected,
+        "omitted": omitted,
         "excluded": sorted(covered),
+        "reserve_estimate": spent,
         "recipient": recipient,
         "model_fingerprint": recipient,  # legacy alias for older preview clients
         "budget": budget,
@@ -196,8 +245,12 @@ async def authorize(
         schema_version=SCHEMA_VERSION, pipeline_version=PIPELINE_VERSION,
         selection={
             "segments": len(current["segments"]),
+            "mode": current["mode"],
             "coverage": current["coverage_key"],
             "excluded": current.get("excluded", []),
+            "eligible": current.get("eligible", []),
+            "selected": current.get("selected", []),
+            "omitted": current.get("omitted", []),
         },
         manifest_hash=current["coverage_key"], token_id=token_id or current.get("token_id"),
         authorization_expiry=now + JOB_TTL,
@@ -215,16 +268,18 @@ async def authorize(
             purpose=current["purpose"], pipeline_version=PIPELINE_VERSION,
             prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
             model_fingerprint=current["recipient"],
-            redaction_policy=REDACTION_POLICY,
+            redaction_policy=REDACTION_POLICY, mode=current["mode"],
         )
         db.add(IntelligenceUnit(
             id=str(uuid4()), job_id=job.id, user_id=owner, position=position,
             target_refs=refs, context_refs=[], context_hash=ck, coverage_key=ck,
-            group_key=segment["group_key"], reserve_estimate=min(600, current["budget"]),
-            # Successfully covered material is excluded from dispatch; a stale
-            # or failed receipt never suppresses a new analysis.
+            group_key=segment["group_key"],
+            reserve_estimate=segment.get("reserve_estimate", min(600, current["budget"])),
+            # Only selected, executable segments may be dispatched. Covered and
+            # budget-omitted segments keep explicit terminal states for the UI.
             status=(
-                "covered" if segment.get("excluded") else
+                "covered" if segment.get("status") == "covered" else
+                "not_processed_budget" if segment.get("status") == "not_processed_budget" else
                 ("queued" if current["dispatchable"] else "manual_only")
             ),
             fence="", created_at=now,
@@ -268,6 +323,7 @@ def verify_dispatch(
         prompt_version=job.prompt_version or PROMPT_VERSION,
         schema_version=job.schema_version or SCHEMA_VERSION,
         deletion_epoch=job.deletion_epoch,
+        mode=(job.selection or {}).get("mode", "incremental"),
     )
     if recomputed != job.authorization_fingerprint:
         return "authorization_changed"
@@ -331,6 +387,7 @@ async def reauthorize_job(
     budget: int,
     target: dict | None,
     token_id: str | None = None,
+    mode: str = "incremental",
 ) -> dict:
     """Re-preview and explicitly confirm a changed authority before resuming.
 
@@ -351,7 +408,7 @@ async def reauthorize_job(
         raise AnalysisError("该状态不允许重新授权")
     current = await preview(
         db, owner, refs=refs, level=level, purpose=purpose,
-        target=target, budget=budget,
+        target=target, budget=budget, mode=mode,
     )
     if current["fingerprint"] != fingerprint:
         raise ReauthorizeRequired("资料、接收方或预算已变化，请重新预览并确认")
@@ -360,6 +417,15 @@ async def reauthorize_job(
     job.fingerprint = current["authorization_fingerprint"]
     job.target_fingerprint = current["recipient"]
     job.target_snapshot = {"target_refs": current["target_refs"]}
+    job.selection = {
+        **(job.selection or {}),
+        "mode": current["mode"],
+        "coverage": current["coverage_key"],
+        "excluded": current.get("excluded", []),
+        "eligible": current.get("eligible", []),
+        "selected": current.get("selected", []),
+        "omitted": current.get("omitted", []),
+    }
     job.purpose = current["purpose"]
     job.level = current["level"]
     job.budget = current["budget"]
@@ -431,6 +497,7 @@ async def job_control(
         "resume": {"paused"},
         "cancel": {"queued", "running", "paused"},
         "reauthorize": {"expired", "authorization_changed", "needs_reauthorize", "paused"},
+        "retry": {"completed_with_exceptions", "partial_failed", "failed"},
     }
     if action not in transitions or job.execution_state not in transitions[action]:
         raise AnalysisError("该状态不允许此操作")
@@ -462,6 +529,36 @@ async def job_control(
             )
             .values(status="cancelled")
         )
+    elif action == "retry":
+        # Retry creates a new Attempt through the normal claim path; it never
+        # extends the existing authorisation or restores stale success coverage.
+        if job.authorization_expiry and _aware(job.authorization_expiry) <= _now():
+            raise ReauthorizeRequired("原授权已过期，必须重新预览并确认")
+        spent = await db.scalar(
+            select(func.coalesce(func.sum(IntelligenceAttempt.reserved_tokens), 0)).where(
+                IntelligenceAttempt.job_id == job.id,
+                IntelligenceAttempt.billing_state.in_(("held", "settled", "unknown")),
+            )
+        ) or 0
+        retryable = (await db.scalars(
+            select(IntelligenceUnit).where(
+                IntelligenceUnit.job_id == job.id,
+                IntelligenceUnit.status.in_(("failed", "unknown")),
+            ).order_by(IntelligenceUnit.position)
+        )).all()
+        if not retryable:
+            raise AnalysisError("没有可重试的片段")
+        needed = sum(
+            min(600, max(150, 120 * len(unit.target_refs))) for unit in retryable
+        )
+        if spent + needed > job.budget:
+            raise AnalysisError("剩余预算不足，请重新授权后再试")
+        job.execution_state = "queued"
+        job.review_state = "none"
+        job.billing_state = "available"
+        for unit in retryable:
+            unit.status = "queued"
+            unit.lease_id, unit.lease_until = None, None
     elif action == "reauthorize":
         raise ReauthorizeRequired("重新授权必须提交当前预览指纹，调用重新授权端点")
     job.review_state = "none" if action == "resume" else job.review_state

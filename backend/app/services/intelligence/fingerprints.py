@@ -57,6 +57,7 @@ def authorization_fingerprint(
     prompt_version: str,
     schema_version: str,
     deletion_epoch: int,
+    mode: str = "incremental",
 ) -> str:
     """Bind the full authorisation scope. Any changed field invalidates dispatch."""
     return _digest({
@@ -79,4 +80,5 @@ def authorization_fingerprint(
         "prompt": prompt_version,
         "schema": schema_version,
         "deletion_epoch": deletion_epoch,
+        "mode": mode,
     })

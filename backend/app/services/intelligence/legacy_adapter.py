@@ -119,7 +119,7 @@ async def job_preview(db: AsyncSession, owner: str, selection, token_id: str | N
     source_refs, public = await refs_for_selection(
         db, owner, selection,
         session_ids=[str(item) for item in selection.session_ids],
-        mode=selection.mode,
+        mode=getattr(selection, "mode", "quick"),
     )
     budget = min(max(selection.budget, 500), 100_000)
     manifest = await analysis.preview(
@@ -140,10 +140,11 @@ async def job_preview(db: AsyncSession, owner: str, selection, token_id: str | N
 
 async def _authorize(
     db: AsyncSession, actor, selection, fingerprint: str, request_key: str,
-    *, session_ids: list[str] | None = None, mode: str = "quick",
+    *, session_ids: list[str] | None = None,
 ) -> dict:
     source_refs, _public = await refs_for_selection(
-        db, actor.user_id, selection, session_ids=session_ids, mode=mode
+        db, actor.user_id, selection, session_ids=session_ids,
+        mode=getattr(selection, "mode", "quick"),
     )
     budget = min(max(selection.budget, 500), 100_000)
     current = await analysis.preview(
@@ -169,7 +170,6 @@ async def authorize_job(db: AsyncSession, actor, data) -> dict:
     return await _authorize(
         db, actor, data.selection, data.fingerprint, str(data.request_key),
         session_ids=[str(item) for item in data.selection.session_ids],
-        mode=data.selection.mode,
     )
 
 

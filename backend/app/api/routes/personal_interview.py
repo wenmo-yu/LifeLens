@@ -13,6 +13,7 @@ from app.schemas.personal_interview import (
     InterviewStatusInput,
 )
 from app.services import personal_interview as interviews
+from app.services.intelligence import interview_policy as interview_policy
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
 
@@ -66,10 +67,14 @@ async def answer_interview_question(
     db: Session,
     authorization: Auth = None,
 ):
-    return await _save(
-        db, interviews.answer_question,
-        await personal_owner(db, authorization, "write"), interview_id, payload,
-    )
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await interviews.answer_question(db, owner, interview_id, payload)
+        await interview_policy.accept_answer(db, owner, interview_id, payload.question_id)
+        await db.commit()
+        return result
+    except (interviews.InterviewConflict, ValueError, LookupError) as exc:
+        raise _error(exc) from exc
 
 
 @router.post("/interviews/{interview_id}/status", response_model=InterviewRead)

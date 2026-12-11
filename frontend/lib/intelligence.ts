@@ -102,6 +102,10 @@ export type JobPreview = {
   budget: number;
   pipeline_version: string;
   model_fingerprint: string;
+  mode: "quick" | "incremental" | "full";
+  eligible: string[];
+  selected: string[];
+  omitted: { coverage_key: string; group_key: string; reason: string }[];
   excluded: string[];
 };
 
@@ -130,6 +134,7 @@ export type JobInput = {
   refs: SourceRef[];
   level: "L0" | "L1" | "L2";
   purpose: "self" | "planning";
+  mode: "quick" | "incremental" | "full";
   budget: number;
 };
 
@@ -153,7 +158,7 @@ export function readJobUnits(id: string, signal?: AbortSignal) {
   return personalArchiveRequest<JobUnit[]>(`${ROOT}/jobs/${encodeURIComponent(id)}/units`, { signal });
 }
 
-export function controlJob(id: string, action: "pause" | "resume" | "cancel") {
+export function controlJob(id: string, action: "pause" | "resume" | "cancel" | "retry") {
   return personalArchivePost<Job>(`${ROOT}/jobs/${encodeURIComponent(id)}/control`, { action });
 }
 
@@ -164,6 +169,90 @@ export function reauthorizeJob(
   return personalArchivePost<Job>(
     `${ROOT}/jobs/${encodeURIComponent(id)}/reauthorize`, input,
   );
+}
+
+export type TopicSummary = {
+  topic_id: string; label: string; revision: number; status: string;
+  aliases: string[]; semantic_key: string | null;
+};
+
+export type TopicTimeline = {
+  level: string; pipeline: string; is_semantic_synthesis: boolean;
+  total_topics: number; next_offset: number | null;
+  topics: {
+    topic_key: string; label: string; entry_count: number;
+    entries: {
+      finding_id: string; claim_id: string | null; revision: number;
+      statement: string; state: string; support: string[];
+      counter: { claim_id: string; revision: number; statement: string }[];
+      scope: { valid_from: string | null; valid_to: string | null; scene: string | null };
+      unknowns: string[]; observed_at: string | null;
+    }[];
+  }[];
+};
+
+export type ChangeItem = {
+  finding_id: string; revision: number; kind: string; statement: string;
+  status: string; topic_id: string | null; changed_at: string | null;
+  claim_id: string | null;
+};
+
+export type InterviewQuestion = {
+  question_id: string; question_version: number; pipeline: string;
+  topic_key: string; topic_id: string; topic_label: string; trigger: string; prompt: string;
+  finding_ids: string[]; claim_ids: string[]; evidence_refs: string[];
+  statements: string[];
+};
+
+export function listTopics(signal?: AbortSignal) {
+  return personalArchiveRequest<TopicSummary[]>(`${ROOT}/topics`, { signal });
+}
+
+export function topicTimeline(topicId: string, signal?: AbortSignal) {
+  return personalArchiveRequest<TopicTimeline>(
+    `${ROOT}/topics/${encodeURIComponent(topicId)}/timeline`, { signal }
+  );
+}
+
+export function renameTopic(topicId: string, label: string, expectedRevision: number) {
+  return personalArchivePost<{ topic_id: string; label: string; revision: number }>(
+    `${ROOT}/topics/${encodeURIComponent(topicId)}/rename`,
+    { label, expected_revision: expectedRevision },
+  );
+}
+
+export function listChanges(signal?: AbortSignal) {
+  return personalArchiveRequest<{
+    total: number; next_offset: number | null;
+    coverage: { success: number; stale: number; effects: number };
+    items: ChangeItem[];
+  }>(`${ROOT}/changes`, { signal });
+}
+
+export function listM2Synthesis(signal?: AbortSignal) {
+  return personalArchiveRequest<{
+    total: number; next_offset: number | null;
+    items: {
+      id: string; statement: string; status: string; level: string;
+      topic_id: string | null; is_semantic_synthesis: boolean;
+    }[];
+  }>(`${ROOT}/synthesis`, { signal });
+}
+
+export function createSynthesis(topicId: string, level: "local" | "L3") {
+  return personalArchivePost<{
+    status: string; id: string; revision: number; level: string;
+    topic_id: string; support_count: number; counter_count: number;
+  }>(`${ROOT}/synthesis`, { topic_id: topicId, level });
+}
+
+export function listInterviewQuestions(signal?: AbortSignal) {
+  return personalArchiveRequest<{
+    total: number; next_offset: number | null; candidates: InterviewQuestion[];
+  }>(`${ROOT}/interview/questions`, { signal }).then((value) => ({
+    ...value,
+    candidates: value.candidates.map((item) => ({ ...item, topic_key: item.topic_id })),
+  }));
 }
 
 export async function sha256(value: string): Promise<string> {

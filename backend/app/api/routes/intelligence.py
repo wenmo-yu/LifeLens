@@ -29,9 +29,16 @@ from app.schemas.intelligence import (
     JobReauthorizeIn,
     JobUnitRead,
     ManualFindingIn,
+    SynthesisIn,
+    TopicMergeIn,
+    TopicRenameIn,
+    TopicSplitIn,
 )
-from app.services.intelligence import adoption, analysis, findings
+from app.services.intelligence import adoption, analysis, changes, findings
+from app.services.intelligence import interview_policy as interview
 from app.services.intelligence import source_refs as refs
+from app.services.intelligence import synthesis as synthesis_service
+from app.services.intelligence import topics as topic_service
 
 router = APIRouter(
     prefix="/personal/intelligence", default_response_class=PrivateJSONResponse
@@ -161,6 +168,130 @@ async def capabilities(db: Session, authorization: Auth = None) -> list[Capabili
     return [CapabilityRead(**item) for item in cap.capability_snapshot()]
 
 
+@router.get("/topics")
+async def list_topics(db: Session, authorization: Auth = None):
+    owner = await personal_owner(db, authorization, "read")
+    return await topic_service.list_topics(db, owner)
+
+
+@router.get("/topics/candidates")
+async def similar_topic_candidates(
+    db: Session, authorization: Auth = None, limit: int = Query(10, ge=1, le=50)
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await topic_service.similar_candidates(db, owner, limit=limit)
+
+
+@router.get("/topics/{topic_id}/timeline")
+async def topic_timeline(
+    topic_id: str, db: Session, authorization: Auth = None,
+    offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await topic_service.topic_timeline(
+        db, owner, topic_id=topic_id, offset=offset, limit=limit
+    )
+
+
+@router.post("/topics/rename")
+async def rename_topic(
+    payload: TopicRenameIn, topic_id: str, db: Session, authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await topic_service.rename_topic(
+            db, owner, topic_id, payload.label, payload.expected_revision
+        )
+        await db.commit()
+        return result
+    except (LookupError, ValueError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/topics/merge")
+async def merge_topics(
+    payload: TopicMergeIn, db: Session, authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await topic_service.merge_topics(
+            db, owner, payload.source_topic_id, payload.target_topic_id,
+            expected_source_revision=payload.expected_source_revision,
+            expected_target_revision=payload.expected_target_revision,
+        )
+        await db.commit()
+        return result
+    except (LookupError, ValueError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/topics/split")
+async def split_topic(
+    payload: TopicSplitIn, topic_id: str, db: Session, authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "write")
+    try:
+        result = await topic_service.split_topic(
+            db, owner, topic_id, payload.finding_ids, payload.label,
+            expected_revision=payload.expected_revision,
+        )
+        await db.commit()
+        return result
+    except (LookupError, ValueError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/changes")
+async def list_changes(
+    db: Session, authorization: Auth = None,
+    offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await changes.change_feed(db, owner, offset=offset, limit=limit)
+
+
+@router.get("/synthesis")
+async def list_synthesis(
+    db: Session, authorization: Auth = None,
+    offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await synthesis_service.synthesize_page(db, owner, offset, limit)
+
+
+@router.post("/synthesis")
+async def create_synthesis(
+    payload: SynthesisIn, db: Session, authorization: Auth = None,
+):
+    owner = await personal_owner(db, authorization, "write")
+    from app.services import personal_decision_model as gateway
+
+    target = gateway.model_target()
+    target_dict = {
+        "provider": target.provider, "model": target.model,
+        "endpoint": target.endpoint, "max_output_tokens": target.max_output_tokens,
+    } if target else {}
+    try:
+        result = await synthesis_service.synthesize_model(
+            db, owner, payload.topic_id, target=target_dict
+        ) if payload.level == "L3" else await synthesis_service.synthesize_local(
+            db, owner, payload.topic_id
+        )
+        await db.commit()
+        return result
+    except (LookupError, ValueError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/interview/questions")
+async def interview_questions(
+    db: Session, authorization: Auth = None,
+    offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+):
+    owner = await personal_owner(db, authorization, "read")
+    return await interview.question_candidates(db, owner, offset=offset, limit=limit)
+
+
 @router.post("/jobs/preview", response_model=JobPreviewRead)
 async def preview_job(
     payload: JobPreviewIn,
@@ -182,6 +313,7 @@ async def preview_job(
         result = await analysis.preview(
             db, owner, refs=rows, level=payload.level, purpose=payload.purpose,
             target=target_dict, budget=payload.budget, token_id=actor.token_id,
+            mode=payload.mode,
         )
     except (analysis.AnalysisError, refs.RefError, ValueError) as exc:
         raise _error(exc) from exc
@@ -191,6 +323,10 @@ async def preview_job(
         segment_count=len(result["segments"]), budget=result["budget"],
         pipeline_version=result["pipeline_version"],
         model_fingerprint=result["recipient"],
+        mode=result["mode"],
+        eligible=result.get("eligible", []),
+        selected=result.get("selected", []),
+        omitted=result.get("omitted", []),
     )
 
 
@@ -217,6 +353,7 @@ async def authorize_job(
         current = await analysis.preview(
             db, owner, refs=rows, level=payload.level, purpose=payload.purpose,
             target=target_dict, budget=payload.budget, token_id=actor.token_id,
+            mode=payload.mode,
         )
         if current["fingerprint"] != payload.fingerprint:
             raise HTTPException(409, "资料在预览后发生变化，请重新预览")
@@ -281,7 +418,7 @@ async def reauthorize_job(
             request_key=payload.request_key, fingerprint=payload.fingerprint,
             refs=[_ref_to_dict(item) for item in payload.refs],
             level=payload.level, purpose=payload.purpose, budget=payload.budget,
-            target=target_dict,
+            target=target_dict, mode=payload.mode,
         )
         await db.commit()
     except (analysis.AnalysisError, refs.RefError, ValueError, LookupError) as exc:

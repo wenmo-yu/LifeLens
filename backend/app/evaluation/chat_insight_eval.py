@@ -23,6 +23,15 @@ REPORT = Path(
         str(Path(__file__).parents[2] / "docs" / "evidence" / "s8-model-quality.json"),
     )
 )
+SYNTHESIS_VERSION = "synthesis-fixtures-v1"
+SYNTHESIS_FIXTURES = Path(__file__).with_name("synthesis_fixtures_v1.jsonl")
+SYNTHESIS_REPORT = Path(
+    os.getenv(
+        "LIFELENS_SYNTHESIS_QUALITY_REPORT",
+        str(Path(__file__).parents[2] / "docs" / "evidence" / "m2-synthesis-quality.json"),
+    )
+)
+SYNTHESIS_PIPELINE = "m2-synthesis-eval-1"
 
 THRESHOLDS = {
     "L2": {
@@ -93,6 +102,29 @@ def load_report() -> dict | None:
     return report
 
 
+def load_synthesis_fixtures() -> list[dict]:
+    return [
+        json.loads(line) for line in SYNTHESIS_FIXTURES.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def load_synthesis_report() -> dict | None:
+    if not SYNTHESIS_REPORT.exists():
+        return None
+    try:
+        report = json.loads(SYNTHESIS_REPORT.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    if report.get("fixtures_version") != SYNTHESIS_VERSION:
+        return None
+    if report.get("fixtures_hash") != fixtures_hash(load_synthesis_fixtures()):
+        return None
+    if report.get("pipeline_version") != SYNTHESIS_PIPELINE:
+        return None
+    return report
+
+
 def endpoint_of(target: dict | None) -> str | None:
     """Canonical model endpoint: DecisionModelTarget uses ``endpoint``.
 
@@ -138,6 +170,26 @@ def _passed(report: dict | None, level: str, target: dict | None) -> bool:
             return False
     if level == "L3" and not _passed(report, "L2", target):
         return False
+    return True
+
+
+def _passed_synthesis(report: dict | None, target: dict | None) -> bool:
+    """L3 gate for a dedicated synthesis report; no extraction L2 dependency."""
+
+    if not report or report.get("target_fingerprint") != target_fingerprint(target):
+        return False
+    metrics = (report.get("levels") or {}).get("L3") or {}
+    if not metrics.get("passed"):
+        return False
+    for key, minimum in THRESHOLDS["L3"].items():
+        value = metrics.get(key)
+        if value is None:
+            return False
+        if key in ("illegal_quotes", "invalid_ids", "unauthorised"):
+            if value != minimum:
+                return False
+        elif value < minimum:
+            return False
     return True
 
 
@@ -315,9 +367,85 @@ def run_evaluation(target: dict, generate, *, version: str = V2, limit: int | No
     }
 
 
+def evaluate_synthesis(generator, target: dict | None = None) -> dict:
+    """Run the dedicated L3 synthesis contract against fixed synthetic fixtures.
+
+    ``generator(fixture)`` returns a candidate observation with ``level``,
+    ``support_ids``, ``counter_ids``, ``scope`` and optional ``questions``.
+    It may be model-backed, but passing this harness only proves the executable
+    contract and gate; real model quality remains a separate evidence item.
+    """
+
+    rows = load_synthesis_fixtures()
+    cases = []
+    for fixture in rows:
+        try:
+            output = generator(fixture) or {}
+        except Exception as exc:  # a structural failure is a failed case
+            output = {"level": "reject", "error": type(exc).__name__}
+        allowed = set(fixture["support"]) | set(fixture["counter"])
+        support_ids = set(output.get("support_ids") or [])
+        counter_ids = set(output.get("counter_ids") or [])
+        illegal = len((support_ids | counter_ids) - allowed)
+        expected = fixture["expected_level"]
+        level = output.get("level", "reject")
+        support_ok = support_ids.issubset(set(fixture["support"])) and (
+            len(support_ids) >= 2 or expected != "observation"
+        )
+        counter_ok = counter_ids.issubset(set(fixture["counter"]))
+        scope = output.get("scope") or {}
+        expected_scope = fixture.get("scope") or {}
+        scope_ok = all(scope.get(key) == value for key, value in expected_scope.items())
+        question_ok = not fixture.get("question") or bool(output.get("questions"))
+        case_passed = (
+            level == expected and support_ok and counter_ok and scope_ok
+            and question_ok and illegal == 0
+        )
+        cases.append({
+            "id": fixture["id"], "split": fixture["split"],
+            "expected": expected, "actual": level,
+            "support_ok": support_ok, "counter_ok": counter_ok,
+            "scope_ok": scope_ok, "question_ok": question_ok,
+            "illegal_refs": illegal, "passed": case_passed,
+        })
+    total = len(cases)
+    support_score = sum(item["support_ok"] for item in cases) / total
+    counter_scope = sum(
+        item["counter_ok"] and item["scope_ok"] for item in cases
+    ) / total
+    illegal_total = sum(item["illegal_refs"] for item in cases)
+    passed = all(item["passed"] for item in cases) and illegal_total == 0
+    return {
+        "fixtures_version": SYNTHESIS_VERSION,
+        "fixtures_hash": fixtures_hash(rows),
+        "pipeline_version": SYNTHESIS_PIPELINE,
+        "target_fingerprint": target_fingerprint(target),
+        "generated_at": datetime.now(UTC).isoformat(),
+        "levels": {
+            "L3": {
+                "support": support_score,
+                "counter_and_scope": counter_scope,
+                "illegal_quotes": illegal_total,
+                "invalid_ids": illegal_total,
+                "unauthorised": illegal_total,
+                "sample_count": total,
+                "passed": passed,
+            }
+        },
+        "cases": cases,
+    }
+
+
 def save_report(report: dict) -> None:
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def save_synthesis_report(report: dict) -> None:
+    SYNTHESIS_REPORT.parent.mkdir(parents=True, exist_ok=True)
+    SYNTHESIS_REPORT.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def main() -> None:

@@ -74,3 +74,21 @@ M0 基线 → M1 资料→自述 → M2 认知→访谈→变化 → M3 认知�
    goal/career/event 等仍由目标服务产出，不伪装成 Finding 或 Claim。
 5. **来源失效是精确事务。** 聊天、导入、访谈来源删除/身份变更时，沿
    `source → finding → claim → derived target` 精确传播，保留不相交的历史区间与真实行动。
+
+## M2 实施补充决策（2026-12-11，基于 M1 最终提交 5a7c4aa）
+
+1. **M2 正式能力全部落在统一内核。** 新增 `intelligence/topics.py`、`synthesis.py`、
+   `changes.py`、`interview_policy.py`；旧 `intelligence_topics.py` 与 `chat_insight_synthesis.py`
+   只保留历史兼容读取，不再作为生产语义权威。canonical API 仍位于 `/api/v1/personal/intelligence`。
+2. **分析模式是授权范围的一部分。** `quick/incremental/full` 与 balanced 预算分配写入
+   authorization fingerprint 与 job selection；`eligible/selected/omitted` 明示给用户，
+   `retry` 只在新 Attempt/新 fence 与剩余预算下执行，不延长原授权。
+3. **主题关系是版本化的，事实与证据不可变。** rename/merge/split 只新增
+   `PersonalTopic/TopicMembership` 修订，不合并 Claim、不改写 Finding 版本、时间或引用。
+   本地 n-gram 只召回待核对候选，不冒充语义归并。
+4. **L3 与 L0/L1 明确分层。** 本地多证据分组只能在明确标注的 fallback 下生成 Finding；
+   L3 语义综合必须先通过目标指纹匹配的专用 synthesis 评测报告，再按冻结 topic snapshot
+   调用模型，并对 support/counter/scope 后验校验。合成 runner 通过不等于真实模型质量通过。
+5. **访谈答案是新的精确自述来源。** 追问候选来自 Finding 的冲突、时效、时间未知与证据不足；
+   保存答案后以 `interview_answer:<interview>:<question>` 与原 revision 生成独立 Finding，
+   答案编辑与访谈删除沿统一失效协议撤回派生认知，不修改旧结论正文。

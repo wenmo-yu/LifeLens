@@ -23,9 +23,11 @@ def coverage_key(
     schema_version: str,
     model_fingerprint: str,
     redaction_policy: str,
+    mode: str = "incremental",
 ) -> str:
     payload = {
         "owner": owner,
+        "mode": mode,
         "target": [_ref_fingerprint(ref) for ref in target_refs],
         "context": [_ref_fingerprint(ref) for ref in context_refs],
         "level": level,

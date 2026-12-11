@@ -222,12 +222,23 @@ async def forget_interview(
     row = await _owned(db, user_id, interview_id)
     if row.revision != revision:
         raise InterviewConflict("访谈已更新，请重新读取后再删除")
+    answer_sources = [
+        f"{interview_id}:{question_id}" for question_id in dict.fromkeys([
+            *list((row.answers or {}).keys()),
+            *[item["id"] for item in row.questions],
+        ])
+    ]
     row.deleted_at = row.updated_at = _now()
     row.topic = ""
     row.questions = []
     row.answers = {}
     await forget_source(db, user_id, interview_id, ("interview_followup", "interview_extract"))
     await withdraw_source_claims(db, user_id, f"interview:{interview_id}")
+    from app.services.intelligence import findings as finding_service
+
+    await finding_service.invalidate_sources(
+        db, user_id, "interview_answer", answer_sources, "interview_withdrawn",
+    )
 
 
 async def append_followup(

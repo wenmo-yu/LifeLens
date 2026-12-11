@@ -129,10 +129,14 @@ class CapabilityRead(BaseModel):
     reason_code: str | None = None
 
 
+AnalysisMode = Literal["quick", "incremental", "full"]
+
+
 class JobPreviewIn(StrictModel):
     refs: list[SourceRefIn] = Field(min_length=1, max_length=120)
     level: Literal["L0", "L1", "L2"] = "L1"
     purpose: Literal["self", "planning"] = "self"
+    mode: AnalysisMode = "incremental"
     budget: int = Field(default=4000, ge=500, le=100000)
 
 
@@ -145,6 +149,10 @@ class JobPreviewRead(BaseModel):
     budget: int
     pipeline_version: str
     model_fingerprint: str
+    mode: AnalysisMode = "incremental"
+    eligible: list[str] = Field(default_factory=list)
+    selected: list[str] = Field(default_factory=list)
+    omitted: list[dict] = Field(default_factory=list)
     excluded: list[str] = Field(default_factory=list)
 
 
@@ -154,6 +162,7 @@ class JobAuthorizeIn(StrictModel):
     refs: list[SourceRefIn] = Field(min_length=1, max_length=120)
     level: Literal["L0", "L1", "L2"] = "L1"
     purpose: Literal["self", "planning"] = "self"
+    mode: AnalysisMode = "incremental"
     budget: int = Field(default=4000, ge=500, le=100000)
     confirmed: bool = True
 
@@ -177,7 +186,7 @@ class JobRead(BaseModel):
 
 
 class JobControlIn(StrictModel):
-    action: Literal["pause", "resume", "cancel", "reauthorize"]
+    action: Literal["pause", "resume", "cancel", "retry", "reauthorize"]
 
 
 class JobReauthorizeIn(StrictModel):
@@ -186,7 +195,31 @@ class JobReauthorizeIn(StrictModel):
     refs: list[SourceRefIn] = Field(min_length=1, max_length=120)
     level: Literal["L0", "L1", "L2"] = "L1"
     purpose: Literal["self", "planning"] = "self"
+    mode: AnalysisMode = "incremental"
     budget: int = Field(default=4000, ge=500, le=100000)
+
+
+class TopicRenameIn(StrictModel):
+    label: str = Field(min_length=1, max_length=200)
+    expected_revision: int = Field(ge=1)
+
+
+class TopicMergeIn(StrictModel):
+    source_topic_id: str = Field(min_length=1, max_length=36)
+    target_topic_id: str = Field(min_length=1, max_length=36)
+    expected_source_revision: int = Field(ge=1)
+    expected_target_revision: int = Field(ge=1)
+
+
+class TopicSplitIn(StrictModel):
+    finding_ids: list[str] = Field(min_length=1, max_length=50)
+    label: str = Field(min_length=1, max_length=200)
+    expected_revision: int = Field(ge=1)
+
+
+class SynthesisIn(StrictModel):
+    topic_id: str = Field(min_length=1, max_length=120)
+    level: Literal["local", "L3"] = "local"
 
 
 class JobUnitRead(BaseModel):

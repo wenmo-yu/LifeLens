@@ -8,7 +8,7 @@ import {
   listInterviews, workspaceRequestSignal,
   type FollowupCandidate, type ModelExtraction, type PersonalInterview,
 } from "@/lib/api";
-import { listInterviewCandidates, type InterviewCandidate } from "@/lib/chat-archive";
+import { listInterviewQuestions, type InterviewQuestion } from "@/lib/intelligence";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../records/records.module.css";
 
@@ -49,7 +49,7 @@ export function InterviewWorkspace() {
 function InterviewBody() {
   const modelAvailable = usePersonalModelCapability();
   const [items, setItems] = useState<PersonalInterview[]>([]);
-  const [candidates, setCandidates] = useState<InterviewCandidate[]>([]);
+  const [candidates, setCandidates] = useState<InterviewQuestion[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -74,7 +74,7 @@ function InterviewBody() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void listInterviewCandidates(0, controller.signal).then((value) => {
+    void listInterviewQuestions(controller.signal).then((value) => {
       if (!controller.signal.aborted) setCandidates(value.candidates);
     }, () => undefined);
     return () => controller.abort();

@@ -6,13 +6,14 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-chrome";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
-  decideInsight, describe, formatChatTime, listInsights, listRelatedInsights, listSynthesis,
-  listTopicTimeline, localZone, projectInsight, readInsightEvidence, synthesizeTopic,
-  type Citation, type Insight, type TimelineEntry,
+  decideInsight, describe, formatChatTime, listInsights, listRelatedInsights,
+  localZone, projectInsight, readInsightEvidence,
+  type Citation, type Insight,
 } from "@/lib/chat-archive";
 import {
-  authorizeJob, controlJob, decideFinding, listCapabilities, listFindings, listJobs,
-  previewJob, readJobUnits, reauthorizeJob, sha256,
+  authorizeJob, controlJob, createSynthesis, decideFinding, listCapabilities,
+  listChanges, listFindings, listInterviewQuestions, listJobs, listM2Synthesis,
+  listTopics, previewJob, readJobUnits, reauthorizeJob, sha256, topicTimeline,
   type Capability, type Finding, type Job, type JobInput, type JobUnit, type SourceRef,
 } from "@/lib/intelligence";
 import { listPersonalRecords, type PersonalRecord } from "@/lib/api";
@@ -41,6 +42,10 @@ function InsightsWorkspace({ session }: { session: number }) {
     <AnalysisTaskPanel key={`jobs-${session}`} />
     <UnifiedFindingPanel key={`finding-${session}-${highlightIds.join(",")}`}
       highlightIds={highlightIds} />
+    <M2TopicsPanel key={`topics-${session}`} />
+    <ChangesPanel key={`changes-${session}`} />
+    <M2SynthesisPanel key={`synthesis-${session}`} />
+    <InterviewQuestionsPanel key={`questions-${session}`} />
     <Review key={session} />
   </>;
 }
@@ -71,8 +76,6 @@ function Review() {
     <ul className={styles.list}>{items.map((item) => <li key={item.id + ":" + item.revision}>
       <Candidate item={item} onDecision={() => setRefresh((value) => value + 1)} />
     </li>)}</ul>
-    <TopicTimelinePanel />
-    <SynthesisPanel />
     <div className={styles.actions}>
       <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(offset - 20)}>上一页</button>
       <button type="button" className="secondary" disabled={items.length < 20} onClick={() => setOffset(offset + 20)}>下一页</button>
@@ -87,10 +90,12 @@ const unknownLabels: Record<string, string> = {
   current_applicability_unknown: "当前是否仍适用待核对",
 };
 
-function TimelineCard({ entry }: { entry: TimelineEntry }) {
+type M2Entry = Awaited<ReturnType<typeof topicTimeline>>["topics"][number]["entries"][number];
+
+function M2TimelineCard({ entry }: { entry: M2Entry }) {
   return <li>
-    <p className={styles.content}>{entry.statement || "已撤回内容"}</p>
-    <p>{entry.state === "active" ? "当前有效（待核对）" : "历史陈述"} ·
+    <p className={styles.content}>{entry.statement}</p>
+    <p>{entry.state === "confirmed" ? "当前有效（待核对）" : "历史或待核对"} ·
       适用范围：{entry.scope.valid_from || "时间未知"}
       {entry.scope.valid_to ? ` 至 ${entry.scope.valid_to}` : ""}</p>
     {!!entry.support.length && <p>支持来源：{entry.support.join("、")}</p>}
@@ -106,75 +111,142 @@ function TimelineCard({ entry }: { entry: TimelineEntry }) {
   </li>;
 }
 
-function TopicTimelinePanel() {
-  const [topics, setTopics] = useState<Awaited<ReturnType<typeof listTopicTimeline>>["topics"]>([]);
-  const [isSemantic, setIsSemantic] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
+function M2TopicsPanel() {
+  const [topics, setTopics] = useState<Awaited<ReturnType<typeof listTopics>>>([]);
+  const [selected, setSelected] = useState("");
+  const [timeline, setTimeline] = useState<Awaited<ReturnType<typeof topicTimeline>> | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    void listTopicTimeline(offset, controller.signal).then((value) => {
-      if (!controller.signal.aborted) {
-        setTopics(value.topics);
-        setNextOffset(value.next_offset);
-        setIsSemantic(value.is_semantic_synthesis);
-        setError("");
-      }
-    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
-    return () => controller.abort();
-  }, [offset]);
-  return <section className={styles.panel} aria-label="主题时间线">
-    <h2>主题时间线</h2>
-    <p>把已确认的自述按主题、按时间组织，显示支持来源、相反陈述、适用范围与未知项。
-      这是基于证据的本地聚合，不是语义综合结论。</p>
-    {isSemantic && <p role="alert" className={styles.error}>
-      数据声明了语义综合，请核对来源后再使用。
-    </p>}
-    {error && <p role="alert" className={styles.error}>{error}</p>}
-    {!topics.length && !error && <p>还没有已确认的自述可组织成时间线。</p>}
-    {topics.map((topic) => <article key={topic.topic_key}>
-      <h3>{topic.topic_key}（{topic.entry_count} 个版本）</h3>
-      <ul className={styles.list}>{topic.entries.map((entry) => (
-        <TimelineCard key={entry.claim_id + entry.revision} entry={entry} />
-      ))}</ul>
-    </article>)}
-    <div className={styles.actions}>
-      <button type="button" className="secondary" disabled={!offset}
-        onClick={() => setOffset(Math.max(0, offset - 20))}>上一页</button>
-      <button type="button" className="secondary" disabled={nextOffset === null}
-        onClick={() => setOffset(nextOffset ?? offset)}>下一页</button>
-    </div>
-  </section>;
-}
-
-function SynthesisPanel() {
-  const [topic, setTopic] = useState("");
-  const [rows, setRows] = useState<Awaited<ReturnType<typeof listSynthesis>>["items"]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    void listSynthesis(0, controller.signal).then((value) => {
-      if (!controller.signal.aborted) setRows(value.items);
+    void listTopics(controller.signal).then((rows) => {
+      if (controller.signal.aborted) return;
+      setTopics(rows);
+      setSelected((current) => current || rows[0]?.topic_id || "");
     }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
     return () => controller.abort();
   }, []);
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    void topicTimeline(selected, controller.signal).then((value) => {
+      if (!controller.signal.aborted) { setTimeline(value); setError(""); }
+    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
+    return () => controller.abort();
+  }, [selected]);
+  return <section className={styles.panel} aria-label="主题时间线">
+    <h2>主题时间线</h2>
+    <p>按主题组织 Finding 的版本、支持与反例，显示范围与未知项。
+      这是基于证据的本地聚合，不是语义综合结论。</p>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {!topics.length && !error && <p>还没有可组织成时间线的统一认知。</p>}
+    {!!topics.length && <label>主题
+      <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+        {topics.map((topic) => <option key={topic.topic_id} value={topic.topic_id}>
+          {topic.label}（{topic.revision} 版）
+        </option>)}
+      </select>
+    </label>}
+    {timeline?.topics.map((topic) => <article key={topic.topic_key}>
+      <h3>{topic.topic_key}（{topic.entry_count} 个版本）</h3>
+      <ul className={styles.list}>{topic.entries.map((entry) => (
+        <M2TimelineCard key={`${entry.finding_id}-${entry.revision}`} entry={entry} />
+      ))}</ul>
+    </article>)}
+  </section>;
+}
+
+function ChangesPanel() {
+  const [feed, setFeed] = useState<Awaited<ReturnType<typeof listChanges>> | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void listChanges(controller.signal).then((value) => {
+      if (!controller.signal.aborted) { setFeed(value); setError(""); }
+    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
+    return () => controller.abort();
+  }, []);
+  return <section className={styles.panel} aria-label="认知变化">
+    <h2>认知变化</h2>
+    <p>本轮新发现、修订、待核对与失效来自 Finding 版本，不以模型摘要替代。</p>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {feed && <p className={styles.muted}>
+      覆盖成功 {feed.coverage.success} · 失效 {feed.coverage.stale} · 写入回执 {feed.coverage.effects}
+    </p>}
+    <ul className={styles.list}>{feed?.items.map((item) => <li key={`${item.finding_id}-${item.revision}`}>
+      {item.kind} · {item.statement.slice(0, 120)}
+    </li>)}</ul>
+  </section>;
+}
+
+function M2SynthesisPanel() {
+  const [topics, setTopics] = useState<Awaited<ReturnType<typeof listTopics>>>([]);
+  const [topicId, setTopicId] = useState("");
+  const [level, setLevel] = useState<"local" | "L3">("local");
+  const [caps, setCaps] = useState<Capability[]>([]);
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof listM2Synthesis>>["items"]>([]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const refresh = () => {
+    const controller = new AbortController();
+    void listM2Synthesis(controller.signal).then((value) => setRows(value.items), () => {});
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void listTopics(controller.signal).then((value) => {
+      if (!controller.signal.aborted) { setTopics(value); setTopicId((current) => current || value[0]?.topic_id || ""); }
+    }, () => {});
+    void listCapabilities(controller.signal).then((value) => setCaps(value), () => {});
+    refresh();
+  }, []);
+  const l3 = caps.find((item) => item.level === "L3");
   return <section className={styles.panel} aria-label="多证据汇总">
     <h2>多证据汇总</h2>
-    <p>同一主题至少需要两条独立本人原文；汇总只作为待审核观察，不自动写入档案。</p>
+    <p>至少需要两处独立本人原文；本地汇总不是语义综合，L3 需通过的专用评测报告。</p>
+    {l3 && !l3.available && <p role="status" className={styles.muted}>L3 不可用：{l3.reason_code}</p>}
     <form className={styles.form} onSubmit={(event) => {
-      event.preventDefault(); setError("");
-      void synthesizeTopic(topic).then(() => listSynthesis(0)).then((value) => setRows(value.items),
-        (failure) => setError(describe(failure)));
+      event.preventDefault(); setError(""); setNotice("");
+      void createSynthesis(topicId, level).then((result) => {
+        setNotice(result.status === "created" ? "已生成待审核观察。" : "该观察已存在，复用原候选。");
+        refresh();
+      }, (failure) => setError(describe(failure)));
     }}>
-      <label>主题标识<input name="topic" value={topic} maxLength={64} required
-        onChange={(event) => setTopic(event.target.value)} placeholder="从认知条目中复制主题" /></label>
-      <button type="submit" disabled={!topic}>生成待审核观察</button>
+      <label>主题<select value={topicId} onChange={(event) => setTopicId(event.target.value)} required>
+        {topics.map((topic) => <option key={topic.topic_id} value={topic.topic_id}>{topic.label}</option>)}
+      </select></label>
+      <label>方式<select value={level} onChange={(event) => setLevel(event.target.value as "local" | "L3")}>
+        <option value="local">本地证据分组</option>
+        <option value="L3" disabled={!l3?.available}>L3 语义综合</option>
+      </select></label>
+      <button type="submit" disabled={!topicId}>生成待审核观察</button>
     </form>
+    {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
-    {!!rows.length && <ul className={styles.list}>{rows.map((row) => <li key={row.id}>
-      {row.status} · {row.statement.slice(0, 120)}
-    </li>)}</ul>}
+    <ul className={styles.list}>{rows.map((row) => <li key={row.id}>
+      {row.is_semantic_synthesis ? "L3" : "本地"} · {row.status} · {row.statement.slice(0, 120)}
+    </li>)}</ul>
+  </section>;
+}
+
+function InterviewQuestionsPanel() {
+  const [items, setItems] = useState<Awaited<ReturnType<typeof listInterviewQuestions>>["candidates"]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void listInterviewQuestions(controller.signal).then((value) => {
+      if (!controller.signal.aborted) { setItems(value.candidates); setError(""); }
+    }, (failure) => { if (!controller.signal.aborted) setError(describe(failure)); });
+    return () => controller.abort();
+  }, []);
+  return <section className={styles.panel} aria-label="待核对问题">
+    <h2>下一步该核对什么</h2>
+    <p>问题来自 Finding 的冲突、时效、时间未知与证据不足；跳过不等于否认。</p>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {!items.length && !error && <p>当前没有由认知驱动的追问。</p>}
+    <ul className={styles.list}>{items.slice(0, 5).map((item) => <li key={item.question_id}>
+      <strong>{item.topic_label}</strong> · {item.prompt}
+      {!!item.evidence_refs.length && <small>（依据：{item.evidence_refs.slice(0, 2).join("、")}）</small>}
+    </li>)}</ul>
+    <Link href="/interview">去个人访谈核对 ↗</Link>
   </section>;
 }
 
@@ -395,6 +467,8 @@ function AnalysisTaskPanel() {
   const [records, setRecords] = useState<PersonalRecord[]>([]);
   const [selected, setSelected] = useState("");
   const [input, setInput] = useState<JobInput | null>(null);
+  const [previewData, setPreviewData] = useState<Awaited<ReturnType<typeof previewJob>> | null>(null);
+  const [mode, setMode] = useState<JobInput["mode"]>("incremental");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [units, setUnits] = useState<Record<string, JobUnit[]>>({});
   const [error, setError] = useState("");
@@ -428,13 +502,15 @@ function AnalysisTaskPanel() {
       span_start: 0, span_end: end, span_hash: await sha256(record.body),
       subject: "self", role: "support",
     };
-    return { refs: [ref], level: "L1", purpose: "self", budget: 4000 };
+    return { refs: [ref], level: "L1", purpose: "self", mode, budget: 4000 };
   };
 
   const preview = async () => {
     setBusy(true); setError("");
     try {
-      setInput(await buildInput());
+      const built = await buildInput();
+      setPreviewData(await previewJob(built));
+      setInput(built);
     } catch (failure) { setError(describe(failure)); }
     finally { setBusy(false); }
   };
@@ -446,6 +522,7 @@ function AnalysisTaskPanel() {
       const frozen = await previewJob(input);
       await authorizeJob({ ...input, request_key: crypto.randomUUID(), fingerprint: frozen.fingerprint });
       setInput(null);
+      setPreviewData(null);
       refresh();
     } catch (failure) { setError(describe(failure)); }
     finally { setBusy(false); }
@@ -464,7 +541,7 @@ function AnalysisTaskPanel() {
     finally { setBusy(false); }
   };
 
-  const act = async (job: Job, action: "pause" | "resume" | "cancel") => {
+  const act = async (job: Job, action: "pause" | "resume" | "cancel" | "retry") => {
     setBusy(true); setError("");
     try { await controlJob(job.id, action); refresh(); }
     catch (failure) { setError(describe(failure)); }
@@ -483,11 +560,25 @@ function AnalysisTaskPanel() {
         ))}
       </select>
     </label>
+    <label>分析模式
+      <select value={mode} onChange={(event) => {
+        setMode(event.target.value as JobInput["mode"]);
+        setPreviewData(null);
+        setInput(null);
+      }}>
+        <option value="incremental">增量（跳过已成功覆盖）</option>
+        <option value="quick">快速（各来源均衡取样）</option>
+        <option value="full">全面（预算内重扫全部）</option>
+      </select>
+    </label>
     <div className={styles.actions}>
       <button type="button" disabled={busy || !selected} onClick={() => void preview()}>预览外发内容</button>
       <button type="button" disabled={busy || !input} onClick={() => void submit()}>确认授权并提交</button>
       <button type="button" className="secondary" onClick={refresh}>刷新任务</button>
     </div>
+    {previewData && <p role="status" className={styles.muted}>
+      覆盖 {previewData.selected.length}/{previewData.segment_count} 片段；因预算未处理 {previewData.omitted.length} 片段。
+    </p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <ul className={styles.list}>{jobs.map((job) => (
       <li key={job.id}>
@@ -500,6 +591,8 @@ function AnalysisTaskPanel() {
             <button type="button" disabled={busy} onClick={() => void act(job, "resume")}>继续</button>}
           {(job.execution_state === "expired" || job.execution_state === "needs_reauthorize") &&
             <button type="button" disabled={busy} onClick={() => void reauthorize(job)}>重新授权</button>}
+          {(job.execution_state === "completed_with_exceptions" || job.execution_state === "partial_failed") &&
+            <button type="button" disabled={busy} onClick={() => void act(job, "retry")}>重试失败片段</button>}
           <button type="button" className="secondary" disabled={busy} onClick={() => void act(job, "cancel")}>取消</button>
         </div>
       </li>
