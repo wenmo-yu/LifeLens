@@ -105,14 +105,18 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
     from app.services.personal_record import read_record
 
     for ref in refs:
-        if ref == "manual:profile":
+        # Explicit user declarations are their own authority; they never pretend
+        # to be a deleted chat/record source.
+        if ref in {"manual:profile", "manual:independent_adoption"}:
             continue
         if not isinstance(ref, str):
             raise ClaimError("来源引用格式无效")
         kind, _, key = ref.partition(":")
         source_id, _, version = key.partition(":")
-        if kind == "record" and source_id and (
-            not version or (version.isascii() and version.isdecimal() and len(version) <= 9)
+        if (
+            kind == "record"
+            and source_id
+            and (not version or (version.isascii() and version.isdecimal() and len(version) <= 9))
         ):
             try:
                 await read_record(session, user_id, source_id, int(version) if version else None)
@@ -121,23 +125,56 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
             else:
                 continue
         if kind in {"import", "import-item"} and source_id and version:
-            query = select(PersonalImportMessage.id).join(
-                PersonalImportBatch, PersonalImportMessage.batch_id == PersonalImportBatch.id,
-            ).where(
-                PersonalImportBatch.user_id == user_id,
-                PersonalImportBatch.deleted_at.is_(None),
-                PersonalImportMessage.user_id == user_id,
-                PersonalImportMessage.batch_id == source_id,
-                PersonalImportMessage.primary_branch.is_(True),
-                PersonalImportMessage.role.in_(("user", "human", "我")),
+            query = (
+                select(PersonalImportMessage.id)
+                .join(
+                    PersonalImportBatch,
+                    PersonalImportMessage.batch_id == PersonalImportBatch.id,
+                )
+                .where(
+                    PersonalImportBatch.user_id == user_id,
+                    PersonalImportBatch.deleted_at.is_(None),
+                    PersonalImportMessage.user_id == user_id,
+                    PersonalImportMessage.batch_id == source_id,
+                    PersonalImportMessage.primary_branch.is_(True),
+                    PersonalImportMessage.role.in_(("user", "human", "我")),
+                )
             )
             column = (
-                PersonalImportMessage.id if kind == "import-item"
+                PersonalImportMessage.id
+                if kind == "import-item"
                 else PersonalImportMessage.identity
             )
             query = query.where(column == version)
             exists = await session.scalar(query.limit(1))
             if exists is not None:
+                continue
+        if kind == "finding" and source_id and (not version or version.isdecimal()):
+            from app.models.personal_finding import PersonalFinding
+
+            finding = await session.get(PersonalFinding, source_id)
+            if (
+                finding is not None and finding.user_id == user_id
+                and finding.status in ("confirmed", "needs_revalidation")
+            ):
+                continue
+        if kind == "chat-insight" and source_id and (not version or version.isdecimal()):
+            from app.models.chat_archive import ChatInsight, ChatInsightCitation
+
+            item = await session.scalar(
+                select(ChatInsight.id)
+                .join(
+                    ChatInsightCitation,
+                    ChatInsightCitation.insight_id == ChatInsight.id,
+                )
+                .where(
+                    ChatInsight.id == source_id,
+                    ChatInsight.user_id == user_id,
+                    ChatInsight.status == "confirmed",
+                )
+                .limit(1)
+            )
+            if item is not None:
                 continue
         if kind == "interview" and source_id and version:
             row = await session.get(PersonalInterview, source_id, populate_existing=True)
@@ -232,19 +269,32 @@ async def create_claim(
         await _supersede(session, user_id, subject_key, now, valid_from, valid_to)
 
     row = PersonalClaim(
-        id=str(uuid4()), user_id=user_id,
+        id=str(uuid4()),
+        user_id=user_id,
         request_key=request_key or str(uuid4()),
-        subject_key=subject_key, kind=str(kind),
-        privacy_scope=use.privacy_scope, allowed_purposes=use.allowed_purposes,
-        revision=1, created_at=now,
+        subject_key=subject_key,
+        kind=str(kind),
+        privacy_scope=use.privacy_scope,
+        allowed_purposes=use.allowed_purposes,
+        revision=1,
+        created_at=now,
     )
     session.add(row)
     version = PersonalClaimVersion(
-        claim_id=row.id, revision=1, user_id=user_id, subject_key=subject_key,
-        value=value, valid_from=valid_from, valid_to=valid_to,
-        date_precision=str(precision), known_from=now, known_to=None,
-        recorded_at=now, approval_status="confirmed" if approved else "proposed",
-        source_refs=refs, supersedes_id=None,
+        claim_id=row.id,
+        revision=1,
+        user_id=user_id,
+        subject_key=subject_key,
+        value=value,
+        valid_from=valid_from,
+        valid_to=valid_to,
+        date_precision=str(precision),
+        known_from=now,
+        known_to=None,
+        recorded_at=now,
+        approval_status="confirmed" if approved else "proposed",
+        source_refs=refs,
+        supersedes_id=None,
         context_excerpt=_excerpt(value),
     )
     session.add(version)
@@ -265,6 +315,28 @@ def _overlaps(
     return True
 
 
+def _preserved_intervals(
+    old_from: date | None,
+    old_to: date | None,
+    new_from: date | None,
+    new_to: date | None,
+) -> list[tuple[date | None, date | None]]:
+    """Fragments of an old interval left valid after a partial new coverage.
+
+    This is the single source of the S07/Q05 double-time split, shared by
+    ``_supersede`` and the M1 Finding confirmation path so the two can never
+    diverge (e.g. losing a 9am or Nov-Dec remainder).
+    """
+    preserved: list[tuple[date | None, date | None]] = []
+    if new_from is not None and (old_from is None or old_from < new_from):
+        if new_to is None or old_from is None or old_from < new_to:
+            preserved.append((old_from, new_from))
+    if new_to is not None and (old_to is None or new_to < old_to):
+        if new_from is None or old_to is None or new_from < old_to:
+            preserved.append((new_to, old_to))
+    return preserved
+
+
 async def _supersede(
     session: AsyncSession,
     user_id: str,
@@ -276,9 +348,9 @@ async def _supersede(
     if new_valid_from and new_valid_to and new_valid_from >= new_valid_to:
         raise ClaimError("有效区间顺序错误")
     result = await session.execute(
-        select(PersonalClaim, PersonalClaimVersion).join(
-            PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
-        ).where(
+        select(PersonalClaim, PersonalClaimVersion)
+        .join(PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id)
+        .where(
             PersonalClaim.user_id == user_id,
             PersonalClaim.deleted_at.is_(None),
             PersonalClaim.subject_key == subject_key,
@@ -289,30 +361,14 @@ async def _supersede(
     for claim, version in result.all():
         # S07/Q05：只有真正重叠的区间才关闭旧知识版本；补录不相交的过去或
         # 未来陈述不能影响另一段时间的有效性。
-        if not _overlaps(
-            version.valid_from, version.valid_to, new_valid_from, new_valid_to
-        ):
+        if not _overlaps(version.valid_from, version.valid_to, new_valid_from, new_valid_to):
             continue
         version.known_to = now
         # S07/Q07：若新值只覆盖旧区间的一部分，保留新区间前后仍由旧值成立的
         # 片段，作为“现在知道的历史”版本，而不是改写原版本。
-        preserved: list[tuple[date | None, date | None]] = []
-        if new_valid_from is not None and (
-            version.valid_from is None or version.valid_from < new_valid_from
-        ):
-            if (
-                new_valid_to is None or version.valid_from is None
-                or version.valid_from < new_valid_to
-            ):
-                preserved.append((version.valid_from, new_valid_from))
-        if new_valid_to is not None and (
-            version.valid_to is None or new_valid_to < version.valid_to
-        ):
-            if (
-                new_valid_from is None or version.valid_to is None
-                or new_valid_from < version.valid_to
-            ):
-                preserved.append((new_valid_to, version.valid_to))
+        preserved = _preserved_intervals(
+            version.valid_from, version.valid_to, new_valid_from, new_valid_to
+        )
         if not preserved:
             claim.revision += 1
             continue
@@ -325,28 +381,41 @@ async def _supersede(
         revision = max(claim.revision, latest or 0)
         for valid_from, valid_to in preserved:
             revision += 1
-            session.add(PersonalClaimVersion(
-                claim_id=claim.id, revision=revision, user_id=user_id,
-                subject_key=subject_key, value=version.value,
-                valid_from=valid_from, valid_to=valid_to,
-                date_precision=version.date_precision, known_from=now, known_to=None,
-                recorded_at=version.recorded_at, approval_status="confirmed",
-                source_refs=version.source_refs, supersedes_id=claim.id,
-                context_excerpt=version.context_excerpt,
-            ))
+            session.add(
+                PersonalClaimVersion(
+                    claim_id=claim.id,
+                    revision=revision,
+                    user_id=user_id,
+                    subject_key=subject_key,
+                    value=version.value,
+                    valid_from=valid_from,
+                    valid_to=valid_to,
+                    date_precision=version.date_precision,
+                    known_from=now,
+                    known_to=None,
+                    recorded_at=version.recorded_at,
+                    approval_status="confirmed",
+                    source_refs=version.source_refs,
+                    supersedes_id=claim.id,
+                    context_excerpt=version.context_excerpt,
+                )
+            )
         claim.revision = revision
 
 
 async def _versions(
-    session: AsyncSession, user_id: str, claim_ids: list[str] | None = None,
+    session: AsyncSession,
+    user_id: str,
+    claim_ids: list[str] | None = None,
 ) -> list[tuple[PersonalClaim, PersonalClaimVersion]]:
     query = (
-        select(PersonalClaim, PersonalClaimVersion).join(
-            PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id
-        ).where(
+        select(PersonalClaim, PersonalClaimVersion)
+        .join(PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id)
+        .where(
             PersonalClaim.user_id == user_id,
             PersonalClaim.deleted_at.is_(None),
-        ).order_by(PersonalClaim.subject_key, PersonalClaim.id, PersonalClaimVersion.revision)
+        )
+        .order_by(PersonalClaim.subject_key, PersonalClaim.id, PersonalClaimVersion.revision)
     )
     if claim_ids is not None:
         query = query.where(PersonalClaim.id.in_(claim_ids))
@@ -459,20 +528,27 @@ async def read_claim(
         raise LookupError("找不到这条陈述")
     query = select(PersonalClaimVersion).where(PersonalClaimVersion.claim_id == claim_id)
     if revision is None:
-        selected = (await session.execute(
-            query.order_by(PersonalClaimVersion.revision.desc()).limit(1)
-        )).scalars().first()
+        selected = (
+            (await session.execute(query.order_by(PersonalClaimVersion.revision.desc()).limit(1)))
+            .scalars()
+            .first()
+        )
     else:
-        selected = (await session.execute(
-            query.where(PersonalClaimVersion.revision == revision)
-        )).scalars().first()
+        selected = (
+            (await session.execute(query.where(PersonalClaimVersion.revision == revision)))
+            .scalars()
+            .first()
+        )
     if selected is None:
         raise LookupError("找不到该陈述版本")
     return _view(row, selected)
 
 
 async def selected_claims(
-    session: AsyncSession, user_id: str, identifiers: list[str], purpose: str,
+    session: AsyncSession,
+    user_id: str,
+    identifiers: list[str],
+    purpose: str,
     versions: dict[str, int] | None = None,
 ) -> list[ClaimRead]:
     """Resolve exact knowledge fragments for explicit selections; older clients use today's view."""
@@ -480,16 +556,34 @@ async def selected_claims(
     if not versions.keys() <= set(identifiers):
         raise ClaimError("陈述版本必须对应已选陈述")
     unpinned = [identifier for identifier in identifiers if identifier not in versions]
-    current = {
-        item.id: item for item in await list_claims(session, user_id, claim_ids=unpinned)
-    } if unpinned else {}
+    current = (
+        {item.id: item for item in await list_claims(session, user_id, claim_ids=unpinned)}
+        if unpinned
+        else {}
+    )
     result = []
     for identifier in identifiers:
-        item = (await read_claim(session, user_id, identifier, versions[identifier])
-                if identifier in versions else current.get(identifier))
-        if (item is None or item.known_to is not None or item.approval_status != "confirmed"
-                or not allows_purpose(item, purpose)):
+        item = (
+            await read_claim(session, user_id, identifier, versions[identifier])
+            if identifier in versions
+            else current.get(identifier)
+        )
+        if (
+            item is None
+            or item.known_to is not None
+            or item.approval_status != "confirmed"
+            or not allows_purpose(item, purpose)
+        ):
             raise LookupError("所选陈述版本或用途已变化，请重新选择")
+        # Every business consumer (assistant, planning, reflection) resolves through
+        # this single gate: a claim whose source dependency was revoked must not be
+        # usable even if its own status still reads "confirmed".
+        from app.services import personal_dependency as dependency
+
+        if not await dependency.active(
+            session, user_id, "claim", item.id, child_version=item.version_revision
+        ):
+            raise LookupError("该陈述的来源依据已失效，请重新核对")
         result.append(item)
     return result
 
@@ -512,6 +606,23 @@ async def decide_claim(
     )
     if row is None:
         raise LookupError("找不到这条陈述")
+    if decision == "confirm":
+        from app.models.chat_archive import ChatInsight
+
+        refs = await session.scalars(
+            select(PersonalClaimVersion.source_refs).where(
+                PersonalClaimVersion.claim_id == claim_id,
+                PersonalClaimVersion.known_to.is_(None),
+            )
+        )
+        for item in refs.all():
+            for ref in item or []:
+                if not isinstance(ref, str) or not ref.startswith("chat-insight:"):
+                    continue
+                insight_id = ref.split(":", 2)[1]
+                insight = await session.get(ChatInsight, insight_id)
+                if insight is not None and insight.status not in ("confirmed",):
+                    raise ClaimError("该陈述仍由待核对聊天认知支持，请在认知中心复核")
     current = await session.scalar(
         select(PersonalClaimVersion).where(
             PersonalClaimVersion.claim_id == claim_id,
@@ -544,18 +655,21 @@ async def decide_claim(
     )
     row.revision = max(row.revision, latest_revision or 0) + 1
     version = PersonalClaimVersion(
-        claim_id=row.id, revision=row.revision, user_id=user_id,
-        subject_key=row.subject_key, value=current.value,
-        valid_from=current.valid_from, valid_to=current.valid_to,
-        date_precision=current.date_precision, known_from=now,
+        claim_id=row.id,
+        revision=row.revision,
+        user_id=user_id,
+        subject_key=row.subject_key,
+        value=current.value,
+        valid_from=current.valid_from,
+        valid_to=current.valid_to,
+        date_precision=current.date_precision,
+        known_from=now,
         known_to=now if decision == "reject" else None,
         recorded_at=current.recorded_at,
         approval_status="confirmed" if decision == "confirm" else "rejected",
         source_refs=current.source_refs,
         supersedes_id=(
-            row.id
-            if decision == "confirm" and current.approval_status == "confirmed"
-            else None
+            row.id if decision == "confirm" and current.approval_status == "confirmed" else None
         ),
         context_excerpt=current.context_excerpt,
     )
@@ -571,12 +685,14 @@ async def update_claim_use(
     *,
     privacy_scope: str | None = None,
     allowed_purposes: list[str] | None = None,
+    privacy_scope_set: bool = False,
+    allowed_purposes_set: bool = True,
 ) -> ClaimRead:
-    """B308/Z14：就地更新陈述用途，不重建事实、不改写有效期。
+    """B308/Z14/B406：就地更新陈述用途，不重建事实、不改写有效期。
 
-    带实体 CAS 与显式用户授权（由路由的 write scope 保证）。撤销用途对
-    当前外发立即生效：变更 bump 会话代际，使在途选材预览失效；历史事实
-    与已发生的知识版本继续保留，历史查询不绕过当前披露限制。
+    实体版本只用于 CAS；片段版本定位不可变知识片段。未提交的字段保持原
+    值，显式空列表表示禁止任何用途，显式 null 恢复默认用途策略。无实质
+    变化不制造新版本；有变化时实体版本取实体与片段的最大值后单调推进。
     """
     from app.schemas.personal_profile import ClaimUse as _ClaimUse
 
@@ -592,28 +708,47 @@ async def update_claim_use(
         raise LookupError("找不到这条陈述")
     if row.revision != revision:
         raise ClaimError("陈述版本已变化，请重新读取")
-    use = _ClaimUse(
-        privacy_scope=privacy_scope or row.privacy_scope,
-        allowed_purposes=allowed_purposes,
-    )
-    row.privacy_scope = use.privacy_scope
-    row.allowed_purposes = use.allowed_purposes
     current = await session.scalar(
-        select(PersonalClaimVersion).where(
+        select(PersonalClaimVersion)
+        .where(
             PersonalClaimVersion.claim_id == claim_id,
             PersonalClaimVersion.known_to.is_(None),
-        ).order_by(PersonalClaimVersion.revision.desc()).limit(1)
+        )
+        .order_by(PersonalClaimVersion.revision.desc())
+        .limit(1)
     )
     if current is None:
         raise ClaimError("找不到该陈述的当前版本")
-    # Advance the entity revision so an old use token can no longer be replayed.
-    row.revision += 1
+
+    effective_scope = privacy_scope if privacy_scope_set else row.privacy_scope
+    effective_purposes = allowed_purposes if allowed_purposes_set else row.allowed_purposes
+    if effective_scope is None:
+        raise ClaimError("隐私范围不能为空")
+    use = _ClaimUse(privacy_scope=effective_scope, allowed_purposes=effective_purposes)
+    if use.privacy_scope == row.privacy_scope and use.allowed_purposes == row.allowed_purposes:
+        return _view(row, current)
+
+    row.privacy_scope = use.privacy_scope
+    row.allowed_purposes = use.allowed_purposes
+    latest = await session.scalar(
+        select(PersonalClaimVersion.revision)
+        .where(PersonalClaimVersion.claim_id == claim_id)
+        .order_by(PersonalClaimVersion.revision.desc())
+        .limit(1)
+    )
+    row.revision = max(row.revision, latest or 0) + 1
     await scope(session, user_id, bump=True)
-    view = _view(row, current)
-    return view.model_copy(update={"revision": row.revision})
+    return _view(row, current)
 
 
-async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revision: int) -> None:
+async def forget_claim(
+    session: AsyncSession,
+    user_id: str,
+    claim_id: str,
+    revision: int,
+    *,
+    entity_revision: int | None = None,
+) -> None:
     await check_write_scope(session, user_id)
     row = await session.scalar(
         select(PersonalClaim).where(
@@ -624,17 +759,12 @@ async def forget_claim(session: AsyncSession, user_id: str, claim_id: str, revis
     )
     if row is None:
         raise LookupError("找不到这条陈述")
-    # B305/Z09：列表可能展示一个较早的有效片段（version_revision），其
-    # revision 小于实体 revision。删除作用于整个 claim，因此只要提交的
-    # revision 是该 claim 真实存在的任一版本，即为有效 CAS；仍拒绝伪造版本。
-    known = await session.scalar(
-        select(PersonalClaimVersion.revision).where(
-            PersonalClaimVersion.claim_id == claim_id,
-            PersonalClaimVersion.revision == revision,
-        ).limit(1)
-    )
-    if known is None:
-        raise ClaimError("陈述版本已变化，请重新读取")
+    # B401/Z09：删除作用于整条陈述，只对当前实体版本做 CAS。旧客户端可
+    # 继续传 revision，但只有当它恰好等于当前实体版本时才接受；任意历史
+    # 片段版本不得冒充实体 CAS。
+    expected = revision if entity_revision is None else entity_revision
+    if expected != row.revision:
+        raise ClaimError("陈述版本已变化，请刷新后重新读取实体版本")
     await _withdraw_claims(session, user_id, [row])
 
 
@@ -654,7 +784,10 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
     for claim, version in rows:
         if version.approval_status != "confirmed" or version.known_to is not None:
             continue
-        if source not in (version.source_refs or []):
+        refs = version.source_refs or []
+        if not any(
+            isinstance(ref, str) and (ref == source or ref.startswith(source + ":")) for ref in refs
+        ):
             continue
         todo.setdefault(claim.id, (claim, []))[1].append(version)
     for claim_id, (claim, fragments) in todo.items():
@@ -664,19 +797,30 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
             .order_by(PersonalClaimVersion.revision.desc())
             .limit(1)
         )
-        revision = latest or 0
+        # B402/Z02：实体版本与片段版本是两个独立序列；两者都只能单调前进。
+        revision = max(claim.revision, latest or 0)
         for version in fragments:
             version.known_to = now
             revision += 1
-            session.add(PersonalClaimVersion(
-                claim_id=claim_id, revision=revision, user_id=user_id,
-                subject_key=version.subject_key, value=version.value,
-                valid_from=version.valid_from, valid_to=version.valid_to,
-                date_precision=version.date_precision, known_from=now, known_to=None,
-                recorded_at=version.recorded_at, approval_status="proposed",
-                source_refs=version.source_refs, supersedes_id=claim_id,
-                context_excerpt=version.context_excerpt,
-            ))
+            session.add(
+                PersonalClaimVersion(
+                    claim_id=claim_id,
+                    revision=revision,
+                    user_id=user_id,
+                    subject_key=version.subject_key,
+                    value=version.value,
+                    valid_from=version.valid_from,
+                    valid_to=version.valid_to,
+                    date_precision=version.date_precision,
+                    known_from=now,
+                    known_to=None,
+                    recorded_at=version.recorded_at,
+                    approval_status="proposed",
+                    source_refs=version.source_refs,
+                    supersedes_id=claim_id,
+                    context_excerpt=version.context_excerpt,
+                )
+            )
             affected += 1
         claim.revision = revision
     return affected
@@ -685,7 +829,8 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
 async def withdraw_source_claims(session: AsyncSession, user_id: str, source: str) -> None:
     rows = await _versions(session, user_id)
     affected = {
-        claim.id: claim for claim, version in rows
+        claim.id: claim
+        for claim, version in rows
         if any(
             isinstance(ref, str) and (ref == source or ref.startswith(source + ":"))
             for ref in version.source_refs
@@ -695,30 +840,48 @@ async def withdraw_source_claims(session: AsyncSession, user_id: str, source: st
 
 
 async def import_proposal_ids(
-    session: AsyncSession, user_id: str, batch_id: str, saved_ids: list[str] | None,
+    session: AsyncSession,
+    user_id: str,
+    batch_id: str,
+    saved_ids: list[str] | None,
 ) -> list[str]:
     if saved_ids is not None:
-        live = set(await session.scalars(select(PersonalClaim.id).where(
+        live = set(
+            await session.scalars(
+                select(PersonalClaim.id).where(
+                    PersonalClaim.user_id == user_id,
+                    PersonalClaim.deleted_at.is_(None),
+                    PersonalClaim.id.in_(saved_ids),
+                )
+            )
+        )
+        return [claim_id for claim_id in saved_ids if claim_id in live]
+    rows = await session.execute(
+        select(PersonalClaim.id, PersonalClaimVersion.source_refs)
+        .join(
+            PersonalClaimVersion,
+            PersonalClaimVersion.claim_id == PersonalClaim.id,
+        )
+        .where(
             PersonalClaim.user_id == user_id,
             PersonalClaim.deleted_at.is_(None),
-            PersonalClaim.id.in_(saved_ids),
-        )))
-        return [claim_id for claim_id in saved_ids if claim_id in live]
-    rows = await session.execute(select(PersonalClaim.id, PersonalClaimVersion.source_refs).join(
-        PersonalClaimVersion, PersonalClaimVersion.claim_id == PersonalClaim.id,
-    ).where(
-        PersonalClaim.user_id == user_id, PersonalClaim.deleted_at.is_(None),
-        PersonalClaim.subject_key == "self_report.import", PersonalClaimVersion.revision == 1,
-    ).order_by(PersonalClaim.created_at, PersonalClaim.id))
+            PersonalClaim.subject_key == "self_report.import",
+            PersonalClaimVersion.revision == 1,
+        )
+        .order_by(PersonalClaim.created_at, PersonalClaim.id)
+    )
     prefix = f"import:{batch_id}:"
     return [
-        claim_id for claim_id, refs in rows
+        claim_id
+        for claim_id, refs in rows
         if any(isinstance(ref, str) and ref.startswith(prefix) for ref in refs)
     ]
 
 
 async def _withdraw_claims(
-    session: AsyncSession, user_id: str, claims: list[PersonalClaim],
+    session: AsyncSession,
+    user_id: str,
+    claims: list[PersonalClaim],
 ) -> None:
     from app.services.personal_model import forget_recoverable_source
     from app.services.personal_reflection import withdraw_projections
@@ -729,9 +892,22 @@ async def _withdraw_claims(
     deleted_at = datetime.now(UTC)
     for claim in claims:
         claim.deleted_at = deleted_at
+    from sqlalchemy import update
+
+    from app.models.personal_finding import PersonalFinding
+
+    await session.execute(
+        update(PersonalFinding)
+        .where(
+            PersonalFinding.user_id == user_id,
+            PersonalFinding.claim_id.in_(ids),
+        )
+        .values(status="withdrawn", claim_id=None, updated_at=datetime.now(UTC))
+    )
     await session.execute(
         delete(PersonalClaimVersion).where(
-            PersonalClaimVersion.user_id == user_id, PersonalClaimVersion.claim_id.in_(ids),
+            PersonalClaimVersion.user_id == user_id,
+            PersonalClaimVersion.claim_id.in_(ids),
         )
     )
     await withdraw_projections(session, user_id, ids)
@@ -742,7 +918,8 @@ async def _withdraw_claims(
 
 async def spec_view(session: AsyncSession, user_id: str, today: date | None = None) -> SpecRead:
     confirmed = [
-        item for item in await list_claims(session, user_id, today)
+        item
+        for item in await list_claims(session, user_id, today)
         if item.approval_status == "confirmed"
     ]
     unknown = [item for item in confirmed if item.valid_from is None]
@@ -786,13 +963,21 @@ async def context_view(
     claims.sort(key=lambda item: (item.subject_key, item.id))
     # The query and the visible revisions are fenced independently. New current-day
     # matches or withdrawals require restarting pagination even with the same filters.
-    query_fingerprint = hashlib.sha256(json.dumps([
-        user_id, purpose, selected_date.isoformat(),
-        _utc(known_at).isoformat() if known_at else None, budget_chars, POLICY_VERSION,
-    ]).encode()).hexdigest()
-    snapshot = hashlib.sha256(json.dumps([
-        (item.id, item.revision) for item in claims
-    ]).encode()).hexdigest()
+    query_fingerprint = hashlib.sha256(
+        json.dumps(
+            [
+                user_id,
+                purpose,
+                selected_date.isoformat(),
+                _utc(known_at).isoformat() if known_at else None,
+                budget_chars,
+                POLICY_VERSION,
+            ]
+        ).encode()
+    ).hexdigest()
+    snapshot = hashlib.sha256(
+        json.dumps([(item.id, item.revision) for item in claims]).encode()
+    ).hexdigest()
 
     def _encode_cursor(claim_id: str) -> str:
         return base64.urlsafe_b64encode(
@@ -826,10 +1011,14 @@ async def context_view(
                 # B09：首条记录本身超限，转为带来源的安全摘要。
                 allowance = max(20, budget_chars - 200)
                 summary = item.excerpt[:allowance]
-                selected.append(item.model_copy(update={
-                    "value": {},
-                    "excerpt": f"内容超出预算，仅显示摘要：{summary}",
-                }))
+                selected.append(
+                    item.model_copy(
+                        update={
+                            "value": {},
+                            "excerpt": f"内容超出预算，仅显示摘要：{summary}",
+                        }
+                    )
+                )
                 partial_ids.append(item.id)
                 used = len(selected[-1].excerpt) + 2 + 160
                 continue
@@ -843,16 +1032,19 @@ async def context_view(
             first = page[0]
             allowance = max(40, budget_chars - 160)
             summary = first.excerpt[:allowance]
-            selected = [first.model_copy(update={
-                "value": {},
-                "excerpt": f"内容超出上下文预算，仅显示摘要：{summary}",
-            })]
+            selected = [
+                first.model_copy(
+                    update={
+                        "value": {},
+                        "excerpt": f"内容超出上下文预算，仅显示摘要：{summary}",
+                    }
+                )
+            ]
             partial_ids.append(first.id)
         page = selected
         truncated = start + len(selected) < len(claims) or bool(partial_ids)
         next_cursor = (
-            _encode_cursor(selected[-1].id)
-            if start + len(selected) < len(claims) else None
+            _encode_cursor(selected[-1].id) if start + len(selected) < len(claims) else None
         )
 
     # B08：只有单值主体键按 subject_key 保留最新确认版本；多值键的全部条目
@@ -865,7 +1057,8 @@ async def context_view(
         if current is None or item.known_from > current.known_from:
             latest[item.subject_key] = item
     visible = [
-        item for item in page
+        item
+        for item in page
         if _cardinality(item.subject_key) != "single" or latest[item.subject_key] is item
     ]
     compressed_ids = [item.id for item in page if item not in visible]
@@ -896,26 +1089,47 @@ async def export_profile_data(session: AsyncSession, user_id: str) -> dict[str, 
     from app.models.personal_profile import PersonalImportBatch, PersonalImportMessage
 
     items = await _versions(session, user_id)
-    batches = (await session.execute(
-        select(PersonalImportBatch).where(PersonalImportBatch.user_id == user_id)
-    )).scalars().all()
-    messages = (await session.execute(
-        select(PersonalImportMessage).where(PersonalImportMessage.user_id == user_id)
-    )).scalars().all()
+    batches = (
+        (
+            await session.execute(
+                select(PersonalImportBatch).where(PersonalImportBatch.user_id == user_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    messages = (
+        (
+            await session.execute(
+                select(PersonalImportMessage).where(PersonalImportMessage.user_id == user_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
     return {
-        "claims": [
-            _view(row, version).model_dump(mode="json") for row, version in items
-        ],
+        "claims": [_view(row, version).model_dump(mode="json") for row, version in items],
         "import_batches": [
-            {"id": row.id, "filename": row.filename, "source_hash": row.source_hash,
-             "summary": row.summary, "created_at": _utc(row.created_at).isoformat(),
-             "deleted_at": _utc(row.deleted_at).isoformat() if row.deleted_at else None}
+            {
+                "id": row.id,
+                "filename": row.filename,
+                "source_hash": row.source_hash,
+                "summary": row.summary,
+                "created_at": _utc(row.created_at).isoformat(),
+                "deleted_at": _utc(row.deleted_at).isoformat() if row.deleted_at else None,
+            }
             for row in batches
         ],
         "import_messages": [
-            {"id": row.id, "batch_id": row.batch_id, "identity": row.identity,
-             "role": row.role, "branch": row.branch, "content": row.content,
-             "occurred_at": _utc(row.occurred_at).isoformat() if row.occurred_at else None}
+            {
+                "id": row.id,
+                "batch_id": row.batch_id,
+                "identity": row.identity,
+                "role": row.role,
+                "branch": row.branch,
+                "content": row.content,
+                "occurred_at": _utc(row.occurred_at).isoformat() if row.occurred_at else None,
+            }
             for row in messages
         ],
     }
@@ -927,3 +1141,134 @@ async def purge_claims(session: AsyncSession, user_id: str) -> None:
         delete(PersonalClaimVersion).where(PersonalClaimVersion.claim_id.in_(owner))
     )
     await session.execute(delete(PersonalClaim).where(PersonalClaim.user_id == user_id))
+
+
+async def upsert_from_finding(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    finding_id: str,
+    statement: str,
+    subject_key: str,
+    kind: str,
+    source_refs: list[str],
+    privacy_scope: str = "personal",
+    allowed_purposes: list[str] | None = None,
+    date_precision: str = "unknown",
+    valid_from: date | None = None,
+    valid_to: date | None = None,
+    claim_id: str | None = None,
+    expected_entity_revision: int | None = None,
+) -> tuple[str, list[int], int]:
+    """M1: revise or create the authoritative Claim for a confirmed Finding.
+
+    CAS happens BEFORE any write: when ``expected_entity_revision`` is supplied,
+    a stale entity revision aborts the transaction before a version or fragment
+    is touched. The double-time split reuses ``_preserved_intervals`` (the same
+    verified algorithm as ``_supersede``) so partially covered historical periods
+    are kept, never silently dropped.
+
+    Returns ``(claim_id, [fragment_revisions], new_entity_revision)``.
+    """
+    await check_write_scope(session, user_id)
+    if not subject_key or len(subject_key) > 120:
+        raise ClaimError("主体键无效")
+    cardinality = _cardinality(subject_key)
+    use = ClaimUse(privacy_scope=privacy_scope, allowed_purposes=allowed_purposes)  # type: ignore[arg-type]
+    now = datetime.now(UTC)
+    if valid_from and valid_to and valid_from >= valid_to:
+        raise ClaimError("有效区间顺序错误")
+
+    row = None
+    if claim_id:
+        row = await session.scalar(
+            select(PersonalClaim).where(
+                PersonalClaim.id == claim_id,
+                PersonalClaim.user_id == user_id,
+                PersonalClaim.deleted_at.is_(None),
+            )
+        )
+        if row is None:
+            raise ClaimError("原档案陈述不可用，请重新核对")
+        # CAS before any mutation. The caller must read the entity revision from
+        # a locked row and pass it here; a mismatch means another window won.
+        if expected_entity_revision is not None and row.revision != expected_entity_revision:
+            raise ClaimError("档案陈述已在其他窗口更新，请重新核对")
+
+    if row is None:
+        row = PersonalClaim(
+            id=str(uuid4()), user_id=user_id, request_key=str(uuid4()),
+            subject_key=subject_key, kind=kind, privacy_scope=use.privacy_scope,
+            allowed_purposes=use.allowed_purposes, revision=1, created_at=now,
+        )
+        session.add(row)
+        await session.flush()
+        revision = 1
+        session.add(PersonalClaimVersion(
+            claim_id=row.id, revision=revision, user_id=user_id,
+            subject_key=subject_key, value={"text": statement},
+            valid_from=valid_from, valid_to=valid_to, date_precision=date_precision,
+            known_from=now, known_to=None, recorded_at=now,
+            approval_status="confirmed", source_refs=source_refs, supersedes_id=None,
+            context_excerpt=statement[:400],
+        ))
+        row.revision = revision
+        return row.id, [revision], revision
+
+    # Re-confirming: close only overlapping current fragments, preserving the
+    # remaining before/after intervals via the shared double-time algorithm.
+    fragments = list((await session.execute(
+        select(PersonalClaimVersion).where(
+            PersonalClaimVersion.claim_id == row.id,
+            PersonalClaimVersion.known_to.is_(None),
+        )
+    )).scalars().all())
+    latest = await session.scalar(
+        select(PersonalClaimVersion.revision)
+        .where(PersonalClaimVersion.claim_id == row.id)
+        .order_by(PersonalClaimVersion.revision.desc())
+        .limit(1)
+    )
+    revision = max(row.revision, latest or 0)
+    # Each entry: (valid_from, valid_to, value, source_refs, excerpt, is_new).
+    new_fragments: list[tuple] = []
+    for fragment in fragments:
+        if cardinality == "single":
+            overlaps, preserved = True, []
+        else:
+            overlaps = _overlaps(fragment.valid_from, fragment.valid_to, valid_from, valid_to)
+            preserved = (
+                _preserved_intervals(
+                    fragment.valid_from, fragment.valid_to, valid_from, valid_to
+                ) if overlaps else []
+            )
+        if not overlaps:
+            continue
+        fragment.known_to = now
+        for frm, to in preserved:
+            new_fragments.append(
+                (frm, to, fragment.value, fragment.source_refs,
+                 fragment.context_excerpt, fragment.date_precision, False)
+            )
+    # The new (authoritative) fragment for this confirmation.
+    new_fragments.append(
+        (valid_from, valid_to, {"text": statement}, source_refs,
+         statement[:400], date_precision, True)
+    )
+    revisions: list[int] = []
+    for frm, to, value, refs, excerpt, precision, _is_new in new_fragments:
+        revision += 1
+        revisions.append(revision)
+        session.add(PersonalClaimVersion(
+            claim_id=row.id, revision=revision, user_id=user_id,
+            subject_key=subject_key, value=value,
+            valid_from=frm, valid_to=to, date_precision=precision,
+            known_from=now, known_to=None, recorded_at=now,
+            approval_status="confirmed", source_refs=refs,
+            supersedes_id=row.id, context_excerpt=excerpt,
+        ))
+    row.revision = revision
+    row.privacy_scope = use.privacy_scope
+    row.allowed_purposes = use.allowed_purposes
+    await scope(session, user_id, bump=True)
+    return row.id, revisions, revision

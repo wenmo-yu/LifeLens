@@ -1,0 +1,4 @@
+﻿conversation_id,title,kind,message_id,sender_id,sender_name,occurred_at,message_type,text,reply_to
+fictional-1,虚构样例·学习讨论,direct,f1,self,样例本人,2026-06-20T09:00:00+08:00,text,我更喜欢上午整理结构,
+fictional-1,虚构样例·学习讨论,direct,f2,peer,样例朋友,2026-06-20T09:05:00+08:00,text,你为什么先看结构？,
+fictional-1,虚构样例·学习讨论,direct,f3,self,样例本人,2026-06-20T09:10:00+08:00,reply,因为先把模块职责弄清再读实现,f2

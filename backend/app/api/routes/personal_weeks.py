@@ -1,4 +1,5 @@
 from datetime import date
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
@@ -8,6 +9,7 @@ from app.schemas.personal_week import (
     CalendarInput,
     CalendarRead,
     WeekActual,
+    WeekActualWithdrawal,
     WeekAdjustment,
     WeekCapacity,
     WeekPlan,
@@ -102,6 +104,23 @@ async def post_actual(
 ) -> WeekRead:
     owner = await personal_owner(db, authorization, "write")
     return await _save(db, weeks.log_action, owner, week, payload)
+
+
+@router.put("/{week}/actual/{entry}")
+async def correct_actual(
+    week: date, entry: int, payload: WeekActual, db: Session, authorization: Auth = None,
+) -> WeekRead:
+    owner = await personal_owner(db, authorization, "write")
+    command = partial(weeks.log_action, supersedes_revision=entry)
+    return await _save(db, command, owner, week, payload)
+
+
+@router.post("/{week}/actual/{entry}/withdraw")
+async def withdraw_actual(
+    week: date, entry: int, payload: WeekActualWithdrawal, db: Session, authorization: Auth = None,
+) -> WeekRead:
+    owner = await personal_owner(db, authorization, "write")
+    return await _save(db, partial(weeks.withdraw_log, entry=entry), owner, week, payload)
 
 
 @router.post("/{week}/adjustment")

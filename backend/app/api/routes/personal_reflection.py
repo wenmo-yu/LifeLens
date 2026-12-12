@@ -29,9 +29,9 @@ ConsentDays = Annotated[int, Query(ge=1, le=366)]
 
 
 def _error(exc: Exception) -> HTTPException:
-    if isinstance(exc, LookupError):
-        return HTTPException(404, str(exc))
-    return HTTPException(409, str(exc))
+    from app.api.errors import api_error
+
+    return api_error(exc)
 
 
 async def _save(db, command, owner: str, *args):

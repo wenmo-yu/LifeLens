@@ -1,4 +1,5 @@
 from functools import lru_cache
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Protocol
@@ -51,6 +52,33 @@ class OptionalMultimodalExtractor:
         if suffix in AUDIO_VIDEO_SUFFIXES:
             return self._asr_blocks(filename, content)
         return MediaExtractor.extract_blocks(self, filename, content)
+
+    @staticmethod
+    def capabilities() -> dict[str, object]:
+        """Report optional-media readiness without loading a model or uploading data."""
+        settings = get_settings()
+
+        def status(modules: tuple[str, ...]) -> dict[str, object]:
+            missing = [name for name in modules if find_spec(name) is None]
+            return {
+                "available": not missing,
+                "missing_dependencies": missing,
+            }
+
+        ocr = status(("numpy", "PIL", "paddleocr"))
+        ocr["language"] = settings.ocr_language
+        asr = status(("av", "faster_whisper"))
+        asr.update({
+            "model": settings.whisper_model,
+            "device": settings.whisper_device,
+            "compute_type": settings.whisper_compute_type,
+        })
+        return {
+            "ocr": ocr,
+            "asr": asr,
+            "upload_max_bytes": settings.media_upload_max_bytes,
+            "processing": "local_only",
+        }
 
     def _ocr_result(self, content: bytes, suffix: str):
         try:

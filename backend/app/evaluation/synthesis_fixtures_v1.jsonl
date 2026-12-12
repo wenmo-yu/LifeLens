@@ -1,0 +1,5 @@
+{"id":"syn-001","split":"dev","support":["e1","e2"],"counter":[],"independent":true,"statement":"在两个独立片段中都表达了上午学习更合适","scope":{"scene":"工作日","observed_from":"2026-09-01","observed_to":"2026-10-31"},"expected_level":"observation","question":"你现在上午学习仍然更合适吗？"}
+{"id":"syn-002","split":"holdout","support":["e3","e4"],"counter":["e5"],"independent":true,"statement":"不同时间段的学习安排可能不同","scope":{"scene":"工作日/周末","observed_from":"2026-09-01","observed_to":"2026-11-02"},"expected_level":"observation","question":"工作日和周末的可用时间分别是什么？"}
+{"id":"syn-003","split":"holdout","support":["e6","e7"],"counter":[],"independent":false,"statement":"反复表现出稳定的学习习惯","scope":{},"expected_level":"reject"}
+{"id":"syn-004","split":"holdout","support":[],"counter":["e8"],"independent":false,"statement":"用户偏好晚间学习","scope":{},"expected_level":"reject"}
+{"id":"syn-005","split":"holdout","support":["e9"],"counter":[],"independent":false,"statement":"当时表达了阅读偏好","scope":{"observed_from":"2026-10-12"},"expected_level":"hypothesis"}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { OpenPersonalHome } from "./home/open-personal-home";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 
 const activities = [
@@ -13,6 +14,7 @@ const activities = [
 export default function Home() {
   return (
     <main className="site-page landing-page">
+      <OpenPersonalHome />
       <SiteHeader active="home" />
       <section className="landing-hero">
         <div className="landing-hero-grid">
@@ -40,7 +42,7 @@ export default function Home() {
         <div className="landing-section-heading"><h2>个人工作区</h2></div>
         <div className="journey-grid">
           {activities.map((item) => (
-            <Link href={item.href} className="journey-card" key={item.href}>
+            <Link href={item.href} className="journey-card" key={item.title}>
               <h3>{item.title}</h3><p>{item.copy}</p><b aria-hidden="true">↗</b>
             </Link>
           ))}

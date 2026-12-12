@@ -12,9 +12,11 @@ from app.api.routes import (
     career_documents,
     catalog,
     chat,
+    chat_archive,
     connectors,
     evaluation,
     evidence,
+    intelligence,
     jobs,
     learning,
     observability,
@@ -58,10 +60,12 @@ router.include_router(evaluation.router, prefix="/evaluation", tags=["evaluation
 router.include_router(reports.router, prefix="/reports", tags=["reports"])
 router.include_router(runs.router, prefix="/runs", tags=["runs"])
 router.include_router(privacy.router, prefix="/privacy", tags=["privacy"])
+router.include_router(intelligence.router, tags=["personal-intelligence"])
 router.include_router(personal_records.router, tags=["personal"])
 router.include_router(personal_weeks.router, tags=["personal"])
 router.include_router(personal_profile.router, tags=["personal"])
 router.include_router(personal_imports.router, tags=["personal"])
+router.include_router(chat_archive.router, tags=["personal"])
 router.include_router(personal_interview.router, tags=["personal"])
 router.include_router(personal_model.router, tags=["personal"])
 router.include_router(personal_planning.router, tags=["personal"])

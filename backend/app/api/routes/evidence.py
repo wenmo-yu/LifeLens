@@ -20,7 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_session
 from app.ingestion.contract import source_fingerprint
-from app.ingestion.media import OptionalMultimodalExtractor, get_media_extractor, parse_media
+from app.ingestion.media import (
+    IMAGE_SUFFIXES,
+    OptionalMultimodalExtractor,
+    get_media_extractor,
+    parse_media,
+)
 from app.models.evidence import Evidence
 from app.models.parsed_block import ParsedBlock
 from app.models.source_document import SourceDocument
@@ -288,6 +293,42 @@ async def reindex_user_evidence(
         "status": "skipped" if backend == "local" else "queued",
         "backend": "local" if backend == "local" else "qdrant",
         "scheduled": 0 if backend == "local" else len(ids),
+    }
+
+
+@router.get("/capabilities")
+async def media_capabilities() -> dict:
+    """Local media readiness; no personal data is read or sent anywhere."""
+    return OptionalMultimodalExtractor.capabilities()
+
+
+@router.post("/ocr-preview")
+async def ocr_preview(upload: Annotated[UploadFile, File()]) -> dict:
+    """OCR an explicitly chosen image in memory; never persist or upload it."""
+    filename = upload.filename or ""
+    if Path(filename).suffix.lower() not in IMAGE_SUFFIXES:
+        raise HTTPException(422, "只支持 PNG/JPG/JPEG/WEBP/BMP 截图")
+    content = await upload.read()
+    if len(content) > get_settings().media_upload_max_bytes:
+        raise HTTPException(413, "截图超过允许大小，请压缩后重试")
+    try:
+        blocks = await to_thread.run_sync(
+            lambda: OptionalMultimodalExtractor().extract_blocks(filename, content)
+        )
+    except RuntimeError as exc:
+        raise HTTPException(422, "本地 OCR 依赖不可用，请使用文件或主动复制入口") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "lines": [
+            {"text": block["content"], "bbox": block.get("bbox")}
+            for block in blocks
+        ],
+        "text": "\n".join(str(block["content"]) for block in blocks),
+        "warnings": [
+            "OCR 只识别文字，不证明发送者身份；请人工校对昵称、时间和主次关系。",
+            "识别结果未保存；确认归档前只存在于本次请求内，不会外发。",
+        ],
     }
 
 

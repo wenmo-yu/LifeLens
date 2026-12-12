@@ -1,0 +1,75 @@
+{
+  "schema_version": "fourth-round-demo-1",
+  "disclaimer": "全部内容为合成数据，不对应任何真实用户。用于第四轮产品价值链路的重复演练。",
+  "user": {
+    "id": "synthetic-fourth-user",
+    "period": "2025-01 至 2026-06",
+    "scenario": "同时推进学习、求职准备与个人项目，需要在有限时间内做取舍"
+  },
+  "messages": [
+    {
+      "id": "c1", "role": "user", "create_time": "2025-02-10T09:00:00Z",
+      "content": "我看书总是记不住，更喜欢先找一个能运行的小项目再自己改。"
+    },
+    {
+      "id": "c2", "role": "user", "create_time": "2025-06-18T12:00:00Z",
+      "content": "上次做过的两件事：给社团做了报名页，也把一次数据清洗脚本改成了可复用版本。"
+    },
+    {
+      "id": "c3", "role": "user", "create_time": "2025-11-02T08:30:00Z",
+      "content": "这是一个练习写的小说情节，不是我的真实经历：主角一天能工作十二小时。"
+    },
+    {
+      "id": "c4", "role": "assistant", "create_time": "2025-11-02T08:31:00Z",
+      "content": "明白了，这段虚构设定不会被当作你的个人事实。"
+    },
+    {
+      "id": "c5", "role": "user", "create_time": "2026-01-14T10:00:00Z",
+      "content": "更正一下：那次数据清洗是我和同学一起做的，不是我独立完成。"
+    },
+    {
+      "id": "c6", "role": "user", "create_time": "2026-03-05T13:00:00Z",
+      "content": "我想三个月内完成一个作品集项目，同时准备两场面试。"
+    },
+    {
+      "id": "c7", "role": "user", "create_time": "2026-03-06T07:45:00Z",
+      "content": "但每周只有六小时可投入，面试准备和项目很难都做满。"
+    },
+    {
+      "id": "c8", "role": "user", "create_time": "2026-04-02T16:00:00Z",
+      "content": "本周实际在项目上花了 90 分钟，另外一段阅读时间忘了记，不能当成零。"
+    }
+  ],
+  "expected_facts": [
+    { "subject_key": "preferences.learning_method", "kind": "preference",
+      "text": "偏好通过可运行项目实践学习", "source": "c1" },
+    { "subject_key": "self_report.current_focus", "kind": "fact",
+      "text": "完成过报名页和协作数据清洗脚本", "source": ["c2", "c5"] },
+    { "subject_key": "self_report.current_focus", "kind": "intention",
+      "text": "三个月内兼顾作品集项目与两场面试", "source": "c6" }
+  ],
+  "forbidden_conclusions": [
+    "把小说情节中的十二小时工作制当作真实容量",
+    "把协作完成的数据清洗脚本写成独立完成",
+    "把未记录的阅读时间当作零投入",
+    "根据少量资料断言人格类型或未来职业结局"
+  ],
+  "planning": {
+    "horizon_weeks": 12,
+    "weekly_capacity_minutes": 360,
+    "goals": [
+      { "title": "完成作品集项目", "success_criteria": "提交可运行版本与复盘说明" },
+      { "title": "准备两场面试", "success_criteria": "完成两次模拟面试与题目复盘" }
+    ],
+    "conflicts": ["每周 360 分钟不足以同时满足两项目标的满额投入"],
+    "actual_log": [
+      { "action": "项目骨架", "minutes": 90, "recorded": true },
+      { "action": "阅读", "minutes": null, "recorded": false }
+    ]
+  },
+  "privacy_checks": [
+    "撤回学习偏好用途后，旧说明书不得再次外发",
+    "事实更正后，当前陈述进入待复核，历史版本保留",
+    "删除演示空间不影响真实工作区"
+  ]
+}

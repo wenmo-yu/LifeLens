@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import Date, String, and_, cast, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.api.routes.personal_records import Auth, PrivateJSONResponse, Session, personal_owner
 from app.models.career_documents import CareerDossier
@@ -61,6 +62,7 @@ async def timeline_page(
         if item.get("section") in {"education", "project", "work", "internship", "award",
                                   "research", "certificate", "volunteering"}
     }
+    replacement = aliased(PersonalWeekLog)
     branches = [
         select(
             literal("record").label("kind"), PersonalRecord.id.label("id"),
@@ -114,7 +116,15 @@ async def timeline_page(
             literal("week_progress"), PersonalWeekLog.request_key, PersonalWeekLog.occurred_on,
             func.substr(PersonalWeekLog.outcome, 1, 240),
             cast(PersonalWeekLog.revision, String), PersonalWeekLog.week_start,
-        ).where(PersonalWeekLog.user_id == owner),
+        ).where(
+            PersonalWeekLog.user_id == owner,
+            PersonalWeekLog.withdrawn.is_(False),
+            ~select(replacement.revision).where(
+                replacement.user_id == PersonalWeekLog.user_id,
+                replacement.week_start == PersonalWeekLog.week_start,
+                replacement.supersedes_revision == PersonalWeekLog.revision,
+            ).exists(),
+        ),
         select(
             literal("review"), PersonalReview.id, PersonalReview.period_end,
             func.substr(PersonalReview.findings, 1, 240),

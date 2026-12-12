@@ -10,6 +10,8 @@ class RecordInput(BaseModel):
 
     body: str = Field(min_length=1, max_length=65_536, strict=True)
     event_date: date | None = None
+    source_note: str | None = Field(default=None, max_length=120)
+    material_subject: Literal["self", "other"] = "self"
 
     @field_validator("event_date", mode="before")
     @classmethod
@@ -32,6 +34,9 @@ class RecordInput(BaseModel):
 
 class RecordUpdate(RecordInput):
     revision: int = Field(ge=1, strict=True)
+    # 普通补写只保留新版本；事实纠正还需要把依赖该来源的陈述和模型回执
+    # 标记为待复核。默认 False，避免把每次文字润色都当成事实推翻。
+    correction: bool = False
 
 
 class RecordRead(BaseModel):
@@ -40,6 +45,8 @@ class RecordRead(BaseModel):
     event_date: date | None
     recorded_at: datetime
     revision: int
+    source_note: str | None = None
+    material_subject: Literal["self", "other"] = "self"
 
 
 class RecordSelection(BaseModel):

@@ -1,15 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import { claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   adoptModelReview, commitMigration, createReview, deleteArtifact, editArtifact, exportArtifactText,
-  generateArtifact, listArtifacts, listMigrations, listReviews,
-  previewContextPack, previewMigration, readPersonalCalendar, readReviewFreshness, reviseReview,
-  type ContextSelection, type MigrationBatch, type ModelReview, type PeriodicReview, type PersonalArtifact,
+  generateArtifact, listArtifacts, listGoals, listMigrations, listReviews,
+  previewContextPack, previewMigration, readLedger, readPersonalCalendar, readReviewFreshness,
+  reviseReview, savePlanDraft, type ContextSelection, type MigrationBatch, type ModelReview,
+  type GoalMilestone, type PeriodicReview, type PersonalArtifact, type PersonalGoal,
 } from "@/lib/api";
+import { recordReviewFeedback, reviewChanges } from "@/lib/intelligence";
 import { useEffect, useState, type FormEvent } from "react";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
@@ -28,9 +31,33 @@ function reviewAdvice(review: PeriodicReview) {
     .filter((item): item is string => typeof item === "string");
 }
 
+function ReviewEvidence({ review }: { review: PeriodicReview }) {
+  const records = review.input_snapshot.record_evidence as
+    { id: string; revision: number; date: string; date_basis: string }[] | undefined;
+  const outcomes = review.input_snapshot.outcome_evidence as
+    { id: string; kind: string; week: string; plan_id?: string; revision: number; date: string }[] | undefined;
+  if (!records || !outcomes) return null;
+  return <details>
+    <summary>成果依据 · {Number(review.summary.reported_outcome_count ?? 0)} 条结果备注 · {Number(review.summary.record_count ?? 0)} 条记录</summary>
+    <p>记录依据使用当前保存的版本回看此周期。每类展示最近至多 12 条；计数包括其余匹配资料。</p>
+    {!records.length && !outcomes.length && <p>本周期没有可回看的成果依据。</p>}
+    <ul>{outcomes.map((item) => <li key={item.id}>
+      <Link href={item.kind === "week" ? `/week?week=${item.week}#week-log-${item.revision}`
+        : `/planning?week=${item.week}&plan=${item.plan_id}#plan-${item.plan_id}`}>
+        {item.date} · 行动结果备注
+      </Link>
+    </li>)}
+    {records.map((item) => <li key={item.id}>
+      <Link href={`/records?record=${item.id}&revision=${item.revision}`}>
+        {item.date} · {item.date_basis === "event" ? "发生日" : "录入日"} · 原记录
+      </Link>
+    </li>)}</ul>
+  </details>;
+}
+
 function ReviewGoalSnapshot({ review }: { review: PeriodicReview }) {
   const goals = review.input_snapshot.goals as
-    Array<{ id: string; title: string; status: string; revision: number }> | undefined;
+    Array<{ id: string; title: string; status: string; revision: number; milestones?: GoalMilestone[] }> | undefined;
   const historical = Boolean(review.input_snapshot.goal_state_known_before);
   const unknown = Number(review.summary.goal_state_unknown_count ?? 0);
   if (!goals?.length && !unknown) return null;
@@ -43,7 +70,71 @@ function ReviewGoalSnapshot({ review }: { review: PeriodicReview }) {
     {unknown > 0 && <p>{unknown} 个目标缺少当时的版本记录，历史状态待确认。</p>}
     <ul>{goals?.map((goal) => <li key={goal.id}>
       {goal.title} · {labels[goal.status] ?? goal.status} · 版本 {goal.revision}
+      {!!goal.milestones?.length && <ul>{goal.milestones.map((item) => <li key={item.id}>
+        {item.stage} · {item.title} · {item.actual_outcome ? `成果 ${item.actual_outcome}` : "成果待记录"}
+      </li>)}</ul>}
     </li>)}</ul>
+  </details>;
+}
+
+function ReviewChatInsights({ review }: { review: PeriodicReview }) {
+  const items = review.input_snapshot.chat_insights as
+    Array<{ id: string; kind: string; statement: string; limitation: string; claim_id: string }> | undefined;
+  if (!items?.length) return null;
+  const labels: Record<string, string> = {
+    experience: "经历", preference: "偏好", interest: "兴趣", goal: "目标",
+    learning: "学习", constraint: "约束", observation: "观察",
+  };
+  return <details>
+    <summary>本周期相关的已确认认知（{items.length}）</summary>
+    <ul>{items.map((item) => <li key={item.id}>
+      [{labels[item.kind] ?? item.kind}] {item.statement}
+      <span className={styles.muted}> · {item.limitation}</span>
+      <Link href={`/profile?claim=${encodeURIComponent(item.claim_id)}`}> · 查看档案陈述</Link>
+    </li>)}</ul>
+  </details>;
+}
+
+function ReviewFeedbackForm({ reviewId, targets }: {
+  reviewId: string; targets: string[];
+}) {
+  const [message, setMessage] = useState("");
+  const [summary, setSummary] = useState<string[]>([]);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setMessage("");
+    try {
+      const result = await recordReviewFeedback({
+        request_key: crypto.randomUUID(), review_id: reviewId,
+        target_key: String(values.get("target") || "observation-0"),
+        verdict: String(values.get("verdict")) === "not_applicable" ? "not_applicable" : "useful",
+        reason: String(values.get("reason")),
+      });
+      const changes = await reviewChanges(reviewId);
+      setSummary([
+        result.replayed ? "该反馈已保存，未重复生成候选。" : "反馈已保存为待核对候选。",
+        `复盘反馈 ${changes.user_feedback.length} 条；真实投入 ${changes.actual_logs.length} 条。`,
+      ]);
+    } catch (cause) {
+      setMessage(errorMessage(cause));
+    }
+  }
+  return <details className={styles.extra}>
+    <summary>这条建议对我有用吗？</summary>
+    <form className={styles.form} onSubmit={(event) => { void submit(event); }}>
+      <label>建议<select name="target">
+        {(targets.length ? targets : ["本次复盘观察"]).map((item, index) =>
+          <option key={index} value={`observation-${index}`}>{item}</option>)}
+      </select></label>
+      <label>判断<select name="verdict">
+        <option value="useful">有用</option><option value="not_applicable">不适用</option>
+      </select></label>
+      <label>原因<textarea name="reason" rows={2} required maxLength={2000} /></label>
+      <button type="submit" className="secondary">保存反馈</button>
+    </form>
+    {message && <p role="alert" className={styles.error}>{message}</p>}
+    {!!summary.length && <p role="status">{summary.join(" ")}</p>}
   </details>;
 }
 
@@ -64,6 +155,7 @@ function ReviewBody() {
   const [reviews, setReviews] = useState<PeriodicReview[]>([]);
   const [artifacts, setArtifacts] = useState<PersonalArtifact[]>([]);
   const [migrations, setMigrations] = useState<MigrationBatch[]>([]);
+  const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -75,12 +167,13 @@ function ReviewBody() {
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([
-      listReviews(), listArtifacts(), listMigrations(),
-    ]).then(([reviewList, artifactList, migrationList]) => {
+      listReviews(), listArtifacts(), listMigrations(), listGoals(controller.signal),
+    ]).then(([reviewList, artifactList, migrationList, goalList]) => {
       if (controller.signal.aborted) return;
       setReviews(reviewList);
       setArtifacts(artifactList);
       setMigrations(migrationList);
+      setGoals(goalList.filter((goal) => goal.status === "active"));
       setError("");
     }, (failure) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
@@ -184,11 +277,15 @@ function ReviewBody() {
           {typeof review.summary.count_basis === "string" && <p>{review.summary.count_basis}</p>}
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <ReviewGoalSnapshot review={review} />
+          <ReviewEvidence review={review} />
+          <ReviewChatInsights review={review} />
           <p className={styles.content}>{review.findings}</p>
           {!!reviewAdvice(review).length && <details>
             <summary>排程模型生成的建议</summary>
             <ul>{reviewAdvice(review).map((item, index) => <li key={index}>{item}</li>)}</ul>
           </details>}
+          {review.status === "confirmed" && <ReviewFeedbackForm
+            reviewId={review.id} targets={reviewAdvice(review)} />}
           <button type="button" className="secondary" onClick={() => {
             void readReviewFreshness(review.id)
               .then((value) => setFreshness((current) => ({ ...current, [review.id]: value.stale })))
@@ -206,8 +303,8 @@ function ReviewBody() {
               next_adjustment: String(values.get("adjustment") ?? ""),
             }), "复盘新版本已保存。");
           }}>
-            <label>补充观察<textarea name="findings" rows={2} required maxLength={6000} /></label>
-            <label>调整<textarea name="adjustment" rows={2} maxLength={2000} /></label>
+            <label>补充观察<textarea name="findings" rows={2} required maxLength={6000} defaultValue={review.findings} /></label>
+            <label>调整<textarea name="adjustment" rows={2} maxLength={2000} defaultValue={review.next_adjustment} /></label>
             <button type="submit" className="secondary">保存新版本</button>
           </form>}
         </li>)}</ul>
@@ -251,7 +348,8 @@ function ReviewBody() {
         />}
         <ContextPackForm reviews={reviews} onSaved={() => setRefresh((value) => value + 1)} />
         <ul className={styles.list}>{artifacts.map((artifact) => <ArtifactCard key={`${artifact.id}-${artifact.version}`}
-          artifact={artifact} onRun={run} onDownload={download} />)}</ul>
+          artifact={artifact} onRun={run} onDownload={download} goals={goals}
+          week={calendar?.window.week_start ?? ""} />)}</ul>
       </section>
 
       <section className={styles.panel} aria-label="选择性迁移">
@@ -370,27 +468,113 @@ function ContextPackForm({ reviews, onSaved }: {
   </div>;
 }
 
-function ArtifactCard({ artifact, onRun, onDownload }: {
+function SuggestionToDraft({ artifact, goals, week, onRun }: {
+  artifact: PersonalArtifact; goals: PersonalGoal[]; week: string;
+  onRun: (action: () => Promise<unknown>, message: string) => Promise<void>;
+}) {
+  const structured = artifact.content.structured as { next_steps?: unknown[] } | undefined;
+  const steps = (structured?.next_steps ?? []).filter(
+    (item): item is string => typeof item === "string" && item.trim().length > 0,
+  );
+  const [goalId, setGoalId] = useState("");
+  if (!steps.length || !goals.length || !week) return null;
+  return <details className={styles.extra}>
+    <summary>把复盘建议转为行动草稿</summary>
+    <p className={styles.muted}>只生成草稿，不自动激活；保存前会重新读取本周账本。</p>
+    <label>关联目标<select value={goalId} onChange={(event) => setGoalId(event.target.value)}>
+      <option value="">请选择目标</option>
+      {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
+    </select></label>
+    <ul>{steps.map((step, index) => <li key={index}>{step}</li>)}</ul>
+    <button type="button" className="secondary" disabled={!goalId}
+      onClick={() => void onRun(async () => {
+        if (!goalId) return;
+        const ledger = await readLedger(week);
+        const goal = goals.find((item) => item.id === goalId)!;
+        await savePlanDraft({
+          request_key: crypto.randomUUID(), week_start: week, goal_ids: [goalId],
+          actions: steps.map((step) => ({
+            title: step.slice(0, 200), goal_ids: [goalId], planned_minutes: 30,
+            week_start: week, depends_on: [], due_date: null, origin: "manual",
+            expected_outcome: "按复盘建议尝试一次并记录结果",
+          })),
+          revisions: {
+            goal_revisions: { [goal.id]: goal.revision },
+            ledger_revision: ledger.revision, capacity_revision: ledger.capacity_revision,
+          },
+        });
+      }, "已生成周草稿，请到每周计划页面校验并调整。")}>生成草稿</button>
+  </details>;
+}
+
+function ArtifactCard({ artifact, onRun, onDownload, goals, week }: {
   artifact: PersonalArtifact;
   onRun: (action: () => Promise<unknown>, message: string) => Promise<void>;
   onDownload: (artifact: PersonalArtifact, format: "md" | "json") => Promise<void>;
+  goals: PersonalGoal[]; week: string;
 }) {
   const [draft, setDraft] = useState(artifact.content.markdown ?? "");
+  const [mode, setMode] = useState<"read" | "edit">("read");
+  const saved = artifact.content.markdown ?? "";
+  const changed = draft !== saved;
+  const structured = artifact.content.structured as {
+    facts?: string[]; insights?: { kind: string; text: string; source_ids: string[];
+      uncertainty: string }[]; options?: { title: string; feasibility?: string }[];
+    paths?: { title: string }[]; unknowns?: string[];
+  } | undefined;
+  const inputs = (artifact.input_manifest.inputs ?? []) as {
+    type: string; id: string; revision?: number; label?: string;
+  }[];
+  function sourceHref(item: { type: string; id: string; revision?: number }) {
+    const version = item.revision ? `&revision=${item.revision}` : "";
+    if (item.type === "claim") return `/profile?claim=${encodeURIComponent(item.id)}${version}`;
+    if (item.type === "record") return `/records?record=${encodeURIComponent(item.id)}${version}`;
+    if (item.type === "goal" || item.type === "ledger") return "/planning";
+    if (item.type === "decision") return "/planning";
+    return "/workspace";
+  }
   return <li>
     <strong>{artifact.title}</strong> · {artifact.artifact_type} · 版本 {artifact.version}
-    <textarea value={draft} rows={5} maxLength={20000}
-      onChange={(event) => setDraft(event.target.value)} aria-label={`${artifact.title}正文`} />
+    {" "}{artifact.input_manifest.generated_at
+      ? <span className={styles.muted}>生成于 {new Date(String(artifact.input_manifest.generated_at)).toLocaleString("zh-CN")}</span>
+      : null}
+    {mode === "read" ? <pre className={styles.content}>{saved}</pre> : <textarea value={draft}
+      rows={8} maxLength={20000} onChange={(event) => setDraft(event.target.value)}
+      aria-label={`${artifact.title}正文`} />}
+    {structured?.facts && structured.facts.length > 0 && <p className={styles.muted}>
+      已确认事实 {structured.facts.length} 条 · 洞察 {structured.insights?.length ?? 0} 条
+    </p>}
+    {structured?.insights?.map((item, index) => <p key={index}>
+      [{item.kind}] {item.text}（不确定：{item.uncertainty}）
+    </p>)}
+    {structured?.unknowns && structured.unknowns.length > 0 && <p className={styles.muted}>
+      待补充：{structured.unknowns.join("；")}
+    </p>}
+    {artifact.artifact_type === "review_report" &&
+      <SuggestionToDraft artifact={artifact} goals={goals} week={week} onRun={onRun} />}
+    <details className={styles.extra}>
+      <summary>输入来源与覆盖范围（{inputs.length}）</summary>
+      <ul>{inputs.map((item) => <li key={`${item.type}-${item.id}`}>
+        <Link href={sourceHref(item)}>{item.label || item.type} {item.id}</Link>
+        {item.revision ? ` · 版本 ${item.revision}` : ""}
+      </li>)}</ul>
+      <p className={styles.muted}>AI 辅助：{artifact.input_manifest.model_assisted ? "是" : "否"}</p>
+    </details>
     <div className={styles.actions}>
-      <button type="button" className="secondary" onClick={() => {
+      <button type="button" className="secondary" onClick={() => setMode(mode === "read" ? "edit" : "read")}>
+        {mode === "read" ? "编辑正文" : "返回阅读"}
+      </button>
+      {mode === "edit" && <button type="button" className="secondary" onClick={() => {
         void onRun(() => editArtifact(artifact.id, {
           content: { markdown: draft }, title: artifact.title,
         }), "编辑已保存为新版本，原始事实未改变。");
-      }}>保存编辑</button>
-      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "md"); }}>下载 Markdown</button>
-      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "json"); }}>下载 JSON</button>
+      }}>保存编辑为新版本</button>}
+      {changed && <span className={styles.muted}>有未保存编辑；下载仍使用已保存版本。</span>}
+      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "md"); }}>下载已保存版 Markdown</button>
+      <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "json"); }}>下载已保存版 JSON</button>
       <button type="button" className="secondary" onClick={() => {
         void onRun(() => deleteArtifact(artifact.id), "产物及其历史版本已删除。");
-      }}>删除</button>
+      }}>删除全部版本</button>
     </div>
   </li>;
 }

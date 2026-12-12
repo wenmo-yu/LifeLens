@@ -10,7 +10,8 @@ from app.schemas.personal_profile import ClaimVersions
 
 PeriodType = Literal["week", "month", "year"]
 ArtifactType = Literal[
-    "review_report", "personal_manual", "life_plan", "decision_memo", "context_pack"
+    "review_report", "personal_manual", "life_plan", "decision_memo", "context_pack",
+    "ai_personal_manual", "stage_plan", "decision_analysis",
 ]
 
 

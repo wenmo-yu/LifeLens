@@ -20,11 +20,18 @@ from app.models.assessment import AssessmentResult, UserConstraint
 from app.models.audit import AuditEvent
 from app.models.career_documents import CareerDocumentVersion, CareerDossier
 from app.models.career_report import CareerReport
+from app.models.chat_archive import ChatArchiveSession
 from app.models.conversation import ConversationMessage, ConversationThread
 from app.models.evaluation import EvaluationRun
 from app.models.evidence import Evidence
 from app.models.heartbeat import RuntimeHeartbeat
 from app.models.index_generation import IndexGeneration
+from app.models.intelligence_job import (
+    IntelligenceAttempt,
+    IntelligenceCoverage,
+    IntelligenceJob,
+    IntelligenceUnit,
+)
 from app.models.job_analysis import JobAnalysis
 from app.models.learning import LearningProgress, SavedJob
 from app.models.mcp_connector import AgentMcpConnector
@@ -32,7 +39,24 @@ from app.models.multi import AgentTask, AgentTaskBudgetUse, AgentTeamMessage
 from app.models.notification import AgentNotificationRead
 from app.models.parsed_block import ParsedBlock
 from app.models.personal_calendar import PersonalCalendarRule
+from app.models.personal_dependency import PersonalDependency
+from app.models.personal_finding import (
+    FindingCitation,
+    FindingDecision,
+    FindingEffect,
+    PersonalFinding,
+    PersonalFindingVersion,
+    PersonalTopic,
+    TopicMembership,
+)
 from app.models.personal_interview import PersonalInterview
+from app.models.personal_profile import (
+    PersonalClaim,
+    PersonalClaimVersion,
+    PersonalImportBatch,
+    PersonalImportMessage,
+    PersonalImportMessageSource,
+)
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
 from app.models.personal_week import PersonalWeek, PersonalWeekLog, PersonalWeekVersion
 from app.models.profile import ProfileBuildState, ProfileItem
@@ -66,12 +90,17 @@ __all__ = [
     "CareerDossier",
     "CareerDocumentVersion",
     "CareerReport",
+    "ChatArchiveSession",
     "ConversationThread",
     "ConversationMessage",
     "EvaluationRun",
     "Evidence",
     "EvidenceIndexWork",
     "IndexGeneration",
+    "IntelligenceJob",
+    "IntelligenceUnit",
+    "IntelligenceAttempt",
+    "IntelligenceCoverage",
     "JobAnalysis",
     "LearningProgress",
     "SavedJob",
@@ -85,6 +114,19 @@ __all__ = [
     "AgentRole",
     "AgentWakeReport",
     "ParsedBlock",
+    "PersonalDependency",
+    "PersonalFinding",
+    "PersonalFindingVersion",
+    "FindingCitation",
+    "FindingEffect",
+    "FindingDecision",
+    "PersonalTopic",
+    "TopicMembership",
+    "PersonalClaim",
+    "PersonalClaimVersion",
+    "PersonalImportBatch",
+    "PersonalImportMessage",
+    "PersonalImportMessageSource",
     "PersonalInterview",
     "PersonalRecord",
     "PersonalRecordVersion",

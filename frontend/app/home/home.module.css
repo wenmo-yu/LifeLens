@@ -1,0 +1,10 @@
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
+.toolbar p { margin: 0 auto 0 0; }
+.dashboard { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+.aside { display: grid; gap: 1rem; }
+.actions { list-style: none; padding: 0; }
+.actions li { display: grid; gap: .35rem; padding-block: .8rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.actions li a { justify-self: start; }
+@media (max-width: 850px) {
+  .dashboard { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,23 +1,24 @@
 import Link from "next/link";
 
-type Page = "home" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review" | "interview" | "timeline";
+type Page = "home" | "today" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review" | "interview" | "timeline";
 
 const links: { href: string; label: string; page: Page }[] = [
   { href: "/", label: "首页", page: "home" },
   { href: "/demo", label: "案例体验", page: "demo" },
   { href: "/architecture", label: "系统设计", page: "architecture" },
   { href: "/start", label: "快速开始", page: "start" },
-  { href: "/agent", label: "职业 Agent", page: "agent" },
+  { href: "/agent", label: "个人助手", page: "agent" },
   { href: "/settings", label: "设置", page: "settings" },
 ];
 
 const crumbs: Record<Page, string> = {
   home: "首页",
+  today: "我的主页",
   demo: "虚构案例",
   architecture: "系统设计",
   start: "快速开始",
   workspace: "工作台",
-  agent: "职业 Agent",
+  agent: "个人助手",
   settings: "设置",
   records: "个人记录",
   week: "每周计划",
@@ -29,6 +30,7 @@ const crumbs: Record<Page, string> = {
   timeline: "人生时间线",
 };
 const productLinks = [
+  { href: "/home", label: "我的主页", page: "today" },
   { href: "/records", label: "个人记录", page: "records" },
   { href: "/timeline", label: "人生时间线", page: "timeline" },
   { href: "/week", label: "每周计划", page: "week" },
@@ -37,7 +39,7 @@ const productLinks = [
   { href: "/planning", label: "目标与计划", page: "planning" },
   { href: "/review", label: "复盘与产物", page: "review" },
   { href: "/interview", label: "可恢复访谈", page: "interview" },
-  { href: "/agent", label: "职业 Agent", page: "agent" },
+  { href: "/agent", label: "个人助手", page: "agent" },
   { href: "/workspace", label: "资料与结果", page: "workspace" },
   { href: "/settings", label: "设置", page: "settings" },
 ] as const;
@@ -64,7 +66,7 @@ export function SiteHeader({ active }: { active: Page }) {
         <summary>菜单</summary>
         <div>{entries}</div>
       </details>
-      {!inProduct && <Link className="site-nav-action" href="/workspace">
+      {!inProduct && <Link className="site-nav-action" href="/home">
         进入工作台 <span>↗</span>
       </Link>}
     </header>

@@ -6,6 +6,13 @@ import {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100/api/v1";
 export const SESSION_CHANGE = "lifelens-session-change";
+
+export function personalApiTarget(): { remote: boolean; label: string } {
+  if (typeof window === "undefined") return { remote: false, label: "本地工作区" };
+  const server = desktopServer();
+  const remote = Boolean(server && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/.test(server));
+  return { remote, label: server || "本地工作区" };
+}
 const SESSION_STORAGE_KEY = "lifelens_access_token";
 let requestScope = new AbortController();
 
@@ -320,12 +327,14 @@ export async function connectDesktopServer(address: string, token: string): Prom
   }
   window.sessionStorage.setItem(accessTokenKey(server), token);
   selectDesktopServer(server);
+  clearPersonalSourceCache();
   resetWorkspaceRequests();
   return session;
 }
 
 export function selectLocalDesktopServer() {
   selectDesktopServer(null);
+  clearPersonalSourceCache();
   resetWorkspaceRequests();
 }
 
@@ -480,14 +489,37 @@ export function getCareerReport(id: string) {
 
 export function setAccessToken(token: string) {
   window.sessionStorage.setItem(accessTokenKey(), token);
+  clearPersonalSourceCache();
   resetWorkspaceRequests();
   window.dispatchEvent(new Event(SESSION_CHANGE));
 }
 
 export function clearAccessToken() {
   window.sessionStorage.removeItem(accessTokenKey());
+  clearPersonalSourceCache();
   resetWorkspaceRequests();
   window.dispatchEvent(new Event(SESSION_CHANGE));
+}
+
+function compactHash(value: string) {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/** 选材缓存按当前工作区与令牌隔离，不保存任何私密正文。 */
+export function personalSourceScope() {
+  return compactHash(`${desktopServer() ?? "web"}:${accessToken() ?? ""}`);
+}
+
+export function clearPersonalSourceCache() {
+  if (typeof window === "undefined") return;
+  for (const key of Object.keys(window.sessionStorage)) {
+    if (key.startsWith("lifelens:pick:")) window.sessionStorage.removeItem(key);
+  }
 }
 
 async function scopedFetch(path: string, init: RequestInit = {}) {
@@ -526,15 +558,25 @@ async function responseError(response: Response) {
   );
 }
 
-async function localPersonalFetch(path: string, init: RequestInit = {}): Promise<Response> {
+export async function getPersonalWorkspaceSession(signal?: AbortSignal) {
+  return (await personalWorkspaceFetch("/auth/me", { signal })).json() as Promise<WorkspaceSession>;
+}
+
+function localPersonalFetch(path: string, init: RequestInit = {}) {
+  return personalWorkspaceFetch("/personal" + path, init);
+}
+
+async function personalWorkspaceFetch(path: string, init: RequestInit): Promise<Response> {
   const scope = requestScope.signal;
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const localToken = await desktopSessionToken();
   scope.throwIfAborted();
   if (localToken) {
     headers.set("Authorization", "Bearer " + localToken);
-    const response = await fetch(LOCAL_DESKTOP_API + "/personal" + path, {
+    const response = await fetch(LOCAL_DESKTOP_API + path, {
       ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
       credentials: "omit", redirect: "error", cache: "no-store",
     });
@@ -543,12 +585,12 @@ async function localPersonalFetch(path: string, init: RequestInit = {}): Promise
     if (!response.ok) throw await responseError(response);
     return response;
   }
-  const response = await scopedFetch("/personal" + path, { ...init, headers });
+  const response = await scopedFetch(path, { ...init, headers });
   if (!response.ok) throw await responseError(response);
   return response;
 }
 
-type PersonalRecordInput = { body: string; event_date: string | null };
+type PersonalRecordInput = { body: string; event_date: string | null; source_note?: string | null };
 type PersonalRecordSelection = { id: string; revision: number };
 export type PersonalRecord = PersonalRecordInput & PersonalRecordSelection & { recorded_at: string };
 
@@ -569,7 +611,9 @@ export async function createPersonalRecord(input: PersonalRecordInput, key: stri
   })).json() as Promise<PersonalRecord>;
 }
 
-export async function editPersonalRecord(id: string, input: PersonalRecordInput & { revision: number }) {
+export async function editPersonalRecord(
+  id: string, input: PersonalRecordInput & { revision: number; correction?: boolean },
+) {
   return (await localPersonalFetch("/records/" + encodeURIComponent(id), {
     method: "PUT", body: JSON.stringify(input),
   })).json() as Promise<PersonalRecord>;
@@ -698,17 +742,49 @@ export type PersonalAgentSelection = {
   record_ids?: string[]; claim_ids?: string[]; goal_ids?: string[];
   claim_versions?: Record<string, number>;
   decision_ids?: string[]; career_entry_ids?: string[]; ledger_week?: string;
+  budget?: number;
 };
+
+export type AssistantCandidate = {
+  source_type: PersonalSourceCandidate["source_type"];
+  id: string;
+  revision: number | null;
+  version: string | null;
+  label: string;
+  statement: string;
+  source_refs: string[];
+  purpose: string;
+  privacy_scope: string;
+  includes_body: boolean;
+  counter_evidence: boolean;
+  score: number;
+  why: string[];
+};
+
+export function recommendAgentSources(
+  query: string, signal?: AbortSignal, topicKey?: string,
+) {
+  const params = new URLSearchParams({ query, limit: "12" });
+  if (topicKey) params.set("topic_key", topicKey);
+  return localPersonalFetch(`/sources/recommend?${params}`, { signal })
+    .then((response) => response.json()) as Promise<{
+      is_semantic_synthesis: boolean;
+      candidates: AssistantCandidate[];
+      total: number;
+      suggested_selection: PersonalAgentSelection;
+    }>;
+}
 
 export async function searchPersonalSources(
   query: string, offset: number, limit: number, signal?: AbortSignal,
   filters?: { purpose: ClaimPurpose; types?: PersonalSourceCandidate["source_type"][];
-    since?: string; until?: string },
+    since?: string; until?: string; ids?: string[] },
 ) {
   const params = new URLSearchParams({
     query, purpose: filters?.purpose ?? "self", offset: String(offset), limit: String(limit),
   });
   filters?.types?.forEach((type) => params.append("source_types", type));
+  filters?.ids?.forEach((id) => params.append("ids", id));
   if (filters?.since) params.set("since", filters.since);
   if (filters?.until) params.set("until", filters.until);
   return (await localPersonalFetch(`/sources/search?${params}`, { signal })).json() as Promise<{
@@ -723,6 +799,10 @@ export async function previewAgentSources(selection: PersonalAgentSelection, sig
   return response.json() as Promise<{
     fingerprint: string; snapshot: Record<string, unknown>;
     target: { provider: string; model: string | null; endpoint: string | null };
+    manifest: {
+      version: string; refs: { kind: string; id: string; version: string | null }[];
+      budget: number; snapshot_digest: string; purpose: string;
+    };
   }>;
 }
 
@@ -814,7 +894,7 @@ export type WeekAction = {
 
 export type WeekPlan = {
   week_start: string; week_end: string; revision: number; time_zone: string | null;
-  capacity_minutes: number | null; goal: string | null;
+  capacity_minutes: number | null; goal: string | null; day_minutes: Record<string, number>;
   source_record: PersonalRecordSelection | null;
   actions: WeekAction[];
   logs: Array<{ revision: number; action_id: string; occurred_on: string;
@@ -856,6 +936,7 @@ async function updatePersonalWeek(week: string, action: string, method: string, 
 
 export function saveWeekCapacity(week: string, input: {
   revision: number; time_zone: string; capacity_minutes: number; goal: string; source_record_id: string | null;
+  day_minutes?: Record<string, number>;
 }) {
   return updatePersonalWeek(week, "capacity", "PUT", input);
 }
@@ -866,11 +947,21 @@ export function saveWeekPlan(week: string, revision: number, actions: Array<{
   return updatePersonalWeek(week, "plan", "PUT", { revision, actions });
 }
 
-export function saveWeekActual(week: string, input: {
+export type WeekActualInput = {
   revision: number; request_key: string; action_id: string; occurred_on: string;
   actual_minutes: number | null; completed: boolean; outcome: string;
-}) {
+};
+
+export function saveWeekActual(week: string, input: WeekActualInput) {
   return updatePersonalWeek(week, "actual", "POST", input);
+}
+
+export function correctWeekActual(week: string, entry: number, input: WeekActualInput) {
+  return updatePersonalWeek(week, `actual/${entry}`, "PUT", input);
+}
+
+export function withdrawWeekActual(week: string, entry: number, revision: number, requestKey: string) {
+  return updatePersonalWeek(week, `actual/${entry}/withdraw`, "POST", { revision, request_key: requestKey });
 }
 
 export function saveWeekAdjustment(week: string, revision: number, goal: string) {
@@ -993,6 +1084,27 @@ export function importBrowserCapture(userId: string, file: File) {
     "/connectors/browser/import",
     form,
   );
+}
+
+export type MediaCapabilities = {
+  ocr: { available: boolean; missing_dependencies: string[]; language: string };
+  asr: { available: boolean; missing_dependencies: string[]; model: string; device: string };
+  upload_max_bytes: number;
+  processing: "local_only";
+};
+
+export function mediaCapabilities(signal?: AbortSignal) {
+  return request<MediaCapabilities>("/evidence/capabilities", { signal });
+}
+
+export function ocrPreview(file: File) {
+  const form = new FormData();
+  form.append("upload", file);
+  return upload<{
+    lines: { text: string; bbox: number[] | null }[];
+    text: string;
+    warnings: string[];
+  }>("/evidence/ocr-preview", form);
 }
 
 export function importMedia(userId: string, file: File) {
@@ -1935,15 +2047,20 @@ export function retryAgentTask(userId: string, taskId: string) {
 }
 
 // S3 目标、决策与共享资源账本
+export type GoalMilestone = {
+  id: string; stage: string; title: string; due_date: string | null;
+  expected_outcome: string; actual_outcome: string;
+};
 export type PersonalGoal = {
   id: string; revision: number; title: string; domain: string; priority: number;
   success_criteria: string; target_date: string | null; status: string;
-  created_at: string;
+  created_at: string; milestones: GoalMilestone[];
 };
 export type PersonalDecision = {
   id: string; revision: number; question: string; options: string[]; criteria: string[];
   assumptions: string; selected_option: string | null; rationale: string;
   decided_at: string | null; created_at: string;
+  followups: { request_key: string; choice: string; observed_on: string; outcome: string; learning: string }[];
 };
 export type DecisionCandidate = {
   decision_id: string; revision: number; question: string; options: string[];
@@ -1953,7 +2070,7 @@ export type DecisionCandidate = {
 export type PlanAction = {
   id: string; title: string; goal_ids: string[]; planned_minutes: number;
   week_start: string; depends_on: string[]; due_date: string | null;
-  expected_outcome: string;
+  expected_outcome: string; milestone_id?: string | null;
   origin: string; actual_minutes: number; unknown_entries: number; completed: boolean;
 };
 export type PlanRevisions = {
@@ -1982,7 +2099,7 @@ export function createGoal(input: {
 }
 export function updateGoal(id: string, input: {
   revision: number; title?: string; domain?: string; priority?: number;
-  success_criteria?: string; target_date?: string | null; status?: string;
+  success_criteria?: string; target_date?: string | null; status?: string; milestones?: GoalMilestone[];
 }) {
   return request<PersonalGoal>(`/personal/goals/${id}`, {
     method: "PATCH", body: JSON.stringify(input),
@@ -2049,6 +2166,13 @@ export function chooseDecision(id: string, input: {
     method: "POST", body: JSON.stringify(input),
   });
 }
+export function recordDecisionFollowup(id: string, input: {
+  request_key: string; revision: number; observed_on: string; outcome: string; learning: string;
+}) {
+  return request<PersonalDecision>(`/personal/decisions/${id}/followups`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
 export function proposeDecisionCandidate(id: string) {
   return request<DecisionCandidate>(`/personal/decisions/${id}/candidate`, { method: "POST" });
 }
@@ -2106,13 +2230,22 @@ export type PersonalRankingOperation = "personal_embedding" | "personal_rerank";
 export type PersonalModelSelection =
   | { operation: "interview_followup" | "interview_extract"; source_id: string; question_ids: string[] }
   | { operation: "import_extract"; source_id: string; message_ids: string[] }
+  | { operation: "record_extract"; source_id: string; revision: number }
   | { operation: "plan_options"; week: string; goal_ids: string[]; plan_id?: string;
     claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[]; career_entry_ids?: string[] }
   | { operation: "personal_briefing"; week: string; record_ids: string[]; goal_ids: string[];
     claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[]; career_entry_ids?: string[];
     question?: string; history_ids?: string[] }
   | { operation: PersonalRankingOperation; query: string; record_ids: string[] }
-  | { operation: "review_analysis"; source_id: string };
+  | { operation: "review_analysis"; source_id: string }
+  | { operation: "manual_analysis"; week: string; claim_ids?: string[];
+    claim_versions?: Record<string, number>; record_ids?: string[]; goal_ids?: string[];
+    decision_ids?: string[]; career_entry_ids?: string[] }
+  | { operation: "stage_plan_analysis"; week: string; horizon_weeks: number; goal_ids: string[];
+    claim_ids?: string[]; claim_versions?: Record<string, number>; decision_ids?: string[];
+    record_ids?: string[] }
+  | { operation: "decision_analysis"; week: string; decision_id: string; claim_ids?: string[];
+    claim_versions?: Record<string, number>; record_ids?: string[] };
 
 export type PersonalModelPreview = {
   fingerprint: string;
@@ -2135,6 +2268,27 @@ export type ExtractedCandidate = {
   source_id: string; quote: string; text: string; kind: string; uncertainty: string;
 };
 export type ModelExtraction = { candidates: ExtractedCandidate[] };
+export type ManualAnalysisResult = {
+  facts: { text: string; source_id: string; source_type: string; label?: string }[];
+  insights: { text: string; kind: "observation" | "hypothesis" | "suggestion";
+    source_ids: string[]; rationale: string; uncertainty: string;
+    suggested_action?: string | null }[];
+  unknowns: string[];
+};
+export type StagePlanResult = {
+  horizon_weeks: number; week?: string; revisions?: PlanRevisions;
+  adopted_option?: number | null; adopted_title?: string | null;
+  adopted_plan_id?: string | null; adopted_week?: string | null; adopted_at?: string | null;
+  feasibility?: Record<string, string>; unknowns: string[];
+  options: {
+    title: string; focus: string;
+    milestones: { title: string; due_week?: string | null; outcome: string }[];
+    tradeoff: string; assumptions: string[]; risks: string[];
+    first_week_actions: { title: string; goal_id: string; minutes: number;
+      expected_outcome?: string; depends_on?: string[]; due_date?: string | null }[];
+    unknowns: string[]; feasibility?: string; conflicts?: string[];
+  }[];
+};
 export type PlanningOptions = {
   week: string;
   revisions: PlanRevisions;
@@ -2224,6 +2378,33 @@ export function adoptModelReview(id: string, result: ModelReview) {
   });
 }
 
+export function adoptModelManualAnalysis(id: string, result: ManualAnalysisResult) {
+  return request<PersonalArtifact>(`/personal/model-tasks/${id}/manual-analysis`, {
+    method: "POST", body: JSON.stringify({ result }),
+  });
+}
+
+export function adoptModelStagePlan(id: string, result: StagePlanResult, option: number) {
+  return request<{ artifact: PersonalArtifact; plan: PersonalPlan }>(
+    `/personal/model-tasks/${id}/stage-plan`,
+    { method: "POST", body: JSON.stringify({ result, option }) },
+  );
+}
+
+export type DecisionAnalysisResult = {
+  paths: { title: string; benefits?: string; costs?: string; preconditions?: string[];
+    risks?: string[]; reversibility?: string; opportunity_cost?: string;
+    missing_info?: string[]; next_step?: string }[];
+  unknowns: string[];
+  recommendation?: string;
+};
+
+export function adoptModelDecisionAnalysis(id: string, result: DecisionAnalysisResult) {
+  return request<PersonalArtifact>(`/personal/model-tasks/${id}/decision-analysis`, {
+    method: "POST", body: JSON.stringify({ result }),
+  });
+}
+
 export type ExtractionApproval = {
   index: number; text: string; event_date?: string; decision_options?: string[];
   claim?: {
@@ -2244,12 +2425,23 @@ export function adoptModelExtraction(
   });
 }
 
-export function listModelImportMessages(batchId: string, offset: number, signal: AbortSignal) {
+export function listModelImportMessages(batchId: string, offset: number, signal: AbortSignal,
+  filters: { branch?: string; query?: string; since?: string; until?: string;
+    onlyUnprocessed?: boolean } = {}) {
+  const params = new URLSearchParams({ offset: String(offset) });
+  if (filters.branch) params.set("branch", filters.branch);
+  if (filters.query) params.set("query", filters.query);
+  if (filters.since) params.set("since", filters.since);
+  if (filters.until) params.set("until", filters.until);
+  if (filters.onlyUnprocessed) params.set("only_unprocessed", "true");
   return request<{
-    items: { id: string; content: string; occurred_at: string | null }[];
+    items: { id: string; content: string; occurred_at: string | null;
+      role: string; branch: string; identity: string }[];
     total: number;
     next_offset: number | null;
-  }>(`/personal/model-imports/${encodeURIComponent(batchId)}/messages?offset=${offset}`, { signal });
+    summary: { total: number; processed: number; unprocessed: number; filtered: number;
+      adopted: number; analyzed: number; pending: number; failed: number };
+  }>(`/personal/model-imports/${encodeURIComponent(batchId)}/messages?${params}`, { signal });
 }
 
 export function listPlans(week?: string, signal?: AbortSignal) {
@@ -2263,6 +2455,7 @@ export function readLedger(week: string) {
   return request<{
     week_start: string; revision: number; capacity_revision: number; capacity_minutes: number | null;
     reserved_minutes: number; spent_minutes: number; available_minutes: number | null;
+    day_minutes?: Record<string, number>;
     needs_replan: boolean; plan_count: number;
   }>(`/personal/plans/ledger/${week}`);
 }
@@ -2347,8 +2540,12 @@ export type PeriodicReview = {
 };
 export type PersonalArtifact = {
   id: string; artifact_type: string; title: string; version: number;
-  content: { markdown?: string; sections?: string };
-  input_manifest: Record<string, unknown>; source_refs: string[];
+  content: { markdown?: string; sections?: string; structured?: Record<string, unknown> };
+  input_manifest: Record<string, unknown> & {
+    inputs?: { type: string; id: string; revision?: number; label?: string }[];
+    generated_at?: string; model_assisted?: boolean;
+  };
+  source_refs: string[];
   privacy_scope: string; status: string; created_at: string;
 };
 export type MigrationBatch = {
@@ -2468,4 +2665,17 @@ export function listMigrations() {
 }
 export function commitMigration(id: string) {
   return request<MigrationBatch>(`/personal/migrations/${id}/commit`, { method: "POST" });
+}
+
+export async function personalArchiveRequest<T>(path: string, options?: RequestInit) {
+  const response = await localPersonalFetch(path, options);
+  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+}
+
+export async function personalArchivePost<T>(path: string, body: unknown) {
+  return personalArchiveRequest<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }

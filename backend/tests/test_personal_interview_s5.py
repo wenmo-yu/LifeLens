@@ -162,3 +162,49 @@ async def test_interview_delete_scrubs_answers_and_blocks_old_create_retry(clien
     archive = await client.get("/api/v1/privacy/interview-owner/export", headers=owner)
     assert archive.status_code == 200
     assert archive.json()["personal_interviews"] == []
+
+
+async def test_answer_correction_revalidates_derived_finding(session_factory):
+    """A1: correcting an interview answer revalidates its exact old-version Finding.
+
+    The citation source_id itself contains ":" (interview:question); a naive
+    canonical-ref split used to miss these citations and leave confirmed
+    cognition falsely current after its source changed.
+    """
+    from app.models.personal_finding import PersonalFinding
+    from app.schemas.personal_interview import InterviewAnswerInput
+    from app.services.intelligence import findings as kernel
+    from app.services.intelligence import source_refs
+
+    owner = "interview-finding-change-owner"
+    async with session_factory.begin() as db:
+        session = await interviews.create_interview(db, owner, InterviewInput(
+            request_key=uuid.uuid4(), topic="来源修正", questions=["如何学习？"]))
+        question_id = session.questions[0].id
+        answered = await interviews.answer_question(db, owner, session.id, InterviewAnswerInput(
+            request_key=uuid.uuid4(), revision=session.revision,
+            question_id=question_id, answer="原答案"))
+
+        text = "原答案"
+        made = await kernel.create(
+            db, owner,
+            refs=[{
+                "kind": "interview_answer",
+                "source_id": f"{session.id}:{question_id}",
+                "source_version": "1", "span_start": 0, "span_end": len(text),
+                "span_hash": source_refs.span_hash(text, 0, len(text)),
+                "subject": "self", "role": "support",
+            }],
+            statement="原答案", category="self_report", modality="assertion",
+            quality_state="validated",
+        )
+        finding = await db.get(PersonalFinding, made["finding_id"], populate_existing=True)
+        finding.status = "confirmed"
+        await db.flush()
+
+        await interviews.answer_question(db, owner, session.id, InterviewAnswerInput(
+            request_key=uuid.uuid4(), revision=answered.revision,
+            question_id=question_id, answer="新答案"))
+        await db.flush()
+        after = await db.get(PersonalFinding, finding.id, populate_existing=True)
+        assert after.status == "needs_revalidation"

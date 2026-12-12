@@ -231,16 +231,19 @@ async def test_import_preview_commit_branches_and_withdrawal(client, private_des
     assert committed["saved_messages"] == 3
     assert committed["proposals_created"] == 1
     batch_id = committed["batch"]["id"]
-    claims = (await client.get(CLAIMS, headers=owner)).json()
-    assert len(claims) == 1
-    assert "AI 产品" in claims[0]["excerpt"] and "产品经理" not in claims[0]["excerpt"]
+    # M1: import proposals are authoritative Findings, not proposed Claims.
+    findings_url = "/api/v1/personal/intelligence/findings?status=needs_review"
+    proposals = (await client.get(findings_url, headers=owner)).json()
+    assert len(proposals) == 1
+    assert "AI 产品" in proposals[0]["statement"]
+    assert (await client.get(CLAIMS, headers=owner)).json() == []
     assert (await client.get(IMPORTS, headers=other)).json() == []
 
     repeat = (await client.post(
         IMPORTS, headers={**owner, "Idempotency-Key": key}, json=payload
     )).json()
     assert repeat["saved_messages"] == 0 and repeat["proposals_created"] == 1
-    assert len((await client.get(CLAIMS, headers=owner)).json()) == 1
+    assert len((await client.get(findings_url, headers=owner)).json()) == 1
     assert (await client.post(
         IMPORTS, headers={**owner, "Idempotency-Key": str(uuid4())},
         json={**payload, "content": "{}"},
@@ -248,7 +251,7 @@ async def test_import_preview_commit_branches_and_withdrawal(client, private_des
 
     assert (await client.delete(f"{IMPORTS}/{batch_id}", headers=owner)).status_code == 204
     assert (await client.get(IMPORTS, headers=owner)).json() == []
-    assert (await client.get(CLAIMS, headers=owner)).json() == []
+    assert (await client.get(findings_url, headers=owner)).json() == []
 
 
 async def test_safe_zip_and_markdown_sources(client, private_desktop):

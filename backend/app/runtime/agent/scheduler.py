@@ -204,6 +204,7 @@ class AgentScheduler:
         self.processes: dict[str, CliProcess] = {}
         self.tasks: set[asyncio.Task] = set()
         self.personal_review_task: asyncio.Task | None = None
+        self.intelligence_task: asyncio.Task | None = None
         self.last_review_poll = 0.0
         self.stopping = asyncio.Event()
         self.started_at = time.time()
@@ -225,6 +226,15 @@ class AgentScheduler:
                 )
             )
         await self._reconcile_after_gap()
+        # E2: legacy cognition runs are retired only for owners whose migration
+        # reconciles. Unmigrated/failed owners keep readable history and their
+        # runs untouched; startup never retires ahead of migration.
+        async with self.factory.begin() as session:
+            from app.services.intelligence.migration import retire_migrated_owners
+
+            retired = await retire_migrated_owners(session)
+        if retired:
+            LOG.info("agent scheduler retired migrated legacy runs: %s", retired)
         LOG.info("agent scheduler %s started", self.owner)
 
     async def _reconcile_after_gap(self) -> None:
@@ -268,6 +278,9 @@ class AgentScheduler:
         if self.personal_review_task is not None:
             self.personal_review_task.cancel()
             await asyncio.gather(self.personal_review_task, return_exceptions=True)
+        if self.intelligence_task is not None:
+            self.intelligence_task.cancel()
+            await asyncio.gather(self.intelligence_task, return_exceptions=True)
         for process in list(self.processes.values()):
             await process.stop()
         self.processes.clear()
@@ -296,6 +309,10 @@ class AgentScheduler:
         ):
             self.last_review_poll = now
             self.personal_review_task = asyncio.create_task(self._review_model_once())
+        if now - self.last_review_poll >= 5.0 and (
+            self.intelligence_task is None or self.intelligence_task.done()
+        ):
+            self.intelligence_task = asyncio.create_task(self._intelligence_once())
         try:
             async with self.factory.begin() as session:
                 await multi.reconcile_finished_children(session)
@@ -346,8 +363,22 @@ class AgentScheduler:
     async def _review_model_once(self) -> None:
         try:
             await personal_review_model.process_one(self.factory)
+            # M1.4: the legacy chat worker no longer produces new cognition.
+            # New runs go to the unified Finding kernel via _intelligence_once.
+            # Old in-flight tasks keep their read-only receipts; late results are
+            # fenced by the new worker's authorisation checks.
         except SQLAlchemyError:
             LOG.exception("Scheduled personal model job failed")
+
+    async def _intelligence_once(self) -> None:
+        """M1 unified cognition worker, on its own tick (spec §5.4)."""
+        try:
+            from app.services.intelligence import worker as intelligence_worker
+
+            while await intelligence_worker.process_one(self.factory):
+                pass
+        except SQLAlchemyError:
+            LOG.exception("Scheduled intelligence job failed")
 
     async def _retire_deleted_sessions(self) -> None:
         idle = self.pool.idle_bound()

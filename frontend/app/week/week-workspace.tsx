@@ -4,10 +4,12 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { SiteHeader } from "@/components/site-chrome";
 import {
-  listPersonalRecords, readPersonalRecord, readPersonalWeek, saveWeekActual, saveWeekAdjustment,
-  saveWeekCapacity, saveWeekPlan, type PersonalRecord, type WeekPlan,
+  correctWeekActual, listPersonalRecords, readPersonalRecord, readPersonalWeek, saveWeekActual,
+  saveWeekAdjustment, saveWeekCapacity, saveWeekPlan, withdrawWeekActual,
+  type PersonalRecord, type WeekPlan,
 } from "@/lib/api";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
 
@@ -22,21 +24,23 @@ function minutes(value: FormDataEntryValue | null) {
 }
 
 export function WeekWorkspace() {
+  const session = usePersonalSessionRevision();
   return <main className="site-page">
     <SiteHeader active="week" />
     <div className={styles.workspace}>
       <header className={styles.title}><h1>每周计划</h1></header>
-      <Suspense fallback={<p role="status">正在读取每周计划…</p>}><WeekRoute /></Suspense>
+      <Suspense fallback={<p role="status">正在读取每周计划…</p>}><WeekRoute key={session} /></Suspense>
     </div>
   </main>;
 }
 
 function WeekRoute() {
-  const fromWeek = useSearchParams().get("week") ?? "";
-  return <WeekNavigation key={fromWeek} initialDay={fromWeek} />;
+  const params = useSearchParams();
+  const fromWeek = params.get("week") ?? "";
+  return <WeekNavigation key={fromWeek} initialDay={fromWeek} actionId={params.get("action")} />;
 }
 
-function WeekNavigation({ initialDay }: { initialDay: string }) {
+function WeekNavigation({ initialDay, actionId }: { initialDay: string; actionId: string | null }) {
   const [day, setDay] = useState(initialDay);
   const result = usePersonalCalendar(day || undefined);
   const window = result?.data?.window;
@@ -50,13 +54,13 @@ function WeekNavigation({ initialDay }: { initialDay: string }) {
       <p>从 {window.week_start} 至 {shiftCalendarDay(window.week_end, -1)} · {window.time_zone}</p>
       <Link href="/settings#personal-calendar">时区与周起始设置</Link>
       <WeekPageContent key={window.week_start} weekStart={window.week_start}
-        timeZone={window.time_zone} onOpenNext={() => setDay(window.week_end)} />
+        timeZone={window.time_zone} actionId={day === initialDay ? actionId : null} onOpenNext={() => setDay(window.week_end)} />
     </>}
   </>;
 }
 
-function WeekPageContent({ weekStart, timeZone, onOpenNext }: {
-  weekStart: string; timeZone: string; onOpenNext: () => void;
+function WeekPageContent({ weekStart, timeZone, actionId, onOpenNext }: {
+  weekStart: string; timeZone: string; actionId: string | null; onOpenNext: () => void;
 }) {
   const [week, setWeek] = useState<WeekPlan | null>(null);
   const [sources, setSources] = useState<PersonalRecord[]>([]);
@@ -85,14 +89,14 @@ function WeekPageContent({ weekStart, timeZone, onOpenNext }: {
     </div>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {week && <WeekForms key={week.revision} week={week} timeZone={timeZone} sources={sources} onSaved={setWeek}
+    {week && <WeekForms key={week.revision + ":" + actionId} week={week} actionId={actionId} timeZone={timeZone} sources={sources} onSaved={setWeek}
       onNotice={setNotice}
       onOpenNext={onOpenNext} onRefresh={() => setRefresh((value) => value + 1)} />}
   </>;
 }
 
-function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onRefresh }: {
-  week: WeekPlan; timeZone: string; sources: PersonalRecord[]; onSaved: (week: WeekPlan) => void;
+function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpenNext, onRefresh }: {
+  week: WeekPlan; timeZone: string; actionId: string | null; sources: PersonalRecord[]; onSaved: (week: WeekPlan) => void;
   onNotice: (message: string) => void; onOpenNext: () => void; onRefresh: () => void;
 }) {
   const monday = week.week_start;
@@ -116,20 +120,32 @@ function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onR
     return () => { channel.close(); sourceRequest.current?.abort(); };
   }, [onRefresh]);
 
-  async function submit(event: FormEvent<HTMLFormElement>, save: (values: FormData) => Promise<WeekPlan>, notice: string) {
-    event.preventDefault();
+  async function mutate(save: () => Promise<WeekPlan>, notice: string) {
     setPending(true);
     setError("");
     onNotice("");
     try {
-      const current = await save(new FormData(event.currentTarget));
+      const current = await save();
       if (current.week_start === monday) onSaved(current);
+      lastActual.current = null;
       onNotice(notice);
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
       setPending(false);
     }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>, save: (values: FormData) => Promise<WeekPlan>, notice: string) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    return mutate(() => save(values), notice);
+  }
+
+  function requestKey(data: unknown) {
+    const serialized = JSON.stringify(data);
+    if (lastActual.current?.data !== serialized) lastActual.current = { key: crypto.randomUUID(), data: serialized };
+    return lastActual.current.key;
   }
 
   async function loadSource() {
@@ -161,6 +177,8 @@ function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onR
   const today = todayInZone(week.time_zone ?? timeZone);
   const end = shiftCalendarDay(week.week_end, -1);
   const defaultDate = today >= monday && today <= end ? today : monday;
+  const days = Array.from({ length: 7 }, (_, offset) => shiftCalendarDay(monday, offset))
+    .filter((day) => day < week.week_end);
 
   return <>
     {error && <p role="alert" className={styles.error}>{error}</p>}
@@ -172,6 +190,10 @@ function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onR
           revision: week.revision, time_zone: week.time_zone ?? timeZone,
           capacity_minutes: Number(values.get("capacity")), goal: String(values.get("goal")),
           source_record_id: String(values.get("source") ?? "") || null,
+          day_minutes: Object.fromEntries(days.flatMap((day) => {
+            const value = values.get(`minutes-${day}`);
+            return value ? [[day, Number(value)]] : [];
+          })),
         }), "已保存本周容量和目标。"); }}>
           <label>周可用分钟<input name="capacity" type="number" min={0} max={10080} step={1}
             required defaultValue={week.capacity_minutes ?? ""} disabled={pending} /></label>
@@ -183,6 +205,14 @@ function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onR
               && <option value={week.source_record.id}>已关联的记录</option>}
             {sources.map((record) => <option key={record.id} value={record.id}>{record.body.slice(0, 70)}</option>)}
           </select></label>
+          <details open={Object.keys(week.day_minutes ?? {}).length ? true : undefined}>
+            <summary>按天分配可用时间</summary>
+            <p>留空表示暂未安排，填写 0 表示当天无可用时间。实际投入可照常记录。</p>
+            <div className={styles.dayBudget}>{days.map((day) => <label key={day}>
+              {day} 可用分钟<input name={`minutes-${day}`} type="number" min={0} max={1440}
+                defaultValue={week.day_minutes?.[day] ?? ""} disabled={pending} />
+            </label>)}</div>
+          </details>
           <button type="submit" disabled={pending}>保存容量和目标</button>
         </form>
         {week.history.length > 0 && <div className={styles.extra}>
@@ -228,17 +258,16 @@ function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onR
         </>}
       </section>
 
-      {week.actions.length > 0 && <section className={styles.panel} aria-label="实际投入">
+      {week.actions.length > 0 && <section id="week-progress" className={styles.panel} aria-label="实际投入">
         <h2>实际投入</h2>
         <form className={styles.form} onSubmit={(event) => { void submit(event, (values) => {
           const data = { action_id: String(values.get("action")), occurred_on: String(values.get("date")),
             actual_minutes: minutes(values.get("minutes")), outcome: String(values.get("outcome") ?? ""),
             completed: values.get("completed") === "on" };
-          const serialized = JSON.stringify(data);
-          if (lastActual.current?.data !== serialized) lastActual.current = { key: crypto.randomUUID(), data: serialized };
-          return saveWeekActual(monday, { ...data, revision: week.revision, request_key: lastActual.current.key });
+          return saveWeekActual(monday, { ...data, revision: week.revision, request_key: requestKey(data) });
         }, "实际投入已保存。"); }}>
-          <label>选择行动<select name="action" defaultValue={week.actions.find((action) => !action.completed)?.id}
+          <label>选择行动<select name="action" defaultValue={week.actions.find((action) => action.id === actionId)?.id
+            ?? week.actions.find((action) => !action.completed)?.id}
             disabled={pending}>{week.actions.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
           <label>投入日期<input name="date" type="date" defaultValue={defaultDate} min={monday}
             max={end} required disabled={pending} /></label>
@@ -263,6 +292,32 @@ function WeekForms({ week, timeZone, sources, onSaved, onNotice, onOpenNext, onR
             {log.occurred_on} · {week.actions.find((item) => item.id === log.action_id)?.title}
             {" · "}{log.actual_minutes === null ? "时长未知" : log.actual_minutes + " 分钟"}
             {log.outcome && <p className={styles.content}>{log.outcome}</p>}
+            <details className={styles.extra}>
+              <summary>更正这条投入</summary>
+              <form className={styles.form} onSubmit={(event) => { void submit(event, (values) => {
+                const data = { action_id: log.action_id, occurred_on: String(values.get("date")),
+                  actual_minutes: minutes(values.get("minutes")), outcome: String(values.get("outcome") ?? ""),
+                  completed: values.get("completed") === "on" };
+                return correctWeekActual(monday, log.revision, { ...data, revision: week.revision,
+                  request_key: requestKey([log.revision, data]) });
+              }, "实际投入已更正。"); }}>
+                <label>投入日期<input name="date" type="date" min={monday} max={end}
+                  required defaultValue={log.occurred_on} /></label>
+                <label>实际分钟<input name="minutes" type="number" min={0} max={10080}
+                  defaultValue={log.actual_minutes ?? ""} /></label>
+                <label>结果备注<textarea name="outcome" rows={2} maxLength={2000} defaultValue={log.outcome} /></label>
+                <label><input name="completed" type="checkbox" defaultChecked={log.completed} /> 标记行动已完成</label>
+                <div className={styles.actions}>
+                  <button type="submit" disabled={pending}>保存更正</button>
+                  <button type="button" className="secondary" disabled={pending} onClick={() => {
+                    if (window.confirm("撤回这条实际投入？本周账本和复盘统计将重新计算。")) {
+                      void mutate(() => withdrawWeekActual(monday, log.revision, week.revision,
+                        requestKey(["withdraw", log.revision])), "实际投入已撤回。");
+                    }
+                  }}>撤回这条投入</button>
+                </div>
+              </form>
+            </details>
           </li>)}</ul>
           <form className={styles.form} onSubmit={(event) => { void submit(event, (values) => saveWeekAdjustment(
             monday, week.revision, String(values.get("nextGoal")),

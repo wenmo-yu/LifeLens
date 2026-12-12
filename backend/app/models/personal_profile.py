@@ -30,7 +30,9 @@ class PersonalImportMessage(Base):
     __tablename__ = "personal_import_messages"
     __table_args__ = (
         UniqueConstraint(
-            "user_id", "identity", "content_version",
+            "user_id",
+            "identity",
+            "content_version",
             name="uq_personal_import_identity",
         ),
         Index("ix_personal_import_messages_batch", "batch_id", "identity"),
@@ -48,6 +50,21 @@ class PersonalImportMessage(Base):
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     content: Mapped[str] = mapped_column(Text)
     primary_branch: Mapped[bool] = mapped_column(default=False)
+
+
+class PersonalImportMessageSource(Base):
+    """Second and later source associations for one existing imported message."""
+
+    __tablename__ = "personal_import_message_sources"
+    __table_args__ = (UniqueConstraint("owner_id", "message_id", "batch_id", "identity"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    message_id: Mapped[str] = mapped_column(String(36), index=True)
+    batch_id: Mapped[str] = mapped_column(String(36))
+    identity: Mapped[str] = mapped_column(String(128))
+    content_version: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class PersonalClaim(Base):
@@ -74,8 +91,11 @@ class PersonalClaimVersion(Base):
     __table_args__ = (
         UniqueConstraint("claim_id", "revision", name="uq_personal_claim_version"),
         Index(
-            "ix_personal_claim_versions_time", "user_id", "subject_key",
-            "known_from", "known_to",
+            "ix_personal_claim_versions_time",
+            "user_id",
+            "subject_key",
+            "known_from",
+            "known_to",
         ),
     )
 

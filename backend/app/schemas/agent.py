@@ -58,6 +58,7 @@ class PersonalSourceSelection(BaseModel):
     decision_ids: list[str] = Field(default_factory=list, max_length=10)
     career_entry_ids: list[str] = Field(default_factory=list, max_length=10)
     ledger_week: date | None = None
+    budget: int = Field(default=4000, ge=500, le=100_000)
 
 
 class TurnCreate(BaseModel):

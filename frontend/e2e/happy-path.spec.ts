@@ -177,6 +177,8 @@ test("marketing pages reach the workbench", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toContainText("记录经历");
   await expect(page.getByRole("link", { name: "开始记录" })).toHaveAttribute("href", "/records");
   await page.getByRole("link", { name: /进入工作台/ }).first().click();
+  await expect(page).toHaveURL(/\/home$/);
+  await page.getByRole("link", { name: "连接账户" }).click();
   await expect(page).toHaveURL(/\/workspace$/);
 });
 

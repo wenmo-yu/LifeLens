@@ -1,0 +1,32 @@
+{
+  "scenario": "M4/Q08 local synthetic benchmark",
+  "generated_at": "2026-12-11T07:05:56.050681+00:00",
+  "environment": {
+    "python": "3.12.7",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+    "synthetic_data": true,
+    "model_called": false
+  },
+  "parser": {
+    "messages": 1000000,
+    "batches": 100,
+    "batch_size": 10000,
+    "total_seconds": 94.646,
+    "messages_per_second": 10565.6,
+    "batch_p50_ms": 569.083,
+    "batch_p95_ms": 694.245,
+    "peak_traced_bytes": 21166362
+  },
+  "pagination": {
+    "messages": 10000,
+    "samples": 30,
+    "page_size": 20,
+    "p50_ms": 1.411,
+    "p95_ms": 2.09
+  },
+  "limits": [
+    "峰值内存为 Python tracemalloc 分配量，不含 Native/模型运行时。",
+    "分页基准使用 SQLite 合成语料；100k 消息数据库分页与 PostgreSQL 需在真实环境复测。"
+  ]
+}

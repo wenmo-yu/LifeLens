@@ -341,7 +341,171 @@ def parse_source(draft: ImportDraft) -> ParsedSource:
     return _parse_json(data, source_hash)
 
 
+def _jsonl_rows(data: bytes) -> list[dict] | None:
+    """Detect newline-delimited JSON: every non-empty line must be a JSON object."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+    rows: list[dict] = []
+    for line in lines:
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(value, dict):
+            return None
+        rows.append(value)
+    return rows
+
+
+def _message_text(content: object) -> str:
+    """Extract text from a message content block list, string or dict."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        for key in ("text", "content", "value"):
+            value = content.get(key)
+            if isinstance(value, str):
+                return value
+        return _parts_text(content)
+    if isinstance(content, list):
+        chunks: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                chunks.append(part)
+            elif isinstance(part, dict):
+                kind = part.get("type")
+                if kind in ("input_text", "output_text", "text") or "text" in part:
+                    value = part.get("text")
+                    if isinstance(value, str):
+                        chunks.append(value)
+        return "\n".join(chunk for chunk in chunks if chunk)
+    return ""
+
+
+def _parse_codex(rows: list[dict], source_hash: str) -> ParsedSource:
+    """Codex CLI rollout: session_meta + response_item(payload.role/content)."""
+    session_ids = {
+        str(row["payload"].get("session_id") or row["payload"].get("id"))
+        for row in rows
+        if row.get("type") == "session_meta" and isinstance(row.get("payload"), dict)
+    }
+    conv = next(iter(session_ids)) if session_ids else "codex"
+    parsed = ParsedSource("codex", source_hash, len(session_ids) or 1)
+    for row in rows:
+        if row.get("type") != "response_item" or not isinstance(row.get("payload"), dict):
+            continue
+        payload = row["payload"]
+        if payload.get("type") != "message":
+            continue
+        role = str(payload.get("role") or "unknown").lower()
+        if role not in ("user", "assistant"):
+            # developer/system/tool messages are instructions, not user statements.
+            continue
+        text = _message_text(payload.get("content"))
+        if not text.strip():
+            continue
+        _check_count(len(parsed.messages) + 1)
+        parsed.messages.append(_message(
+            conversation=conv,
+            message_id=str(payload.get("id")) if payload.get("id") else None,
+            parent_id=None,
+            role=role,
+            content=text,
+            occurred_at=_timestamp(row.get("timestamp")),
+            branch="current",
+            primary=True,
+        ))
+    return parsed
+
+
+def _parse_claude(rows: list[dict], source_hash: str) -> ParsedSource:
+    """Claude Code transcript: type=user/assistant, message.content, sessionId."""
+    sessions = {
+        str(row.get("sessionId")) for row in rows if row.get("sessionId")
+    }
+    parsed = ParsedSource("claude", source_hash, len(sessions) or 1)
+    for row in rows:
+        if row.get("type") not in ("user", "assistant"):
+            continue
+        message = row.get("message")
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or row.get("type")).lower()
+        if role not in ("user", "assistant"):
+            continue
+        text = _message_text(message.get("content"))
+        if not text.strip():
+            continue
+        _check_count(len(parsed.messages) + 1)
+        parsed.messages.append(_message(
+            conversation=str(row.get("sessionId") or "claude"),
+            message_id=str(row.get("id")) if row.get("id") else None,
+            parent_id=None,
+            role=role,
+            content=text,
+            occurred_at=_timestamp(row.get("timestamp")),
+            branch="current",
+            primary=True,
+        ))
+    return parsed
+
+
+def _parse_workbuddy(rows: list[dict], source_hash: str) -> ParsedSource:
+    """WorkBuddy session: type=message, role, content, sessionId."""
+    sessions = {
+        str(row.get("sessionId")) for row in rows if row.get("sessionId")
+    }
+    parsed = ParsedSource("workbuddy", source_hash, len(sessions) or 1)
+    for row in rows:
+        if row.get("type") != "message":
+            continue
+        role = str(row.get("role") or "unknown").lower()
+        if role not in ("user", "assistant"):
+            continue
+        text = _message_text(row.get("content"))
+        if not text.strip():
+            continue
+        _check_count(len(parsed.messages) + 1)
+        parsed.messages.append(_message(
+            conversation=str(row.get("sessionId") or "workbuddy"),
+            message_id=str(row.get("id")) if row.get("id") else None,
+            parent_id=None,
+            role=role,
+            content=text,
+            occurred_at=_timestamp(row.get("timestamp")),
+            branch="current",
+            primary=True,
+        ))
+    return parsed
+
+
+def _parse_jsonl(rows: list[dict], source_hash: str) -> ParsedSource | None:
+    """Route an AI transcript by its row shape; None means not a known format."""
+    types = {str(row.get("type")) for row in rows}
+    if "response_item" in types or "session_meta" in types:
+        return _parse_codex(rows, source_hash)
+    if types & {"user", "assistant"} and any(
+        isinstance(row.get("message"), dict) for row in rows
+    ):
+        return _parse_claude(rows, source_hash)
+    if "message" in types and any(
+        str(row.get("role", "")).lower() in ("user", "assistant") for row in rows
+    ):
+        return _parse_workbuddy(rows, source_hash)
+    return None
+
+
 def _parse_json(data: bytes, source_hash: str) -> ParsedSource:
+    rows = _jsonl_rows(data)
+    if rows is not None:
+        parsed = _parse_jsonl(rows, source_hash)
+        if parsed is not None:
+            return parsed
     try:
         payload = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -424,17 +588,15 @@ async def commit_source(
         create_proposals = existing.summary.get("create_proposals", draft.create_proposals)
         if create_proposals != draft.create_proposals:
             raise ImportError("本次导入请求已用于其他候选设置")
-        from app.services.personal_profile import import_proposal_ids
+        from app.services.intelligence import findings as finding_service
 
-        proposals = await import_proposal_ids(
-            session, user_id, existing.id, existing.summary.get("proposal_ids"),
+        proposals = await finding_service.proposal_ids(
+            session, user_id, existing.summary.get("proposal_ids"),
         )
         stored = existing.summary.get("message_count", len(parsed.messages))
         return batch_view(existing), 0, stored, proposals
 
     from uuid import uuid4
-
-    from app.services.personal_profile import create_claim
 
     batch = PersonalImportBatch(
         id=str(uuid4()), user_id=user_id, request_key=key,
@@ -472,6 +634,27 @@ async def commit_source(
             .returning(PersonalImportMessage.id)
         ))
         saved += len(inserted)
+        if len(inserted) < len(rows):
+            from app.models.personal_profile import PersonalImportMessageSource
+
+            for row in rows:
+                if row["id"] in inserted:
+                    continue
+                existing_message = await session.scalar(
+                    select(PersonalImportMessage.id).where(
+                        PersonalImportMessage.user_id == user_id,
+                        PersonalImportMessage.identity == row["identity"],
+                        PersonalImportMessage.content_version == row["content_version"],
+                    ).limit(1)
+                )
+                if existing_message is None:
+                    continue
+                session.add(PersonalImportMessageSource(
+                    id=str(uuid4()), owner_id=user_id,
+                    message_id=existing_message, batch_id=batch.id,
+                    identity=row["identity"], content_version=row["content_version"],
+                    created_at=datetime.now(UTC),
+                ))
         if not draft.create_proposals:
             continue
         for row in rows:
@@ -480,23 +663,42 @@ async def commit_source(
                 or not row["primary_branch"]
             ):
                 continue
-            claim = await create_claim(session, user_id, {
-                "subject_key": "self_report.import",
-                "kind": "self_report",
-                "value": {"text": row["content"][:2000]},
-                "date_precision": "unknown",
-                "privacy_scope": "sensitive",
-                "source_refs": [f"import:{batch.id}:{row['identity']}"],
-            }, approved=False)
-            proposal_ids.append(claim.id)
+            from app.services.intelligence import findings as finding_service
+            from app.services.intelligence import source_refs as refs
+
+            content = row["content"] or ""
+            ref = {
+                "kind": "import_item", "source_id": row["id"],
+                "source_version": row["content_version"],
+                "span_start": 0, "span_end": len(content),
+                "span_hash": refs.span_hash(content, 0, len(content)),
+                "subject": "self", "role": "support",
+                "category": "self_report", "modality": "assertion",
+            }
+            created = await finding_service.create(
+                session, user_id, refs=[ref],
+                statement=content[:2000], category="self_report",
+                modality="assertion", quality_state="manual",
+                effect_key=f"import-proposal:{batch.id}:{row['id']}",
+            )
+            proposal_ids.append(created["finding_id"])
     batch.summary = {**batch.summary, "proposal_ids": proposal_ids}
     return batch_view(batch), saved, len(parsed.messages) - saved, proposal_ids
 
 
 async def purge_batches(session: AsyncSession, user_id: str) -> None:
-    from app.models.personal_profile import PersonalImportBatch, PersonalImportMessage
+    from app.models.personal_profile import (
+        PersonalImportBatch,
+        PersonalImportMessage,
+        PersonalImportMessageSource,
+    )
 
     batch_ids = select(PersonalImportBatch.id).where(PersonalImportBatch.user_id == user_id)
+    await session.execute(
+        delete(PersonalImportMessageSource).where(
+            PersonalImportMessageSource.owner_id == user_id
+        )
+    )
     await session.execute(
         delete(PersonalImportMessage).where(PersonalImportMessage.batch_id.in_(batch_ids))
     )
@@ -504,8 +706,17 @@ async def purge_batches(session: AsyncSession, user_id: str) -> None:
 
 
 async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> None:
-    from app.services.personal_model import forget_source
-    from app.services.personal_profile import withdraw_source_claims
+    """Remove one import batch with effective-source-edge authority (A2).
+
+    Effective ``PersonalImportMessageSource`` edges plus the live physical
+    anchor are the sole ownership authority. Order inside one transaction:
+    invalidate findings -> remove THIS batch's edges and mark it deleted ->
+    recompute remaining effective edges -> delete message bodies only when the
+    last effective source is gone. Both deletion orders converge, and a later
+    import can never resurrect a message the user permanently withdrew.
+    """
+    from app.models.personal_profile import PersonalImportMessageSource
+    from app.services.intelligence.source_changes import SourceChange, propagate
 
     await check_write_scope(session, user_id)
     batch = await session.scalar(
@@ -517,12 +728,64 @@ async def forget_batch(session: AsyncSession, user_id: str, batch_id: str) -> No
     )
     if batch is None:
         raise LookupError("找不到该导入批次")
-    await withdraw_source_claims(session, user_id, f"import:{batch_id}")
-    await withdraw_source_claims(session, user_id, f"import-item:{batch_id}")
-    await forget_source(session, user_id, batch_id, ("import_extract",))
+
+    # Physical messages anchored in this batch, plus messages linked only via
+    # this batch's secondary source edges.
+    anchored = list(await session.scalars(
+        select(PersonalImportMessage.id).where(PersonalImportMessage.batch_id == batch_id)
+    ))
+    via_edges = list(await session.scalars(
+        select(PersonalImportMessageSource.message_id).where(
+            PersonalImportMessageSource.owner_id == user_id,
+            PersonalImportMessageSource.batch_id == batch_id,
+        )
+    ))
+    affected_ids = sorted(set(anchored) | set(via_edges))
+
+    # unlink: findings revalidate using exact remaining support, not wholesale
+    # withdrawal; the unified contract handles claim/dependency roles.
+    # Deleting the whole batch is erase (privacy withdrawal), not a mere unlink:
+    # derived Goal/Claim/Finding bodies must be withdrawn, not just re-reviewed.
+    await propagate(session, SourceChange(
+        owner=user_id, kind="import_batch", source_id=batch_id, change_kind="erase",
+        refs=tuple(f"import_item:{sid}" for sid in affected_ids),
+        source_prefix=f"import:{batch_id}",
+        reason="导入来源已撤回",
+    ))
+
+    # Step 1: remove this batch's edges and mark the batch deleted BEFORE
+    # computing remaining ownership (the old code computed while edges remained).
     await session.execute(
-        delete(PersonalImportMessage).where(PersonalImportMessage.batch_id == batch_id)
+        delete(PersonalImportMessageSource).where(
+            PersonalImportMessageSource.owner_id == user_id,
+            PersonalImportMessageSource.batch_id == batch_id,
+        )
     )
     batch.deleted_at = datetime.now(UTC)
+    await session.flush()
+
+    # Step 2: a message stays if its physical anchor batch is still live OR it
+    # still has an effective source edge to a live batch.
+    live_batches = select(PersonalImportBatch.id).where(
+        PersonalImportBatch.user_id == user_id,
+        PersonalImportBatch.deleted_at.is_(None),
+    )
+    anchored_elsewhere = select(PersonalImportMessage.id).where(
+        PersonalImportMessage.id.in_(affected_ids),
+        PersonalImportMessage.batch_id.in_(live_batches),
+    )
+    edge_sourced = select(PersonalImportMessageSource.message_id).where(
+        PersonalImportMessageSource.owner_id == user_id,
+        PersonalImportMessageSource.message_id.in_(affected_ids),
+        PersonalImportMessageSource.batch_id.in_(live_batches),
+    )
+    still_sourced = set((await session.scalars(anchored_elsewhere)).all()) | set(
+        (await session.scalars(edge_sourced)).all()
+    )
+    to_delete = [sid for sid in affected_ids if sid not in still_sourced]
+    if to_delete:
+        await session.execute(
+            delete(PersonalImportMessage).where(PersonalImportMessage.id.in_(to_delete))
+        )
     await scope(session, user_id, PERSONAL_IMPORT_DELETION, bump=True)
     await scope(session, user_id, bump=True)

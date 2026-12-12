@@ -26,6 +26,8 @@ def record_view(row: PersonalRecord, version: PersonalRecordVersion) -> RecordRe
         if row.recorded_at.tzinfo
         else (row.recorded_at.replace(tzinfo=UTC)),
         revision=version.revision,
+        source_note=version.source_note,
+        material_subject=version.material_subject,
     )
 
 
@@ -152,6 +154,8 @@ async def create_record(
         revision=1,
         body=payload.body,
         event_date=payload.event_date,
+        source_note=payload.source_note,
+        material_subject=payload.material_subject,
     )
     session.add(version)
     return record_view(row, version)
@@ -180,14 +184,38 @@ async def edit_record(
 ) -> RecordRead:
     row = await _current_for_write(session, user_id, record_id, payload.revision)
     current = await read_record(session, user_id, record_id)
-    if current.body == payload.body and current.event_date == payload.event_date:
+    if (
+        current.body == payload.body and current.event_date == payload.event_date
+        and current.source_note == payload.source_note
+        and current.material_subject == payload.material_subject
+        and not payload.correction
+    ):
         return current
+    if payload.correction:
+        # B403/A1：事实纠正与补写表达不同。统一 source-change 契约在原事务内
+        # 把当前 Claim/Finding/依赖/ModelTask 回执转待复核；隐私删除仍走
+        # forget_record 的强清理。主体变化属于 reclassify（权限/主体重核）。
+        from app.services.intelligence.source_changes import SourceChange, propagate
+
+        change_kind = (
+            "reclassify" if current.material_subject != payload.material_subject else "correct"
+        )
+        await propagate(session, SourceChange(
+            owner=user_id, kind="record", source_id=record_id,
+            change_kind=change_kind,
+            old_version=str(current.revision), new_version=str(payload.revision),
+            refs=(f"record:{record_id}:{current.revision}",),
+            reason="记录已纠正" if change_kind == "correct" else "记录主体已变更",
+        ))
+        await check_write_scope(session, user_id, bump=True)
     row.revision += 1
     version = PersonalRecordVersion(
         record_id=row.id,
         revision=row.revision,
         body=payload.body,
         event_date=payload.event_date,
+        source_note=payload.source_note,
+        material_subject=payload.material_subject,
     )
     session.add(version)
     return record_view(row, version)
@@ -199,8 +227,6 @@ async def forget_record(
     record_id: str,
     revision: int,
 ) -> None:
-    from app.services.personal_model import forget_recoverable_source
-    from app.services.personal_profile import withdraw_source_claims
     from app.services.personal_reflection import withdraw_migration_record
 
     row = await _current_for_write(session, user_id, record_id, revision)
@@ -230,9 +256,17 @@ async def forget_record(
             PersonalRecordVersion.record_id == record_id,
         )
     )
-    await withdraw_source_claims(session, user_id, f"record:{record_id}")
+    # A1/A4 erase：统一契约在原事务内清理 Claim/Finding/依赖/ModelTask 副本与
+    # 可回灌正文；真实账本（周投入分钟与行动 ID）由上面的 scrub 单独保留。
+    from app.services.intelligence.source_changes import SourceChange, propagate
+
+    await propagate(session, SourceChange(
+        owner=user_id, kind="record", source_id=record_id, change_kind="erase",
+        old_version=str(revision),
+        refs=(f"record:{record_id}:{revision}",),
+        reason="记录已隐私撤回",
+    ))
     await withdraw_migration_record(session, user_id, record_id, row.request_key)
-    await forget_recoverable_source(session, user_id, "record_ids", record_id)
     await scope(session, user_id, PERSONAL_RECORD_DELETION, bump=True)
 
 

@@ -1,8 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 const registrationSecret = process.env.E2E_PERSONAL_REGISTRATION_SECRET;
+
+function spanHash(text: string) {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
 
 test("signed-in Agent sends the reviewed cross-page selection to the real runtime", async ({ page, request }) => {
   test.skip(!registrationSecret || process.env.E2E_PERSONAL_AGENT !== "true",
@@ -104,7 +108,7 @@ test("calendar preference survives reload and determines future planning windows
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(`calendar-e2e-${randomUUID().slice(0, 8)}`);
+  await page.locator('input[name="user_id"]').fill(`calendar-e2e-${randomUUID().slice(0, 8)}`);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -137,7 +141,7 @@ test("interview preserves other drafts, allows skipped answers and removes priva
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(`interview-e2e-${randomUUID().slice(0, 8)}`);
+  await page.locator('input[name="user_id"]').fill(`interview-e2e-${randomUUID().slice(0, 8)}`);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -192,7 +196,7 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
 
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(user);
+  await page.locator('input[name="user_id"]').fill(user);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -203,13 +207,27 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await page.getByRole("button", { name: "预览", exact: true }).click();
   await expect(page.getByRole("heading", { name: "预览：synthetic.md" })).toBeVisible();
   await expect(page.getByRole("paragraph").filter({ hasText: source })).toBeVisible();
+  const importCommit = page.waitForResponse((response) => response.request().method() === "POST" &&
+    new URL(response.url()).pathname.endsWith("/personal/imports"));
   await page.getByRole("button", { name: "保存并生成候选" }).click();
   await expect(page.getByRole("status").filter({ hasText: "生成 1 条候选" })).toBeVisible();
+  const importResult = await (await importCommit).json() as { proposal_ids: string[] };
+  expect(importResult.proposal_ids).toHaveLength(1);
+  const findingId = importResult.proposal_ids[0];
 
-  await page.goto("/profile");
-  await expect(page.getByText(source, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "确认", exact: true }).click();
-  await expect(page.getByText("已确认陈述。")).toBeVisible();
+  await page.getByRole("link", { name: /去认知中心审核本次生成的 1 条候选/ }).click();
+  await expect(page).toHaveURL(new RegExp(`finding=${findingId}`));
+  const candidate = page.getByRole("region", { name: "统一认知候选" })
+    .locator(`[data-finding-id="${findingId}"]`);
+  await expect(candidate).toBeVisible();
+  await expect(candidate).toHaveAttribute("aria-label", "本次导入生成的认知候选");
+  await expect(candidate).toContainText(source);
+  await candidate.getByRole("button", { name: "确认并写入档案" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "已确认认知并写入个人档案。" })).toBeVisible();
+
+  await page.getByRole("link", { name: /打开刚确认的正式档案陈述/ }).click();
+  await expect(page).toHaveURL(/claim=[0-9a-f-]+/);
+  await expect(page.locator("#profile-statements").getByText(source, { exact: true })).toBeVisible();
 
   await page.goto("/week");
   await page.getByLabel("周可用分钟").fill("180");
@@ -224,6 +242,13 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await page.getByRole("button", { name: "保存目标", exact: true }).click();
   const goalChoice = page.getByRole("checkbox", { name: goal });
   await expect(goalChoice).toBeVisible();
+  await page.getByText(/阶段与里程碑 · 0\/0/).click();
+  await page.getByRole("button", { name: "添加里程碑" }).click();
+  await page.getByLabel("阶段名称").fill("基础练习");
+  await page.getByLabel("里程碑名称").fill("完成第一份样例");
+  await page.getByLabel("验收标准").fill("样例能够运行");
+  await page.getByRole("button", { name: "保存里程碑" }).click();
+  await expect(page.getByText("基础练习 · 完成第一份样例", { exact: true })).toBeVisible();
   const aligned = await goalChoice.evaluate((input) => {
     const text = input.parentElement?.querySelector("span");
     if (!text) return false;
@@ -236,9 +261,12 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await page.getByRole("button", { name: "添加行动" }).click();
   await page.getByLabel("名称", { exact: true }).fill(action);
   await page.getByLabel("预计分钟", { exact: true }).fill("90");
+  await page.getByLabel("关联里程碑").selectOption({ label: "基础练习 · 完成第一份样例" });
+  await page.getByLabel("预期成果", { exact: true }).fill("首份可运行样例");
   await page.getByRole("button", { name: "校验并保存草稿" }).click();
   await page.getByRole("button", { name: "激活", exact: true }).click();
   await expect(ledger.getByText("90 分钟").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "里程碑 · 完成第一份样例" })).toBeVisible();
   await page.getByText("记录实际投入", { exact: true }).click();
   await page.getByLabel("实际分钟（留空表示未知）").fill("30");
   await page.getByLabel("结果备注").fill("合成的实际投入");
@@ -315,7 +343,7 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await expect(page.getByLabel("核对上下文包正文")).not.toHaveValue(new RegExp(source));
   await page.getByRole("button", { name: "确认并保存" }).click();
   const downloadEvent = page.waitForEvent("download");
-  await page.getByRole("button", { name: "下载 Markdown" }).click();
+  await page.getByRole("button", { name: "下载已保存版 Markdown" }).click();
   const file = await (await downloadEvent).path();
   expect(file).toBeTruthy();
   const rendered = await readFile(file!, "utf8");
@@ -329,7 +357,7 @@ test("personal assistant loads pages directly and previews selections from both 
   const keyword = `分页选材 ${stamp}`;
   await page.goto("/workspace");
   await page.getByText("创建 Owner Token", { exact: true }).click();
-  await page.getByLabel("账号标识").fill(`assistant-e2e-${stamp}`);
+  await page.locator('input[name="user_id"]').fill(`assistant-e2e-${stamp}`);
   await page.getByLabel("注册密钥").fill(registrationSecret!);
   await page.getByRole("button", { name: "创建并连接" }).click();
   await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
@@ -348,7 +376,6 @@ test("personal assistant loads pages directly and previews selections from both 
 
   await page.goto("/agent");
   const assistant = page.locator("#personal-assistant");
-  await assistant.getByText("个人助手", { exact: true }).click();
   const search = assistant.getByLabel("本地检索");
   await search.fill(keyword);
   await assistant.getByRole("button", { name: "搜索我的资料" }).click();
@@ -372,7 +399,6 @@ test("personal assistant loads pages directly and previews selections from both 
 
   const preview = assistant.getByRole("button", { name: "预览个人助理资料" });
   const previewRecords = async (recordIds: string[]) => {
-    await assistant.getByRole("button", { name: "确认资料选择" }).click();
     const requestEvent = page.waitForRequest((request) =>
       request.method() === "POST" && new URL(request.url()).pathname.endsWith("/personal/model-tasks/preview"));
     await preview.click();
@@ -391,4 +417,535 @@ test("personal assistant loads pages directly and previews selections from both 
   await search.press("Enter");
   await expect(assistant.getByRole("group", { name: "检索结果（1 条）" }).getByRole("checkbox")).toHaveCount(1);
   await expect(selected.getByRole("listitem")).toHaveCount(1);
+});
+
+test("home, manual analysis and decision analysis use the signed-in workspace", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const stamp = randomUUID().slice(0, 8);
+  const user = `home-e2e-${stamp}`;
+  const body = `主页来源验证 ${stamp}`;
+  const registration = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: user, name: "主页验收" },
+  });
+  expect(registration.ok(), await registration.text()).toBeTruthy();
+  const { token } = await registration.json();
+  const headers = { Authorization: `Bearer ${token}` };
+  const record = await request.post(api + "/personal/records", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { body },
+  });
+  expect(record.ok(), await record.text()).toBeTruthy();
+  const decision = await request.post(api + "/personal/decisions", {
+    headers,
+    data: { request_key: randomUUID(), question: `主页决策验收 ${stamp}`, options: ["A", "B"] },
+  });
+  expect(decision.ok(), await decision.text()).toBeTruthy();
+
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/home");
+  await expect(page.getByRole("heading", { name: "我的主页" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "本周行动" })).toBeVisible();
+  await page.getByLabel("今天发生了什么？").fill(body + " 快速记录");
+  await page.getByRole("button", { name: "保存记录" }).click();
+  await expect(page.getByRole("status").getByText("记录已保存。")).toBeVisible();
+  await page.getByRole("link", { name: "查看原记录" }).click();
+  await expect(page.getByLabel("记录正文")).toHaveValue(body + " 快速记录");
+  await page.goto("/agent");
+  const assistant = page.locator("#personal-assistant");
+  await assistant.getByLabel("想讨论的问题").fill(body + " 快速记录");
+  await assistant.getByRole("button", { name: "在我的资料中查找背景" }).click();
+  await expect(assistant.getByRole("list", { name: "已选资料" }).getByText(body + " 快速记录")).toBeVisible();
+  await expect(assistant.getByRole("button", { name: "确认并发送一次" })).toHaveCount(0);
+
+  await page.goto("/profile");
+  await expect(page.getByRole("heading", { name: "AI 个人说明书" })).toBeVisible();
+  await expect(page.getByText(/本次覆盖范围/)).toBeVisible();
+
+  await page.goto("/planning");
+  await expect(page.getByText(`主页决策验收 ${stamp}`)).toBeVisible();
+  await expect(page.getByText("分析这条决策的路径").first()).toBeVisible();
+});
+
+test("WeChat archive scopes storage and previews model authorization separately", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated workspace.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `wechat-${suffix}`, name: "微信导入验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/import/wechat");
+  await page.getByLabel("本地账号标签").fill("合成微信");
+  await page.getByLabel("来源时区").fill("Asia/Shanghai");
+  await page.getByLabel("选择聊天文件").setInputFiles({
+    name: "chat.csv", mimeType: "text/csv",
+    buffer: Buffer.from([
+      "conversation_id,title,kind,message_id,sender_id,sender_name,occurred_at,message_type,text",
+      "a,演示会话,direct,1,my-id,同昵称,2026-06-10T00:05:00+08:00,text,我喜欢早晨练习",
+      "a,演示会话,direct,2,their-id,同昵称,2026-06-10T23:30:00+08:00,text,我是另一位发送者",
+      "b,未选会话,direct,3,my-id,同昵称,2026-06-10T12:00:00+08:00,text,不应进入资料库",
+    ].join("\n")),
+  });
+  await page.getByRole("button", { name: "扫描所选资料" }).click();
+  await page.getByRole("checkbox", { name: /演示会话/ }).check();
+  await page.getByLabel("演示会话 的本人发送者").selectOption("my-id");
+  await page.getByLabel("开始日期").fill("2026-06-10");
+  await page.getByLabel("结束日期").fill("2026-06-10");
+  await page.getByRole("button", { name: "预览所选范围" }).click();
+  await expect(page.getByRole("region", { name: "导入预览" }).getByText(/选中 2 条/)).toBeVisible();
+  await page.getByRole("button", { name: "确认归档" }).click();
+  await expect(page.getByRole("heading", { name: "聊天资料已归档" })).toBeVisible();
+  await page.getByRole("link", { name: "浏览会话和安排分析" }).click();
+  await expect(page.getByRole("button", { name: /未选会话/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /演示会话/ }).click();
+  await expect(page.getByRole("button", { name: /我喜欢早晨练习/ })).toBeVisible();
+
+  await page.getByText("安排后台分析", { exact: true }).click();
+  await page.getByRole("button", { name: "预览分析授权" }).click();
+  const preview = page.getByRole("region", { name: "模型发送预览" });
+  await expect(preview.getByText("我喜欢早晨练习")).toBeVisible();
+  await expect(preview.getByText("我是另一位发送者")).toHaveCount(0);
+  const runs = await request.get(api + "/personal/analysis/runs", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(await runs.json()).toEqual([]);
+
+  await page.getByRole("button", { name: "查看撤回影响" }).click();
+  await expect(page.getByText(/将移除 2 条/)).toBeVisible();
+  await page.getByRole("button", { name: "确认撤回此来源" }).click();
+  await expect(page.getByRole("button", { name: /我喜欢早晨练习/ })).toHaveCount(0);
+});
+
+test("J2 topic timeline shows cross-time change, support, scope and unknowns", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const user = `j2-timeline-${suffix}`;
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: user, name: "J2 时间线验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  // 真实生产接口建两条个人记录作精确来源（跨来源：两条独立记录），
+  // 再建两条已确认自述：旧“喜欢上午”（有效期止于 10/11，历史状态）、
+  // 新“晚上更合适”（10/12 起），构成时间变化。
+  async function addRecord(body: string) {
+    const created = await request.post(api + "/personal/records", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: { body },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    return (await created.json()).id as string;
+  }
+  const oldRecordId = await addRecord("9月8日记录：我更喜欢上午学习。");
+  const newRecordId = await addRecord("10月12日记录：工作日早晨忙，晚上学习更合适。");
+
+  async function confirmFinding(
+    body: string, text: string, validFrom: string, recordId: string, validTo?: string,
+  ) {
+    const start = body.indexOf(text);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const ref = {
+      kind: "record", source_id: recordId, source_version: "1",
+      span_start: start, span_end: start + text.length,
+      span_hash: spanHash(text), subject: "self", role: "support",
+      category: "preference", modality: "assertion",
+      date_precision: "day", valid_from: validFrom,
+      ...(validTo ? { valid_to: validTo } : {}),
+    };
+    const created = await request.post(api + "/personal/intelligence/findings/manual", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: {
+        request_key: randomUUID(), refs: [ref], statement: text,
+        category: "preference", modality: "assertion",
+      },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const finding = await created.json();
+    const decided = await request.post(
+      api + `/personal/intelligence/findings/${finding.id}/decision`,
+      {
+        headers,
+        data: {
+          request_key: randomUUID(),
+          expected_finding_revision: finding.revision,
+          expected_statement_hash: finding.statement_hash,
+          decision: "confirm", approved_statement: text,
+          applicability: "unknown", purposes: ["self"],
+          valid_from: validFrom, date_precision: "day",
+          ...(validTo ? { valid_to: validTo } : {}),
+        },
+      },
+    );
+    expect(decided.ok(), await decided.text()).toBeTruthy();
+    return finding.id as string;
+  }
+
+  const oldBody = "9月8日记录：我更喜欢上午学习。";
+  const newBody = "10月12日记录：工作日早晨忙，晚上学习更合适。";
+  await confirmFinding(oldBody, "我更喜欢上午学习。", "2026-09-08", oldRecordId, "2026-10-11");
+  await confirmFinding(newBody, "工作日早晨忙，晚上学习更合适。", "2026-10-12", newRecordId);
+
+  // 校验 canonical 接口返回 Finding 权威的、非语义综合的时间线。
+  const timeline = await request.get(api + "/personal/intelligence/topics/preference/timeline", { headers });
+  expect(timeline.ok(), await timeline.text()).toBeTruthy();
+  const payload = await timeline.json();
+  expect(payload.is_semantic_synthesis).toBe(false);
+  expect(payload.level).toBe("local_aggregation");
+  const topic = payload.topics.find((item: { topic_key: string }) => item.topic_key === "preference");
+  expect(topic, JSON.stringify(payload)).toBeTruthy();
+  expect(topic.entries).toHaveLength(2);
+  expect(topic.entries[0].statement).toBe("我更喜欢上午学习。");
+  expect(topic.entries[1].statement).toBe("工作日早晨忙，晚上学习更合适。");
+  expect(topic.entries[1].counter[0].statement).toBe("我更喜欢上午学习。");
+  expect(topic.entries[1].support.join(" ")).toContain(newRecordId);
+  expect(topic.entries[1].scope.valid_from).toBe("2026-10-12");
+
+  // 真实页面：连接登录态后打开认知中心，主题时间线应展示变化、来源、范围与未知项。
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/insights");
+  const panel = page.getByRole("region", { name: "主题时间线" });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("heading", { name: /preference/ })).toBeVisible();
+  await expect(panel.getByText("我更喜欢上午学习。", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("工作日早晨忙，晚上学习更合适。", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("相反/变化的旧陈述：")).toBeVisible();
+  await expect(panel.getByText(new RegExp(`支持来源：.*${newRecordId}`))).toBeVisible();
+  await expect(panel.getByText(/2026-10-12/)).toBeVisible();
+  await expect(panel.getByText(/当前是否仍适用待核对/).first()).toBeVisible();
+  await expect(panel.getByText(/不是语义综合结论/)).toBeVisible();
+
+  // 空态与权限：未连接账号访问接口应被拒绝，不暴露他人时间线。
+  const anonymous = await request.get(api + "/personal/intelligence/topics/preference/timeline");
+  expect(anonymous.ok()).toBe(false);
+});
+
+test("J3 interview candidates come from unresolved cognition with evidence", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `j3-interview-${suffix}`, name: "J3 访谈验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  // 一条时间未知的已确认 Finding → 应产生 Finding 驱动的追问候选。
+  const text = "我大概喜欢阅读。";
+  const record = await request.post(api + "/personal/records", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { body: text },
+  });
+  expect(record.ok(), await record.text()).toBeTruthy();
+  const recordId = (await record.json()).id as string;
+  const ref = {
+    kind: "record", source_id: recordId, source_version: "1",
+    span_start: 0, span_end: text.length, span_hash: spanHash(text),
+    subject: "self", role: "support", category: "self_report",
+    modality: "assertion", date_precision: "unknown",
+  };
+  const created = await request.post(api + "/personal/intelligence/findings/manual", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { request_key: randomUUID(), refs: [ref], statement: text,
+      category: "self_report", modality: "assertion" },
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const finding = await created.json();
+  const decided = await request.post(
+    api + `/personal/intelligence/findings/${finding.id}/decision`, {
+      headers,
+      data: { request_key: randomUUID(), expected_finding_revision: finding.revision,
+        expected_statement_hash: finding.statement_hash, decision: "confirm",
+        approved_statement: text, purposes: ["self"] },
+    },
+  );
+  expect(decided.ok(), await decided.text()).toBeTruthy();
+
+  const candidates = await request.get(api + "/personal/intelligence/interview/questions", { headers });
+  expect(candidates.ok(), await candidates.text()).toBeTruthy();
+  const payload = await candidates.json();
+  expect(payload.is_semantic_synthesis).toBe(false);
+  const driven = payload.candidates.filter((item: { finding_ids: string[] }) => item.finding_ids.includes(finding.id));
+  expect(driven.length).toBeGreaterThan(0);
+  expect(driven[0].trigger).toBe("time_unknown");
+  expect(driven[0].question_version).toBe(1);
+
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/interview");
+  const panel = page.getByRole("heading", { name: "根据未解决认知追问" }).locator("..").locator("..");
+  await expect(panel.getByText(/self_report/)).toBeVisible();
+  await expect(panel.getByText(/这件事大概发生在什么时候/)).toBeVisible();
+  await panel.getByRole("button", { name: "用这些问题开始访谈" }).click();
+  await expect(page.getByText("已根据未解决认知开始访谈。")).toBeVisible();
+  await expect(page.getByText(/这件事大概发生在什么时候/).first()).toBeVisible();
+});
+
+test("J4 assistant balanced context dedups repeats and surfaces counter evidence", async ({ request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `j4-assistant-${suffix}`, name: "J4 助手验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  // 两条相同正文 + 一条取代旧陈述的新陈述；均来自真实记录来源。
+  const record = await request.post(api + "/personal/records", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { body: "J4 学习时间来源记录" },
+  });
+  expect(record.ok(), await record.text()).toBeTruthy();
+  const recordId = (await record.json()).id as string;
+
+  async function claim(text: string) {
+    const created = await request.post(api + "/personal/profile/claims", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: {
+        subject_key: "custom.j4_e2e", kind: "preference",
+        value: { text }, source_refs: [`record:${recordId}:1`], date_precision: "day",
+        allowed_purposes: ["self"],
+      },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const row = await created.json();
+    const decided = await request.post(api + `/personal/profile/claims/${row.id}/decision`, {
+      headers, data: { revision: row.revision, decision: "confirm" },
+    });
+    expect(decided.ok(), await decided.text()).toBeTruthy();
+    return row.id as string;
+  }
+  const idA = await claim("我更喜欢上午学习。");
+  const idB = await claim("我更喜欢上午学习。"); // 重复表述
+  const idC = await claim("晚上学习更合适。");
+
+  const response = await request.post(api + "/personal/assistant/balanced-context", {
+    headers,
+    data: { claim_ids: [idA, idB, idC], purpose: "self" },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const brief = await response.json();
+  expect(brief.is_semantic_synthesis).toBe(false);
+  const topic = brief.topics.find((item: { topic_key: string }) => item.topic_key === "custom.j4_e2e");
+  expect(topic, JSON.stringify(brief)).toBeTruthy();
+  const supports = topic.support_statements.map((item: { statement: string }) => item.statement);
+  expect(supports.filter((text: string) => text === "我更喜欢上午学习。")).toHaveLength(1);
+  expect(supports).toContain("晚上学习更合适。");
+  // 反例与支持分离：无 supersedes 数据时反例可为空，但不混作支持
+  for (const counter of topic.counter_statements) {
+    expect(supports).not.toContain(counter.statement);
+  }
+  // 越权用途不暴露任何主题
+  const forbidden = await request.post(api + "/personal/assistant/balanced-context", {
+    headers, data: { claim_ids: [idA, idB, idC], purpose: "export" },
+  });
+  expect(forbidden.ok(), await forbidden.text()).toBeTruthy();
+  expect((await forbidden.json()).topics).toEqual([]);
+
+  // M3：本地问题驱动召回给出可编辑候选和授权清单，不自动全库检索。
+  const recommended = await request.get(
+    api + "/personal/sources/recommend?query=" + encodeURIComponent("学习时间") + "&limit=12",
+    { headers },
+  );
+  expect(recommended.ok(), await recommended.text()).toBeTruthy();
+  const recall = await recommended.json();
+  expect(recall.is_semantic_synthesis).toBe(false);
+  expect(recall.candidates.length).toBeGreaterThan(0);
+  // idA/idB 是相同正文，去重后只保留其一；保留哪个取决于来源顺序，
+  // 因此断言重复组至少命中一个，且独立陈述 idC 必须被召回。
+  const recalledVersions = recall.suggested_selection.claim_versions;
+  expect(
+    (recalledVersions[idA] ?? 0) >= 1 || (recalledVersions[idB] ?? 0) >= 1,
+  ).toBeTruthy();
+  expect(recalledVersions[idC]).toBeGreaterThanOrEqual(1);
+});
+
+test("M3 J6 review feedback opens a revisable candidate and a separate change view", async ({ request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `m3-review-${suffix}`, name: "M3 复盘验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const review = await request.post(api + "/personal/reviews", {
+    headers,
+    data: {
+      request_key: randomUUID(), period_type: "week", period_start: "2026-12-07",
+      findings: "尝试晚间学习。", status: "confirmed",
+    },
+  });
+  expect(review.ok(), await review.text()).toBeTruthy();
+  const reviewId = (await review.json()).id as string;
+
+  const feedback = await request.post(api + "/personal/intelligence/review-feedback", {
+    headers,
+    data: {
+      request_key: randomUUID(), review_id: reviewId, target_key: "observation-0",
+      verdict: "useful", reason: "工作日晚上一小时更符合我目前的安排。",
+    },
+  });
+  expect(feedback.ok(), await feedback.text()).toBeTruthy();
+  const saved = await feedback.json();
+  expect(saved.finding.status).toBe("needs_review");
+  expect(saved.feedback.source_ref).toContain("review_feedback:");
+
+  const changes = await request.get(
+    api + "/personal/intelligence/review-changes?review_id=" + encodeURIComponent(reviewId),
+    { headers },
+  );
+  expect(changes.ok(), await changes.text()).toBeTruthy();
+  const summary = await changes.json();
+  expect(summary.is_semantic_synthesis).toBe(false);
+  expect(summary.user_feedback).toHaveLength(1);
+  expect(summary.actual_logs.every((item: { is_fact: boolean }) => item.is_fact)).toBeTruthy();
+});
+
+test("M3 J5 advice becomes an explicit plan draft through the real ledger", async ({ request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
+  const api = "http://127.0.0.1:8100/api/v1";
+  const suffix = randomUUID().slice(0, 8);
+  const registered = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: `m3-action-${suffix}`, name: "M3 行动验收" },
+  });
+  expect(registered.ok(), await registered.text()).toBeTruthy();
+  const { token } = await registered.json();
+  const headers = { Authorization: `Bearer ${token}` };
+  const week = "2026-12-14";
+
+  const capacity = await request.put(api + `/personal/weeks/${week}/capacity`, {
+    headers, data: {
+      revision: 0, time_zone: "Asia/Shanghai", goal: "完成计划验收", capacity_minutes: 600,
+    },
+  });
+  expect(capacity.ok(), await capacity.text()).toBeTruthy();
+  const capacityRevision = (await capacity.json()).revision as number;
+
+  const goal = await request.post(api + "/personal/goals", {
+    headers,
+    data: {
+      request_key: randomUUID(), title: "按授权完成学习安排", domain: "personal",
+      priority: 1, status: "active",
+    },
+  });
+  expect(goal.ok(), await goal.text()).toBeTruthy();
+  const savedGoal = await goal.json();
+
+  const record = await request.post(api + "/personal/records", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { body: "M3 学习时间来源" },
+  });
+  expect(record.ok(), await record.text()).toBeTruthy();
+  const recordId = (await record.json()).id as string;
+
+  const claim = await request.post(api + "/personal/profile/claims", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: {
+      subject_key: "custom.m3_action_e2e", kind: "intention",
+      value: { text: "工作日晚上安排一小时学习。" },
+      source_refs: [`record:${recordId}:1`], date_precision: "day",
+      allowed_purposes: ["self", "planning"],
+    },
+  });
+  expect(claim.ok(), await claim.text()).toBeTruthy();
+  const createdClaim = await claim.json();
+  const decided = await request.post(api + `/personal/profile/claims/${createdClaim.id}/decision`, {
+    headers, data: { revision: createdClaim.revision, decision: "confirm" },
+  });
+  expect(decided.ok(), await decided.text()).toBeTruthy();
+  const currentClaim = await request.get(api + `/personal/profile/claims/${createdClaim.id}`, { headers });
+  expect(currentClaim.ok(), await currentClaim.text()).toBeTruthy();
+  const claimRevision = (await currentClaim.json()).revision as number;
+
+  const selection = {
+    purpose: "planning", claim_ids: [createdClaim.id],
+    claim_versions: { [createdClaim.id]: claimRevision }, budget: 4000,
+  };
+  const preview = await request.post(api + "/personal/sources/agent-preview", {
+    headers, data: selection,
+  });
+  expect(preview.ok(), await preview.text()).toBeTruthy();
+  const frozen = await preview.json();
+
+  const ledger = await request.get(api + `/personal/plans/ledger/${week}`, { headers });
+  expect(ledger.ok(), await ledger.text()).toBeTruthy();
+  const revisions = {
+    capacity_revision: capacityRevision,
+    ledger_revision: (await ledger.json()).revision as number,
+    goal_revisions: { [savedGoal.id]: savedGoal.revision },
+  };
+  const draft = await request.post(api + "/personal/intelligence/action-drafts", {
+    headers,
+    data: {
+      request_key: randomUUID(), selection,
+      manifest_fingerprint: frozen.fingerprint, week_start: week,
+      goal_ids: [savedGoal.id], revisions,
+      actions: [{
+        title: "晚间学习一小时", goal_ids: [savedGoal.id], planned_minutes: 60,
+        expected_outcome: "完成一次有记录的学习",
+      }],
+    },
+  });
+  expect(draft.ok(), await draft.text()).toBeTruthy();
+  const created = await draft.json();
+  expect(created.plan.status).toBe("draft");
+  expect(created.provenance).toBe("dependent");
+  expect(created.evidence_refs).toHaveLength(1);
+
+  const activated = await request.post(api + "/personal/intelligence/action-drafts/activate", {
+    headers,
+    data: {
+      plan_id: created.plan.id, revision: created.plan.revision, revisions,
+    },
+  });
+  expect(activated.ok(), await activated.text()).toBeTruthy();
+  expect((await activated.json()).plan.status).toBe("active");
+});
+
+test("M4 media capabilities are local and screenshot degradation is honest", async ({ request }) => {
+  const api = "http://127.0.0.1:8100/api/v1";
+  const capabilities = await request.get(api + "/evidence/capabilities");
+  expect(capabilities.ok(), await capabilities.text()).toBeTruthy();
+  const payload = await capabilities.json();
+  expect(payload.processing).toBe("local_only");
+  expect(typeof payload.ocr.available).toBe("boolean");
+  expect(typeof payload.asr.available).toBe("boolean");
+
+  const rejected = await request.post(api + "/evidence/ocr-preview", {
+    multipart: { upload: { name: "shot.exe", mimeType: "application/octet-stream", buffer: Buffer.from("x") } },
+  });
+  expect(rejected.status()).toBe(422);
 });

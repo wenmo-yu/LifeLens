@@ -247,7 +247,8 @@ async def test_extraction_approval_persists_validity_privacy_and_allowed_purpose
     claim_id = confirmed.json()[0]["id"]
     detail = await client.get(f"{PERSONAL}/profile/claims/{claim_id}", headers=owner)
     assert {key: detail.json()[key] for key in metadata} == metadata
-    assert detail.json()["source_refs"] == [f"import-item:{batch_id}:{message_id}"]
+    assert f"import-item:{batch_id}:{message_id}" in detail.json()["source_refs"]
+    assert any(ref.startswith("finding:") for ref in detail.json()["source_refs"])
     for purpose, allowed in (("self", False), ("planning", True), ("export", False)):
         found = await client.get(f"{PERSONAL}/profile/context", headers=owner, params={
             "purpose": purpose, "valid_at": "2026-06-01",
