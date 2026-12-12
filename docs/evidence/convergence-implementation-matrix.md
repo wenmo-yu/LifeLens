@@ -55,6 +55,12 @@
 - Playwright 公开 11/11、登录态 13/13 通过（含 J2/J3 主题与访谈改动后的生产旅程）。
 - 提交 `de61adddb3e5541ce76170084e8d77acbcbc8f6e`（树 `8dabbee8685114d72ac04ed0e092f75966526f37`），42 文件；Git HTTPS 502 后经 Git Data API 按原始 blob 精确同步，commit/tree/remote SHA 一致。远端运行 `48755240063`，聚合检查 `LifeLens required checks` = success（含 e2e、backend/frontend-quality、docker-smoke 与 Windows jobs）。
 
+### 合并前追加验证发现的缺陷
+
+- **A1 访谈修正未失效派生 Finding**：访谈答案修正的 citation source_id 自身含 `:`（`interview_id:question_id`），旧 `mark_sources_stale` 按 `kind:id:version` 拆分后 sid 只取到 interview_id，导致已确认 Finding 在来源变化后仍是 confirmed。修复：`mark_sources_stale` 支持精确 `targets`（kind→[(source_id, version)]），统一契约 correct 分支传入 `citation_ids`（以 `old_version` 锁定精确版本，不误伤新版本），访谈修正传精确引用；新增回归 `test_answer_correction_revalidates_derived_finding`。
+- **错误码语义**：收紧 428（Precondition Required）的消息匹配，仅真正的"需显式授权"状态使用；"模型失败请重试/重新授权"等普通冲突保持 409，避免前端基于 409 的冲突刷新逻辑失效。
+- 追加验证：旧 schema（`m3a1b2c3d4e5`）带 105 张表升级至 head，新增四列与 alembic version 正确；后端 841 通过/13 跳过、覆盖率 84.09%，前端 lint/18 单测/构建，Playwright 公开 11/11 与登录态 13/13 通过。
+
 ## 外部条件（不在本轮）
 
 真实模型 L2/L3 质量与费用、真实授权来源样本、PostgreSQL 生产路径、实机桌面、真实多进程并发压测、真实用户试用继续按既有证据矩阵登记，不以合成测试冒充通过。

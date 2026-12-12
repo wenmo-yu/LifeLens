@@ -178,6 +178,10 @@ async def answer_question(
             old_version=str(previous.get("revision", 1)),
             new_version=str(int(previous.get("revision", 1)) + 1),
             refs=(f"interview_answer:{source_id}:{previous.get('revision', 1)}",),
+            # The citation source_id is "<interview>:<question>" and the version
+            # is the answer revision; both must be exact so a later revision is
+            # never marked stale by an earlier correction.
+            citation_ids={"interview_answer": [source_id]},
             source_prefix=f"interview:{row.id}:{data.question_id}",
             source_item=data.question_id,
             reason="访谈答案已修正",

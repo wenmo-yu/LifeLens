@@ -7,11 +7,13 @@ withdrawn states across old and new APIs. Business routes delegate their local
 
 from fastapi import HTTPException
 
-# Errors that mean "the caller must explicitly authorise/re-authorise" rather
-# than a generic conflict. Services raise ValueError with one of these reasons;
-# the mapping keeps the UI state consistent across endpoints.
+# Only these messages are genuine "explicit authorisation required" states;
+# generic failures that merely mention re-authorisation as a remedy stay 409 so
+# clients that handle version conflicts are not silently broken.
 _NEEDS_AUTH_MARKERS = (
-    "reauthorize", "重新授权", "重新预览并授权", "需授权", "未授权",
+    "授权上下文已变化，请重新预览并授权",
+    "授权预览已变化，请重新预览并授权",
+    "重新授权必须提交当前预览指纹",
 )
 
 

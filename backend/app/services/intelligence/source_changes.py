@@ -106,9 +106,15 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
 
     if change.change_kind in ("correct", "reclassify"):
         summary["claims_flagged"] = await profile.flag_source_claims(db, change.owner, prefix)
+        targets = None
+        if change.citation_ids:
+            targets = {
+                kind: [(sid, change.old_version) for sid in ids]
+                for kind, ids in change.citation_ids.items()
+            }
         summary["findings_invalidated"] = await finding_service.mark_sources_stale(
             db, change.owner, change.kind, list(change.refs) or [change.source_id],
-            reason=change.reason or "来源已修正",
+            reason=change.reason or "来源已修正", targets=targets,
         )
         # Legacy ModelTask receipts: mark their applied targets stale, never
         # delete. This is the same authority adapted to the unified contract.

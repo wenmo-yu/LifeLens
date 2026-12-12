@@ -430,23 +430,29 @@ async def verify_current_citations(
 
 
 async def mark_sources_stale(
-    db, owner: str, source_kind: str, refs: list[str], *, reason: str = "来源已修正"
+    db, owner: str, source_kind: str, refs: list[str], *, reason: str = "来源已修正",
+    targets: dict[str, list[tuple[str, str | None]]] | None = None,
 ) -> int:
     """Correct/reclassify: put current Findings that cite these sources into
     needs-revalidation without rewriting any immutable version.
 
-    ``refs`` are canonical strings ``kind:id[:version]``. Only citations whose
-    exact source kind/id (and version when given) match are affected, and only
-    on the *current* Finding revision. Confirmed Facts are never auto-edited.
+    ``refs`` are canonical strings ``kind:id[:version]``. Some source ids
+    themselves contain ``:`` (e.g. ``interview_id:question_id``), so callers with
+    such ids pass explicit ``targets`` = kind -> [(source_id, version)] instead
+    of relying on string splitting. Only exact kind/id/version on the *current*
+    Finding revision is affected; confirmed Facts are never auto-edited.
     """
-    if not refs:
-        return 0
     parsed: list[tuple[str, str, str | None]] = []
-    for raw in refs:
-        parts = str(raw).split(":")
-        if len(parts) < 2:
-            continue
-        parsed.append((parts[0], parts[1], parts[2] if len(parts) > 2 else None))
+    if targets is not None:
+        for kind, items in targets.items():
+            for source_id, version in items:
+                parsed.append((kind, source_id, version))
+    else:
+        for raw in refs:
+            parts = str(raw).split(":")
+            if len(parts) < 2:
+                continue
+            parsed.append((parts[0], parts[1], parts[2] if len(parts) > 2 else None))
     if not parsed:
         return 0
     current = (await db.execute(
