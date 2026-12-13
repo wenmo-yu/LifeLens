@@ -58,7 +58,7 @@
 ### 合并前追加验证发现的缺陷
 
 - **A1 访谈修正未失效派生 Finding**：访谈答案修正的 citation source_id 自身含 `:`（`interview_id:question_id`），旧 `mark_sources_stale` 按 `kind:id:version` 拆分后 sid 只取到 interview_id，导致已确认 Finding 在来源变化后仍是 confirmed。修复：`mark_sources_stale` 支持精确 `targets`（kind→[(source_id, version)]），统一契约 correct 分支传入 `citation_ids`（以 `old_version` 锁定精确版本，不误伤新版本），访谈修正传精确引用；新增回归 `test_answer_correction_revalidates_derived_finding`。
-- **错误码语义**：收紧 428（Precondition Required）的消息匹配，仅真正的"需显式授权"状态使用；"模型失败请重试/重新授权"等普通冲突保持 409，避免前端基于 409 的冲突刷新逻辑失效。
+- **错误码语义（深挖前端影响）**：收紧 428（Precondition Required），改为类型优先（`ReauthorizeRequired` 恒为 428）+ 精确消息兜底；"模型失败请重试/重新授权""预算不足请重新授权"等普通冲突保持 409，避免前端基于 409 的冲突刷新逻辑失效。前端核查结论：会返回 428 的三个端点（采纳草稿、L3 综合、任务重授权）的调用点均用 `describe(failure)` 直接展示 detail，无状态码分支；三处前端 409 特殊处理（读上下文/导出记录/学习进度）对应端点与 428 无关。`localPersonalFetch`→`responseError` 会读取 `payload.detail`，中文引导不丢失。新增 `test_error_mapping.py` 固化分类规则。
 - 追加验证：旧 schema（`m3a1b2c3d4e5`）带 105 张表升级至 head，新增四列与 alembic version 正确；后端 841 通过/13 跳过、覆盖率 84.09%，前端 lint/18 单测/构建，Playwright 公开 11/11 与登录态 13/13 通过。
 
 ## 外部条件（不在本轮）
