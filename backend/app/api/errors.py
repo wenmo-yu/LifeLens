@@ -17,13 +17,27 @@ _NEEDS_AUTH_MARKERS = (
 )
 
 
+def _is_reauthorize_required(exc: Exception) -> bool:
+    """Type-first detection, with the historical message markers as fallback.
+
+    ``ReauthorizeRequired`` is raised by every job path that needs a fresh
+    preview + explicit confirmation. Keying on the type keeps the HTTP contract
+    stable when wording changes; the message fallback covers services that
+    raise a plain ValueError/Conflict with the same semantics.
+    """
+    from app.services.intelligence.analysis import ReauthorizeRequired
+
+    if isinstance(exc, ReauthorizeRequired):
+        return True
+    return any(marker in str(exc) for marker in _NEEDS_AUTH_MARKERS)
+
+
 def status_for(exc: Exception) -> int:
     if isinstance(exc, PermissionError):
         return 403
     if isinstance(exc, LookupError):
         return 404
-    message = str(exc)
-    if any(marker in message for marker in _NEEDS_AUTH_MARKERS):
+    if _is_reauthorize_required(exc):
         return 428  # Precondition Required: explicit user authorisation needed
     return 409  # version/authority conflict
 
