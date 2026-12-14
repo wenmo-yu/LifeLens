@@ -8,6 +8,7 @@ result still write?". Preview and authorisation never call the model.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -24,8 +25,8 @@ from app.runtime.store import DELETION, check_write_scope, read_scope
 from app.security.auth import load_run_token
 from app.services import intelligence_capability as capability
 from app.services.intelligence import fingerprints as fp
+from app.services.intelligence import operations, source_refs, tokens
 from app.services.intelligence import segment as segmenter
-from app.services.intelligence import source_refs
 
 PIPELINE_VERSION = "m1-extraction-2"
 PROMPT_VERSION = "m1-extract-prompt-2"
@@ -33,6 +34,9 @@ SCHEMA_VERSION = "m1-extract-schema-2"
 REDACTION_POLICY = "m1-alias-redact-1"
 JOB_TTL = timedelta(minutes=10)
 DEFAULT_BUDGET = 4000
+# A unit whose remaining budget cannot grant this much output is not dispatched:
+# a call with an effectively zero output ceiling cannot produce a useful result.
+MIN_OUTPUT_TOKENS = 64
 # L0 is manual-only: selecting exact source spans and confirming by the user.
 # It never dispatches to an external model.
 # L3 synthesis jobs are dispatchable only through the shared worker, and still
@@ -130,24 +134,37 @@ async def preview(
         schema_version=SCHEMA_VERSION, model_fingerprint=recipient,
         redaction_policy=REDACTION_POLICY, mode=mode,
     )
-    # Freeze the exact redacted outbound payload and bind its digest into the
-    # fingerprint. Preview, grant and dispatch therefore cannot diverge (B2).
+    # Freeze the exact redacted outbound payload. The whole-set digest describes
+    # the user-visible evidence view; each Unit additionally binds the complete
+    # execution contract below (D1).
     from app.services.intelligence import outbound
 
-    payload_items = []
+    spec = operations.spec(operations.operation_for_level(level))
+    model_max = int((target or {}).get("max_output_tokens") or 600)
+    prompt_overhead = tokens.estimate_text_tokens(
+        spec.system_prompt
+    ) + tokens.estimate_text_tokens(json.dumps(spec.schema, ensure_ascii=False, sort_keys=True))
+
     span_text: dict[str, str] = {}
     for ref in verified:
         resolved = await source_refs.resolve(db, owner, ref, require_current=True)
-        text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
-        span_text[ref["input_id"]] = text
-        # render() applies redaction; pass the exact span text, not a pre-masked
-        # copy, so the digest matches the worker's dispatch-time rendering.
-        payload_items.append({"input_id": ref["input_id"], "id": ref["input_id"], "text": text})
-    rendered = outbound.render(
-        "extract", payload_items, schema={"type": "object"},
+        span_text[ref["input_id"]] = resolved["text"][
+            resolved["span_start"]:resolved["span_end"]
+        ]
+    whole_view = outbound.render(
+        spec.system_prompt,
+        [
+            {
+                "input_id": ref["input_id"],
+                "role": ref.get("role"),
+                "text": span_text[ref["input_id"]],
+            }
+            for ref in verified
+        ],
+        schema=spec.schema,
         redaction_policy=outbound.REDACTION_POLICY,
     )
-    payload_digest_value = rendered.digest
+    payload_digest_value = whole_view.evidence_digest
     segments = segmenter.segment(verified, max_refs=max_refs)
     segment_keys = [
         segmenter.coverage_key(
@@ -159,6 +176,23 @@ async def preview(
         for segment in segments
     ]
     covered = await _covered_keys(db, owner, segment_keys)
+    # Freeze each segment's evidence view and its real budget ceiling before
+    # selection, so the budget decides on the actual outbound size instead of a
+    # fixed 150-600 guess (D3).
+    prepared: list[dict] = []
+    for segment in segments:
+        items = [
+            {
+                "input_id": str(ref.get("input_id") or ""),
+                "role": ref.get("role"),
+                "text": span_text.get(str(ref.get("input_id") or ""), ""),
+            }
+            for ref in segment["refs"]
+        ]
+        input_upper = prompt_overhead + sum(
+            tokens.estimate_text_tokens(item["text"]) for item in items
+        ) + tokens.MESSAGE_OVERHEAD * len(items)
+        prepared.append({"items": items, "input_upper": input_upper})
     selected_keys: set[str] = set()
     eligible: list[str] = []
     omitted: list[dict] = []
@@ -178,45 +212,70 @@ async def preview(
         order = sorted(range(len(segments)), key=lambda index: index)
     for index in order:
         segment, key = segments[index], segment_keys[index]
+        view = prepared[index]
         segment["coverage_key"] = key
-        reserve = min(600, max(150, 120 * len(segment["refs"])))
-        segment["reserve_estimate"] = reserve
         segment["excluded"] = key in covered and mode == "incremental"
         segment["status"] = "covered" if segment["excluded"] else "eligible"
         segment["reason"] = "already_covered" if segment["excluded"] else None
         if segment["excluded"]:
             continue
         eligible.append(key)
-        if spent + reserve <= budget or (mode == "full" and not selected_keys):
+        # Output is capped by the model, the unit's remaining budget and never
+        # silently zero: an impossible ceiling is reported, not clamped.
+        budget_remaining = budget - spent - view["input_upper"]
+        out_upper = tokens.output_upper_bound(
+            model_max=model_max, budget_remaining=budget_remaining,
+        )
+        reserve = view["input_upper"] + out_upper
+        view["reserve"] = reserve
+        view["output_upper"] = out_upper
+        segment["reserve_estimate"] = reserve
+        if out_upper >= MIN_OUTPUT_TOKENS and spent + reserve <= budget:
             selected_keys.add(key)
             spent += reserve
             segment["status"] = "selected"
         else:
             segment["status"] = "not_processed_budget"
-            segment["reason"] = "budget_exhausted"
+            segment["reason"] = (
+                "output_ceiling_too_small" if out_upper < MIN_OUTPUT_TOKENS
+                else "budget_exhausted"
+            )
             omitted.append({
                 "coverage_key": key, "group_key": segment["group_key"],
-                "reason": "budget_exhausted", "reserve_estimate": reserve,
+                "reason": segment["reason"], "reserve_estimate": reserve,
             })
     selected = [key for key in segment_keys if key in selected_keys]
-    # Per-Unit outbound payload digests: each segment's exact redacted bytes are
-    # bound into the authorisation, giving L1/L2 the same content-level contract
-    # as L3 (one digest per Unit, in stable segment order). This is independent
-    # of the whole-set preview digest shown to the user.
+    # Per-Unit frozen digests: ``evidence_digest`` is the masked view the user
+    # reviews; ``outbound_digest`` binds the complete execution contract (the
+    # prompt, schema, versions, recipient and budget ceiling). Both are in
+    # stable segment order so position identifies the Unit unambiguously.
     unit_digests: list[str] = []
-    for segment in segments:
-        unit_items = []
-        for ref in segment["refs"]:
-            identifier = str(ref.get("input_id") or "")
-            unit_items.append({
-                "input_id": identifier, "id": identifier,
-                "text": span_text.get(identifier, ""),
-            })
-        unit_digests.append(outbound.render(
-            "extract", unit_items, schema={"type": "object"},
+    for index, segment in enumerate(segments):
+        view = prepared[index]
+        output_upper = view.get("output_upper", 0)
+        if output_upper == 0:
+            output_upper = tokens.output_upper_bound(
+                model_max=model_max, budget_remaining=max(0, budget - view["input_upper"]),
+            )
+        rendered_unit = outbound.render(
+            spec.system_prompt, view["items"], schema=spec.schema,
             redaction_policy=outbound.REDACTION_POLICY,
-        ).digest)
-        segment["payload_digest"] = unit_digests[-1]
+            operation=spec.name, prompt_version=spec.prompt_version,
+            schema_version=spec.schema_version, pipeline_version=spec.pipeline_version,
+            recipient=recipient, input_upper_bound=view["input_upper"],
+            output_upper_bound=output_upper,
+        )
+        view["reserve"] = view["input_upper"] + output_upper
+        view["output_upper"] = output_upper
+        segment["shown"] = rendered_unit.items
+        segment["evidence_digest"] = rendered_unit.evidence_digest
+        segment["outbound_digest"] = rendered_unit.outbound_digest
+        segment["input_upper_bound"] = view["input_upper"]
+        segment["output_upper_bound"] = output_upper
+        segment["reserve_upper_bound"] = view["reserve"]
+        segment["reserve_estimate"] = view["reserve"]
+        segment["payload_digest"] = rendered_unit.outbound_digest
+        unit_digests.append(rendered_unit.outbound_digest)
     # Authorization fingerprint: the complete send authority. It binds the
     # recipient, budget, exact source set AND every Unit's outbound digest.
     auth_fp = fp.authorization_fingerprint(
@@ -246,6 +305,8 @@ async def preview(
         "excluded": sorted(covered),
         "reserve_estimate": spent,
         "recipient": recipient,
+        "operation": spec.name,
+        "expires_in_seconds": int(JOB_TTL.total_seconds()),
         "model_fingerprint": recipient,  # legacy alias for older preview clients
         "budget": budget,
         "token_id": token_id,
@@ -334,7 +395,13 @@ async def _create_units(
             authorized_revision=revision,
             target_refs=refs, context_refs=[], context_hash=ck, coverage_key=ck,
             group_key=segment["group_key"],
-            reserve_estimate=segment.get("reserve_estimate", min(600, current["budget"])),
+            reserve_estimate=segment.get("reserve_estimate", 0),
+            # Frozen at authorisation; dispatch may never exceed this ceiling.
+            reserve_upper_bound=segment.get("reserve_upper_bound"),
+            evidence_digest=segment.get("evidence_digest"),
+            outbound_digest=segment.get("outbound_digest"),
+            input_upper_bound=segment.get("input_upper_bound"),
+            output_upper_bound=segment.get("output_upper_bound"),
             # Only selected, executable segments may be dispatched. Covered and
             # budget-omitted segments keep explicit terminal states for the UI.
             status=(
@@ -712,7 +779,9 @@ async def job_retry(db: AsyncSession, owner: str, job_id: str) -> dict:
     )
     if job is None:
         raise LookupError("找不到分析任务")
-    if job.execution_state not in ("completed", "completed_with_exceptions", "paused"):
+    if job.execution_state not in (
+        "completed", "completed_with_exceptions", "paused", "failed", "partial_failed",
+    ):
         raise AnalysisError("该状态不允许此操作")
     if job.authorization_expiry and _aware(job.authorization_expiry) <= _now():
         raise ReauthorizeRequired("原授权已过期，必须重新预览并确认")
@@ -724,15 +793,28 @@ async def job_retry(db: AsyncSession, owner: str, job_id: str) -> dict:
     ) or 0
     if spent >= job.budget:
         raise AnalysisError("预算已用尽，请重新授权")
+    # A ``unknown`` attempt may already have produced a charged call; retrying it
+    # silently would risk a duplicate fee. Only proven failures are re-queued,
+    # and unknown work must go through explicit re-authorisation (D3/D4).
     result = await db.execute(
         update(IntelligenceUnit)
         .where(
             IntelligenceUnit.job_id == job.id,
-            IntelligenceUnit.status.in_(("failed", "unknown", "insufficient_budget")),
+            IntelligenceUnit.status.in_(("failed", "insufficient_budget")),
         )
         .values(status="queued", lease_id=None, lease_until=None, fence="")
     )
     if not result.rowcount:
+        unknown = await db.scalar(
+            select(func.count()).where(
+                IntelligenceUnit.job_id == job.id,
+                IntelligenceUnit.status == "unknown",
+            )
+        ) or 0
+        if unknown:
+            raise AnalysisError(
+                "存在结果未知的片段，可能已产生费用；请重新预览并授权后再处理"
+            )
         raise AnalysisError("没有可重试的片段")
     # A plain retry stays under the SAME authorisation: it creates new Attempts
     # for the failed units, not a new manifest. Advancing job.revision here

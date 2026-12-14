@@ -93,6 +93,20 @@ export function listCapabilities(signal?: AbortSignal) {
   return personalArchiveRequest<Capability[]>(`${ROOT}/capabilities`, { signal });
 }
 
+export type PreviewSegment = {
+  coverage_key: string | null;
+  group_key: string | null;
+  status: string;
+  reason: string | null;
+  shown: { input_id: string; role?: string; text: string }[];
+  evidence_digest: string | null;
+  outbound_digest: string | null;
+  payload_digest: string | null;
+  input_upper_bound: number;
+  output_upper_bound: number;
+  reserve_upper_bound: number;
+};
+
 export type JobPreview = {
   fingerprint: string;
   level: string;
@@ -107,6 +121,11 @@ export type JobPreview = {
   selected: string[];
   omitted: { coverage_key: string; group_key: string; reason: string }[];
   excluded: string[];
+  recipient: string | null;
+  operation: string;
+  expires_in_seconds: number;
+  reserve_upper_bound: number;
+  segments: PreviewSegment[];
 };
 
 export type Job = {
@@ -244,6 +263,11 @@ export function prepareSynthesis(topicId: string) {
     topic_id: string; topic_label: string; fingerprint: string; recipient: string;
     budget: number; support_count: number; counter_count: number;
     findings: unknown[]; is_semantic_synthesis: boolean; note: string;
+    payload_digest?: string; evidence_digest?: string; evidence?: {
+      input_id: string; role?: string; text: string;
+    }[];
+    input_upper_bound?: number; output_upper_bound?: number;
+    reserve_upper_bound?: number; expires_in_seconds?: number;
   }>(`${ROOT}/synthesis/prepare`, { topic_id: topicId, level: "L3" });
 }
 

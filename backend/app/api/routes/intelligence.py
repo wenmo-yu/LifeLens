@@ -374,6 +374,27 @@ async def preview_job(
         eligible=result.get("eligible", []),
         selected=result.get("selected", []),
         omitted=result.get("omitted", []),
+        excluded=result.get("excluded", []),
+        recipient=result.get("recipient"),
+        operation=result.get("operation", "extract"),
+        expires_in_seconds=result.get("expires_in_seconds", 0),
+        reserve_upper_bound=result.get("reserve_estimate", 0),
+        segments=[
+            {
+                "coverage_key": segment.get("coverage_key"),
+                "group_key": segment.get("group_key"),
+                "status": segment.get("status", "eligible"),
+                "reason": segment.get("reason"),
+                "shown": segment.get("shown", []),
+                "evidence_digest": segment.get("evidence_digest"),
+                "outbound_digest": segment.get("outbound_digest"),
+                "payload_digest": segment.get("payload_digest"),
+                "input_upper_bound": segment.get("input_upper_bound", 0),
+                "output_upper_bound": segment.get("output_upper_bound", 0),
+                "reserve_upper_bound": segment.get("reserve_upper_bound", 0),
+            }
+            for segment in result.get("segments", [])
+        ],
     )
 
 

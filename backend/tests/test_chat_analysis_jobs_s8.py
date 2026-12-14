@@ -119,7 +119,9 @@ async def test_multi_session_job_has_one_authorisation_and_shared_budget(
         "time_zone": "Asia/Shanghai",
         "budget": 20_000,
         "include_undated": False,
-        "mode": "quick",
+        # The adapter now forwards the real mode and coverage keys include it,
+        # so a covered unit is only skipped under the SAME mode.
+        "mode": "incremental",
     }
     preview = await client.post(ROOT + "/analysis/jobs/preview", headers=auth, json=selection)
     assert preview.status_code == 200, preview.text
@@ -157,7 +159,9 @@ async def test_incremental_preview_skips_covered_messages(client, executor, monk
         "time_zone": "Asia/Shanghai",
         "budget": 20_000,
         "include_undated": False,
-        "mode": "quick",
+        # Coverage keys include the mode, and the adapter now forwards the real
+        # mode, so a covered unit is only skipped under the SAME mode.
+        "mode": "incremental",
     }
     preview = await client.post(ROOT + "/analysis/jobs/preview", headers=auth, json=selection)
     started = await client.post(

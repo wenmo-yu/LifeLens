@@ -186,6 +186,20 @@ function M2SynthesisPanel() {
   const [rows, setRows] = useState<Awaited<ReturnType<typeof listM2Synthesis>>["items"]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<Awaited<ReturnType<typeof prepareSynthesis>> | null>(null);
+  const authorizePlan = () => {
+    if (!plan) return;
+    setBusy(true); setError(""); setNotice("");
+    void createSynthesis(topicId, "L3", {
+      fingerprint: plan.fingerprint, requestKey: crypto.randomUUID(),
+    }).then((result) => {
+      setPlan(null);
+      setNotice(result.job_id ? "已创建授权综合任务，等待统一执行器处理。" : "该观察已存在。");
+      refresh();
+    }, (failure) => setError(describe(failure)))
+      .finally(() => setBusy(false));
+  };
   const refresh = () => {
     const controller = new AbortController();
     void listM2Synthesis(controller.signal).then((value) => setRows(value.items), () => {});
@@ -206,20 +220,10 @@ function M2SynthesisPanel() {
     <form className={styles.form} onSubmit={(event) => {
       event.preventDefault(); setError(""); setNotice("");
       if (level === "L3") {
-        // E1/D2: show the real bounded payload + recipient before authorising.
+        // D1: fetch the frozen manifest and show the masked evidence in-page;
+        // the user authorises exactly this content, not a count or a hash.
         void prepareSynthesis(topicId).then((plan) => {
-          const detail = `接收方 ${plan.recipient} · 预算 ${plan.budget} tokens · `
-            + `支持 ${plan.support_count} 条 / 反例 ${plan.counter_count} 条`;
-          if (!window.confirm(`即将把以下冻结证据交给模型综合：\n${detail}\n确认授权？`)) {
-            setNotice("已取消，没有资料外发。");
-            return;
-          }
-          void createSynthesis(topicId, "L3", {
-            fingerprint: plan.fingerprint, requestKey: crypto.randomUUID(),
-          }).then((result) => {
-            setNotice(result.job_id ? "已创建授权综合任务，等待统一执行器处理。" : "该观察已存在。");
-            refresh();
-          }, (failure) => setError(describe(failure)));
+          setPlan(plan);
         }, (failure) => setError(describe(failure)));
         return;
       }
@@ -237,6 +241,32 @@ function M2SynthesisPanel() {
       </select></label>
       <button type="submit" disabled={!topicId}>生成待审核观察</button>
     </form>
+    {plan && <div className={styles.extra} aria-label="L3 授权确认">
+      <p>
+        即将把下列冻结证据交给 <strong>{plan.recipient}</strong>：
+        预算上界 {plan.reserve_upper_bound ?? plan.budget} tokens
+        （输入 {(plan.input_upper_bound ?? 0)} + 输出 {(plan.output_upper_bound ?? 0)}），
+        支持 {plan.support_count} 条 / 反例 {plan.counter_count} 条
+        {(plan.expires_in_seconds ?? 0) > 0 ? `，授权 ${plan.expires_in_seconds}s 内有效` : ""}。
+      </p>
+      <ul className={styles.list}>
+        {(plan.evidence ?? []).map((item, index) => (
+          <li key={item.input_id ?? index}>
+            <span className={styles.muted}>{item.role ?? "support"}</span>
+            {" "}{item.text}
+          </li>
+        ))}
+        {!plan.evidence?.length && <li className={styles.muted}>
+          未返回可核对的遮盖正文，请升级后重新预览；未预览不发送。
+        </li>}
+      </ul>
+      <div className={styles.actions}>
+        <button type="button" disabled={busy} onClick={authorizePlan}>确认授权并创建任务</button>
+        <button type="button" className="secondary" onClick={() => {
+          setPlan(null); setNotice("已取消，没有资料外发。");
+        }}>取消</button>
+      </div>
+    </div>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <ul className={styles.list}>{rows.map((row) => <li key={row.id}>
@@ -594,9 +624,37 @@ function AnalysisTaskPanel() {
       <button type="button" disabled={busy || !input} onClick={() => void submit()}>确认授权并提交</button>
       <button type="button" className="secondary" onClick={refresh}>刷新任务</button>
     </div>
-    {previewData && <p role="status" className={styles.muted}>
-      覆盖 {previewData.selected.length}/{previewData.segment_count} 片段；因预算未处理 {previewData.omitted.length} 片段。
-    </p>}
+    {previewData && <div className={styles.extra}>
+      <p className={styles.muted}>
+        接收方 {previewData.recipient ?? "未配置"} · 预算上界
+        {" "}{previewData.reserve_upper_bound}/{previewData.budget} tokens · 授权
+        {" "}{previewData.expires_in_seconds}s 内有效
+      </p>
+      <ul className={styles.list} aria-label="外发内容预览">
+        {previewData.segments.map((segment, index) => (
+          <li key={segment.coverage_key ?? index}>
+            <strong>
+              {segment.status === "selected" ? "将发送"
+                : segment.status === "covered" ? "已覆盖，跳过" : "本次不发送"}
+            </strong>
+            {segment.status !== "selected" && segment.reason
+              ? `（${segment.reason === "budget_exhausted"
+                ? "预算不足" : segment.reason === "output_ceiling_too_small"
+                  ? "输出空间不足" : segment.reason}）`
+              : ""}
+            <ul>
+              {segment.shown.map((item) => (
+                <li key={item.input_id}>{item.text}</li>
+              ))}
+            </ul>
+            <span className={styles.muted}>
+              证据摘要 {(segment.evidence_digest ?? "").slice(0, 12)} · 外发上界
+              {" "}{segment.reserve_upper_bound} tokens
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <ul className={styles.list}>{jobs.map((job) => (
       <li key={job.id}>

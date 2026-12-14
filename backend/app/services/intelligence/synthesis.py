@@ -471,14 +471,16 @@ def synthesis_refs(manifest: dict) -> list[dict]:
 
 
 async def frozen_payload_view(
-    db: AsyncSession, owner: str, refs: list[dict],
-) -> tuple[list[dict], str]:
-    """The exact redacted items the worker will send, resolved under current gate.
+    db: AsyncSession, owner: str, refs: list[dict], *,
+    recipient: str, budget: int, model_max: int,
+) -> tuple[list[dict], object]:
+    """The exact redacted items the worker will send, plus the frozen render.
 
-    Preview shows this to the user; dispatch re-renders through the same
-    renderer and compares the digest. The frozen ref list is the authority.
+    The render uses the same operation spec and contract values (versions,
+    recipient, budget upper bounds) as dispatch, so ``outbound_digest`` is the
+    complete execution contract the user authorises (D1), not merely the items.
     """
-    from app.services.intelligence import outbound
+    from app.services.intelligence import operations, outbound, tokens
     from app.services.intelligence import source_refs as refs_api
 
     items: list[dict] = []
@@ -489,11 +491,26 @@ async def frozen_payload_view(
         # so the preview digest equals the worker's dispatch-time digest.
         items.append({
             "input_id": ref["input_id"], "id": ref["input_id"], "text": text,
+            "role": ref.get("role"),
         })
-    rendered = outbound.render(
-        SYSTEM_PROMPT, items, schema=SCHEMA, redaction_policy=outbound.REDACTION_POLICY,
+    handler = operations.spec(operations.SYNTHESIS_OPERATION)
+    base = outbound.render(
+        handler.system_prompt, items, schema=handler.schema,
+        redaction_policy=outbound.REDACTION_POLICY,
     )
-    return items, rendered.digest
+    input_upper = tokens.estimate_messages_tokens(base.messages, handler.schema)
+    output_upper = tokens.output_upper_bound(
+        model_max=model_max, budget_remaining=max(0, budget - input_upper),
+    )
+    rendered = outbound.render(
+        handler.system_prompt, items, schema=handler.schema,
+        redaction_policy=outbound.REDACTION_POLICY,
+        operation=handler.name, prompt_version=handler.prompt_version,
+        schema_version=handler.schema_version, pipeline_version=handler.pipeline_version,
+        recipient=recipient, input_upper_bound=input_upper,
+        output_upper_bound=output_upper,
+    )
+    return items, rendered, input_upper, output_upper
 
 
 async def authorization_preview(
@@ -518,9 +535,18 @@ async def authorization_preview(
         "support_count": len(manifest["support"]), "counter_count": len(manifest["counter"]),
         "findings": manifest["findings"], "is_semantic_synthesis": False,
         # The user authorises exactly the redacted items the worker will send.
-        # This is the same digest bound into the fingerprint and checked at
-        # dispatch; preview and grant cannot diverge.
+        # ``evidence`` is the masked, reviewable view; the digest binds the
+        # complete execution contract (D1).
         "payload": authority["payload"], "payload_digest": authority["payload_digest"],
+        "evidence": authority.get("evidence") or [],
+        "evidence_digest": authority.get("evidence_digest"),
+        "input_upper_bound": authority.get("input_upper_bound"),
+        "output_upper_bound": authority.get("output_upper_bound"),
+        "reserve_upper_bound": (
+            (authority.get("input_upper_bound") or 0)
+            + (authority.get("output_upper_bound") or 0)
+        ),
+        "expires_in_seconds": int(SYNTH_JOB_TTL.total_seconds()),
         "note": "只读授权预览；实际综合由统一任务队列在授权后执行。",
     }
 
@@ -548,8 +574,12 @@ async def build_authority(
     refs = synthesis_refs(manifest)
     if not refs:
         raise SynthesisError("没有可综合的精确证据")
-    payload, payload_digest_value = await frozen_payload_view(db, owner, refs)
     recipient = fp.model_fingerprint(target)
+    payload, rendered, input_upper, output_upper = await frozen_payload_view(
+        db, owner, refs, recipient=recipient, budget=budget,
+        model_max=int((target or {}).get("max_output_tokens") or 600),
+    )
+    payload_digest_value = rendered.outbound_digest
     deletion_epoch = await read_scope(db, owner, DELETION)
     manifest_view = {
         "topic_id": manifest["topic_id"], "topic_label": manifest["topic_label"],
@@ -570,6 +600,10 @@ async def build_authority(
         "recipient": recipient, "deletion_epoch": deletion_epoch,
         "payload": payload, "payload_digest": payload_digest_value,
         "fingerprint": fingerprint,
+        "evidence": rendered.items,
+        "evidence_digest": rendered.evidence_digest,
+        "input_upper_bound": input_upper,
+        "output_upper_bound": output_upper,
     }
 
 
@@ -633,7 +667,13 @@ async def reauthorize_job(
         id=str(uuid4()), job_id=job.id, user_id=owner, position=0,
         authorized_revision=job.revision, target_refs=authority["refs"],
         context_refs=[], context_hash=ck, coverage_key=ck,
-        reserve_estimate=min(600, budget), status="queued", fence="", created_at=now,
+        reserve_estimate=authority["input_upper_bound"] + authority["output_upper_bound"],
+        reserve_upper_bound=authority["input_upper_bound"] + authority["output_upper_bound"],
+        evidence_digest=authority["evidence_digest"],
+        outbound_digest=authority["payload_digest"],
+        input_upper_bound=authority["input_upper_bound"],
+        output_upper_bound=authority["output_upper_bound"],
+        status="queued", fence="", created_at=now,
     ))
     await db.flush()
     return {"id": job.id, "revision": job.revision,
@@ -710,7 +750,13 @@ async def prepare_job(
     db.add(IntelligenceUnit(
         id=str(uuid4()), job_id=job.id, user_id=owner, position=0,
         authorized_revision=1, target_refs=refs, context_refs=[],
-        context_hash=ck, coverage_key=ck, reserve_estimate=min(600, budget),
+        context_hash=ck, coverage_key=ck,
+        reserve_estimate=authority["input_upper_bound"] + authority["output_upper_bound"],
+        reserve_upper_bound=authority["input_upper_bound"] + authority["output_upper_bound"],
+        evidence_digest=authority["evidence_digest"],
+        outbound_digest=authority["payload_digest"],
+        input_upper_bound=authority["input_upper_bound"],
+        output_upper_bound=authority["output_upper_bound"],
         status="queued", fence="", created_at=now,
     ))
     await db.flush()
