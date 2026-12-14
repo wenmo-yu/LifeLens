@@ -153,6 +153,13 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
     summary["findings_invalidated"] = await _invalidate_grouped(
         db, change.owner, grouped, change.reason or "来源已撤回"
     )
+    # Privacy erase, unlike unlink/correct: purge statement bodies whose only
+    # support was erased. Independent claims and other-supported cognition stay.
+    summary["finding_bodies_erased"] = 0
+    for kind, ids in grouped.items():
+        summary["finding_bodies_erased"] += await finding_service.erase_finding_bodies(
+            db, change.owner, kind, ids
+        )
     await dependency.invalidate(
         db, change.owner, change.kind, change.source_id, change.reason or "来源已撤回"
     )

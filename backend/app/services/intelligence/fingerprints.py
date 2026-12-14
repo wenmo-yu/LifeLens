@@ -58,7 +58,14 @@ def authorization_fingerprint(
     schema_version: str,
     deletion_epoch: int,
     mode: str = "incremental",
+    payload_digest: str | None = None,
 ) -> str:
+    """Bind the full send authority, including the exact outbound payload.
+
+    ``payload_digest`` is optional only for legacy callers; every current
+    preview/grant/dispatch path supplies the digest of the actual redacted
+    payload so authorisation cannot diverge from what is sent.
+    """
     """Bind the full authorisation scope. Any changed field invalidates dispatch."""
     return _digest({
         "owner": owner,
@@ -81,4 +88,5 @@ def authorization_fingerprint(
         "schema": schema_version,
         "deletion_epoch": deletion_epoch,
         "mode": mode,
+        "payload_digest": payload_digest,
     })

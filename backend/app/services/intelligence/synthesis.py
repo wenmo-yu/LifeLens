@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm.provider import ModelUnavailable, json_messages
@@ -485,9 +485,10 @@ async def frozen_payload_view(
     for ref in refs:
         resolved = await refs_api.resolve(db, owner, ref, require_current=True)
         text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
-        shown, _ = outbound.redact(text)
+        # render() applies the redaction policy; pass the exact authorised span
+        # so the preview digest equals the worker's dispatch-time digest.
         items.append({
-            "input_id": ref["input_id"], "id": ref["input_id"], "text": shown,
+            "input_id": ref["input_id"], "id": ref["input_id"], "text": text,
         })
     rendered = outbound.render(
         SYSTEM_PROMPT, items, schema=SCHEMA, redaction_policy=outbound.REDACTION_POLICY,
@@ -505,6 +506,35 @@ async def authorization_preview(
     No model call and no write. The returned fingerprint is what the user must
     echo in POST /synthesis to explicitly authorise this exact payload.
     """
+    authority = await build_authority(
+        db, owner, topic_id, target=target, report=report,
+        budget=budget, token_id=token_id,
+    )
+    manifest = authority["manifest"]
+    return {
+        "topic_id": topic_id, "topic_label": authority["manifest_view"]["topic_label"],
+        "fingerprint": authority["fingerprint"], "recipient": authority["recipient"],
+        "budget": budget,
+        "support_count": len(manifest["support"]), "counter_count": len(manifest["counter"]),
+        "findings": manifest["findings"], "is_semantic_synthesis": False,
+        # The user authorises exactly the redacted items the worker will send.
+        # This is the same digest bound into the fingerprint and checked at
+        # dispatch; preview and grant cannot diverge.
+        "payload": authority["payload"], "payload_digest": authority["payload_digest"],
+        "note": "只读授权预览；实际综合由统一任务队列在授权后执行。",
+    }
+
+
+async def build_authority(
+    db: AsyncSession, owner: str, topic_id: str, *, target: dict,
+    report: dict | None = None, budget: int = SYNTH_BUDGET_DEFAULT,
+    token_id: str | None = None,
+) -> dict:
+    """Build the frozen L3 authority shared by first grant and re-authorisation.
+
+    One function yields the manifest, exact refs, payload digest and fingerprint
+    so both operations bind the identical payload/scope contract.
+    """
     from app.runtime.store import DELETION, read_scope
     from app.services.intelligence import fingerprints as fp
 
@@ -512,26 +542,102 @@ async def authorization_preview(
         require_capability(target, "L3", report=report)
     except CapabilityError as exc:
         raise SynthesisError(str(exc)) from exc
+    if not 500 <= budget <= 100_000:
+        raise SynthesisError("预算超出允许范围")
     manifest = await build_manifest(db, owner, topic_id)
     refs = synthesis_refs(manifest)
+    if not refs:
+        raise SynthesisError("没有可综合的精确证据")
     payload, payload_digest_value = await frozen_payload_view(db, owner, refs)
     recipient = fp.model_fingerprint(target)
+    deletion_epoch = await read_scope(db, owner, DELETION)
+    manifest_view = {
+        "topic_id": manifest["topic_id"], "topic_label": manifest["topic_label"],
+        "findings": manifest["findings"],
+        "support_ids": [_manifest_ref_key(item) for item in manifest["support"]],
+        "counter_ids": [_manifest_ref_key(item) for item in manifest["counter"]],
+        "independent": manifest["independent"],
+    }
     fingerprint = fp.authorization_fingerprint(
         owner, target_refs=refs, purpose="self", budget=budget, level="L3",
         token_id=token_id, recipient=recipient, pipeline_version=SYNTH_PIPELINE,
         prompt_version=SYNTH_PROMPT_VERSION, schema_version=SYNTH_SCHEMA_VERSION,
-        deletion_epoch=await read_scope(db, owner, DELETION), mode="synthesis",
+        deletion_epoch=deletion_epoch, mode="synthesis",
+        payload_digest=payload_digest_value,
     )
     return {
-        "topic_id": topic_id, "topic_label": manifest["topic_label"],
-        "fingerprint": fingerprint, "recipient": recipient, "budget": budget,
-        "support_count": len(manifest["support"]), "counter_count": len(manifest["counter"]),
-        "findings": manifest["findings"], "is_semantic_synthesis": False,
-        # The user authorises exactly the redacted items the worker will send.
-        # Dispatch re-renders through the same renderer and checks this digest.
+        "refs": refs, "manifest": manifest, "manifest_view": manifest_view,
+        "recipient": recipient, "deletion_epoch": deletion_epoch,
         "payload": payload, "payload_digest": payload_digest_value,
-        "note": "只读授权预览；实际综合由统一任务队列在授权后执行。",
+        "fingerprint": fingerprint,
     }
+
+
+async def reauthorize_job(
+    db: AsyncSession, owner: str, job, *, target: dict, fingerprint: str,
+    budget: int, token_id: str | None = None, report: dict | None = None,
+) -> dict:
+    """Re-authorise an L3 synthesis job under a fresh frozen manifest."""
+    from app.models.intelligence_job import IntelligenceUnit
+    from app.services.intelligence import segment as segmenter
+
+    if job.operation != "synthesis" or job.level != "L3":
+        raise SynthesisError("该任务不是 L3 综合任务")
+    topic_id = (job.selection or {}).get("topic_id")
+    if not topic_id:
+        raise SynthesisError("任务缺少综合主题，无法重新授权")
+    authority = await build_authority(
+        db, owner, topic_id, target=target, report=report,
+        budget=budget, token_id=token_id,
+    )
+    if authority["fingerprint"] != fingerprint:
+        raise SynthesisError("资料、接收方或预算已变化，请重新预览并确认")
+    now = datetime.now(UTC)
+    job.token_id = token_id
+    job.authorization_fingerprint = authority["fingerprint"]
+    job.fingerprint = authority["fingerprint"]
+    job.target_fingerprint = authority["recipient"]
+    # Keep the L3-specific manifest/digest; do not replace the whole snapshot.
+    job.target_snapshot = {
+        "target_refs": authority["refs"],
+        "synthesis": authority["manifest_view"],
+        "manifest_hash": authority["manifest"]["manifest_hash"],
+        "payload_digest": authority["payload_digest"],
+    }
+    job.selection = {**(job.selection or {}), "topic_id": topic_id, "mode": "synthesis"}
+    job.purpose, job.level, job.budget = "self", "L3", budget
+    job.deletion_epoch = authority["deletion_epoch"]
+    job.authorization_expiry = now + SYNTH_JOB_TTL
+    job.execution_state = "queued"
+    job.revision += 1
+    job.review_state, job.billing_state = "none", "available"
+    await db.execute(
+        update(IntelligenceUnit)
+        .where(
+            IntelligenceUnit.job_id == job.id,
+            IntelligenceUnit.authorized_revision < job.revision,
+            IntelligenceUnit.status.in_((
+                "queued", "paused", "expired", "needs_reauthorize", "leased",
+            )),
+        )
+        .values(status="superseded", lease_id=None, lease_until=None, fence="")
+    )
+    ck = segmenter.coverage_key(
+        owner, target_refs=authority["refs"], context_refs=[], level="L3",
+        purpose="self", pipeline_version=SYNTH_PIPELINE,
+        prompt_version=SYNTH_PROMPT_VERSION, schema_version=SYNTH_SCHEMA_VERSION,
+        model_fingerprint=authority["recipient"],
+        redaction_policy=SYNTH_REDACTION, mode="synthesis",
+    )
+    db.add(IntelligenceUnit(
+        id=str(uuid4()), job_id=job.id, user_id=owner, position=0,
+        authorized_revision=job.revision, target_refs=authority["refs"],
+        context_refs=[], context_hash=ck, coverage_key=ck,
+        reserve_estimate=min(600, budget), status="queued", fence="", created_at=now,
+    ))
+    await db.flush()
+    return {"id": job.id, "revision": job.revision,
+            "fingerprint": job.authorization_fingerprint}
 
 
 async def prepare_job(
@@ -548,38 +654,21 @@ async def prepare_job(
     from uuid import uuid4
 
     from app.models.intelligence_job import IntelligenceJob, IntelligenceUnit
-    from app.runtime.store import DELETION, check_write_scope, read_scope
-    from app.services.intelligence import fingerprints as fp
+    from app.runtime.store import check_write_scope
     from app.services.intelligence import segment as segmenter
 
     await check_write_scope(db, owner)
-    try:
-        require_capability(target, "L3", report=report)
-    except CapabilityError as exc:
-        raise SynthesisError(str(exc)) from exc
-    if not 500 <= budget <= 100_000:
-        raise SynthesisError("预算超出允许范围")
-
-    manifest = await build_manifest(db, owner, topic_id)
-    refs = synthesis_refs(manifest)
-    if not refs:
-        raise SynthesisError("没有可综合的精确证据")
-    _, payload_digest_value = await frozen_payload_view(db, owner, refs)
-    recipient = fp.model_fingerprint(target)
-    deletion_epoch = await read_scope(db, owner, DELETION)
-    manifest_view = {
-        "topic_id": manifest["topic_id"], "topic_label": manifest["topic_label"],
-        "findings": manifest["findings"],
-        "support_ids": [_manifest_ref_key(item) for item in manifest["support"]],
-        "counter_ids": [_manifest_ref_key(item) for item in manifest["counter"]],
-        "independent": manifest["independent"],
-    }
-    auth_fp = fp.authorization_fingerprint(
-        owner, target_refs=refs, purpose="self", budget=budget, level="L3",
-        token_id=token_id, recipient=recipient, pipeline_version=SYNTH_PIPELINE,
-        prompt_version=SYNTH_PROMPT_VERSION, schema_version=SYNTH_SCHEMA_VERSION,
-        deletion_epoch=deletion_epoch, mode="synthesis",
+    authority = await build_authority(
+        db, owner, topic_id, target=target, report=report,
+        budget=budget, token_id=token_id,
     )
+    refs = authority["refs"]
+    manifest = authority["manifest"]
+    manifest_view = authority["manifest_view"]
+    recipient = authority["recipient"]
+    deletion_epoch = authority["deletion_epoch"]
+    payload_digest_value = authority["payload_digest"]
+    auth_fp = authority["fingerprint"]
     if expected_fingerprint is not None and expected_fingerprint != auth_fp:
         raise SynthesisError("授权预览已变化，请重新预览并授权")
     now = datetime.now(UTC)

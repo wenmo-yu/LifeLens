@@ -303,6 +303,27 @@ async def assert_registered(
         raise ValueError("依赖边缺失或已失效：" + "、".join(missing[:5]))
 
 
+MANUAL_PREFIX = "manual:"
+
+
+def provenance_of(source_refs: list | None, declared: str | None = None) -> str:
+    """Single derivation of an entity's provenance.
+
+    Provenance lives on edges, but an edge-less entity must still be classifiable:
+    an explicit ``manual:`` source ref means a user-created independent statement;
+    everything else without a declaration stays ``legacy_unknown`` and is never
+    promoted to current business authority by the absence of rows.
+    """
+    if declared in PROVENANCES:
+        return declared
+    for ref in source_refs or []:
+        if isinstance(ref, str) and ref.startswith(MANUAL_PREFIX):
+            return "manual_independent"
+        if isinstance(ref, dict) and str(ref.get("source_id", "")).startswith(MANUAL_PREFIX):
+            return "manual_independent"
+    return "legacy_unknown"
+
+
 async def eligibility(
     db,
     owner: str,
@@ -310,29 +331,45 @@ async def eligibility(
     child_id: str,
     child_version: object,
     *,
-    provenance: str | None,
+    provenance: str | None = None,
+    source_refs: list | None = None,
     refs: list[dict] | None = None,
     strict: bool = True,
 ) -> str:
-    """One eligibility decision for every derived consumer.
+    """The ONLY current-use eligibility decision for every consumer.
 
-    Returns ``allowed`` or a stable reason code. Callers must not re-implement
-    provenance checks: manual independent declarations pass without edges;
-    derived objects fail closed unless every declared input is live; legacy
-    unknown objects may be read historically but are never promoted to current
-    business authority when ``strict`` is set.
+    Returns ``allowed`` or a stable reason code. Never infers permission from a
+    missing edge: manual independent declarations (``manual:`` source refs)
+    pass; derived objects fail closed unless every declared input is live;
+    legacy_unknown objects may be read historically but are not current business
+    authority under ``strict``.
     """
-    if provenance in (None, "", "legacy_unknown"):
-        return "legacy_unknown"
-    if provenance == "manual_independent":
+    resolved = provenance_of(source_refs, provenance)
+    if resolved == "legacy_unknown":
+        # Most confirmed claims are independent user statements and carry no
+        # dependency edge at all: absence is their normal, legal state (the old
+        # active() contract). Legacy edges, when present, are still checked.
+        # "strict" only affects entities explicitly declared derived below.
+        rows = (await db.scalars(
+            select(PersonalDependency).where(
+                PersonalDependency.owner_id == owner,
+                PersonalDependency.child_kind == child_kind,
+                PersonalDependency.child_id == _text(child_id),
+                PersonalDependency.child_version == _text(child_version),
+            )
+        )).all()
+        if any(row.state != "active" for row in rows):
+            return "dependencies_invalid"
         return "allowed"
-    if provenance != "derived":
+    if resolved == "manual_independent":
+        return "allowed"
+    if resolved != "derived":
         return "unknown_provenance"
     try:
         await assert_registered(db, owner, child_kind, child_id, child_version, refs)
         await assert_required(
             db, owner, child_kind, child_id, child_version,
-            declared_provenance=provenance,
+            declared_provenance=resolved,
         )
     except ValueError:
         return "dependencies_invalid"

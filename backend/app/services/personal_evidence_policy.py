@@ -70,7 +70,16 @@ async def resolve_ref(db, owner: str, ref: EvidenceRef, use: EvidenceUse) -> dic
             return _result(source, use.action, False, "purpose_not_allowed", "")
         if use.action == "export" and use.purpose != "export":
             return _result(source, use.action, False, "export_requires_purpose", "")
-        if not await dependency.active(
+        # Derived cognition (claim/finding) must pass the single eligibility
+        # gate; raw sources have no derivation edges of their own.
+        if source["kind"] == "claim":
+            if await dependency.eligibility(
+                db, owner, source["kind"], source["source_id"],
+                source.get("source_version"),
+                source_refs=source.get("source_refs"),
+            ) != "allowed":
+                return _result(source, use.action, False, "dependency_invalid", "")
+        elif not await dependency.active(
             db, owner, source["kind"], source["source_id"],
             child_version=source.get("source_version"),
         ):
