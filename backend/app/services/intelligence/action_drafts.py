@@ -170,6 +170,15 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         request_key=data.request_key, week_start=data.week_start,
         goal_ids=data.goal_ids, actions=data.actions, revisions=data.revisions,
     ))
+    # K28: a replayed request_key must describe the SAME manifest; never
+    # overwrite an existing draft's authority with a different selection.
+    existing_plan = await db.get(PersonalPlan, plan.id, populate_existing=True)
+    prior_advice = (existing_plan.input_revision_set or {}).get("advice") or {}
+    if prior_advice and (
+        prior_advice.get("manifest_fingerprint") != data.manifest_fingerprint
+        or prior_advice.get("manifest") != frozen["manifest"]
+    ):
+        raise ActionAdoptionError("本次请求已用于其他授权上下文，请使用新的请求键")
     # D3: register dependencies for EVERY input in the frozen manifest, not only
     # claims. A goal/decision/career/ledger input that later changes must also
     # put this draft into needs-review and block new activation.

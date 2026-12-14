@@ -74,12 +74,25 @@ async def _covered_keys(db: AsyncSession, owner: str, keys: list[str]) -> set[st
     return set(rows.all())
 
 
-async def _verify_refs(db, owner: str, refs: list[dict]) -> list[dict]:
+async def _verify_refs(
+    db, owner: str, refs: list[dict], *, purpose: str = "self", recipient: str | None = None,
+) -> list[dict]:
+    """Resolve exact spans AND pass the single evidence read gate (K21)."""
+    from app.services import personal_evidence_policy as policy
+
     verified = []
     for ref in refs:
         if ref.get("subject") != "self":
             raise AnalysisError("只有本人证据可以进入分析")
         resolved = await source_refs.resolve(db, owner, ref)
+        gate = await policy.gate_model_evidence(
+            db, owner, resolved, action="model_context",
+            purpose=purpose, recipient=recipient,
+        )
+        if not gate.get("allowed"):
+            raise AnalysisError(
+                "证据不符合模型使用授权：" + str(gate.get("reason_code") or "not_allowed")
+            )
         verified.append({
             "input_id": str(ref.get("input_id") or len(verified)),
             "origin_hint": ref.get("origin_hint"),
@@ -122,10 +135,12 @@ async def preview(
     capability.require_capability(target or {}, level, report=report)
     if not 500 <= budget <= 100_000:
         raise AnalysisError("预算超出允许范围")
-    verified = await _verify_refs(db, owner, refs)
+    recipient = fp.model_fingerprint(target)
+    verified = await _verify_refs(
+        db, owner, refs, purpose=purpose, recipient=recipient,
+    )
     if not verified:
         raise AnalysisError("没有可分析的本人证据")
-    recipient = fp.model_fingerprint(target)
     deletion_epoch = await read_scope(db, owner, DELETION)
     # Coverage key: material + model + policy, WITHOUT budget/authorization.
     coverage = segmenter.coverage_key(
@@ -334,6 +349,16 @@ async def authorize(
         )
     )
     if existing is not None:
+        # K28: the same request_key may only replay the SAME authorisation.
+        # Reusing it for a different manifest must not return the old job.
+        if (
+            existing.authorization_fingerprint
+            != preview_data.get("authorization_fingerprint")
+            or existing.level != preview_data.get("level")
+            or existing.purpose != preview_data.get("purpose")
+            or existing.budget != preview_data.get("budget")
+        ):
+            raise AnalysisError("该请求键已用于不同的分析授权，请使用新的请求键")
         return _job_view(existing)
     current = preview_data
     now = _now()
@@ -472,6 +497,8 @@ async def verify_dispatch_live(
     verdict = verify_dispatch(owner, job, live_target)
     if verdict is not None:
         return verdict
+    from app.services import personal_evidence_policy as policy
+
     if live_target is None:
         return "model_unavailable"
     try:
@@ -484,6 +511,7 @@ async def verify_dispatch_live(
             return "authorization_token_revoked"
     if await read_scope(db, owner, DELETION) != job.deletion_epoch:
         return "account_changed"
+    live_recipient = fp.model_fingerprint(live_target)
     for ref in (job.target_snapshot or {}).get("target_refs") or []:
         try:
             resolved = await source_refs.resolve(db, owner, ref)
@@ -497,6 +525,15 @@ async def verify_dispatch_live(
             or resolved["span_end"] != ref.get("span_end")
         ):
             return "source_changed"
+        # K21: the same unified evidence read gate as every other consumer,
+        # evaluated against the live target and the job's stated purpose.
+        gate = await policy.gate_model_evidence(
+            db, owner, resolved, action="model_context",
+            purpose=job.purpose, recipient=live_recipient,
+        )
+        if not gate.get("allowed"):
+            code = str(gate.get("reason_code") or "not_allowed")
+            return f"evidence_{code}"
     return None
 
 

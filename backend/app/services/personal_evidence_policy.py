@@ -118,5 +118,55 @@ def _reference(ref: EvidenceRef) -> str:
     return f"{base}:{identifier}"
 
 
+def _policy_ref(resolved: dict) -> EvidenceRef:
+    """Build the policy's typed ref from an already-resolved canonical source.
+
+    ``source_refs`` identifies import items by their message id while the
+    registry addresses them as ``batch:identity``; the origin hint carries that
+    pair, so the same exact source is addressed without a second lookup shape.
+    """
+    kind = str(resolved.get("kind") or "")
+    source_id = str(resolved.get("source_id") or "")
+    if kind == "import_item":
+        hint = str(resolved.get("origin_hint") or "")
+        parts = hint.split(":")
+        if len(parts) >= 3 and parts[0] == "import":
+            source_id = f"{parts[1]}:{parts[2]}"
+    return EvidenceRef(
+        kind=kind,
+        source_id=source_id,
+        source_version=str(resolved.get("source_version") or "1"),
+        span_start=resolved.get("span_start"),
+        span_end=resolved.get("span_end"),
+        span_hash=resolved.get("span_hash"),
+        subject=resolved.get("subject") if resolved.get("subject") in
+        ("self", "other", "unknown") else "unknown",
+        identity_revision=resolved.get("identity_revision"),
+    )
+
+
+async def gate_model_evidence(
+    db,
+    owner: str,
+    resolved: dict,
+    *,
+    action: str = "model_context",
+    purpose: str | None = None,
+    recipient: str | None = None,
+) -> dict:
+    """Route an exact resolved source by the SAME read gate as every consumer.
+
+    Analysis preview, dispatch re-verification and L3 synthesis use this so the
+    model-egress path is the unified evidence policy (K21), never a parallel
+    resolver that skips subject/history/authorisation rules.
+    """
+    use = EvidenceUse(
+        action=action,
+        purpose=purpose if purpose in ("self", "planning", "export") else None,
+        recipient_fingerprint=recipient,
+    )
+    return await resolve_ref(db, owner, _policy_ref(resolved), use)
+
+
 def disabled_result(reason: str) -> dict:
     return _result({}, "local_view", False, reason, "")

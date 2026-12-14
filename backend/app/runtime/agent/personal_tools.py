@@ -340,17 +340,54 @@ def agent_target() -> dict:
     return {"provider": provider, "model": model, "endpoint": endpoint}
 
 
-def _manifest_refs(selection: dict) -> list[dict]:
-    """Exact, ordered refs in the authorization scope; never inferred from a query."""
+def _manifest_refs(selection: dict, snapshot: dict | None = None) -> list[dict]:
+    """Exact, ordered refs in the authorization scope; never inferred from a query.
+
+    K22: every entity kind carries the REAL snapshot version (record revision,
+    goal/decision revision, dossier revision, ledger revision), not ``None``.
+    An authorization therefore names exact versions and later changes retire it.
+    """
     versions = selection.get("claim_versions") or {}
+    snapshot = snapshot or {}
+
+    def _versions(section: str, key: str = "revision") -> dict[str, str]:
+        return {
+            str(item.get("id")): str(item.get(key))
+            for item in (snapshot.get(section) or [])
+            if isinstance(item, dict) and item.get("id") is not None
+            and item.get(key) is not None
+        }
+
+    entity_versions = {
+        "record": _versions("records"),
+        "goal": _versions("goals"),
+        "decision": _versions("decisions"),
+        "claim": {
+            str(item.get("id")): str(item.get("version_revision"))
+            for item in (snapshot.get("claims") or [])
+            if isinstance(item, dict) and item.get("id") is not None
+            and item.get("version_revision") is not None
+        },
+    }
+    career_revision = snapshot.get("revision")
+    ledger_revision = (snapshot.get("ledger") or {}).get("revision")
     refs = []
     for kind, field in SELECTION_FIELDS.items():
         for identifier in sorted(selection.get(field, [])):
             key = str(identifier)
-            version = str(versions[key]) if kind == "claim" and key in versions else None
+            version: str | None = None
+            if kind == "claim" and key in versions:
+                version = str(versions[key])
+            elif kind in entity_versions and key in entity_versions[kind]:
+                version = entity_versions[kind][key]
+            elif kind == "career" and career_revision is not None:
+                version = str(career_revision)
             refs.append({"kind": kind, "id": key, "version": version})
     if selection.get("ledger_week") is not None:
-        refs.append({"kind": "ledger", "id": str(selection["ledger_week"]), "version": None})
+        refs.append({
+            "kind": "ledger", "id": str(selection["ledger_week"]),
+            "version": str(ledger_revision) if ledger_revision is not None else None,
+        })
     return refs
 
 
@@ -366,7 +403,7 @@ async def preview_selection(db, owner: str, selection: dict) -> dict:
         "source_types": sorted(set(selection.get("source_types", []))),
         "claim_versions": selection.get("claim_versions", {}),
     }
-    refs = _manifest_refs(selection)
+    refs = _manifest_refs(selection, snapshot)
     snapshot_digest = hashlib.sha256(json.dumps(
         snapshot, ensure_ascii=False, sort_keys=True, default=str,
     ).encode("utf-8")).hexdigest()
