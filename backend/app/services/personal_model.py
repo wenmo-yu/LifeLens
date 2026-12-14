@@ -1172,11 +1172,22 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
         })
     stored_plan = await db.get(PersonalPlan, draft.id, populate_existing=True)
     if stored_plan is not None:
+        prior = stored_plan.input_revision_set or {}
+        # K02: never clobber authority that a content edit already inherited.
+        # Keep the stable evidence_version; merge new business constraints into
+        # the existing evidence set instead of replacing it wholesale.
+        existing_refs = list(prior.get("evidence_refs") or [])
+        merged: dict[tuple, dict] = {}
+        for item in [*existing_refs, *inputs]:
+            merged[(item.get("kind"), item.get("source_id"), item.get("source_version"))] = item
+        merged_refs = list(merged.values())
         stored_plan.input_revision_set = {
-            **(stored_plan.input_revision_set or {}),
-            "evidence_refs": inputs,
-            "provenance": "derived" if inputs else "manual_independent",
-            "evidence_version": "1",
+            **prior,
+            "evidence_refs": merged_refs,
+            "provenance": (
+                "derived" if merged_refs else prior.get("provenance", "manual_independent")
+            ),
+            "evidence_version": prior.get("evidence_version", "1"),
             "advice": {
                 "manifest_fingerprint": task.authorization.get("fingerprint"),
                 "statement": "模型方案采纳为可编辑草稿",
@@ -1185,9 +1196,24 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
             },
         }
     task.status = "applied"
+    # K14: persist a body-free generation receipt BEFORE clearing saved_result,
+    # so later verification still has the exact run/fingerprint/evidence.
+    saved = task.authorization.get("saved_result")
+    receipt = None
+    if isinstance(saved, dict):
+        receipt = {
+            "task_id": task.id,
+            "operation": task.operation,
+            "fingerprint": task.authorization.get("fingerprint"),
+            "evidence_refs": saved.get("evidence_refs") or inputs,
+            "suggestion_revision": saved.get("suggestion_revision"),
+        }
     task.authorization = {
         key: value for key, value in task.authorization.items() if key != "saved_result"
-    } | {"applied_option": data.option, "applied_plan": draft.id}
+    } | {
+        "applied_option": data.option, "applied_plan": draft.id,
+        "generation_receipt": receipt,
+    }
     await db.commit()
     return draft
 

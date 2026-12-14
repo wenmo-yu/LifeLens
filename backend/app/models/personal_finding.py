@@ -87,6 +87,8 @@ class PersonalFindingVersion(Base):
     status_snapshot: Mapped[str] = mapped_column(String(24), default="needs_review")
     statement_hash: Mapped[str] = mapped_column(String(64))
     rejected: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Server-assigned authority of this Finding version; NULL = legacy row.
+    provenance: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
 
 class FindingCitation(Base):

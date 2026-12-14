@@ -89,6 +89,7 @@ def _view(row: PersonalClaim, version: PersonalClaimVersion) -> ClaimRead:
         privacy_scope=row.privacy_scope,  # type: ignore[arg-type]
         allowed_purposes=row.allowed_purposes,
         excerpt=version.context_excerpt,
+        provenance=version.provenance,
     )
 
 
@@ -98,6 +99,22 @@ def _as_dict(payload: object) -> dict[str, object]:
     if isinstance(payload, dict):
         return payload
     raise ClaimError("陈述内容格式无效")
+
+
+def _claim_provenance(refs: list) -> str:
+    """Server-side authority for a manually created Claim fragment.
+
+    A ``finding:`` ref is a projection from AI cognition: model_derived, and the
+    strict eligibility path applies. Any other entry through ``create_claim`` is
+    a user-authored statement (manual_independent). Its source refs still drive
+    exact correction/erasure propagation via SourceChange, independent of this
+    label. Truly derived producers (Finding confirmation, model adoption) go
+    through ``upsert_from_finding`` and are labelled model_derived there.
+    """
+    texts = [str(ref) for ref in refs if isinstance(ref, str)]
+    if any(text.startswith("finding:") for text in texts):
+        return "model_derived"
+    return "manual_independent"
 
 
 async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> None:
@@ -155,7 +172,10 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
             finding = await session.get(PersonalFinding, source_id)
             if (
                 finding is not None and finding.user_id == user_id
-                and finding.status in ("confirmed", "needs_revalidation")
+                # K05: a needs_revalidation finding is NOT current authority; a
+                # claim cannot be confirmed against cognition that is pending
+                # re-check. Only a truly confirmed finding validates a ref.
+                and finding.status == "confirmed"
             ):
                 continue
         if kind == "chat-insight" and source_id and (not version or version.isdecimal()):
@@ -296,6 +316,7 @@ async def create_claim(
         source_refs=refs,
         supersedes_id=None,
         context_excerpt=_excerpt(value),
+        provenance=_claim_provenance(refs),
     )
     session.add(version)
     return _view(row, version)
@@ -379,6 +400,8 @@ async def _supersede(
             .limit(1)
         )
         revision = max(claim.revision, latest or 0)
+        from app.services import personal_dependency as _dependency
+
         for valid_from, valid_to in preserved:
             revision += 1
             session.add(
@@ -398,7 +421,12 @@ async def _supersede(
                     source_refs=version.source_refs,
                     supersedes_id=claim.id,
                     context_excerpt=version.context_excerpt,
+                    provenance=version.provenance,
                 )
+            )
+            # K04: keep the preserved interval's legal inputs on its new version.
+            await _dependency.clone_edges(
+                session, user_id, "claim", claim.id, version.revision, revision,
             )
         claim.revision = revision
 
@@ -584,6 +612,7 @@ async def selected_claims(
         source_refs = getattr(item, "source_refs", None) or []
         if await dependency.eligibility(
             session, user_id, "claim", item.id, item.version_revision,
+            persisted_provenance=getattr(item, "provenance", None),
             source_refs=source_refs,
         ) != "allowed":
             raise LookupError("该陈述的来源依据已失效，请重新核对")
@@ -675,8 +704,18 @@ async def decide_claim(
             row.id if decision == "confirm" and current.approval_status == "confirmed" else None
         ),
         context_excerpt=current.context_excerpt,
+        provenance=current.provenance,
     )
     session.add(version)
+    if decision == "confirm":
+        # K04: the re-confirmed version inherits the exact legal inputs of the
+        # version it re-confirms; rejecting a candidate must not silently
+        # unground the remaining knowledge.
+        from app.services import personal_dependency as _dependency
+
+        await _dependency.clone_edges(
+            session, user_id, "claim", row.id, current.revision, version.revision,
+        )
     return _view(row, version)
 
 
@@ -822,6 +861,7 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
                     source_refs=version.source_refs,
                     supersedes_id=claim_id,
                     context_excerpt=version.context_excerpt,
+                    provenance=version.provenance,
                 )
             )
             affected += 1
@@ -830,16 +870,70 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
 
 
 async def withdraw_source_claims(session: AsyncSession, user_id: str, source: str) -> None:
+    """Close only the knowledge fragments that actually cite ``source``.
+
+    K11: a source withdrawal must not delete every version of a claim that also
+    holds unrelated legal fragments. Matching CURRENT fragments are closed
+    (known_to=now) and their edges invalidated; history is preserved. Only when
+    a claim has no remaining live fragment is the claim itself soft-deleted.
+    Independent fragments (``manual:`` sources) never reference this prefix and
+    are therefore untouched.
+    """
+    from sqlalchemy import update as _update
+
+    from app.models.personal_dependency import PersonalDependency
+    from app.models.personal_finding import PersonalFinding
+    from app.services.personal_model import forget_recoverable_source
+    from app.services.personal_reflection import withdraw_projections
+
     rows = await _versions(session, user_id)
-    affected = {
-        claim.id: claim
-        for claim, version in rows
-        if any(
+    now = datetime.now(UTC)
+    touched_claims: dict[str, PersonalClaim] = {}
+    for claim, version in rows:
+        if version.known_to is not None:
+            continue
+        refs = version.source_refs or []
+        if not any(
             isinstance(ref, str) and (ref == source or ref.startswith(source + ":"))
-            for ref in version.source_refs
+            for ref in refs
+        ):
+            continue
+        version.known_to = now
+        touched_claims[claim.id] = claim
+        # Its exact downstream edges must not remain usable for current action.
+        await session.execute(_update(PersonalDependency).where(
+            PersonalDependency.owner_id == user_id,
+            PersonalDependency.child_kind == "claim",
+            PersonalDependency.child_id == claim.id,
+            PersonalDependency.child_version == str(version.revision),
+            PersonalDependency.state == "active",
+        ).values(state="invalidated", invalidated_at=now, reason="来源已撤回"[:200]))
+
+    if not touched_claims:
+        return
+    # A claim with any remaining live fragment stays; only fully-empty claims go.
+    live_claims: set[str] = set()
+    for claim, version in rows:
+        if claim.id in touched_claims and version.known_to is None:
+            live_claims.add(claim.id)
+    emptied = [cid for cid in touched_claims if cid not in live_claims]
+    affected = [touched_claims[cid] for cid in touched_claims]
+    if emptied:
+        for cid in emptied:
+            touched_claims[cid].deleted_at = now
+        await session.execute(
+            _update(PersonalFinding)
+            .where(
+                PersonalFinding.user_id == user_id,
+                PersonalFinding.claim_id.in_(emptied),
+            )
+            .values(status="withdrawn", claim_id=None, updated_at=now)
         )
-    }
-    await _withdraw_claims(session, user_id, list(affected.values()))
+        await forget_recoverable_source(session, user_id, "claim_ids", set(emptied))
+    # Downstream projections (advice/plan/review) must re-check for ALL touched.
+    await withdraw_projections(session, user_id, {c.id for c in affected})
+    await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
+    await scope(session, user_id, bump=True)
 
 
 async def import_proposal_ids(
@@ -1162,6 +1256,7 @@ async def upsert_from_finding(
     valid_to: date | None = None,
     claim_id: str | None = None,
     expected_entity_revision: int | None = None,
+    provenance: str = "model_derived",
 ) -> tuple[str, list[int], int]:
     """M1: revise or create the authoritative Claim for a confirmed Finding.
 
@@ -1213,7 +1308,7 @@ async def upsert_from_finding(
             valid_from=valid_from, valid_to=valid_to, date_precision=date_precision,
             known_from=now, known_to=None, recorded_at=now,
             approval_status="confirmed", source_refs=source_refs, supersedes_id=None,
-            context_excerpt=statement[:400],
+            context_excerpt=statement[:400], provenance=provenance,
         ))
         row.revision = revision
         return row.id, [revision], revision
@@ -1233,7 +1328,10 @@ async def upsert_from_finding(
         .limit(1)
     )
     revision = max(row.revision, latest or 0)
-    # Each entry: (valid_from, valid_to, value, source_refs, excerpt, is_new).
+    # Each entry: (from, to, value, refs, excerpt, precision, is_new, src_rev).
+    # ``src_rev`` is the OLD fragment version a preserved piece came from
+    # (None for the new authoritative fragment). Preserved pieces inherit that
+    # fragment's legal input edges; the new piece is bound by the caller.
     new_fragments: list[tuple] = []
     for fragment in fragments:
         if cardinality == "single":
@@ -1251,15 +1349,18 @@ async def upsert_from_finding(
         for frm, to in preserved:
             new_fragments.append(
                 (frm, to, fragment.value, fragment.source_refs,
-                 fragment.context_excerpt, fragment.date_precision, False)
+                 fragment.context_excerpt, fragment.date_precision, False,
+                 fragment.revision, fragment.provenance)
             )
     # The new (authoritative) fragment for this confirmation.
     new_fragments.append(
         (valid_from, valid_to, {"text": statement}, source_refs,
-         statement[:400], date_precision, True)
+         statement[:400], date_precision, True, None, provenance)
     )
     revisions: list[int] = []
-    for frm, to, value, refs, excerpt, precision, _is_new in new_fragments:
+    from app.services import personal_dependency as _dependency
+
+    for frm, to, value, refs, excerpt, precision, is_new, src_revision, prov in new_fragments:
         revision += 1
         revisions.append(revision)
         session.add(PersonalClaimVersion(
@@ -1268,8 +1369,15 @@ async def upsert_from_finding(
             valid_from=frm, valid_to=to, date_precision=precision,
             known_from=now, known_to=None, recorded_at=now,
             approval_status="confirmed", source_refs=refs,
-            supersedes_id=row.id, context_excerpt=excerpt,
+            supersedes_id=row.id, context_excerpt=excerpt, provenance=prov,
         ))
+        if not is_new and src_revision is not None:
+            # K04: a preserved fragment must keep the exact legal inputs of the
+            # version it was split from; otherwise a partial re-confirmation
+            # silently ungrounds the retained history.
+            await _dependency.clone_edges(
+                session, user_id, "claim", row.id, src_revision, revision,
+            )
     row.revision = revision
     row.privacy_scope = use.privacy_scope
     row.allowed_purposes = use.allowed_purposes

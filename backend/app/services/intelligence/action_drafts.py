@@ -36,6 +36,17 @@ class ActionAdoptionError(ValueError):
     """Authorization, dependency or planning authority rejected the adoption."""
 
 
+def _server_suggestion_revision(record, run_id: str | None) -> object | None:
+    """The suggestion revision the server task actually produced, if recorded."""
+    if run_id:
+        result = record.result or {}
+        return result.get("suggestion_revision") or result.get("revision")
+    saved = (record.authorization or {}).get("saved_result") or {}
+    if isinstance(saved, dict):
+        return saved.get("suggestion_revision") or saved.get("revision")
+    return None
+
+
 async def verify_generation_receipt(
     db: AsyncSession, owner: str, receipt: dict | None, *,
     manifest_fingerprint: str, manifest_refs: list[dict],
@@ -92,33 +103,49 @@ async def verify_generation_receipt(
         saved = (record.authorization or {}).get("saved_result") or {}
         generated_refs = saved.get("evidence_refs") if isinstance(saved, dict) else None
 
-    # The receipt must point at the SAME authorised manifest the draft carries.
+    # K13: the receipt must bind THIS adoption's manifest, not just any manifest.
+    # (1) it must match the caller's actual manifest_fingerprint; (2) it must
+    # match the server task's recorded fingerprint. A client that omits the
+    # fingerprint or points at a different run can no longer get model identity.
     supplied_fp = str(receipt.get("manifest_fingerprint") or "")
-    if supplied_fp and record_fp and supplied_fp != str(record_fp):
-        raise ActionAdoptionError("生成回执与本次授权的选材指纹不一致")
-    if not supplied_fp and record_fp:
-        supplied_fp = str(record_fp)
+    if not supplied_fp:
+        raise ActionAdoptionError("生成回执缺少选材指纹，不能作为模型建议")
+    if supplied_fp != str(manifest_fingerprint):
+        raise ActionAdoptionError("生成回执与本次采纳的选材不一致，请重新生成建议")
+    if record_fp and supplied_fp != str(record_fp):
+        raise ActionAdoptionError("生成回执与生成任务的选材指纹不一致")
 
-    # Adopted evidence must be a subset of what the task actually used. Never
-    # trust a client-declared evidence set that the server task did not produce.
-    if generated_refs is not None:
-        adopted = {
-            (str(r.get("kind")), str(r.get("source_id")), str(r.get("source_version")))
-            for r in manifest_refs if isinstance(r, dict)
-        }
-        allowed = {
-            (str(r.get("kind")), str(r.get("source_id")), str(r.get("source_version")))
-            for r in generated_refs if isinstance(r, dict)
-        }
-        if adopted and not adopted <= allowed:
-            raise ActionAdoptionError("采纳的资料与生成任务实际使用的证据不一致")
+    # K13: a model receipt with no generated evidence cannot be proven - reject
+    # rather than silently pass. A purely local deterministic draft carries no
+    # receipt at all (handled by the None branch above).
+    if generated_refs is None:
+        raise ActionAdoptionError("生成任务未记录实际采用的证据，无法核验建议来源")
+    adopted = {
+        (str(r.get("kind")), str(r.get("source_id")), str(r.get("source_version")))
+        for r in manifest_refs if isinstance(r, dict)
+    }
+    allowed = {
+        (str(r.get("kind")), str(r.get("source_id")), str(r.get("source_version")))
+        for r in generated_refs if isinstance(r, dict)
+    }
+    if adopted and not adopted <= allowed:
+        raise ActionAdoptionError("采纳的资料与生成任务实际使用的证据不一致")
+
+    # K13: the suggestion revision must be a real version the task produced,
+    # not arbitrary client input. When the task records suggestions with a
+    # revision, the receipt must match the latest produced revision.
+    server_revision = _server_suggestion_revision(record, run_id)
+    client_revision = receipt.get("suggestion_revision")
+    if server_revision is not None and client_revision is not None:
+        if str(client_revision) != str(server_revision):
+            raise ActionAdoptionError("采纳的建议版本与生成任务不一致")
 
     return {
         "run_id": run_id or None,
         "task_id": task_id or None,
         "operation": record.operation,
         "manifest_fingerprint": supplied_fp or None,
-        "suggestion_revision": receipt.get("suggestion_revision"),
+        "suggestion_revision": server_revision if server_revision is not None else client_revision,
         "verified": True,
         "source": "server_task",
     }
