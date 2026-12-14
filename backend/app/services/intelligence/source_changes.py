@@ -130,7 +130,7 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
             if version.isdecimal():
                 await dependency.invalidate_edge(
                     db, change.owner, change.kind, change.source_id, version,
-                    reason=change.reason or "来源已修正",
+                    reason=change.reason or "来源已修正", propagate=True,
                 )
         return summary
 

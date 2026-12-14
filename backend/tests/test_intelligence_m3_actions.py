@@ -15,7 +15,7 @@ from app.schemas.intelligence import (
     ActionDraftIn,
     IndependentGoalIn,
 )
-from app.schemas.personal_planning import GoalInput, PlanRevisions
+from app.schemas.personal_planning import GoalInput, PlanActionInput, PlanRevisions
 from app.schemas.personal_week import WeekCapacity
 from app.services import personal_dependency as dependency
 from app.services import personal_planning as planning
@@ -133,3 +133,59 @@ async def test_independent_adoption_creates_new_manual_provenance(session_factor
             await dependency.assert_registered(db, OWNER, "goal", "absent", 1, [{
                 "kind": "claim", "source_id": "missing", "source_version": "1",
             }])
+
+
+async def test_editing_adopted_draft_registers_dependencies_for_new_version(session_factory):
+    """Plan edits must re-register exact dependency edges on the new version.
+
+    Copying evidence_refs without edges bound to the new plan id/revision made
+    an ordinary edit impossible to activate (assert_registered saw no edges).
+    """
+    from sqlalchemy import func, select
+
+    from app.models.personal_dependency import PersonalDependency
+
+    async with session_factory() as db:
+        await weeks.set_capacity(db, OWNER, WEEK, WeekCapacity(
+            revision=0, time_zone="Asia/Shanghai", goal="完成周计划",
+            capacity_minutes=600,
+        ))
+        goal = await planning.create_goal(db, OWNER, GoalInput(
+            request_key=uuid4(), title="完成学习计划", domain="personal",
+            priority=1, status="active",
+        ))
+        claim_id = await _seed_claim(db)
+        selection = {
+            "purpose": "planning", "claim_ids": [claim_id],
+            "claim_versions": {claim_id: 1}, "budget": 4000,
+        }
+        frozen = await personal_tools.preview_selection(db, OWNER, selection)
+        created = await action_drafts.create_draft(db, OWNER, ActionDraftIn(
+            request_key=uuid4(), selection=PersonalSourceSelection(**selection),
+            manifest_fingerprint=frozen["fingerprint"], week_start=WEEK,
+            goal_ids=[goal.id], revisions=await _revisions(db, 1, goal),
+        ))
+        plan = created["plan"]
+        edited = await planning.update_draft(db, OWNER, type("Data", (), {
+            "plan_id": plan["id"], "revision": plan["revision"],
+            "goal_ids": [goal.id], "revisions": await _revisions(db, 1, goal),
+            "actions": [PlanActionInput(
+                title="编辑后的行动", goal_ids=[goal.id], planned_minutes=30,
+            )],
+            "retired_action_ids": [],
+        })())
+        edges = await db.scalar(select(func.count()).where(
+            PersonalDependency.owner_id == OWNER,
+            PersonalDependency.child_kind == "plan",
+            PersonalDependency.child_id == edited.id,
+            PersonalDependency.child_version == str(edited.revision),
+            PersonalDependency.state == "active",
+        ))
+        assert edges == 1
+        assert edited.input_revision_set.get("provenance") == "derived"
+        assert edited.input_revision_set.get("advice")
+        activated = await planning.activate(db, OWNER, type("Data", (), {
+            "plan_id": edited.id, "revision": edited.revision,
+            "revisions": await _revisions(db, 1, goal), "replaces": [],
+        })())
+        assert activated.status == "active"

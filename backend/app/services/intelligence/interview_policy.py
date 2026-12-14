@@ -36,28 +36,39 @@ def _relation(left, right) -> str:
     a, b = left.statement, right.statement
     if a == b:
         return "support"
-    opposite = any(
+    # Only an exact same statement with an added negation is a deterministic
+    # contradiction. Opposite preference words alone are ambiguous: "喜欢上午
+    # 学习" vs "不喜欢上午开会" describe different objects, so the rule layer
+    # must return unresolved rather than assert a conflict.
+    exact_negation = (
+        any(token in a and token in b for token in ("不", "没", "否"))
+        and a.replace("不", "").replace("没", "").strip("，。 ")
+        == b.replace("不", "").replace("没", "").strip("，。 ")
+    )
+    opposite_words = any(
         (pos in a and neg in b) or (pos in b and neg in a)
         for pos, neg in _OPPOSITES
-    ) or any(
-        token in a and token in b
-        for token in ("不", "没", "否")
-    ) and a.strip("不，。 ") == b.strip("不，。 ")
-    if not opposite:
+    )
+    if not exact_negation and not opposite_words:
         return "complements"
-    # Overlapping applicability: both lack a bounding validity, or their
-    # [valid_from, valid_to] intervals intersect, or they share a scene.
+    # Interval intersection requires BOTH boundary constraints: left.start <=
+    # right.end AND right.start <= left.end. An open end is unbounded; an open
+    # start is -infinity. The previous OR wrongly treated disjoint intervals
+    # ("before X" vs "after Y") as overlapping.
     la, lb = left.valid_from, right.valid_from
     ua, ub = left.valid_to, right.valid_to
     overlap = (
-        (la is None and ua is None) or (lb is None and ub is None)
-        or (ua is None or lb is None or lb <= ua)
-        or (la is None or ub is None or la <= ub)
+        (ua is None or lb is None or lb <= ua)
+        and (ub is None or la is None or la <= ub)
     )
     scene_overlap = (
         not left.scene_scope or not right.scene_scope or left.scene_scope == right.scene_scope
     )
-    return "contradict_same_scope" if overlap and scene_overlap else "unresolved"
+    if exact_negation and overlap and scene_overlap:
+        return "contradict_same_scope"
+    # Opposite wording without an identical subject is a semantic question for
+    # the user/model, not a rule-level conflict.
+    return "unresolved"
 
 
 _TRIGGERS = {

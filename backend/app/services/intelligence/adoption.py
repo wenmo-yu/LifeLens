@@ -306,8 +306,13 @@ async def confirm_finding(
             date_precision=date_precision,
             valid_from=parsed_from,
             valid_to=parsed_to,
-            claim_id=finding.claim_id,
-            expected_entity_revision=expected_claim_entity_revision,
+            # An independent new self-report is a distinct knowledge identity;
+            # reusing the derived Claim would inherit its scope/audit lineage.
+            claim_id=None if edit_mode == "independent_self_report" else finding.claim_id,
+            expected_entity_revision=(
+                None if edit_mode == "independent_self_report"
+                else expected_claim_entity_revision
+            ),
         )
         claim_version = versions[0]
         finding.claim_id = claim_id

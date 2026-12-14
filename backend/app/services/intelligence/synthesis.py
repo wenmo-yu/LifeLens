@@ -82,13 +82,28 @@ def _ref(citation: FindingCitation) -> dict:
 
 
 def _independent(items: list[dict]) -> bool:
-    if len({(item["kind"], item["source_id"]) for item in items}) >= MIN_INDEPENDENT:
-        return True
+    """Conservative source independence: distinct origins AND distinct situations.
+
+    Two messages from different chats in the same scene are not automatically
+    independent evidence of a cross-situation pattern. A scene is only known to
+    overlap when both sides name the same non-empty scope.
+    """
+    distinct = len({(item["kind"], item["source_id"]) for item in items})
+    if distinct < MIN_INDEPENDENT:
+        return False
+    scenes = [str(item.get("scene_scope") or "").strip() for item in items]
+    named = [scene for scene in scenes if scene]
+    if len(named) >= MIN_INDEPENDENT and len(set(named)) == 1:
+        return False
     times = sorted(value for value in (item.get("observed_at") for item in items) if value)
-    return any(
-        (right - left).total_seconds() >= 3600
-        for left, right in zip(times, times[1:], strict=False)
-    )
+    if len(times) >= MIN_INDEPENDENT:
+        return any(
+            (right - left).total_seconds() >= 3600
+            for left, right in zip(times, times[1:], strict=False)
+        )
+    # No time metadata: distinct origins alone are a weak but usable signal;
+    # the finding keeps its experimental/validated limitation for review.
+    return True
 
 
 async def _owned_topic(db: AsyncSession, owner: str, topic_id: str) -> PersonalTopic:
@@ -206,7 +221,7 @@ def _parse_time(value) -> datetime | None:
 async def _store_observation(
     db: AsyncSession, owner: str, manifest: dict, statement: str, *,
     level: str, limitation: str, questions: list[str], pipeline: str,
-    effect_key: str,
+    effect_key: str, scope: dict | None = None,
 ) -> dict:
     selected_refs = manifest["support"] + manifest["counter"]
     if not selected_refs:
@@ -224,6 +239,10 @@ async def _store_observation(
     if version is not None:
         version.topic_id = manifest["topic_id"]
         version.limitation = limitation
+        if scope:
+            # Preserve the model's structured applicability instead of dropping
+            # it; a compact JSON string keeps the existing column contract.
+            version.scene_scope = json.dumps(scope, ensure_ascii=False)[:2000]
     seen_memberships: set[tuple[str, str]] = set()
     for item in manifest["support"] + manifest["counter"]:
         role = item["role"]
@@ -443,8 +462,37 @@ def synthesis_refs(manifest: dict) -> list[dict]:
         )}
         ref["category"] = "reflection"
         ref["modality"] = "assertion"
+        # The worker sends ``input_id`` to the model and the model echoes it in
+        # support_ids/counter_ids. Use the same frozen key the settlement
+        # validator maps back to refs, so the three ID spaces are one.
+        ref["input_id"] = _manifest_ref_key(ref)
         refs.append(ref)
     return refs
+
+
+async def frozen_payload_view(
+    db: AsyncSession, owner: str, refs: list[dict],
+) -> tuple[list[dict], str]:
+    """The exact redacted items the worker will send, resolved under current gate.
+
+    Preview shows this to the user; dispatch re-renders through the same
+    renderer and compares the digest. The frozen ref list is the authority.
+    """
+    from app.services.intelligence import outbound
+    from app.services.intelligence import source_refs as refs_api
+
+    items: list[dict] = []
+    for ref in refs:
+        resolved = await refs_api.resolve(db, owner, ref, require_current=True)
+        text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
+        shown, _ = outbound.redact(text)
+        items.append({
+            "input_id": ref["input_id"], "id": ref["input_id"], "text": shown,
+        })
+    rendered = outbound.render(
+        SYSTEM_PROMPT, items, schema=SCHEMA, redaction_policy=outbound.REDACTION_POLICY,
+    )
+    return items, rendered.digest
 
 
 async def authorization_preview(
@@ -466,6 +514,7 @@ async def authorization_preview(
         raise SynthesisError(str(exc)) from exc
     manifest = await build_manifest(db, owner, topic_id)
     refs = synthesis_refs(manifest)
+    payload, payload_digest_value = await frozen_payload_view(db, owner, refs)
     recipient = fp.model_fingerprint(target)
     fingerprint = fp.authorization_fingerprint(
         owner, target_refs=refs, purpose="self", budget=budget, level="L3",
@@ -478,6 +527,9 @@ async def authorization_preview(
         "fingerprint": fingerprint, "recipient": recipient, "budget": budget,
         "support_count": len(manifest["support"]), "counter_count": len(manifest["counter"]),
         "findings": manifest["findings"], "is_semantic_synthesis": False,
+        # The user authorises exactly the redacted items the worker will send.
+        # Dispatch re-renders through the same renderer and checks this digest.
+        "payload": payload, "payload_digest": payload_digest_value,
         "note": "只读授权预览；实际综合由统一任务队列在授权后执行。",
     }
 
@@ -512,6 +564,7 @@ async def prepare_job(
     refs = synthesis_refs(manifest)
     if not refs:
         raise SynthesisError("没有可综合的精确证据")
+    _, payload_digest_value = await frozen_payload_view(db, owner, refs)
     recipient = fp.model_fingerprint(target)
     deletion_epoch = await read_scope(db, owner, DELETION)
     manifest_view = {
@@ -544,10 +597,14 @@ async def prepare_job(
         level="L3", operation="synthesis", mode="synthesis", purpose="self",
         target_fingerprint=recipient,
         target_snapshot={"target_refs": refs, "synthesis": manifest_view,
-                         "manifest_hash": manifest["manifest_hash"]},
+                         "manifest_hash": manifest["manifest_hash"],
+                         "payload_digest": payload_digest_value},
         policy=SYNTH_PIPELINE, prompt_version=SYNTH_PROMPT_VERSION,
-        schema_version=SYNTH_SCHEMA_VERSION, pipeline_version=PIPELINE,
-        selection={"topic_id": topic_id}, manifest_hash=manifest["manifest_hash"],
+        # The dispatch guard recomputes the fingerprint from these stored
+        # fields; they must match the ones used for auth_fp above.
+        schema_version=SYNTH_SCHEMA_VERSION, pipeline_version=SYNTH_PIPELINE,
+        selection={"topic_id": topic_id, "mode": "synthesis"},
+        manifest_hash=manifest["manifest_hash"],
         token_id=token_id, authorization_expiry=now + SYNTH_JOB_TTL,
         deletion_epoch=deletion_epoch, execution_state="queued",
         review_state="none", billing_state="available", revision=1,
@@ -611,10 +668,12 @@ async def publish_from_job(
         "independent": independent,
     }
     limitations = [str(item) for item in (output.get("limitations") or [])][:5]
+    scope = output.get("scope")
     return await _store_observation(
         db, owner, manifest, statement, level=level,
         limitation="; ".join(limitations) or "基于所选快照；当前适用性待用户确认。",
         questions=[str(item) for item in (output.get("question_candidates") or [])][:5],
         pipeline=PIPELINE,
         effect_key=f"synthesis-job:{job.id}:{unit.id}",
+        scope=scope if isinstance(scope, dict) else None,
     )

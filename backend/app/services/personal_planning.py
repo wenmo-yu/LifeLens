@@ -70,6 +70,34 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+async def _carry_input_set(
+    db, source: PersonalPlan, target: PersonalPlan, *, business: dict,
+) -> None:
+    """Copy the full authority of a plan revision and re-register its edges.
+
+    A new plan row has a new id/revision; copying evidence_refs alone leaves the
+    dependency graph bound to the old version, so normal edits silently become
+    ungrounded and can no longer be activated. Provenance and the Advice receipt
+    must survive every version transition unchanged.
+    """
+    from app.services import personal_dependency as dependency
+
+    prior = source.input_revision_set or {}
+    evidence = list(prior.get("evidence_refs") or [])
+    carried = dict(business)
+    # Authority fields are invariant across version transitions.
+    for key in ("evidence_refs", "provenance", "advice"):
+        if key in prior:
+            carried[key] = prior[key]
+    carried["evidence_refs"] = evidence
+    target.input_revision_set = carried
+    for ref in evidence:
+        await dependency.register(
+            db, target.user_id, ref["kind"], ref["source_id"],
+            ref.get("source_version"), "plan", target.id, target.revision, "analysis_input",
+        )
+
+
 def _plan_action_view(actions: list[dict], logs: list[PersonalPlanLog]) -> list[PlanActionRead]:
     result = []
     for action in actions:
@@ -1192,17 +1220,13 @@ async def update_draft(db: AsyncSession, user_id: str, data: PlanDraftUpdate) ->
         status="draft",
         goal_ids=list(dict.fromkeys(data.goal_ids)),
         actions=actions,
-        # D3: a new draft version inherits the evidence dependencies of the
-        # version it revises; editing may not silently drop invalidation limits.
-        input_revision_set={
-            **data.revisions.model_dump(),
-            "evidence_refs": (current.input_revision_set or {}).get("evidence_refs", []),
-        },
+        input_revision_set=data.revisions.model_dump(),
         feasibility=feasibility,
         created_at=_now(),
     )
     db.add(version)
     await db.flush()
+    await _carry_input_set(db, current, version, business=data.revisions.model_dump())
     result = await _plan_view(db, user_id, version)
     result.conflicts = conflicts
     return result
@@ -1249,12 +1273,14 @@ async def _commit_activation(db: AsyncSession, row: PersonalPlan, revisions: Pla
     row.status = "active"
     row.was_activated = True
     row.feasibility = "feasible"
-    # D3: activation keeps the evidence dependency set; it is not a chance to
-    # forget why the draft was constrained.
-    row.input_revision_set = {
-        **revisions.model_dump(),
-        "evidence_refs": (row.input_revision_set or {}).get("evidence_refs", []),
-    }
+    # Activation keeps the full authority (evidence, provenance, Advice receipt);
+    # it is not a chance to forget why the draft was constrained.
+    prior = row.input_revision_set or {}
+    carried = dict(revisions.model_dump())
+    for key in ("evidence_refs", "provenance", "advice"):
+        if key in prior:
+            carried[key] = prior[key]
+    row.input_revision_set = carried
     await db.flush()
 
 
@@ -1529,17 +1555,13 @@ async def adopt_career_learning(
         status="draft",
         goal_ids=list(row.goal_ids),
         actions=actions,
-        # D3: a career-learning adoption revises the same plan lineage and must
-        # preserve the evidence constraints already attached to it.
-        input_revision_set={
-            **data.revisions.model_dump(),
-            "evidence_refs": (row.input_revision_set or {}).get("evidence_refs", []),
-        },
+        input_revision_set=data.revisions.model_dump(),
         feasibility=feasibility,
         created_at=_now(),
     )
     db.add(version)
     await db.flush()
+    await _carry_input_set(db, row, version, business=data.revisions.model_dump())
     result = await _plan_view(db, user_id, version)
     result.conflicts = conflicts
     return result

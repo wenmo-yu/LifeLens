@@ -61,6 +61,33 @@
 - **错误码语义（深挖前端影响）**：收紧 428（Precondition Required），改为类型优先（`ReauthorizeRequired` 恒为 428）+ 精确消息兜底；"模型失败请重试/重新授权""预算不足请重新授权"等普通冲突保持 409，避免前端基于 409 的冲突刷新逻辑失效。前端核查结论：会返回 428 的三个端点（采纳草稿、L3 综合、任务重授权）的调用点均用 `describe(failure)` 直接展示 detail，无状态码分支；三处前端 409 特殊处理（读上下文/导出记录/学习进度）对应端点与 428 无关。`localPersonalFetch`→`responseError` 会读取 `payload.detail`，中文引导不丢失。新增 `test_error_mapping.py` 固化分类规则。
 - 追加验证：旧 schema（`m3a1b2c3d4e5`）带 105 张表升级至 head，新增四列与 alembic version 正确；后端 841 通过/13 跳过、覆盖率 84.09%，前端 lint/18 单测/构建，Playwright 公开 11/11 与登录态 13/13 通过。
 
+## 第二轮评审剩余缺口整改（基于 dc76c156 评审）
+
+评审指出的代码矛盾经源码核查基本属实，按原 A–E 规范分三个关联工作包一次性修复，不新增阶段。
+
+### 工作包一：任务与模型执行
+
+- `IntelligenceUnit` 唯一约束改为 `(job_id, authorized_revision, position)`，新增迁移 `m5a1b2c3d4e5`（batch 模式兼容 SQLite）。
+- `job_retry` 不再推进 job.revision（普通重试在同一授权下创建新 Attempt；否则重排 Unit 的 authorized_revision 落后于 job.revision 而永远无法领取）；只有重新授权推进授权版本并重建 Unit 集。
+- 重新授权完整传递 `token_id`（路由+服务），绑定到 job.token_id 供派发前指纹重算。
+- `prepare_job` 的 pipeline/prompt/schema/mode 与指纹计算统一为 synthesis 常量，selection 保留 mode=synthesis，派发校验可重算一致。
+- L3 证据 ID 统一：synthesis_refs 为每个 ref 绑定 `input_id = _manifest_ref_key`，worker 发送、模型返回、结算映射共用同一 ID 空间。
+- 授权前可核对：预览解析并渲染实际遮盖后的 payload 与 digest；Job snapshot 保存该 digest，worker 领取时比对，形成"预览→领取→派发"三方一致。
+- Coverage 重试成功后从 stale 恢复 success；父任务状态聚合排除旧授权版本 Unit；`_claim` 对父 Job 加行锁后算预算，避免并发超预留；综合保存模型返回的结构化 scope。
+
+### 工作包二：证据认知生命周期
+
+- `assert_required` 从"任一有效边"改为"所有登记边必须有效"；新增 `dependency.eligibility()` 统一 provenance 判定。
+- `invalidate_edge(propagate=True)` 递归失效下游 derived 节点，SourceChange correct 分支启用。
+- 独立自述创建真正独立 Claim 身份（claim_id=None，不带旧版本 CAS）。
+- 关系判定修复：区间相交改为两侧边界同时满足（原 OR 误判不相交区间）；只有完全同句加否定才判确定矛盾，反义词但对象不同返回 unresolved。
+- `_independent` 收紧：场景不全部相同、时间齐全时至少两个不同时间点；隐私擦除延续既有 erase 契约。
+
+### 工作包三：助手与业务采纳
+
+- 新增 `_carry_input_set`，update_draft / adopt_career_learning 新版本完整复制 provenance/advice/evidence_refs 并为新 plan id+revision 重登记依赖边；_commit_activation 保留全部权威字段。
+- 新增回归 `test_editing_adopted_draft_registers_dependencies_for_new_version`，验证编辑后依赖边建立且可激活。
+
 ## 外部条件（不在本轮）
 
 真实模型 L2/L3 质量与费用、真实授权来源样本、PostgreSQL 生产路径、实机桌面、真实多进程并发压测、真实用户试用继续按既有证据矩阵登记，不以合成测试冒充通过。

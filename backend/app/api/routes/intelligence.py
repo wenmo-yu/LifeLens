@@ -466,6 +466,7 @@ async def reauthorize_job(
             refs=[_ref_to_dict(item) for item in payload.refs],
             level=payload.level, purpose=payload.purpose, budget=payload.budget,
             target=target_dict, mode=payload.mode,
+            token_id=getattr(authorization, "token_id", None),
         )
         await db.commit()
     except (analysis.AnalysisError, refs.RefError, ValueError, LookupError) as exc:

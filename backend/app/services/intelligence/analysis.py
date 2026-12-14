@@ -419,11 +419,14 @@ async def reauthorize_job(
         raise AnalysisError("该状态不允许重新授权")
     current = await preview(
         db, owner, refs=refs, level=level, purpose=purpose,
-        target=target, budget=budget, mode=mode,
+        target=target, budget=budget, mode=mode, token_id=token_id,
     )
     if current["fingerprint"] != fingerprint:
         raise ReauthorizeRequired("资料、接收方或预算已变化，请重新预览并确认")
     now = _now()
+    # Bind the actual authorising token: dispatch re-verifies the fingerprint
+    # with job.token_id, so a parent token may never authorise a different run.
+    job.token_id = token_id
     job.authorization_fingerprint = current["authorization_fingerprint"]
     job.fingerprint = current["authorization_fingerprint"]
     job.target_fingerprint = current["recipient"]
@@ -440,7 +443,6 @@ async def reauthorize_job(
     job.purpose = current["purpose"]
     job.level = current["level"]
     job.budget = current["budget"]
-    job.token_id = token_id
     job.deletion_epoch = current["deletion_epoch"]
     job.authorization_expiry = now + JOB_TTL
     job.execution_state = "queued"
@@ -668,7 +670,11 @@ async def job_retry(db: AsyncSession, owner: str, job_id: str) -> dict:
     )
     if not result.rowcount:
         raise AnalysisError("没有可重试的片段")
-    job.revision += 1
+    # A plain retry stays under the SAME authorisation: it creates new Attempts
+    # for the failed units, not a new manifest. Advancing job.revision here
+    # would strand the requeued units (worker only claims units whose
+    # authorized_revision == job.revision). Only re-authorisation advances the
+    # authorisation revision and builds a fresh unit set.
     job.execution_state = "queued"
     job.review_state = "none"
     await db.flush()
