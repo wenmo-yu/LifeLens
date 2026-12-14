@@ -85,6 +85,9 @@ class ClaimRead(BaseModel):
     privacy_scope: PrivacyScope
     allowed_purposes: list[ClaimPurpose] | None = None
     excerpt: str
+    # Server-assigned provenance of this exact fragment (manual_independent /
+    # source_attested / model_derived / adopted_derived / legacy_unknown).
+    provenance: str | None = None
 
 
 class ClaimDecision(BaseModel):

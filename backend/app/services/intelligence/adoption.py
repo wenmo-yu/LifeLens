@@ -313,12 +313,20 @@ async def confirm_finding(
                 None if edit_mode == "independent_self_report"
                 else expected_claim_entity_revision
             ),
+            provenance=(
+                "manual_independent" if edit_mode == "independent_self_report"
+                else "model_derived"
+            ),
         )
-        claim_version = versions[0]
+        claim_version = versions[-1] if versions else None
         finding.claim_id = claim_id
         finding.status = "confirmed"
         result_status = "confirmed"
-        if edit_mode != "independent_self_report":
+        # K03: register THIS confirmation's verified evidence on the NEW
+        # authoritative fragment (the last revision), not versions[0] which may
+        # be a preserved historical piece. Preserved fragments already inherited
+        # their own exact edges inside upsert_from_finding.
+        if edit_mode != "independent_self_report" and claim_version is not None:
             for item in verified:
                 await dependency.register(
                     db, owner,

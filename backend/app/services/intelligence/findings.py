@@ -13,7 +13,7 @@ import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_finding import (
@@ -240,6 +240,7 @@ async def create(
         quality_state=quality_state,
         status_snapshot="needs_review",
         statement_hash=digest,
+        provenance="model_derived",
     )
     db.add(version)
     # C2 compatibility: a newly created finding with no explicit topic is placed
@@ -509,7 +510,7 @@ async def invalidate_sources(
     revisions, counter/context roles or a same id of a different kind can no
     longer make a current candidate look still-supported.
     """
-    from sqlalchemy import func, update
+    from sqlalchemy import update
 
     if not source_ids:
         return 0
@@ -534,15 +535,23 @@ async def invalidate_sources(
                 FindingCitation.finding_revision == current_revision,
                 FindingCitation.role == "support",
                 FindingCitation.state == "active",
-                FindingCitation.source_id.notin_(source_ids),
+                # K09: exclude the exact (kind, id) node, not just its id. A
+                # same-id citation of a different kind is not "the same source"
+                # and must not be counted out of the remaining-support test.
+                ~and_(
+                    FindingCitation.source_kind == source_kind,
+                    FindingCitation.source_id.in_(source_ids),
+                ),
             )
         ) or 0
+        # K09: mark EVERY revision's citation into the dead node invalid so no
+        # active citation lingers pointing at a removed source; the current
+        # revision's remaining support is what decides status above.
         await db.execute(
             update(FindingCitation)
             .where(
                 FindingCitation.user_id == owner,
                 FindingCitation.finding_id == finding_id,
-                FindingCitation.finding_revision == current_revision,
                 FindingCitation.source_kind == source_kind,
                 FindingCitation.source_id.in_(source_ids),
                 FindingCitation.state == "active",
@@ -589,20 +598,20 @@ async def erase_finding_bodies(
 ) -> int:
     """Privacy erase (A1): purge per-version bodies derived from erased sources.
 
-    Decisions are made PER FindingVersion, not per Finding: a later revision
-    backed by a new legal source must not protect an earlier revision whose
-    only support was the erased private material. A user confirming a finding
-    into a Claim does NOT make it independent - the derived body still carries
-    private content from the erased source and must be purged. Truly
-    independent statements never enter this path (they are direct Claims with
-    a ``manual:`` source and have no Finding/citation at all), so they and
-    real action logs are preserved by construction.
+    INV09 / §3.5: a derivation body may retain private content even when OTHER
+    legal support exists for the same version - a composite statement cannot be
+    proven to exclude the erased text by remaining-citation count. So every
+    version that actually cited an erased source is redacted here; versions that
+    never cited it (and independent ``manual:`` Claims, which have no Finding at
+    all) are untouched. Remaining legal support is used to REBUILD a new
+    candidate elsewhere, never to keep the old composite body.
 
-    Citation metadata (hashes, offsets, roles) is retained for audit without
-    raw text.
+    A user confirming a finding into a Claim does NOT make it independent - the
+    derived body still carries private content from the erased source. Truly
+    independent statements are direct Claims with a ``manual:`` source and never
+    enter this path. Citation metadata (hashes, offsets, roles) is kept for
+    audit without raw text.
     """
-    from sqlalchemy import or_
-
     if not source_ids:
         return 0
     # Every (finding, version) that has ANY citation into an erased source.
@@ -617,23 +626,6 @@ async def erase_finding_bodies(
     )
     erased = 0
     for finding_id, revision in affected.all():
-        # This exact version's support citations: does any legal (non-erased)
-        # support remain? If yes, this version keeps its body.
-        remaining = await db.scalar(
-            select(func.count()).where(
-                FindingCitation.user_id == owner,
-                FindingCitation.finding_id == finding_id,
-                FindingCitation.finding_revision == revision,
-                FindingCitation.role == "support",
-                FindingCitation.state == "active",
-                or_(
-                    FindingCitation.source_kind != source_kind,
-                    FindingCitation.source_id.notin_(source_ids),
-                ),
-            )
-        ) or 0
-        if remaining:
-            continue
         result = await db.execute(
             update(PersonalFindingVersion)
             .where(

@@ -124,10 +124,13 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
             db, change.owner, change.kind, change.source_id, source_item=change.source_item
         )
         # Exact-version propagation: only the affected source node, never every
-        # version of the entity.
+        # version of the entity. K08: versions are opaque strings (may be a hash
+        # or a compound id), so we invalidate any real non-empty version by exact
+        # match - not just decimal ones. A non-matching string simply affects 0
+        # rows, never over-invalidating another version.
         for ref in change.refs:
             version = ref.rsplit(":", 1)[-1] if ":" in ref else ""
-            if version.isdecimal():
+            if version:
                 await dependency.invalidate_edge(
                     db, change.owner, change.kind, change.source_id, version,
                     reason=change.reason or "来源已修正", propagate=True,

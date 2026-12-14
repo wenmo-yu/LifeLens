@@ -116,3 +116,7 @@ class PersonalClaimVersion(Base):
     source_refs: Mapped[list] = mapped_column(JSON)
     supersedes_id: Mapped[str | None] = mapped_column(String(36))
     context_excerpt: Mapped[str] = mapped_column(Text)
+    # Server-assigned authority of this fragment; NULL = legacy row (never set by
+    # any post-migration writer). Provenance is a property of the OBJECT, not of
+    # a mutable edge, so presence/absence of an edge can never redefine it.
+    provenance: Mapped[str | None] = mapped_column(String(24), nullable=True)
