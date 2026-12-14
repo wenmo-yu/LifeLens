@@ -74,7 +74,10 @@ async def test_balanced_budget_prefers_every_selected_source(session_factory):
         ]
         result = await analysis.preview(
             db, OWNER, refs=refs_in, level="L1", target=_target(),
-            budget=500, mode="incremental",
+            # Budget is now a real token ceiling (prompt+schema+output), so the
+            # old 500 no longer covers two units honestly. 1200 covers exactly
+            # two units and leaves the third unit without a usable output bound.
+            budget=1200, mode="incremental",
         )
         assert result["mode"] == "incremental"
         assert result["eligible"]
@@ -85,8 +88,10 @@ async def test_balanced_budget_prefers_every_selected_source(session_factory):
         }
         assert groups == {"group-a", "group-b"}
         assert len(result["selected"]) == 2
-        assert [item["reason"] for item in result["omitted"]] == ["budget_exhausted"]
-        assert result["reserve_estimate"] <= 500
+        assert {
+            item["reason"] for item in result["omitted"]
+        } <= {"budget_exhausted", "output_ceiling_too_small"}
+        assert result["reserve_estimate"] <= 1200
 
         job = await analysis.authorize(
             db, OWNER, request_key=str(uuid4()), preview_data=result

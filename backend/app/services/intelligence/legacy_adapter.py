@@ -21,6 +21,16 @@ from app.services.intelligence import analysis
 from app.services.intelligence import source_refs as refs
 
 MAX_LEGACY_REFS = 120
+MIN_LEGACY_BUDGET = 500
+MAX_LEGACY_BUDGET = 100_000
+
+
+def _budget(selection) -> int:
+    """Never silently clamp a budget: an out-of-range value is an explicit error."""
+    value = int(getattr(selection, "budget", 0) or 0)
+    if not MIN_LEGACY_BUDGET <= value <= MAX_LEGACY_BUDGET:
+        raise ArchiveError("预算需在 500 到 100000 tokens 之间，请调整后重新预览")
+    return value
 
 
 def _target_dict() -> dict:
@@ -95,10 +105,11 @@ async def preview(db: AsyncSession, owner: str, selection, token_id: str | None 
     """Read-only legacy preview backed by the unified manifest."""
     source_refs, public = await refs_for_selection(db, owner, selection)
 
-    budget = min(max(selection.budget, 500), 100_000)
+    budget = _budget(selection)
+    mode = getattr(selection, "mode", "quick")
     manifest = await analysis.preview(
         db, owner, refs=source_refs, level="L1", purpose="self",
-        target=_target_dict(), budget=budget, token_id=token_id,
+        target=_target_dict(), budget=budget, token_id=token_id, mode=mode,
     )
     # The fingerprint is the user-visible authority they will confirm. It binds
     # the full source set, recipient, budget, token and deletion generation.
@@ -121,10 +132,11 @@ async def job_preview(db: AsyncSession, owner: str, selection, token_id: str | N
         session_ids=[str(item) for item in selection.session_ids],
         mode=getattr(selection, "mode", "quick"),
     )
-    budget = min(max(selection.budget, 500), 100_000)
+    budget = _budget(selection)
+    mode = getattr(selection, "mode", "quick")
     manifest = await analysis.preview(
         db, owner, refs=source_refs, level="L1", purpose="self",
-        target=_target_dict(), budget=budget, token_id=token_id,
+        target=_target_dict(), budget=budget, token_id=token_id, mode=mode,
     )
     public["fingerprint"] = manifest["fingerprint"]
     public["model_fingerprint"] = manifest["recipient"]
@@ -146,10 +158,11 @@ async def _authorize(
         db, actor.user_id, selection, session_ids=session_ids,
         mode=getattr(selection, "mode", "quick"),
     )
-    budget = min(max(selection.budget, 500), 100_000)
+    budget = _budget(selection)
     current = await analysis.preview(
         db, actor.user_id, refs=source_refs, level="L1", purpose="self",
         target=_target_dict(), budget=budget, token_id=getattr(actor, "token_id", None),
+        mode=getattr(selection, "mode", "quick"),
     )
     if current["fingerprint"] != fingerprint:
         raise analysis.AnalysisError("资料在预览后发生变化，请重新预览")
@@ -345,7 +358,7 @@ async def coverage_page(db: AsyncSession, owner: str, offset: int, limit: int, s
 async def run_insights_page(db: AsyncSession, owner: str, offset: int, limit: int) -> dict:
     """One legacy receipt per executed unit, backed by unified coverage/Finding state."""
     from app.models.intelligence_job import IntelligenceJob
-    from app.models.personal_finding import FindingCitation, PersonalFinding
+    from app.models.personal_finding import FindingCitation, FindingEffect, PersonalFinding
 
     rows = await db.execute(
         select(IntelligenceUnit, IntelligenceJob.id)
@@ -361,20 +374,35 @@ async def run_insights_page(db: AsyncSession, owner: str, offset: int, limit: in
             "failed": "failed", "unknown": "failed",
             "cancelled": "cancelled", "expired": "expired",
         }.get(unit.status, unit.status)
-        finding = await db.scalar(
-            select(PersonalFinding.id).where(
-                PersonalFinding.user_id == owner,
-                PersonalFinding.id.in_(
-                    select(FindingCitation.finding_id).where(
-                        FindingCitation.finding_id == PersonalFinding.id,
-                    )
-                ),
-            ).limit(1)
-        ) if unit.status == "completed" else None
+        # The real effect comes from the immutable FindingEffect receipt of this
+        # unit's attempt, never inferred from status alone (K23). A covered unit
+        # produced no call; a completed unit that only replayed an existing
+        # finding is "reused", not "created".
+        effect, effect_finding = "created", None
+        if unit.status == "covered":
+            effect = "reused"
+        else:
+            record = (await db.execute(
+                select(FindingEffect.effect, FindingEffect.finding_id).where(
+                    FindingEffect.user_id == owner,
+                    FindingEffect.unit_id == unit.id,
+                ).order_by(FindingEffect.created_at.desc()).limit(1)
+            )).first()
+            if record is not None:
+                effect, effect_finding = record[0], record[1]
+        finding = effect_finding
+        if finding is None and unit.status == "completed":
+            finding = await db.scalar(
+                select(PersonalFinding.id).where(
+                    PersonalFinding.user_id == owner,
+                    PersonalFinding.id.in_(
+                        select(FindingCitation.finding_id)
+                    ),
+                ).limit(1)
+            )
         items.append({
             "finding_id": finding, "statement": None, "status": status,
-            "effect": "reused" if unit.status == "covered" else "created",
-            "job_id": job_id, "unit_id": unit.id,
+            "effect": effect, "job_id": job_id, "unit_id": unit.id,
         })
     return {"items": items, "total": len(items)}
 
@@ -537,7 +565,11 @@ async def related(db: AsyncSession, owner: str, key: str) -> list[dict]:
     """Other Findings from the same owner, ordered by category/source proximity."""
     from sqlalchemy import and_
 
-    from app.models.personal_finding import FindingCitation, PersonalFinding, PersonalFindingVersion
+    from app.models.personal_finding import (
+        FindingCitation,
+        PersonalFinding,
+        PersonalFindingVersion,
+    )
 
     sources = await db.scalars(
         select(FindingCitation.source_id).where(FindingCitation.finding_id == key)
@@ -587,7 +619,11 @@ async def chat_insight_snapshot(
     from sqlalchemy import func
 
     from app.models.chat_archive import ChatArchiveMessage
-    from app.models.personal_finding import FindingCitation, PersonalFinding, PersonalFindingVersion
+    from app.models.personal_finding import (
+        FindingCitation,
+        PersonalFinding,
+        PersonalFindingVersion,
+    )
     from app.models.personal_profile import PersonalClaim
     from app.services import personal_reflection as reflection
 

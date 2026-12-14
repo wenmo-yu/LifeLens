@@ -25,7 +25,14 @@ from app.models.intelligence_job import (
 )
 from app.runtime.store import StaleInput, check_write_scope
 from app.services import personal_decision_model as gateway
-from app.services.intelligence import analysis, extraction, findings, outbound, synthesis
+from app.services.intelligence import (
+    analysis,
+    extraction,
+    findings,
+    operations,
+    outbound,
+    synthesis,
+)
 from app.services.intelligence import source_refs as refs
 
 LEASE_TTL = timedelta(minutes=3)
@@ -38,15 +45,27 @@ class WorkerError(ValueError):
 
 
 def _render_spec(job: IntelligenceJob) -> tuple[str, dict]:
-    """Prompt/schema for this job's operation handler (B1)."""
-    if job.operation == "synthesis":
-        return synthesis.SYSTEM_PROMPT, synthesis.SCHEMA
-    return extraction.SYSTEM_PROMPT, {
-        "type": "object",
-        "properties": {
-            "candidates": {"type": "array"},
-            "abstentions": {"type": "array"},
-        },
+    """Prompt/schema for this job's operation handler (B1 / D1 shared spec)."""
+    handler = operations.spec(job.operation or operations.EXTRACT_OPERATION)
+    return handler.system_prompt, handler.schema
+
+
+def _frozen_meta(job: IntelligenceJob, unit: IntelligenceUnit) -> dict:
+    """The exact contract fields frozen at authorisation, used to re-render.
+
+    Re-rendering with these values (not recomputed ones) proves live text is
+    still the bytes the user authorised; a unit without them predates the full
+    grant and must be re-authorised rather than dispatched (D1 fail closed).
+    """
+    handler = operations.spec(job.operation or operations.EXTRACT_OPERATION)
+    return {
+        "operation": handler.name,
+        "prompt_version": handler.prompt_version,
+        "schema_version": handler.schema_version,
+        "pipeline_version": handler.pipeline_version,
+        "recipient": job.target_fingerprint,
+        "input_upper_bound": unit.input_upper_bound,
+        "output_upper_bound": unit.output_upper_bound,
     }
 
 
@@ -81,7 +100,9 @@ async def _recover_leases(db: AsyncSession) -> int:
         )
     )
     count = 0
+    job_ids: set[str] = set()
     for unit in stale.all():
+        job_ids.add(unit.job_id)
         attempts = (await db.scalars(
             select(IntelligenceAttempt).where(
                 IntelligenceAttempt.unit_id == unit.id,
@@ -99,6 +120,12 @@ async def _recover_leases(db: AsyncSession) -> int:
         unit.lease_id, unit.lease_until = None, None
         count += 1
     if count:
+        await db.flush()
+        # Recovered units must not leave a parent stuck in "running" forever.
+        for job_id in job_ids:
+            job = await db.get(IntelligenceJob, job_id, populate_existing=True)
+            if job is not None and job.execution_state in ("queued", "running"):
+                await _refresh_job_state(db, job)
         await db.flush()
     return count
 
@@ -123,6 +150,46 @@ async def _expire_jobs(db: AsyncSession) -> int:
     if expired:
         await db.flush()
     return len(expired)
+
+
+async def _close_unit(
+    db: AsyncSession,
+    job: IntelligenceJob,
+    unit: IntelligenceUnit | None,
+    *,
+    attempt: IntelligenceAttempt | None,
+    status: str,
+    reason: str,
+    billing_state: str = "cancelled",
+    dispatch_state: str = "cancelled",
+) -> None:
+    """One terminal transition for pre-dispatch refusals (D4).
+
+    Only the lease this attempt owns is cleared; a newer lease is never touched.
+    The attempt's fee state and the unit's status therefore cannot diverge.
+    """
+    if unit is not None:
+        owns_lease = attempt is None or unit.lease_id in (None, attempt.lease_id)
+        if owns_lease:
+            unit.status = status
+            unit.lease_id, unit.lease_until = None, None
+    if attempt is not None:
+        attempt.billing_state = billing_state
+        attempt.dispatch_state = dispatch_state
+        attempt.error_code = reason[:80]
+        attempt.finished_at = _now()
+    await db.flush()
+
+
+async def _refresh_job_state(db: AsyncSession, job: IntelligenceJob) -> None:
+    """Aggregate the parent from the current authorisation's units only."""
+    siblings = await db.scalars(
+        select(IntelligenceUnit).where(
+            IntelligenceUnit.job_id == job.id,
+            IntelligenceUnit.authorized_revision == job.revision,
+        )
+    )
+    job.execution_state = _aggregate_job_state(list(siblings.all()))
 
 
 async def _claim(db: AsyncSession) -> dict | None:
@@ -170,10 +237,29 @@ async def _claim(db: AsyncSession) -> dict | None:
             IntelligenceAttempt.billing_state.in_(("held", "settled", "unknown")),
         )
     ) or 0
-    reserve = unit.reserve_estimate
-    if spent + reserve > job.budget:
-        unit.status = "insufficient_budget"
+    # D1 fail closed: a unit with no frozen outbound contract predates the full
+    # grant and must be re-authorised, never dispatched on the old manifest.
+    if not unit.outbound_digest:
+        await _close_unit(
+            db, job, unit, attempt=None, status="needs_reauthorize",
+            reason="missing_outbound_contract",
+        )
+        job.execution_state = "needs_reauthorize"
+        await db.flush()
+        return None
+    input_upper = int(unit.input_upper_bound or 0)
+    granted_output = int(unit.output_upper_bound or 0)
+    # Real ceiling: never above the grant, the model cap or what the job has
+    # left after reserving this unit's input upper bound (D3).
+    output_ceiling = min(granted_output, job.budget - spent - input_upper)
+    reserve = input_upper + max(0, output_ceiling)
+    if output_ceiling < analysis.MIN_OUTPUT_TOKENS or spent + reserve > job.budget:
         job.billing_state = "exhausted"
+        await _close_unit(
+            db, job, unit, attempt=None, status="insufficient_budget",
+            reason="insufficient_budget",
+        )
+        await _refresh_job_state(db, job)
         await db.flush()
         return None
 
@@ -203,8 +289,12 @@ async def _claim(db: AsyncSession) -> dict | None:
         id=str(uuid4()), job_id=job.id, unit_id=unit.id,
         attempt_no=attempt_no, user_id=unit.user_id,
         lease_id=lease, fence=fence,
-        payload_hash=unit.context_hash, target_fingerprint=job.target_fingerprint,
-        reserved_tokens=reserve, billing_state="held", dispatch_state="queued",
+        # payload_hash is the real outbound contract digest, filled in after the
+        # frozen render below; the coverage key lives on the unit (D1/K16).
+        payload_hash="", target_fingerprint=job.target_fingerprint,
+        reserved_tokens=reserve,
+        reserved_upper_bound=unit.reserve_upper_bound or reserve,
+        billing_state="held", dispatch_state="queued",
         started_at=_now(),
     )
     db.add(attempt)
@@ -217,10 +307,11 @@ async def _claim(db: AsyncSession) -> dict | None:
     live_target = gateway.model_target()
     verdict = await analysis.verify_dispatch_live(db, unit.user_id, job, live_target)
     if verdict is not None:
-        unit.status = "cancelled" if verdict == "l0_manual_only" else "needs_reauthorize"
-        unit.lease_id, unit.lease_until = None, None
-        attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
-        attempt.error_code, attempt.finished_at = verdict, _now()
+        await _close_unit(
+            db, job, unit, attempt=attempt,
+            status="cancelled" if verdict == "l0_manual_only" else "needs_reauthorize",
+            reason=verdict,
+        )
         if verdict != "l0_manual_only":
             job.execution_state = "needs_reauthorize"
         await db.flush()
@@ -241,37 +332,33 @@ async def _claim(db: AsyncSession) -> dict | None:
                 # ``id`` is the legacy producer's alias; it addresses the same
                 # authorised input and grants no additional scope.
                 "id": input_id,
+                "role": ref.get("role"),
                 "text": text,
             })
     except (refs.RefError, ValueError, KeyError, TypeError):
-        unit.status = "expired"
-        unit.lease_id, unit.lease_until = None, None
-        attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
-        attempt.error_code, attempt.finished_at = "source_unavailable", _now()
+        await _close_unit(
+            db, job, unit, attempt=attempt, status="expired",
+            reason="source_unavailable",
+        )
+        await _refresh_job_state(db, job)
         await db.flush()
         return None
-    # B2: one renderer produces the frozen outbound payload. Redaction is
-    # applied here (not only in a preview), and the digest binds exactly what is
-    # sent; the attempt records the same digest via payload_hash.
-    prompt, schema = _render_spec(job)
-    rendered = outbound.render(prompt, payload_items, schema=schema)
-    # The digest the user authorised in the preview must equal what dispatch
-    # renders now; a mismatch aborts before any provider call.
-    snapshot = job.target_snapshot or {}
-    unit_digests = snapshot.get("unit_digests") or []
-    if unit_digests and unit.position < len(unit_digests):
-        # L1/L2: each Unit is bound to the exact digest computed at authorisation.
-        authorised_digest = unit_digests[unit.position]
-    else:
-        # L3 synthesis: single unit, whole-payload digest.
-        authorised_digest = snapshot.get("payload_digest")
-    if authorised_digest is not None and authorised_digest != rendered.digest:
-        unit.status = "expired"
-        unit.lease_id, unit.lease_until = None, None
-        attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
-        attempt.error_code, attempt.finished_at = "payload_changed_after_authorization", _now()
+    # B2/D1: one renderer produces the frozen outbound payload using the SAME
+    # operation spec and frozen contract values as the preview. Both digests are
+    # reproduced; either mismatch aborts before any provider call.
+    handler = operations.spec(job.operation or operations.EXTRACT_OPERATION)
+    meta = _frozen_meta(job, unit)
+    rendered = outbound.render(handler.system_prompt, payload_items, schema=handler.schema, **meta)
+    authorised_digest = unit.outbound_digest
+    if authorised_digest != rendered.outbound_digest:
+        await _close_unit(
+            db, job, unit, attempt=attempt, status="expired",
+            reason="payload_changed_after_authorization",
+        )
+        await _refresh_job_state(db, job)
         await db.flush()
         return None
+    attempt.payload_hash = rendered.outbound_digest
     payload = rendered.messages
     # Dispatch receipt: from here on the call is "sent" and its outcome is
     # unknown until settle. Lease recovery must not retry it as an unsent claim.
@@ -286,8 +373,12 @@ async def _claim(db: AsyncSession) -> dict | None:
         "target": live_target, "payload": payload, "refs": unit.target_refs,
         "level": job.level, "deletion_epoch": job.deletion_epoch,
         "coverage_key": unit.coverage_key, "operation": job.operation,
-        "payload_digest": rendered.digest,
+        "payload_digest": rendered.outbound_digest,
+        "evidence_digest": rendered.evidence_digest,
         "redaction_map": rendered.redaction_map,
+        "shown_by_id": {item["input_id"]: item["text"] for item in rendered.items},
+        # Hard output ceiling granted to this attempt (D3).
+        "max_output_tokens": output_ceiling,
     }
 
 
@@ -345,8 +436,12 @@ async def process_one(factory) -> bool:
             except (refs.RefError, ValueError, KeyError, TypeError) as exc:
                 raise StaleInput("source_unavailable_before_dispatch") from exc
             prompt, schema = _render_spec(current)
-            live_rendered = outbound.render(prompt, live_items, schema=schema)
-            if live_rendered.digest != call["payload_digest"]:
+            meta = _frozen_meta(current, live_unit)
+            live_rendered = outbound.render(prompt, live_items, schema=schema, **meta)
+            if (
+                live_rendered.outbound_digest != call["payload_digest"]
+                or live_rendered.evidence_digest != call["evidence_digest"]
+            ):
                 raise StaleInput("payload_changed_before_dispatch")
 
     output = None
@@ -356,7 +451,11 @@ async def process_one(factory) -> bool:
     try:
         result, usage = await gateway._provider(call["target"]).generate_json_with_usage(
             messages=call["payload"], operation=OPERATION,
-            max_output_tokens=call["target"].max_output_tokens,
+            # Never exceed the granted output ceiling, even if the model allows
+            # more; the reserve is a real upper bound (D3).
+            max_output_tokens=min(
+                call["max_output_tokens"], call["target"].max_output_tokens
+            ),
             max_response_bytes=gateway.MAX_RESPONSE_BYTES,
             before_dispatch=before_dispatch,
         )
@@ -394,28 +493,32 @@ def _aggregate_job_state(units: list[IntelligenceUnit]) -> str:
     executable, and must not mark the whole job terminal while others remain.
     """
     statuses = {unit.status for unit in units}
+    if not statuses:
+        return "failed"
     if "leased" in statuses or "queued" in statuses:
         return "running"
     if "paused" in statuses:
         return "paused"
     if "needs_reauthorize" in statuses:
         return "needs_reauthorize"
-    if statuses and statuses <= {"completed", "covered"}:
+    if statuses <= {"completed", "covered"}:
         return "completed"
-    if statuses and statuses <= {"cancelled"}:
+    if statuses <= {"cancelled"}:
         return "cancelled"
-    if statuses and statuses <= {"expired"}:
+    if statuses <= {"expired"}:
         return "expired"
-    if statuses and statuses <= {"not_processed_budget"}:
+    if statuses <= {"failed"}:
+        return "failed"
+    if statuses <= {"not_processed_budget"}:
         return "partial_failed"
-    if statuses and statuses.issubset(
-        {
-            "completed", "covered", "failed", "unknown",
-            "insufficient_budget", "not_processed_budget",
-        }
-    ):
+    if statuses <= {
+        "completed", "covered", "failed", "unknown",
+        "insufficient_budget", "not_processed_budget",
+    }:
         return "completed_with_exceptions"
-    return "completed"
+    # Exhaustive fallback: an unrecognised mix is a partial failure, never a
+    # silent "completed" (D4). A new state must be classified explicitly.
+    return "partial_failed"
 
 
 async def _settle(
@@ -480,7 +583,9 @@ async def _settle(
     elif output is not None and not error:
         try:
             validated = await extraction.validate(
-                db, owner, output, call["refs"], level=call["level"]
+                db, owner, output, call["refs"], level=call["level"],
+                redaction_map=call.get("redaction_map"),
+                shown_by_id=call.get("shown_by_id"),
             )
         except (extraction.ExtractionError, ValueError, KeyError, TypeError):
             source_gone = False
@@ -520,7 +625,7 @@ async def _settle(
             updated_at=_now(),
         ))
     elif error:
-        db.execute(
+        await db.execute(
             update(IntelligenceCoverage)
             .where(IntelligenceCoverage.id == existing.id)
             .values(state="stale", latest_attempt_id=call["attempt_id"], updated_at=_now())
@@ -528,7 +633,7 @@ async def _settle(
     else:
         # A successful retry of a previously stale coverage must restore it;
         # otherwise the segment stays permanently marked stale.
-        db.execute(
+        await db.execute(
             update(IntelligenceCoverage)
             .where(IntelligenceCoverage.id == existing.id)
             .values(

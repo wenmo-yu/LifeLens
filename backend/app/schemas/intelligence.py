@@ -146,6 +146,24 @@ class JobPreviewIn(StrictModel):
     budget: int = Field(default=4000, ge=500, le=100000)
 
 
+class PreviewSegment(BaseModel):
+    """One frozen unit as the user reviews it before authorising (D1)."""
+
+    coverage_key: str | None = None
+    group_key: str | None = None
+    status: str
+    reason: str | None = None
+    # The exact masked text the model will see, so the user reviews content,
+    # not a hash or a count.
+    shown: list[dict] = Field(default_factory=list)
+    evidence_digest: str | None = None
+    outbound_digest: str | None = None
+    payload_digest: str | None = None
+    input_upper_bound: int = 0
+    output_upper_bound: int = 0
+    reserve_upper_bound: int = 0
+
+
 class JobPreviewRead(BaseModel):
     fingerprint: str
     level: str
@@ -160,6 +178,12 @@ class JobPreviewRead(BaseModel):
     selected: list[str] = Field(default_factory=list)
     omitted: list[dict] = Field(default_factory=list)
     excluded: list[str] = Field(default_factory=list)
+    # D1: everything the user needs to understand and authorise the exact send.
+    recipient: str | None = None
+    operation: str = "extract"
+    expires_in_seconds: int = 0
+    reserve_upper_bound: int = 0
+    segments: list[PreviewSegment] = Field(default_factory=list)
 
 
 class JobAuthorizeIn(StrictModel):

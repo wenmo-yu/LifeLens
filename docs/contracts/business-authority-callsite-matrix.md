@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`fca05c9`（PR #22 合并后）。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`b20e5b5`（PR #23 合并后），工作包 D 见第二 A 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -21,7 +21,20 @@
 | K14 | 已修复并回归 | `personal_model.adopt_plan` 清理 `saved_result` 前写入 body-free `generation_receipt`（task/operation/fingerprint/evidence/suggestion_revision），后续可核验。 |
 | K08 | 已修复并回归 | `source_changes.propagate` 的 correct/reclassify 对任意非空精确版本 `invalidate_edge`（不再仅 decimal），非匹配即 0 行，不会过失效。 |
 
-## 二、已核查保留（源码确认满足）
+## 二、工作包 D（统一外发、任务、预算与发布）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| K15 | 已修复并回归 | `operations.spec` 成为预览与派发共用的唯一 prompt/schema/版本定义；`analysis.preview` 每条 segment 返回 `shown`（遮盖后正文）、`evidence_digest`、`outbound_digest`、输入/输出/总上界；`JobPreviewRead`/路由完整透传；前端分析面板逐片段展示将发送/覆盖/不发送与真实文本。 |
+| K16 | 已修复并回归 | `outbound.render` 产出两个摘要：`evidence_digest`（可见证据视图）与 `outbound_digest`（messages+schema+operation+prompt/schema/pipeline 版本+接收方+遮盖策略+预算上界）。`IntelligenceUnit` 冻结两者（迁移 `n7a1b2c3d4e5`），`Attempt.payload_hash` 记录真实 `outbound_digest`，coverage key 留在 Unit。 |
+| K17 | 已修复并回归 | `extraction.validate` 改为在**遮盖后视图**定位引句：与 `[已遮盖]` 区间重叠即拒绝，再按 `redaction_map` 映射回原文码点并核对字符与 hash；来源解析改为 `require_current=True`。`worker._claim` 把 `redaction_map`/`shown_by_id` 传入校验。 |
+| K18 | 已修复并回归 | `tokens` 提供保守输入上界（CJK 计 1 token、ASCII 2 字符 1 token + 消息开销）与输出上界 `min(模型上限, 剩余预算)`；`reserve = 输入上界 + 输出上界`，授权时冻结到 Unit；派发时再按剩余预算收紧，低于 `MIN_OUTPUT_TOKENS` 直接 `insufficient_budget`，不静默 clamp。 |
+| K19 | 已修复并回归 | `worker._close_unit` 统一预派发终态（缺契约/预算不足/来源不可用/摘要变化），同步释放本租约与 Attempt 状态；`_refresh_job_state` 按当前授权版本聚合父状态；`_recover_leases` 恢复后同步聚合，避免长期 running。 |
+| K20 | 已修复并回归 | `_aggregate_job_state` 穷举全部组合，未知混合一律 `partial_failed`，不再默认 `completed`；空集合显式 `failed`；`job_retry` 只重排 `failed/insufficient_budget`，`unknown` 需显式重新授权以防重复计费；`Attempt.reserved_upper_bound` 保留原始上界，实际 usage 单独记录。 |
+| K23 | 已修复并回归 | `legacy_adapter.preview/job_preview/_authorize` 现在透传真实 `mode` 给 `analysis.preview`；预算超出 500–100000 明确报错而不是静默 clamp；`run_insights_page` 的 effect 改为读取 `FindingEffect` 回执（covered→reused、replayed→reused），不再由 status 猜测。 |
+| §7 前端 | 已修复并回归 | L3 授权由 `window.confirm` 改为页内授权面板：展示接收方、输入/输出/总预算上界、有效期与逐条遮盖证据，未返回证据时明确提示“未预览不发送”；分析任务预览同样逐片段展示将发送文本与摘要。 |
+
+## 二 B、已核查保留（源码确认满足）
 
 - `personal_dependency.invalidate/invalidate_edge`：按 `(kind,id,version)` 精确传播，已满足 INV08。
 - `personal_dependency.assert_registered`：非空 manifest 逐条精确匹配 active 边，已满足。
@@ -33,12 +46,10 @@
 |---|---|---|
 | K01 | 旧计划无 `evidence_version` 时 `evidence_version()` 回退 `"1"`；边绑 2/3 的旧计划会被判 `needs_review`（保守 fail-closed，不是数据损坏）。 | 需专门 data migration（F5）按历史边/回执确定稳定版本，且要非空库演练；本轮未做。 |
 | K12 | 隐私擦除的派生副本范围（FindingDecision/Effect、Job snapshot、AgentRun payload/result、复盘快照、缓存/导出临时）尚未逐副本清理，仅覆盖 FindingVersion 正文与 Claim 片段。 | 需逐副本审计与事务化清理，改动面大。 |
-| K15–K17 | L1/L2 `JobPreviewRead` 未返回每分片遮盖正文；`outbound.digest` 仍只覆盖 items 不含 system prompt/schema/完整参数；`extraction.validate` 未消费 redaction_map。 | 需 API schema/前端授权面板/渲染器统一改造。 |
-| K18/K19/K20 | 预算按 reserve 粗估，未按真实 token 上界预留；预派发失败分支未统一聚合父状态；控制/结算锁顺序未统一。 | 需 worker 状态机重构与真实 tokenizer。 |
-| K21/K22 | `_verify_refs` 仍直接调原文 resolver；Agent 非 Claim manifest refs 版本用 "0"。 | 需与 evidence policy 统一并贯穿 Agent。 |
-| K23/K24–K26 | 旧 adapter mode、L3 独立性、召回池范围、访谈/复盘统一未处理。 | 未实施。 |
+| K15–K20 | 已在工作包 D 完成（见第二节），并如实保留边界：token 为保守上界而非 Provider 精确分词；Provider 内部隐式重试仍无法逐次观测，需按最坏上界授权。 | — |
+| K21/K22 | `_verify_refs` 仍直接调原文 resolver；Agent 非 Claim manifest refs 版本用 "0"。 | 需把唯一 evidence policy 贯穿 `source_refs.resolve` 签名（action/purpose/recipient）与 Agent 上下文，属 A/B 工作包剩余项。 |
+| K24–K26 | L3 独立性、召回池范围、访谈/复盘统一未处理。 | 未实施。 |
 | K27–K29/F | 历史迁移状态机、账户恢复/备份/旧路由、非空库升级序列未完成。 | 需 F 工作包完整设计。 |
-| §7 前端 | L3 授权面板仍只显示数量；未改为可查看分片正文。 | 前端改造未做。 |
 
 ## 四、验证事实
 

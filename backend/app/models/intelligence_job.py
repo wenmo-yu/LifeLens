@@ -84,7 +84,17 @@ class IntelligenceUnit(Base):
     context_hash: Mapped[str] = mapped_column(String(64))
     coverage_key: Mapped[str] = mapped_column(String(64), index=True)
     group_key: Mapped[str | None] = mapped_column(String(160))
+    # Legacy coverage estimate, kept for older readers. ``reserve_upper_bound``
+    # is the real ceiling (input upper bound + granted max output) frozen at
+    # authorisation; dispatch may never exceed it (D3).
     reserve_estimate: Mapped[int] = mapped_column(Integer, default=0)
+    reserve_upper_bound: Mapped[int | None] = mapped_column(Integer)
+    # D1: the two frozen digests. evidence_digest describes the visible masked
+    # view; outbound_digest covers the complete execution contract.
+    evidence_digest: Mapped[str | None] = mapped_column(String(64))
+    outbound_digest: Mapped[str | None] = mapped_column(String(64))
+    input_upper_bound: Mapped[int | None] = mapped_column(Integer)
+    output_upper_bound: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
     attempt_no: Mapped[int] = mapped_column(Integer, default=0)
     lease_id: Mapped[str | None] = mapped_column(String(36))
@@ -112,6 +122,9 @@ class IntelligenceAttempt(Base):
     payload_hash: Mapped[str] = mapped_column(String(64))
     target_fingerprint: Mapped[str] = mapped_column(String(64))
     reserved_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    # The original conservative ceiling is never overwritten by the actuals;
+    # real usage lives in actual_in/actual_out (D3).
+    reserved_upper_bound: Mapped[int | None] = mapped_column(Integer)
     actual_in: Mapped[int | None] = mapped_column(Integer)
     actual_out: Mapped[int | None] = mapped_column(Integer)
     billing_state: Mapped[str] = mapped_column(String(20), default="held")
