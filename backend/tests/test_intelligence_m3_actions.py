@@ -178,7 +178,7 @@ async def test_editing_adopted_draft_registers_dependencies_for_new_version(sess
             PersonalDependency.owner_id == OWNER,
             PersonalDependency.child_kind == "plan",
             PersonalDependency.child_id == edited.id,
-            PersonalDependency.child_version == str(edited.revision),
+            PersonalDependency.child_version == edited.input_revision_set["evidence_version"],
             PersonalDependency.state == "active",
         ))
         assert edges == 1

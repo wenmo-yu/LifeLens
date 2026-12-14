@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_planning import PersonalGoal, PersonalPlan
@@ -22,9 +23,105 @@ from app.services import personal_profile as profile
 
 PIPELINE = "assistant-action-adoption-1"
 
+# Operations that legitimately produce an Advice the user may adopt. A receipt
+# from any other operation is not a suggestion and must not be trusted.
+ADVICE_OPERATIONS = {
+    "personal.decision_candidate", "personal.advice", "personal.synthesis",
+    "agent_turn", "synthesis",
+}
+ADVISED_TASK_STATES = {"succeeded", "applied", "consumed", "completed"}
+
 
 class ActionAdoptionError(ValueError):
     """Authorization, dependency or planning authority rejected the adoption."""
+
+
+async def verify_generation_receipt(
+    db: AsyncSession, owner: str, receipt: dict | None, *,
+    manifest_fingerprint: str, manifest_refs: list[dict],
+) -> dict | None:
+    """Validate a generation receipt against a SERVER-SIDE task record.
+
+    The frontend may submit only an ID + adoption request; it must never be able
+    to self-declare a trusted receipt. When absent, the advice is explicitly
+    local-deterministic (no model inference is claimed).
+    """
+    if receipt is None:
+        return None
+    if not isinstance(receipt, dict) or not receipt:
+        raise ActionAdoptionError("生成回执格式无效")
+
+    from app.models.personal_planning import PersonalDecisionModelTask
+    from app.models.run import AgentRun
+
+    run_id = str(receipt.get("run_id") or "").strip()
+    task_id = str(receipt.get("task_id") or "").strip()
+    if not run_id and not task_id:
+        raise ActionAdoptionError("生成回执缺少服务端任务标识")
+
+    record = None
+    record_fp = None
+    if run_id:
+        record = await db.get(AgentRun, run_id)
+        if (
+            record is None or record.user_id != owner
+            or record.status != "succeeded"
+            or record.operation not in ADVICE_OPERATIONS
+        ):
+            raise ActionAdoptionError("生成回执对应的任务不存在、未完成或不属于当前用户")
+        payload = record.payload or {}
+        result = record.result or {}
+        record_fp = (
+            payload.get("manifest_fingerprint") or result.get("manifest_fingerprint")
+            or record.request_hash
+        )
+        generated_refs = result.get("evidence_refs") or result.get("adopted_evidence_refs")
+    else:
+        record = await db.scalar(
+            select(PersonalDecisionModelTask).where(
+                PersonalDecisionModelTask.id == task_id,
+                PersonalDecisionModelTask.user_id == owner,
+            )
+        )
+        if (
+            record is None or record.status not in ADVISED_TASK_STATES
+            or record.operation not in ADVICE_OPERATIONS
+        ):
+            raise ActionAdoptionError("生成回执对应的任务不存在、未完成或不属于当前用户")
+        record_fp = (record.authorization or {}).get("fingerprint") or record.fingerprint
+        saved = (record.authorization or {}).get("saved_result") or {}
+        generated_refs = saved.get("evidence_refs") if isinstance(saved, dict) else None
+
+    # The receipt must point at the SAME authorised manifest the draft carries.
+    supplied_fp = str(receipt.get("manifest_fingerprint") or "")
+    if supplied_fp and record_fp and supplied_fp != str(record_fp):
+        raise ActionAdoptionError("生成回执与本次授权的选材指纹不一致")
+    if not supplied_fp and record_fp:
+        supplied_fp = str(record_fp)
+
+    # Adopted evidence must be a subset of what the task actually used. Never
+    # trust a client-declared evidence set that the server task did not produce.
+    if generated_refs is not None:
+        adopted = {
+            (str(r.get("kind")), str(r.get("source_id")), str(r.get("source_version")))
+            for r in manifest_refs if isinstance(r, dict)
+        }
+        allowed = {
+            (str(r.get("kind")), str(r.get("source_id")), str(r.get("source_version")))
+            for r in generated_refs if isinstance(r, dict)
+        }
+        if adopted and not adopted <= allowed:
+            raise ActionAdoptionError("采纳的资料与生成任务实际使用的证据不一致")
+
+    return {
+        "run_id": run_id or None,
+        "task_id": task_id or None,
+        "operation": record.operation,
+        "manifest_fingerprint": supplied_fp or None,
+        "suggestion_revision": receipt.get("suggestion_revision"),
+        "verified": True,
+        "source": "server_task",
+    }
 
 
 async def create_draft(db: AsyncSession, owner: str, data) -> dict:
@@ -65,7 +162,9 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         edge_version = version if version is not None else "0"
         await dependency.register(
             db, owner, kind, identifier, edge_version,
-            "plan", plan.id, plan.revision, "analysis_input",
+            # Bind to the stable evidence version, not the mutable entity
+            # revision, so status/progress writes cannot drop the grant.
+            "plan", plan.id, "1", "analysis_input",
         )
         refs.append({"kind": kind, "source_id": identifier, "source_version": str(edge_version)})
     stored = await db.get(PersonalPlan, plan.id, populate_existing=True)
@@ -76,7 +175,12 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
     #  - ``selection``/manifest: what the user authorised the assistant to read;
     #  - ``generation_receipt``: which model run produced the adopted advice,
     #    on which exact evidence subset, and which suggestion revision was used.
-    receipt = data.generation_receipt if isinstance(data.generation_receipt, dict) else None
+    # A claimed model receipt is verified against a real server-side task; an
+    # arbitrary client dict is never accepted as trusted provenance.
+    receipt = await verify_generation_receipt(
+        db, owner, getattr(data, "generation_receipt", None),
+        manifest_fingerprint=data.manifest_fingerprint, manifest_refs=refs,
+    )
     advice = {
         "manifest_fingerprint": data.manifest_fingerprint,
         "manifest": frozen["manifest"],
@@ -95,6 +199,7 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         "evidence_refs": refs,
         "provenance": "derived" if refs else "manual_independent",
         "advice": advice,
+        "evidence_version": "1",
     }
     await db.flush()
     return {
@@ -109,9 +214,12 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
 
 async def require_current(db: AsyncSession, owner: str, plan_id: str, revision: int) -> None:
     """A plan with invalid evidence may be shown but never newly activated."""
-    if not await dependency.active(
-        db, owner, "plan", plan_id, child_version=revision,
-    ):
+    from app.models.personal_planning import PersonalPlan
+
+    plan = await db.get(PersonalPlan, plan_id)
+    if plan is None or plan.user_id != owner:
+        raise ActionAdoptionError("找不到该行动草稿")
+    if not await planning.inputs_current(db, plan):
         raise ActionAdoptionError(
             "该行动草稿的认知依据已变化，请先核对或重新独立确认目标"
         )

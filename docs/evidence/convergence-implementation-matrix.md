@@ -110,6 +110,18 @@
 - Advice：`ActionDraftIn` 新增可选 `generation_receipt`；advice 同时保存"用户授权读取的 manifest"与"模型生成回执（task/attempt/run、采纳证据子集、建议版本）"两个可关联事实，无回执时明确标记 local_deterministic。
 - 新增 `test_round3_contracts.py`：隐私正文擦除/修正保留历史、失效依据编辑不洗白、L3 重授权分派。
 
+## 第四轮评审剩余缺口整改（基于 a2ab038 评审）
+
+逐条核查源码确认五项问题属实，按完整业务调用链修复，不新增 schema/框架，不重建架构。
+
+1. **计划版本语义统一**：依赖边改绑稳定的 `evidence_version`（存 `input_revision_set`），与 entity revision 解耦。`log_progress`/`change_status` 推进 entity revision（并发与状态）时不再丢失或重登记证据边；内容变更新版本（update_draft / career adoption）继承有效 evidence_version 并重登记，失效依据标 needs_review 且禁止重登记。所有 plan 依赖登记点（action_drafts、personal_model、planning）统一用 evidence_version；`require_current` 改用 `inputs_current`。
+2. **隐私擦除逐版本精确**：`erase_finding_bodies` 去掉「有 claim_id 就保留」的错误判断——用户确认不等于独立来源；改为按每个 FindingVersion 的 support citations 判断，只有该版本全部支持均指向被擦来源才擦正文，后续有合法新来源的版本保留。独立自述（直接 Claim + `manual:` 来源）与真实行动不经 Finding，天然保留。
+3. **provenance 成为对象自身可信标记**：`provenance_of` 识别 `finding:` 前缀为 derived（派生认知投影），此类对象必须依赖边存在且 active 才可用，无法借 legacy_unknown 放行；`manual:` 为独立声明；其余原始来源引用保留历史兼容。
+4. **Advice 回执服务端真实性**：新增 `verify_generation_receipt`，带 run_id/task_id 的回执必须匹配服务端真实且成功的 AgentRun/ModelTask（归属当前用户、operation 属建议类、fingerprint 与授权 Manifest 一致、采纳证据 ⊆ 任务实际使用证据），否则拒绝；无回执明确标记 local_deterministic。前端只能提交 ID 与采纳请求，不能自声明可信回执。
+5. **分片外发 digest 绑定授权**：L1/L2 每个 Unit 的实际外发 payload digest 在 preview 时计算并纳入授权指纹（`unit_digests` 有序列表），写入 job snapshot；worker 派发前按 Unit position 取对应 digest 校验；与 L3 共用「授权即绑定逐片段字节」的一致契约。
+
+新增 `test_round4_contracts.py`（4 项）：投入记录不丢依赖、有 Claim 的派生 Finding 仍按版本擦除、伪造回执被拒、unit digest 绑定指纹。本轮不新增数据库迁移，单 head 仍为 `m5a1b2c3d4e5`。
+
 ## 外部条件（不在本轮）
 
 真实模型 L2/L3 质量与费用、真实授权来源样本、PostgreSQL 生产路径、实机桌面、真实多进程并发压测、真实用户试用继续按既有证据矩阵登记，不以合成测试冒充通过。

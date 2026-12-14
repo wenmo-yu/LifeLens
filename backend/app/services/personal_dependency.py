@@ -304,23 +304,34 @@ async def assert_registered(
 
 
 MANUAL_PREFIX = "manual:"
+DERIVED_PREFIX = "finding:"
 
 
 def provenance_of(source_refs: list | None, declared: str | None = None) -> str:
-    """Single derivation of an entity's provenance.
+    """Derive an entity's provenance from its OWN trusted source refs.
 
-    Provenance lives on edges, but an edge-less entity must still be classifiable:
-    an explicit ``manual:`` source ref means a user-created independent statement;
-    everything else without a declaration stays ``legacy_unknown`` and is never
-    promoted to current business authority by the absence of rows.
+    A ``manual:`` ref is an independent user statement. A ``finding:`` ref marks
+    a cognition projected from an AI Finding: it is ALWAYS derived, so a missing
+    or stale dependency edge can never be laundered through the legacy path.
+    Raw source refs (record:/import:/chat_message:) with no ``finding:`` marker
+    describe a statement the user entered directly; absent an explicit
+    declaration those stay ``legacy_unknown`` for historical compatibility.
+
+    New production paths must declare ``provenance`` explicitly when they are
+    derived; only genuinely historical rows without any marker fall back to
+    the compatibility branch (which eligibility keeps strictly scoped).
     """
     if declared in PROVENANCES:
         return declared
-    for ref in source_refs or []:
-        if isinstance(ref, str) and ref.startswith(MANUAL_PREFIX):
-            return "manual_independent"
-        if isinstance(ref, dict) and str(ref.get("source_id", "")).startswith(MANUAL_PREFIX):
-            return "manual_independent"
+    refs = [ref for ref in (source_refs or []) if isinstance(ref, (str, dict))]
+    texts = [
+        ref if isinstance(ref, str) else str(ref.get("source_id", ""))
+        for ref in refs
+    ]
+    if any(text.startswith(MANUAL_PREFIX) for text in texts):
+        return "manual_independent"
+    if any(text.startswith(DERIVED_PREFIX) for text in texts):
+        return "derived"
     return "legacy_unknown"
 
 

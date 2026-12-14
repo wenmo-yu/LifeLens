@@ -74,11 +74,25 @@ def _authority_of(plan: PersonalPlan) -> dict:
     return plan.input_revision_set or {}
 
 
+def evidence_version(plan: PersonalPlan) -> str:
+    """Stable version of the plan's cognition authority.
+
+    Dependency edges bind to this, NOT to the plan's entity revision. Status
+    changes (pause/resume/cancel) and actual-time logging advance the entity
+    revision for optimistic concurrency, but must never invalidate or reroute
+    the plan's evidence edges. Only a genuine content re-authorisation advances
+    the evidence version. Legacy plans without the field use "1".
+    """
+    return str(_authority_of(plan).get("evidence_version") or "1")
+
+
 async def inputs_current(db, plan: PersonalPlan) -> bool:
-    """Whether every declared input of this plan version is still live.
+    """Whether every declared input of this plan's authority is still live.
 
     One rule for edit, activate and resume: a derived plan whose evidence was
     invalidated is never silently carried into a new version as if current.
+    Edge lookup is scoped by the stable evidence_version, so ordinary status or
+    progress writes (which bump the entity revision) cannot lose dependencies.
     """
 
     prior = _authority_of(plan)
@@ -91,9 +105,10 @@ async def inputs_current(db, plan: PersonalPlan) -> bool:
 
     from app.models.personal_dependency import PersonalDependency
 
+    ev_version = evidence_version(plan)
     for ref in evidence:
-        # Evidence is the PARENT of this plan's dependency edge. Check the
-        # exact version's incoming edge state, never the plan as a child.
+        # Evidence is the PARENT of this plan's dependency edge. Bind the child
+        # to the stable evidence_version, never to the mutable entity revision.
         rows = (await db.scalars(
             select(PersonalDependency).where(
                 PersonalDependency.owner_id == plan.user_id,
@@ -102,7 +117,7 @@ async def inputs_current(db, plan: PersonalPlan) -> bool:
                 PersonalDependency.parent_version == str(ref.get("source_version") or "0"),
                 PersonalDependency.child_kind == "plan",
                 PersonalDependency.child_id == plan.id,
-                PersonalDependency.child_version == str(plan.revision),
+                PersonalDependency.child_version == ev_version,
             )
         )).all()
         if not rows or any(row.state != "active" for row in rows):
@@ -130,15 +145,20 @@ async def _carry_input_set(
         if key in prior:
             carried[key] = prior[key]
     carried["evidence_refs"] = evidence
-    target.input_revision_set = carried
     current = await inputs_current(db, source)
+    # A content edit keeps the SAME evidence version when the authority is
+    # unchanged: status/progress edits must not create a new cognition grant.
+    # Only when re-authorising from new evidence does the version advance.
+    next_ev = evidence_version(source) if current else str(int(evidence_version(source)) + 1)
+    carried["evidence_version"] = next_ev
+    target.input_revision_set = carried
     target.review_state = "none" if current else "needs_review"
     if not current:
         return
     for ref in evidence:
         await dependency.register(
             db, target.user_id, ref["kind"], ref["source_id"],
-            ref.get("source_version"), "plan", target.id, target.revision, "analysis_input",
+            ref.get("source_version"), "plan", target.id, next_ev, "analysis_input",
         )
 
 
@@ -1317,7 +1337,7 @@ async def _commit_activation(db: AsyncSession, row: PersonalPlan, revisions: Pla
     # it is not a chance to forget why the draft was constrained.
     prior = row.input_revision_set or {}
     carried = dict(revisions.model_dump())
-    for key in ("evidence_refs", "provenance", "advice"):
+    for key in ("evidence_refs", "provenance", "advice", "evidence_version"):
         if key in prior:
             carried[key] = prior[key]
     row.input_revision_set = carried
@@ -1346,7 +1366,7 @@ async def activate(db: AsyncSession, user_id: str, data: PlanActivate) -> PlanRe
 
         try:
             await dependency.assert_registered(
-                db, user_id, "plan", row.id, row.revision, evidence,
+                db, user_id, "plan", row.id, evidence_version(row), evidence,
             )
         except ValueError as exc:
             raise PlanConflict(str(exc)) from exc
@@ -1399,14 +1419,10 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
         row.was_activated = True
     row.revision += 1
     row.feasibility = "feasible" if data.status == "active" else row.feasibility
-    if inputs_ok:
-        from app.services import personal_dependency as dependency
-
-        for ref in (row.input_revision_set or {}).get("evidence_refs") or []:
-            await dependency.register(
-                db, user_id, ref["kind"], ref["source_id"], ref.get("source_version"),
-                "plan", row.id, row.revision, "analysis_input",
-            )
+    # Status transitions advance only the ENTITY revision. Evidence edges are
+    # bound to the stable evidence_version and remain untouched; re-registering
+    # them here would create a fresh grant on every pause/resume (and could
+    # launder invalidated inputs). `inputs_ok` gates resume, nothing more.
     await db.flush()
     return await _plan_view(db, user_id, row)
 

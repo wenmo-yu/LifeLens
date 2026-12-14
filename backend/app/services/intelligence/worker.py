@@ -257,7 +257,14 @@ async def _claim(db: AsyncSession) -> dict | None:
     rendered = outbound.render(prompt, payload_items, schema=schema)
     # The digest the user authorised in the preview must equal what dispatch
     # renders now; a mismatch aborts before any provider call.
-    authorised_digest = (job.target_snapshot or {}).get("payload_digest")
+    snapshot = job.target_snapshot or {}
+    unit_digests = snapshot.get("unit_digests") or []
+    if unit_digests and unit.position < len(unit_digests):
+        # L1/L2: each Unit is bound to the exact digest computed at authorisation.
+        authorised_digest = unit_digests[unit.position]
+    else:
+        # L3 synthesis: single unit, whole-payload digest.
+        authorised_digest = snapshot.get("payload_digest")
     if authorised_digest is not None and authorised_digest != rendered.digest:
         unit.status = "expired"
         unit.lease_id, unit.lease_until = None, None
