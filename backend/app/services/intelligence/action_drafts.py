@@ -51,8 +51,8 @@ async def verify_generation_receipt(
     if not isinstance(receipt, dict) or not receipt:
         raise ActionAdoptionError("生成回执格式无效")
 
-    from app.models.run import AgentRun
     from app.models.personal_planning import PersonalDecisionModelTask
+    from app.models.run import AgentRun
 
     run_id = str(receipt.get("run_id") or "").strip()
     task_id = str(receipt.get("task_id") or "").strip()
