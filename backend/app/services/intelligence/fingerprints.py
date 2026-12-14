@@ -59,6 +59,7 @@ def authorization_fingerprint(
     deletion_epoch: int,
     mode: str = "incremental",
     payload_digest: str | None = None,
+    unit_digests: list[str] | None = None,
 ) -> str:
     """Bind the full send authority, including the exact outbound payload.
 
@@ -89,4 +90,7 @@ def authorization_fingerprint(
         "deletion_epoch": deletion_epoch,
         "mode": mode,
         "payload_digest": payload_digest,
+        # Ordered per-Unit outbound digests for segmented (L1/L2) grants, so a
+        # multi-unit authorisation binds the SAME byte-exact payloads as L3.
+        "unit_digests": unit_digests,
     })

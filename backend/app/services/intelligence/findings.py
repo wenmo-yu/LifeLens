@@ -587,39 +587,43 @@ ERASED_STATEMENT = "[已按隐私请求擦除]"
 async def erase_finding_bodies(
     db, owner: str, source_kind: str, source_ids: list[str],
 ) -> int:
-    """Privacy erase (A1): purge statement bodies whose ONLY support is erased.
+    """Privacy erase (A1): purge per-version bodies derived from erased sources.
 
-    Findings with any remaining legal support, independent confirmations or a
-    claim of their own keep their text. Only versions whose every active
-    support citation points at the erased source are redacted; citation
-    metadata (hashes, offsets, roles) is retained for audit without raw text.
+    Decisions are made PER FindingVersion, not per Finding: a later revision
+    backed by a new legal source must not protect an earlier revision whose
+    only support was the erased private material. A user confirming a finding
+    into a Claim does NOT make it independent - the derived body still carries
+    private content from the erased source and must be purged. Truly
+    independent statements never enter this path (they are direct Claims with
+    a ``manual:`` source and have no Finding/citation at all), so they and
+    real action logs are preserved by construction.
+
+    Citation metadata (hashes, offsets, roles) is retained for audit without
+    raw text.
     """
     from sqlalchemy import or_
 
     if not source_ids:
         return 0
-    rows = await db.execute(
-        select(PersonalFinding.id).where(
-            PersonalFinding.user_id == owner,
-            PersonalFinding.id.in_(
-                select(FindingCitation.finding_id).where(
-                    FindingCitation.source_kind == source_kind,
-                    FindingCitation.source_id.in_(source_ids),
-                )
-            ),
-        )
+    # Every (finding, version) that has ANY citation into an erased source.
+    affected = await db.execute(
+        select(
+            FindingCitation.finding_id, FindingCitation.finding_revision,
+        ).where(
+            FindingCitation.user_id == owner,
+            FindingCitation.source_kind == source_kind,
+            FindingCitation.source_id.in_(source_ids),
+        ).distinct()
     )
     erased = 0
-    for (finding_id,) in rows.all():
-        finding = await db.get(PersonalFinding, finding_id, populate_existing=True)
-        if finding is None or finding.claim_id:
-            # A confirmed claim is an independent fact; its body is preserved.
-            continue
-        # Any surviving support citation from another source keeps the body.
+    for finding_id, revision in affected.all():
+        # This exact version's support citations: does any legal (non-erased)
+        # support remain? If yes, this version keeps its body.
         remaining = await db.scalar(
             select(func.count()).where(
                 FindingCitation.user_id == owner,
                 FindingCitation.finding_id == finding_id,
+                FindingCitation.finding_revision == revision,
                 FindingCitation.role == "support",
                 FindingCitation.state == "active",
                 or_(
@@ -634,6 +638,7 @@ async def erase_finding_bodies(
             update(PersonalFindingVersion)
             .where(
                 PersonalFindingVersion.finding_id == finding_id,
+                PersonalFindingVersion.revision == revision,
                 PersonalFindingVersion.statement != ERASED_STATEMENT,
             )
             .values(statement=ERASED_STATEMENT)

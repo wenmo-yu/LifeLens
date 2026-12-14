@@ -135,9 +135,11 @@ async def preview(
     from app.services.intelligence import outbound
 
     payload_items = []
+    span_text: dict[str, str] = {}
     for ref in verified:
         resolved = await source_refs.resolve(db, owner, ref, require_current=True)
         text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
+        span_text[ref["input_id"]] = text
         # render() applies redaction; pass the exact span text, not a pre-masked
         # copy, so the digest matches the worker's dispatch-time rendering.
         payload_items.append({"input_id": ref["input_id"], "id": ref["input_id"], "text": text})
@@ -146,17 +148,6 @@ async def preview(
         redaction_policy=outbound.REDACTION_POLICY,
     )
     payload_digest_value = rendered.digest
-    # Authorization fingerprint: the complete send authority, includes budget
-    # and the byte-exact outbound payload the user actually authorised.
-    auth_fp = fp.authorization_fingerprint(
-        owner, target_refs=verified, purpose=purpose, budget=budget, level=level,
-        token_id=token_id, recipient=recipient, pipeline_version=PIPELINE_VERSION,
-        prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
-        deletion_epoch=deletion_epoch, mode=mode,
-        # L1/L2 split refs across units, so the whole-set preview digest is
-        # shown to the user but not folded into the per-job fingerprint; the
-        # dispatch guard re-verifies refs/purpose/budget/recipient instead.
-    )
     segments = segmenter.segment(verified, max_refs=max_refs)
     segment_keys = [
         segmenter.coverage_key(
@@ -208,6 +199,33 @@ async def preview(
                 "reason": "budget_exhausted", "reserve_estimate": reserve,
             })
     selected = [key for key in segment_keys if key in selected_keys]
+    # Per-Unit outbound payload digests: each segment's exact redacted bytes are
+    # bound into the authorisation, giving L1/L2 the same content-level contract
+    # as L3 (one digest per Unit, in stable segment order). This is independent
+    # of the whole-set preview digest shown to the user.
+    unit_digests: list[str] = []
+    for segment in segments:
+        unit_items = []
+        for ref in segment["refs"]:
+            identifier = str(ref.get("input_id") or "")
+            unit_items.append({
+                "input_id": identifier, "id": identifier,
+                "text": span_text.get(identifier, ""),
+            })
+        unit_digests.append(outbound.render(
+            "extract", unit_items, schema={"type": "object"},
+            redaction_policy=outbound.REDACTION_POLICY,
+        ).digest)
+        segment["payload_digest"] = unit_digests[-1]
+    # Authorization fingerprint: the complete send authority. It binds the
+    # recipient, budget, exact source set AND every Unit's outbound digest.
+    auth_fp = fp.authorization_fingerprint(
+        owner, target_refs=verified, purpose=purpose, budget=budget, level=level,
+        token_id=token_id, recipient=recipient, pipeline_version=PIPELINE_VERSION,
+        prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
+        deletion_epoch=deletion_epoch, mode=mode,
+        unit_digests=unit_digests,
+    )
     # The authorisation binds the complete verified source set, not the current
     # coverage selection. Replaying an old preview after coverage changed must
     # still produce the same fingerprint (the resulting job marks covered units).
@@ -215,6 +233,7 @@ async def preview(
         "fingerprint": auth_fp,
         "authorization_fingerprint": auth_fp,
         "payload_digest": payload_digest_value,
+        "unit_digests": unit_digests,
         "coverage_key": coverage,
         "level": level,
         "purpose": purpose,
@@ -263,10 +282,13 @@ async def authorize(
         authorization_fingerprint=current["authorization_fingerprint"],
         level=current["level"],
         purpose=current["purpose"], target_fingerprint=current["recipient"],
-        # L1/L2 jobs split refs across units, so the preview digest (whole
-        # verified set) is NOT a per-unit dispatch digest. Only synthesis jobs
-        # (one unit, all refs) bind a snapshot digest for the worker to check.
-        target_snapshot={"target_refs": current["target_refs"]},
+        # Bind every Unit's exact outbound digest into the frozen snapshot so
+        # dispatch can verify the same bytes the user authorised (L1/L2 now
+        # share L3's content-level contract).
+        target_snapshot={
+            "target_refs": current["target_refs"],
+            "unit_digests": current.get("unit_digests") or [],
+        },
         policy=PIPELINE_VERSION, prompt_version=PROMPT_VERSION,
         schema_version=SCHEMA_VERSION, pipeline_version=PIPELINE_VERSION,
         selection={
@@ -360,6 +382,7 @@ def verify_dispatch(
         deletion_epoch=job.deletion_epoch,
         mode=(job.selection or {}).get("mode", "incremental"),
         payload_digest=(job.target_snapshot or {}).get("payload_digest"),
+        unit_digests=(job.target_snapshot or {}).get("unit_digests") or None,
     )
     if recomputed != job.authorization_fingerprint:
         return "authorization_changed"
@@ -468,7 +491,10 @@ async def reauthorize_job(
     job.authorization_fingerprint = current["authorization_fingerprint"]
     job.fingerprint = current["authorization_fingerprint"]
     job.target_fingerprint = current["recipient"]
-    job.target_snapshot = {"target_refs": current["target_refs"]}
+    job.target_snapshot = {
+        "target_refs": current["target_refs"],
+        "unit_digests": current.get("unit_digests") or [],
+    }
     job.selection = {
         **(job.selection or {}),
         "mode": current["mode"],

@@ -1156,7 +1156,7 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
     for goal_id, revision in (data.result.revisions.goal_revisions or {}).items():
         await dependency.register(
             db, actor.user_id, "goal", str(goal_id), revision,
-            "plan", draft.id, draft.revision, "analysis_input",
+            "plan", draft.id, "1", "analysis_input",
         )
         inputs.append({"kind": "goal", "source_id": str(goal_id), "source_version": str(revision)})
     for kind, version in (
@@ -1165,7 +1165,7 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
     ):
         await dependency.register(
             db, actor.user_id, kind, str(selection.week), version,
-            "plan", draft.id, draft.revision, "analysis_input",
+            "plan", draft.id, "1", "analysis_input",
         )
         inputs.append({
             "kind": kind, "source_id": str(selection.week), "source_version": str(version),
@@ -1176,6 +1176,7 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
             **(stored_plan.input_revision_set or {}),
             "evidence_refs": inputs,
             "provenance": "derived" if inputs else "manual_independent",
+            "evidence_version": "1",
             "advice": {
                 "manifest_fingerprint": task.authorization.get("fingerprint"),
                 "statement": "模型方案采纳为可编辑草稿",
