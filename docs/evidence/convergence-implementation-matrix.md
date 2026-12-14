@@ -88,6 +88,28 @@
 - 新增 `_carry_input_set`，update_draft / adopt_career_learning 新版本完整复制 provenance/advice/evidence_refs 并为新 plan id+revision 重登记依赖边；_commit_activation 保留全部权威字段。
 - 新增回归 `test_editing_adopted_draft_registers_dependencies_for_new_version`，验证编辑后依赖边建立且可激活。
 
+## 第三轮评审剩余缺口整改（基于 eeaef4f 评审）
+
+经源码逐条核查，四个结构性问题与 Advice 缺口全部属实；按"权威入口唯一、消费者真正接入、状态转换一致"原则修复，不新增平行服务。
+
+### A 认知权威与生命周期
+
+- 3.2：`eligibility()` 成为唯一当前使用资格入口，`provenance_of()` 从 `manual:` source_refs 推导独立声明；`personal_profile.selected_claims()` 与 `personal_evidence_policy.resolve_ref()` 完成迁移，不再用无边即 True 的 `active()`。确认：生产 claim 本就无依赖边（独立确认陈述），因此 legacy_unknown 无边按 allowed 处理，显式 derived 才 fail-closed。
+- 3.4：新增 `findings.erase_finding_bodies()` 并由 `SourceChange.erase` 调用：仅当 Finding 的**全部** support 均指向被擦除来源、且无自身 Claim 时，才把各版本 statement 置为擦除标记；citation 元数据保留审计；普通 correct/unlink 不擦正文、保留合法历史。
+
+### B 统一模型执行
+
+- 3.3：`analysis.reauthorize_job()` 按 `job.operation` 分派，L3 委托 `synthesis.reauthorize_job()`（从 job.selection 取 topic_id 重建冻结 manifest，保留 synthesis manifest 与 payload_digest，重建对应授权版本 Unit）；L1/L2 仍走 extraction preview，禁止 synthesis mode 误用。
+- 抽 `synthesis.build_authority()` 统一首次授权/预览/重授权的 manifest、refs、payload digest、fingerprint；`authorization_preview()` 与 `prepare_job()` 复用。
+- `fingerprints.authorization_fingerprint()` 增加 payload_digest 参数：L3 指纹绑定实际外发 digest；L1/L2 因多 Unit 分片，预览展示 digest 但指纹仍绑定 refs/purpose/budget/recipient，派发前逐 Unit 重渲染校验。
+- API `JobReauthorizeIn` 支持 L3/synthesis 与空 refs（L3 由 manifest 重建）。
+
+### C 业务采纳与状态
+
+- 3.1：新增 `planning.inputs_current()` 作为统一的"依据仍有效"判定；`_carry_input_set()` 在依据失效时保留引用但标 needs_review 且**不建新 active 边**，杜绝编辑洗白；`activate`/`change_status` 恢复/_plan_view 全部改用同一判定，恢复暂停需重新通过认知依赖校验并把边迁移到新 revision。
+- Advice：`ActionDraftIn` 新增可选 `generation_receipt`；advice 同时保存"用户授权读取的 manifest"与"模型生成回执（task/attempt/run、采纳证据子集、建议版本）"两个可关联事实，无回执时明确标记 local_deterministic。
+- 新增 `test_round3_contracts.py`：隐私正文擦除/修正保留历史、失效依据编辑不洗白、L3 重授权分派。
+
 ## 外部条件（不在本轮）
 
 真实模型 L2/L3 质量与费用、真实授权来源样本、PostgreSQL 生产路径、实机桌面、真实多进程并发压测、真实用户试用继续按既有证据矩阵登记，不以合成测试冒充通过。

@@ -198,10 +198,12 @@ class JobControlIn(StrictModel):
 class JobReauthorizeIn(StrictModel):
     request_key: str = Field(min_length=1, max_length=36)
     fingerprint: str = Field(min_length=64, max_length=64)
-    refs: list[SourceRefIn] = Field(min_length=1, max_length=120)
-    level: Literal["L0", "L1", "L2"] = "L1"
+    # L3 synthesis re-authorisation re-builds refs from its frozen topic
+    # manifest, so the caller need not resend extraction refs.
+    refs: list[SourceRefIn] = Field(default_factory=list, max_length=120)
+    level: Literal["L0", "L1", "L2", "L3"] = "L1"
     purpose: Literal["self", "planning"] = "self"
-    mode: AnalysisMode = "incremental"
+    mode: Literal["quick", "incremental", "full", "synthesis"] = "incremental"
     budget: int = Field(default=4000, ge=500, le=100000)
 
 
@@ -242,6 +244,11 @@ class ActionDraftIn(StrictModel):
     goal_ids: list[str] = Field(default_factory=list, max_length=20)
     actions: list[PlanActionInput] = Field(default_factory=list, max_length=50)
     revisions: PlanRevisions
+    # Optional trusted generation receipt from the model task that produced the
+    # advice. Distinct from ``selection`` (what the user authorised to read):
+    # this records what the model actually based the adopted suggestion on and
+    # which suggestion revision the user accepted.
+    generation_receipt: dict | None = None
 
 
 class ActionDraftActivateIn(StrictModel):

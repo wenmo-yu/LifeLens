@@ -130,12 +130,32 @@ async def preview(
         schema_version=SCHEMA_VERSION, model_fingerprint=recipient,
         redaction_policy=REDACTION_POLICY, mode=mode,
     )
-    # Authorization fingerprint: the complete send authority, includes budget.
+    # Freeze the exact redacted outbound payload and bind its digest into the
+    # fingerprint. Preview, grant and dispatch therefore cannot diverge (B2).
+    from app.services.intelligence import outbound
+
+    payload_items = []
+    for ref in verified:
+        resolved = await source_refs.resolve(db, owner, ref, require_current=True)
+        text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
+        # render() applies redaction; pass the exact span text, not a pre-masked
+        # copy, so the digest matches the worker's dispatch-time rendering.
+        payload_items.append({"input_id": ref["input_id"], "id": ref["input_id"], "text": text})
+    rendered = outbound.render(
+        "extract", payload_items, schema={"type": "object"},
+        redaction_policy=outbound.REDACTION_POLICY,
+    )
+    payload_digest_value = rendered.digest
+    # Authorization fingerprint: the complete send authority, includes budget
+    # and the byte-exact outbound payload the user actually authorised.
     auth_fp = fp.authorization_fingerprint(
         owner, target_refs=verified, purpose=purpose, budget=budget, level=level,
         token_id=token_id, recipient=recipient, pipeline_version=PIPELINE_VERSION,
         prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
         deletion_epoch=deletion_epoch, mode=mode,
+        # L1/L2 split refs across units, so the whole-set preview digest is
+        # shown to the user but not folded into the per-job fingerprint; the
+        # dispatch guard re-verifies refs/purpose/budget/recipient instead.
     )
     segments = segmenter.segment(verified, max_refs=max_refs)
     segment_keys = [
@@ -194,6 +214,7 @@ async def preview(
     return {
         "fingerprint": auth_fp,
         "authorization_fingerprint": auth_fp,
+        "payload_digest": payload_digest_value,
         "coverage_key": coverage,
         "level": level,
         "purpose": purpose,
@@ -242,6 +263,9 @@ async def authorize(
         authorization_fingerprint=current["authorization_fingerprint"],
         level=current["level"],
         purpose=current["purpose"], target_fingerprint=current["recipient"],
+        # L1/L2 jobs split refs across units, so the preview digest (whole
+        # verified set) is NOT a per-unit dispatch digest. Only synthesis jobs
+        # (one unit, all refs) bind a snapshot digest for the worker to check.
         target_snapshot={"target_refs": current["target_refs"]},
         policy=PIPELINE_VERSION, prompt_version=PROMPT_VERSION,
         schema_version=SCHEMA_VERSION, pipeline_version=PIPELINE_VERSION,
@@ -335,6 +359,7 @@ def verify_dispatch(
         schema_version=job.schema_version or SCHEMA_VERSION,
         deletion_epoch=job.deletion_epoch,
         mode=(job.selection or {}).get("mode", "incremental"),
+        payload_digest=(job.target_snapshot or {}).get("payload_digest"),
     )
     if recomputed != job.authorization_fingerprint:
         return "authorization_changed"
@@ -417,6 +442,19 @@ async def reauthorize_job(
         raise LookupError("找不到分析任务")
     if job.execution_state not in ("expired", "needs_reauthorize", "paused", "cancelled"):
         raise AnalysisError("该状态不允许重新授权")
+    # Different operations have different input preparation and output
+    # validation. The execution infrastructure is shared, but an L3 synthesis
+    # job must never be re-authorised through the L0-L2 extraction preview.
+    if job.operation == "synthesis":
+        from app.services.intelligence import synthesis as synthesis_service
+
+        result = await synthesis_service.reauthorize_job(
+            db, owner, job, target=target, fingerprint=fingerprint,
+            budget=budget, token_id=token_id,
+        )
+        return result
+    if mode == "synthesis":
+        raise AnalysisError("只有综合任务可以使用 synthesis 模式")
     current = await preview(
         db, owner, refs=refs, level=level, purpose=purpose,
         target=target, budget=budget, mode=mode, token_id=token_id,

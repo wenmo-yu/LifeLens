@@ -282,6 +282,9 @@ export function createActionDraft(input: {
     due_date?: string; expected_outcome?: string }[];
   revisions: { capacity_revision: number; ledger_revision: number;
     goal_revisions: Record<string, number> };
+  generation_receipt?: { task_id?: string; attempt_id?: string; run_id?: string;
+    adopted_refs?: { kind: string; source_id: string; source_version: string }[];
+    suggestion_revision?: number };
 }) {
   return personalArchivePost<{
     plan: { id: string; revision: number; status: string; review_state: string };

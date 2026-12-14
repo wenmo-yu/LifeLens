@@ -13,7 +13,7 @@ import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_finding import (
@@ -579,6 +579,68 @@ async def invalidate_sources(
             finding.status, finding.claim_id = "withdrawn", None
     await db.flush()
     return len(finding_rows)
+
+
+ERASED_STATEMENT = "[已按隐私请求擦除]"
+
+
+async def erase_finding_bodies(
+    db, owner: str, source_kind: str, source_ids: list[str],
+) -> int:
+    """Privacy erase (A1): purge statement bodies whose ONLY support is erased.
+
+    Findings with any remaining legal support, independent confirmations or a
+    claim of their own keep their text. Only versions whose every active
+    support citation points at the erased source are redacted; citation
+    metadata (hashes, offsets, roles) is retained for audit without raw text.
+    """
+    from sqlalchemy import or_
+
+    if not source_ids:
+        return 0
+    rows = await db.execute(
+        select(PersonalFinding.id).where(
+            PersonalFinding.user_id == owner,
+            PersonalFinding.id.in_(
+                select(FindingCitation.finding_id).where(
+                    FindingCitation.source_kind == source_kind,
+                    FindingCitation.source_id.in_(source_ids),
+                )
+            ),
+        )
+    )
+    erased = 0
+    for (finding_id,) in rows.all():
+        finding = await db.get(PersonalFinding, finding_id, populate_existing=True)
+        if finding is None or finding.claim_id:
+            # A confirmed claim is an independent fact; its body is preserved.
+            continue
+        # Any surviving support citation from another source keeps the body.
+        remaining = await db.scalar(
+            select(func.count()).where(
+                FindingCitation.user_id == owner,
+                FindingCitation.finding_id == finding_id,
+                FindingCitation.role == "support",
+                FindingCitation.state == "active",
+                or_(
+                    FindingCitation.source_kind != source_kind,
+                    FindingCitation.source_id.notin_(source_ids),
+                ),
+            )
+        ) or 0
+        if remaining:
+            continue
+        result = await db.execute(
+            update(PersonalFindingVersion)
+            .where(
+                PersonalFindingVersion.finding_id == finding_id,
+                PersonalFindingVersion.statement != ERASED_STATEMENT,
+            )
+            .values(statement=ERASED_STATEMENT)
+        )
+        erased += result.rowcount or 0
+    await db.flush()
+    return erased
 
 
 async def proposal_ids(

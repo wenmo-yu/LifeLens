@@ -72,12 +72,23 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
     # D2: the Advice receipt binds the frozen ContextManifest actually used to
     # produce this draft: what was selected, its budget/target and the exact
     # authorisation fingerprint. It is body-free and survives source changes.
+    # Two distinct business facts are kept side by side (never merged):
+    #  - ``selection``/manifest: what the user authorised the assistant to read;
+    #  - ``generation_receipt``: which model run produced the adopted advice,
+    #    on which exact evidence subset, and which suggestion revision was used.
+    receipt = data.generation_receipt if isinstance(data.generation_receipt, dict) else None
     advice = {
         "manifest_fingerprint": data.manifest_fingerprint,
         "manifest": frozen["manifest"],
         "statement": "采纳为可编辑计划草稿",
         "limitations": ["本地确定性建议，需用户编辑并显式授权后才能外发或激活"],
         "pipeline": PIPELINE,
+        # Trusted generation receipt (body-free IDs only). When absent this is
+        # an explicitly local deterministic suggestion, not a model inference.
+        "generation_receipt": receipt,
+        "generation_source": "model_task" if receipt else "local_deterministic",
+        "adopted_evidence_refs": refs,
+        "adopted_revision": 1,
     }
     stored.input_revision_set = {
         **(stored.input_revision_set or {}),

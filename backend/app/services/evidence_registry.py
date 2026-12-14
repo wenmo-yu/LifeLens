@@ -333,6 +333,9 @@ async def _claim(db, owner: str, identifier: str) -> dict:
         "excerpt": _short(item.context_excerpt or profile._excerpt(item.value)),
         "allowed_purposes": list(row.allowed_purposes or []),
         "is_current": item.known_to is None,
+        # Provenance derivation input for the single eligibility gate; the
+        # claim's own refs decide whether it is an independent user statement.
+        "source_refs": list(item.source_refs or []),
     }
 
 

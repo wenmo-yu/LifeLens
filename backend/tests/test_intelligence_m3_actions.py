@@ -101,7 +101,7 @@ async def test_draft_requires_frozen_manifest_and_activation_checks_dependency(s
             await action_drafts.require_current(db, OWNER, stale["id"], stale["revision"])
         visible = await planning.read_plan(db, OWNER, stale["id"])
         assert visible.review_state == "needs_review"
-        with pytest.raises(planning.PlanConflict, match="依赖边缺失"):
+        with pytest.raises(planning.PlanConflict, match="认知依据已失效"):
             await planning.activate(db, OWNER, type("Data", (), {
                 "plan_id": stale["id"], "revision": stale["revision"],
                 "revisions": await _revisions(db, 1, goal), "replaces": [],

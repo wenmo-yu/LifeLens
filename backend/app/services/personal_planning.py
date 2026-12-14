@@ -70,27 +70,71 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _authority_of(plan: PersonalPlan) -> dict:
+    return plan.input_revision_set or {}
+
+
+async def inputs_current(db, plan: PersonalPlan) -> bool:
+    """Whether every declared input of this plan version is still live.
+
+    One rule for edit, activate and resume: a derived plan whose evidence was
+    invalidated is never silently carried into a new version as if current.
+    """
+
+    prior = _authority_of(plan)
+    if prior.get("provenance") == "manual_independent":
+        return True
+    evidence = prior.get("evidence_refs") or []
+    if not evidence:
+        return prior.get("provenance") != "derived"
+    from sqlalchemy import select
+
+    from app.models.personal_dependency import PersonalDependency
+
+    for ref in evidence:
+        # Evidence is the PARENT of this plan's dependency edge. Check the
+        # exact version's incoming edge state, never the plan as a child.
+        rows = (await db.scalars(
+            select(PersonalDependency).where(
+                PersonalDependency.owner_id == plan.user_id,
+                PersonalDependency.parent_kind == ref["kind"],
+                PersonalDependency.parent_id == str(ref["source_id"]),
+                PersonalDependency.parent_version == str(ref.get("source_version") or "0"),
+                PersonalDependency.child_kind == "plan",
+                PersonalDependency.child_id == plan.id,
+                PersonalDependency.child_version == str(plan.revision),
+            )
+        )).all()
+        if not rows or any(row.state != "active" for row in rows):
+            return False
+    return True
+
+
 async def _carry_input_set(
     db, source: PersonalPlan, target: PersonalPlan, *, business: dict,
 ) -> None:
-    """Copy the full authority of a plan revision and re-register its edges.
+    """The single plan-version transition for authority and dependency edges.
 
-    A new plan row has a new id/revision; copying evidence_refs alone leaves the
-    dependency graph bound to the old version, so normal edits silently become
-    ungrounded and can no longer be activated. Provenance and the Advice receipt
-    must survive every version transition unchanged.
+    Copy the full authority of a plan revision and register matching edges on
+    the new version ONLY when the source's inputs are still current. If they
+    were invalidated, the new version keeps the references for review but is
+    marked needs_review and carries NO fresh active edges, so it cannot be
+    silently re-authorised by an edit. Provenance and Advice survive intact.
     """
     from app.services import personal_dependency as dependency
 
-    prior = source.input_revision_set or {}
+    prior = _authority_of(source)
     evidence = list(prior.get("evidence_refs") or [])
     carried = dict(business)
-    # Authority fields are invariant across version transitions.
     for key in ("evidence_refs", "provenance", "advice"):
         if key in prior:
             carried[key] = prior[key]
     carried["evidence_refs"] = evidence
     target.input_revision_set = carried
+    current = await inputs_current(db, source)
+    target.review_state = "none" if current else "needs_review"
+    if not current:
+        return
     for ref in evidence:
         await dependency.register(
             db, target.user_id, ref["kind"], ref["source_id"],
@@ -251,11 +295,7 @@ async def _plan_view(db: AsyncSession, user_id: str, row: PersonalPlan) -> PlanR
     capacity = week.capacity_minutes
     available = capacity - spent - reserved if capacity is not None else None
     window = await calendar.require_start(db, user_id, row.week_start)
-    from app.services import personal_dependency as dependency
-
-    current = await dependency.active(
-        db, user_id, "plan", row.id, child_version=row.revision,
-    )
+    current = await inputs_current(db, row)
     return PlanRead(
         id=row.id,
         logical_key=row.logical_key,
@@ -1298,6 +1338,10 @@ async def activate(db: AsyncSession, user_id: str, data: PlanActivate) -> PlanRe
         # dependencies is ungrounded; do not let an editing path launder it.
         raise PlanConflict("派生计划缺少认知依据，请重新从建议采纳")
     if evidence:
+        # One gate for first activation, edit and resume: both the registered
+        # edges and the referenced sources must still be current.
+        if not await inputs_current(db, row):
+            raise PlanConflict("认知依据已失效，请重新核对后再激活")
         from app.services import personal_dependency as dependency
 
         try:
@@ -1325,9 +1369,20 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
     if row.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
     await _require_current_version(db, row)
+    inputs_ok = False
     if data.status == "active":
         if row.status != "paused":
             raise PlanConflict("只有暂停的计划可以恢复")
+        # Resume is a re-activation: the same cognition and ledger gates as a
+        # first activation apply. A paused plan whose evidence was invalidated
+        # may not be revived just because the ledger still has capacity.
+        inputs = row.input_revision_set or {}
+        evidence = inputs.get("evidence_refs") or []
+        if inputs.get("provenance") == "derived" and not evidence:
+            raise PlanConflict("派生计划缺少认知依据，请重新从建议采纳")
+        inputs_ok = await inputs_current(db, row)
+        if evidence and not inputs_ok:
+            raise PlanConflict("认知依据已失效，请重新核对后再恢复")
         feasibility, conflicts, _ = await _validate(
             db, user_id, row.week_start, row.actions, row.goal_ids,
             data.revisions, [], exclude_id=row.id,
@@ -1344,6 +1399,14 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
         row.was_activated = True
     row.revision += 1
     row.feasibility = "feasible" if data.status == "active" else row.feasibility
+    if inputs_ok:
+        from app.services import personal_dependency as dependency
+
+        for ref in (row.input_revision_set or {}).get("evidence_refs") or []:
+            await dependency.register(
+                db, user_id, ref["kind"], ref["source_id"], ref.get("source_version"),
+                "plan", row.id, row.revision, "analysis_input",
+            )
     await db.flush()
     return await _plan_view(db, user_id, row)
 
