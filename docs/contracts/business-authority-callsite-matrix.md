@@ -34,6 +34,14 @@
 | K23 | 已修复并回归 | `legacy_adapter.preview/job_preview/_authorize` 现在透传真实 `mode` 给 `analysis.preview`；预算超出 500–100000 明确报错而不是静默 clamp；`run_insights_page` 的 effect 改为读取 `FindingEffect` 回执（covered→reused、replayed→reused），不再由 status 猜测。 |
 | §7 前端 | 已修复并回归 | L3 授权由 `window.confirm` 改为页内授权面板：展示接收方、输入/输出/总预算上界、有效期与逐条遮盖证据，未返回证据时明确提示“未预览不发送”；分析任务预览同样逐片段展示将发送文本与摘要。 |
 
+最新补充（第六轮：K21/K22/K28）：
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| K21 | 已修复并回归 | `personal_evidence_policy.gate_model_evidence` 以同一 `resolve_ref` 门禁判定已解析来源；`analysis._verify_refs`、`verify_dispatch_live`、`synthesis.frozen_payload_view`、`publish_from_job` 均带 `action="model_context"`、真实 `purpose` 与接收方指纹调用它，不再有脱离统一策略的模型外发解析路径。 |
+| K22 | 已修复并回归 | `personal_tools._manifest_refs` 按快照写入真实版本（record revision、goal/decision revision、claim version_revision、career dossier revision、ledger revision）；`action_drafts.create_draft` 以真实版本登记依赖边；`update_goal` / 决策决定与回访 / `write_dossier` / 每次 `_bump_ledger` 失效旧版本边并传播，使旧授权不再可用。 |
+| K28 | 已修复并回归 | `analysis.authorize`、`synthesis.prepare_job`、`action_drafts.create_draft` 的 request_key 重放必须匹配 authorization fingerprint/level/purpose/budget、topic 与 manifest；不一致明确冲突，不再把旧对象当重放返回或覆盖既有草稿权威。 |
+
 ## 二 B、已核查保留（源码确认满足）
 
 - `personal_dependency.invalidate/invalidate_edge`：按 `(kind,id,version)` 精确传播，已满足 INV08。
@@ -47,12 +55,10 @@
 | K01 | 旧计划无 `evidence_version` 时 `evidence_version()` 回退 `"1"`；边绑 2/3 的旧计划会被判 `needs_review`（保守 fail-closed，不是数据损坏）。 | 需专门 data migration（F5）按历史边/回执确定稳定版本，且要非空库演练；本轮未做。 |
 | K12 | 隐私擦除的派生副本范围（FindingDecision/Effect、Job snapshot、AgentRun payload/result、复盘快照、缓存/导出临时）尚未逐副本清理，仅覆盖 FindingVersion 正文与 Claim 片段。 | 需逐副本审计与事务化清理，改动面大。 |
 | K15–K20 | 已在工作包 D 完成（见第二节），并如实保留边界：token 为保守上界而非 Provider 精确分词；Provider 内部隐式重试仍无法逐次观测，需按最坏上界授权。 | — |
-| K21/K22 | `_verify_refs` 仍直接调原文 resolver；Agent 非 Claim manifest refs 版本用 "0"。 | 需把唯一 evidence policy 贯穿 `source_refs.resolve` 签名（action/purpose/recipient）与 Agent 上下文，属 A/B 工作包剩余项。 |
-| K24–K26 | L3 独立性、召回池范围、访谈/复盘统一未处理。 | 未实施。 |
-| K27–K29/F | 历史迁移状态机、账户恢复/备份/旧路由、非空库升级序列未完成。 | 需 F 工作包完整设计。 |
+| K24–K27/K29 | L3 独立性/召回池/访谈复盘统一、历史迁移状态机、账户恢复/备份/旧路由未处理。 | 未实施；K27/K29 属 F 迁移切换。 |
 
 ## 四、验证事实
 
-本轮改动后：后端 855 通过 / 13 跳过、覆盖率 83.92%、Ruff 全绿、Alembic 单 head `m6a1b2c3d4e5`；前端 lint/18 单测/构建通过；Playwright 登录态 13/13。迁移 `m6a1b2c3d4e5` 为 nullable 加列，空库与旧库均可升级。
+最新一轮改动后：后端 864 通过 / 13 跳过、覆盖率 83.94%、Ruff 全绿、Alembic 单 head `n7a1b2c3d4e5`；前端 lint/18 单测/构建通过；Playwright 登录态 13/13。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 均为 nullable 加列，空库与旧库均可升级。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。

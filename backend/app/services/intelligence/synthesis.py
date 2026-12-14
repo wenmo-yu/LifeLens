@@ -480,12 +480,22 @@ async def frozen_payload_view(
     recipient, budget upper bounds) as dispatch, so ``outbound_digest`` is the
     complete execution contract the user authorises (D1), not merely the items.
     """
+    from app.services import personal_evidence_policy as policy
     from app.services.intelligence import operations, outbound, tokens
     from app.services.intelligence import source_refs as refs_api
 
     items: list[dict] = []
     for ref in refs:
         resolved = await refs_api.resolve(db, owner, ref, require_current=True)
+        # K21: L3 preview/dispatch share the single evidence read gate.
+        gate = await policy.gate_model_evidence(
+            db, owner, resolved, action="model_context",
+            purpose="self", recipient=recipient,
+        )
+        if not gate.get("allowed"):
+            raise SynthesisError(
+                "证据不符合模型使用授权：" + str(gate.get("reason_code") or "not_allowed")
+            )
         text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
         # render() applies the redaction policy; pass the exact authorised span
         # so the preview digest equals the worker's dispatch-time digest.
@@ -718,6 +728,14 @@ async def prepare_job(
         )
     )
     if existing is not None:
+        # K28: replay only for the identical authorisation/topic, never a
+        # silently different request that reused the key.
+        if (
+            existing.operation != "synthesis"
+            or existing.authorization_fingerprint != auth_fp
+            or (existing.selection or {}).get("topic_id") != topic_id
+        ):
+            raise SynthesisError("该请求键已用于不同的综合授权，请使用新的请求键")
         return {"job_id": existing.id, "fingerprint": existing.authorization_fingerprint,
                 "replayed": True, "topic_id": topic_id}
     job = IntelligenceJob(
@@ -788,6 +806,24 @@ async def publish_from_job(
     ref_by_key = {_manifest_ref_key(item): item for item in snapshot.get("target_refs", [])}
     adopted_support = [ref_by_key[key] for key in chosen_support if key in ref_by_key]
     adopted_counter = [ref_by_key[key] for key in chosen_counter if key in ref_by_key]
+    # K21: re-verify every ADOPTED source under the current gate and the single
+    # evidence policy before publishing; a revoked/changed source blocks output.
+    from app.services import personal_evidence_policy as policy
+    from app.services.intelligence import source_refs as refs_api
+
+    for adopted in [*adopted_support, *adopted_counter]:
+        try:
+            resolved = await refs_api.resolve(db, owner, adopted, require_current=True)
+        except (refs_api.RefError, ValueError, KeyError, TypeError) as exc:
+            raise SynthesisError("综合采用的证据已变化或不可用") from exc
+        gate = await policy.gate_model_evidence(
+            db, owner, resolved, action="model_context", purpose="self",
+            recipient=job.target_fingerprint,
+        )
+        if not gate.get("allowed"):
+            raise SynthesisError(
+                "综合采用的证据不符合使用授权：" + str(gate.get("reason_code") or "not_allowed")
+            )
     independent = _independent([
         {**item, "observed_at": _parse_time(item.get("observed_at"))}
         for item in adopted_support

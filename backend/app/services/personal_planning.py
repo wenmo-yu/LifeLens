@@ -205,6 +205,36 @@ async def _ledger(db: AsyncSession, user_id: str, week: date) -> PersonalPlanLed
     return row
 
 
+async def _bump_ledger(db: AsyncSession, user_id: str, ledger: PersonalPlanLedger) -> None:
+    """Advance the ledger revision and retire edges bound to the old version (K22)."""
+    from app.services import personal_dependency as dependency
+
+    old = str(ledger.revision)
+    ledger.revision += 1
+    ledger.updated_at = _now()
+    await dependency.invalidate_edge(
+        db, user_id, "ledger", ledger.week_start.isoformat(), old,
+        "周资源账本已变化", propagate=True,
+    )
+
+
+async def _invalidate_old_version(
+    db: AsyncSession, user_id: str, kind: str, identifier: str,
+    old_revision: int, reason: str,
+) -> None:
+    """Retire dependency edges bound to the superseded entity revision (K22).
+
+    Agent/plan manifests now record the REAL snapshot revision; without this
+    the old edge would stay active and a changed goal/decision/career entry
+    would silently keep its prior authorisation usable.
+    """
+    from app.services import personal_dependency as dependency
+
+    await dependency.invalidate_edge(
+        db, user_id, kind, identifier, str(old_revision), reason, propagate=True,
+    )
+
+
 async def _logs(db: AsyncSession, user_id: str, plan_ids: list[str]) -> list[PersonalPlanLog]:
     if not plan_ids:
         return []
@@ -800,9 +830,13 @@ async def update_goal(db: AsyncSession, user_id: str, goal_id: str, data: GoalUp
     for field, value in changes.items():
         setattr(goal, field, value)
     if changes:
+        old_revision = goal.revision
         goal.revision += 1
         _save_goal_version(db, goal, _now())
         await _reconcile_goal_plans(db, user_id, goal, forget=False)
+        await _invalidate_old_version(
+            db, user_id, "goal", goal.id, old_revision, "目标已更新",
+        )
     await db.flush()
     return _goal_view(goal)
 
@@ -879,8 +913,7 @@ async def _reconcile_goal_plans(
             plan.input_revision_set = revisions
     for week in changed_weeks:
         ledger = await _ledger(db, user_id, week)
-        ledger.revision += 1
-        ledger.updated_at = _now()
+        await _bump_ledger(db, user_id, ledger)
 
 
 async def withdraw_model_plan(
@@ -913,8 +946,7 @@ async def withdraw_model_plan(
         row.feasibility = "needs_input"
         changed.add(row.id)
     ledger = await _ledger(db, owner, adopted.week_start)
-    ledger.revision += 1
-    ledger.updated_at = _now()
+    await _bump_ledger(db, owner, ledger)
     from app.services.personal_reflection import withdraw_projections
 
     await withdraw_projections(db, owner, changed)
@@ -994,10 +1026,14 @@ async def decide(
         raise PlanConflict("决策已更新，请重新读取后再提交")
     if data.selected_option not in row.options:
         raise PlanConflict("所选路径不在决策候选项中")
+    old_revision = row.revision
     row.selected_option = data.selected_option
     row.rationale = data.rationale
     row.decided_at = _now()
     row.revision += 1
+    await _invalidate_old_version(
+        db, user_id, "decision", row.id, old_revision, "决策已更新",
+    )
     await db.flush()
     return _decision_view(row)
 
@@ -1030,8 +1066,12 @@ async def add_decision_followup(
         raise ValueError("结果日期须在决定日与今天之间")
     if len(followups) >= 30:
         raise PlanConflict("此决策已保存 30 条回访")
+    old_revision = row.revision
     row.followups = [*followups, {**fields, "choice": row.selected_option}]
     row.revision += 1
+    await _invalidate_old_version(
+        db, user_id, "decision", row.id, old_revision, "决策回访已更新",
+    )
     await db.flush()
     return _decision_view(row)
 
@@ -1328,8 +1368,7 @@ async def _commit_activation(db: AsyncSession, row: PersonalPlan, revisions: Pla
         PersonalPlan.status == "active",
     ).values(status="superseded"))
     ledger = await _ledger(db, row.user_id, row.week_start)
-    ledger.revision += 1
-    ledger.updated_at = _now()
+    await _bump_ledger(db, row.user_id, ledger)
     row.status = "active"
     row.was_activated = True
     row.feasibility = "feasible"
@@ -1412,8 +1451,7 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
     elif row.status != "active" and not (row.status == "paused" and data.status == "cancelled"):
         raise PlanConflict("只有已激活的计划可以暂停或取消")
     ledger = await _ledger(db, user_id, row.week_start)
-    ledger.revision += 1
-    ledger.updated_at = _now()
+    await _bump_ledger(db, user_id, ledger)
     row.status = data.status
     if data.status == "active":
         row.was_activated = True
@@ -1488,8 +1526,7 @@ async def log_progress(db: AsyncSession, user_id: str, data: PlanProgress) -> Pl
     )
     if row.status == "active":
         row.revision += 1
-    ledger.revision += 1
-    ledger.updated_at = _now()
+    await _bump_ledger(db, user_id, ledger)
     await db.flush()
     return await _plan_view(db, user_id, row)
 
@@ -1569,7 +1606,7 @@ async def amend_progress(
         for field, value in data.entry.model_dump().items():
             setattr(log, field, value)
     log.revision += 1
-    ledger.revision += 1
+    await _bump_ledger(db, user_id, ledger)
     ledger.updated_at = now
     await db.flush()
     return _progress_view(log, plan.actions)

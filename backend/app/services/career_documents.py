@@ -108,6 +108,7 @@ async def write_dossier(
     ):
         return dossier
     old = {entry["id"]: entry for entry in dossier.entries} if dossier else {}
+    prior_ids = set(old)
     active_ids = {entry["id"] for entry in new_entries}
     removed = set(old) - active_ids
     if removed:
@@ -140,11 +141,22 @@ async def write_dossier(
     if dossier is None:
         dossier = CareerDossier(user_id=user_id, revision=0)
         session.add(dossier)
+    old_revision = dossier.revision
     dossier.basic_info = basic
     dossier.section_states = states
     dossier.entries = new_entries
     dossier.revision += 1
     await session.flush()
+    # K22: manifest dependencies bind the real dossier revision; retire the old
+    # revision's edges for every affected entry so a rewritten dossier cannot
+    # leave a previous authorisation usable.
+    from app.services import personal_dependency as dependency
+
+    for entry_id in prior_ids | active_ids:
+        await dependency.invalidate_edge(
+            session, user_id, "career", entry_id, str(old_revision),
+            "职业档案已更新", propagate=True,
+        )
     return dossier
 
 
