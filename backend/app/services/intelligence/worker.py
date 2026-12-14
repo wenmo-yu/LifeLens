@@ -151,7 +151,14 @@ async def _claim(db: AsyncSession) -> dict | None:
     )
     if unit is None:
         return None
-    job = await db.get(IntelligenceJob, unit.job_id, populate_existing=True)
+    # Lock the parent row before computing the budget headroom: two workers
+    # claiming units of the same job must serialise, or both can reserve past
+    # the job budget based on the same stale sum.
+    job = await db.scalar(
+        select(IntelligenceJob)
+        .where(IntelligenceJob.id == unit.job_id)
+        .with_for_update()
+    )
     if job is None or job.execution_state not in ("queued", "running"):
         return None
     if unit.authorized_revision != job.revision:
@@ -248,6 +255,16 @@ async def _claim(db: AsyncSession) -> dict | None:
     # sent; the attempt records the same digest via payload_hash.
     prompt, schema = _render_spec(job)
     rendered = outbound.render(prompt, payload_items, schema=schema)
+    # The digest the user authorised in the preview must equal what dispatch
+    # renders now; a mismatch aborts before any provider call.
+    authorised_digest = (job.target_snapshot or {}).get("payload_digest")
+    if authorised_digest is not None and authorised_digest != rendered.digest:
+        unit.status = "expired"
+        unit.lease_id, unit.lease_until = None, None
+        attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
+        attempt.error_code, attempt.finished_at = "payload_changed_after_authorization", _now()
+        await db.flush()
+        return None
     payload = rendered.messages
     # Dispatch receipt: from here on the call is "sent" and its outcome is
     # unknown until settle. Lease recovery must not retry it as an unsent claim.
@@ -499,7 +516,19 @@ async def _settle(
         db.execute(
             update(IntelligenceCoverage)
             .where(IntelligenceCoverage.id == existing.id)
-            .values(state="stale", updated_at=_now())
+            .values(state="stale", latest_attempt_id=call["attempt_id"], updated_at=_now())
+        )
+    else:
+        # A successful retry of a previously stale coverage must restore it;
+        # otherwise the segment stays permanently marked stale.
+        db.execute(
+            update(IntelligenceCoverage)
+            .where(IntelligenceCoverage.id == existing.id)
+            .values(
+                state="success", latest_attempt_id=call["attempt_id"],
+                unit_fingerprint=unit.context_hash, candidate_count=published,
+                updated_at=_now(),
+            )
         )
 
     unit.status = (
@@ -508,7 +537,12 @@ async def _settle(
     )
     unit.lease_id, unit.lease_until = None, None
     siblings = await db.scalars(
-        select(IntelligenceUnit).where(IntelligenceUnit.job_id == job.id)
+        select(IntelligenceUnit).where(
+            IntelligenceUnit.job_id == job.id,
+            # A re-authorisation supersedes the old unit set; those terminal
+            # rows must not decide the state of the current authorisation.
+            IntelligenceUnit.authorized_revision == job.revision,
+        )
     )
     job.execution_state = _aggregate_job_state(siblings.all())
     # Budget is settled over the whole Job: unknown results stay conservative.

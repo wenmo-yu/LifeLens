@@ -224,6 +224,10 @@ async def test_empty_review_reports_insufficient_data(client, private_desktop):
 
 
 async def test_withdrawn_claim_revokes_reviews_and_all_artifact_versions(client, private_desktop):
+    # Use the CURRENT week: a historical period intentionally omits claims
+    # created now from its frozen snapshot, so withdrawal cannot cascade.
+    today = date.today()
+    current_week = today - timedelta(days=today.weekday())
     owner = await register(client, "reflection-owner")
     claims = []
     for text in ("请撤回的合成陈述", "仍可使用的合成陈述"):
@@ -239,7 +243,7 @@ async def test_withdrawn_claim_revokes_reviews_and_all_artifact_versions(client,
         claims.append(confirmed.json())
 
     review = await client.post(REVIEWS, headers=owner, json={
-        "request_key": key(), "period_type": "week", "period_start": WEEK.isoformat(),
+        "request_key": key(), "period_type": "week", "period_start": current_week.isoformat(),
     })
     assert review.status_code == 201, review.text
     selection = {"claim_ids": [claim["id"] for claim in claims]}
@@ -269,7 +273,7 @@ async def test_withdrawn_claim_revokes_reviews_and_all_artifact_versions(client,
     assert archive.status_code == 200 and "请撤回的合成陈述" not in archive.text
     assert (await client.get(f"{CLAIMS}/{claims[1]['id']}", headers=owner)).status_code == 200
     replacement = await client.post(REVIEWS, headers=owner, json={
-        "request_key": key(), "period_type": "week", "period_start": WEEK.isoformat(),
+        "request_key": key(), "period_type": "week", "period_start": current_week.isoformat(),
     })
     assert replacement.status_code == 201, replacement.text
     assert replacement.json()["revision"] == 2

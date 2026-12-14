@@ -185,12 +185,16 @@ async def invalidate(
 
 async def invalidate_edge(
     db, owner: str, parent_kind: str, parent_id: str, parent_version: object, reason: str,
+    *, propagate: bool = False,
 ) -> int:
-    """Invalidate only edges from one exact parent version, without propagation.
+    """Invalidate edges from one exact parent version.
 
-    Used by source-correct flows where the entity still exists and only one
-    version's evidence was corrected; other versions must stay untouched.
+    Other versions of the same entity stay untouched. With ``propagate=True``
+    the invalidation also follows downstream derived nodes in the same
+    transaction, so a corrected source cannot leave stale cognition usable by
+    assistants/plans in the current state.
     """
+    now = datetime.now(UTC)
     result = await db.execute(
         update(PersonalDependency).where(
             PersonalDependency.owner_id == owner,
@@ -198,10 +202,31 @@ async def invalidate_edge(
             PersonalDependency.parent_id == _text(parent_id),
             PersonalDependency.parent_version == _text(parent_version),
             PersonalDependency.state == "active",
-        ).values(state="invalidated", invalidated_at=datetime.now(UTC), reason=reason[:200])
+        ).values(state="invalidated", invalidated_at=now, reason=reason[:200])
     )
+    total = result.rowcount or 0
+    if propagate and total:
+        children = await db.execute(
+            select(
+                PersonalDependency.child_kind,
+                PersonalDependency.child_id,
+                PersonalDependency.child_version,
+            ).where(
+                PersonalDependency.owner_id == owner,
+                PersonalDependency.parent_kind == parent_kind,
+                PersonalDependency.parent_id == _text(parent_id),
+                PersonalDependency.parent_version == _text(parent_version),
+            )
+        )
+        for child_kind, child_id, child_version in children.all():
+            # Cascade on the child node: all of its active upstream edges must
+            # be revalidated when any required input changes.
+            total += await invalidate(
+                db, owner, child_kind, child_id, reason,
+                mode="propagate", parent_version=child_version,
+            )
     await db.flush()
-    return result.rowcount or 0
+    return total
 
 
 async def assert_required(
@@ -234,7 +259,9 @@ async def assert_required(
             raise ValueError("派生对象缺少必要的输入依赖")
         # legacy_unknown: preserved read-only compatibility, no silent promotion.
         return
-    if not any(row.state == "active" for row in rows):
+    # ALL registered inputs must remain live. A derived object bound to several
+    # constraints cannot pass because one edge survived while the others stale.
+    if any(row.state != "active" for row in rows):
         raise ValueError("输入依赖已失效，请重新确认")
 
 
@@ -274,6 +301,42 @@ async def assert_registered(
     ]
     if missing:
         raise ValueError("依赖边缺失或已失效：" + "、".join(missing[:5]))
+
+
+async def eligibility(
+    db,
+    owner: str,
+    child_kind: str,
+    child_id: str,
+    child_version: object,
+    *,
+    provenance: str | None,
+    refs: list[dict] | None = None,
+    strict: bool = True,
+) -> str:
+    """One eligibility decision for every derived consumer.
+
+    Returns ``allowed`` or a stable reason code. Callers must not re-implement
+    provenance checks: manual independent declarations pass without edges;
+    derived objects fail closed unless every declared input is live; legacy
+    unknown objects may be read historically but are never promoted to current
+    business authority when ``strict`` is set.
+    """
+    if provenance in (None, "", "legacy_unknown"):
+        return "legacy_unknown"
+    if provenance == "manual_independent":
+        return "allowed"
+    if provenance != "derived":
+        return "unknown_provenance"
+    try:
+        await assert_registered(db, owner, child_kind, child_id, child_version, refs)
+        await assert_required(
+            db, owner, child_kind, child_id, child_version,
+            declared_provenance=provenance,
+        )
+    except ValueError:
+        return "dependencies_invalid"
+    return "allowed"
 
 
 async def purge(db, owner: str) -> None:

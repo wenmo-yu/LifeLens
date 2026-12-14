@@ -64,7 +64,10 @@ class IntelligenceUnit(Base):
 
     __tablename__ = "intelligence_units"
     __table_args__ = (
-        UniqueConstraint("job_id", "position", name="uq_intelligence_unit_position"),
+        # A re-authorised job creates a fresh, immutable unit set that reuses
+        # positions from 0. The authorisation revision is part of the identity.
+        UniqueConstraint("job_id", "authorized_revision", "position",
+                         name="uq_intelligence_unit_position"),
         Index("ix_intelligence_unit_queue", "status", "user_id", "created_at"),
     )
 
