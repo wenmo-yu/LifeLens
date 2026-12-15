@@ -66,6 +66,7 @@ from app.models.profile_suppression import ProfileSuppression
 from app.models.profile_update import ProfileUpdateProposal
 from app.models.role import AgentRole
 from app.models.run import AgentRun, EvidenceIndexWork, RunEvent, RunScope, RunStep
+from app.models.runtime_epoch import RuntimeEpoch
 from app.models.schedule import AgentSchedule, AgentScheduleOccurrence
 from app.models.source_document import SourceDocument
 from app.models.wake import AgentWakeReport
@@ -143,6 +144,7 @@ __all__ = [
     "RunEvent",
     "RunScope",
     "RunStep",
+    "RuntimeEpoch",
     "RuntimeHeartbeat",
     "SourceDocument",
     "WikiPage",

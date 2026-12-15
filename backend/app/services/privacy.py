@@ -656,6 +656,9 @@ async def delete_evidence_record(
         return {"deleted": True, "evidence_id": record.id}
     await scope(session, record.user_id, bump=True)
     epoch = await scope(session, record.user_id, DELETION, bump=True)
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(session)
     await agent_privacy.redact_old_evidence(session, record.user_id, epoch, record.content)
     await record_evidence_change(session, record.user_id)
     profile_items = list(
@@ -855,6 +858,9 @@ async def delete_user_account(
     await scope(session, user_id, bump=True)
     await scope(session, user_id, DELETION, bump=True)
     await scope(session, user_id, DELETED_ACCOUNT, bump=True)
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(session)
     await session.scalars(
         select(AgentRun.id).where(AgentRun.user_id == user_id)
         .order_by(AgentRun.id).with_for_update()

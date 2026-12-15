@@ -906,6 +906,9 @@ async def revoke(db: AsyncSession, actor: Principal, task_id: str) -> DecisionMo
         await forget_recoverable_source(db, actor.user_id, "history_ids", task.id)
     if task.operation in ranking.OPERATIONS:
         task.selection = {"operation": task.operation}
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(db)
     view = consent._view(task)
     await db.commit()
     return view

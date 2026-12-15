@@ -1248,8 +1248,10 @@ async def forget_message(db: AsyncSession, owner: str, session_id: str, message_
 async def _forget_messages(
     db: AsyncSession, owner: str, ids: list[str], *, tombstone: bool
 ) -> None:
+    from app.runtime.epochs import bump_epoch
     from app.services.chat_analysis import invalidate_messages
 
+    await bump_epoch(db)
     for group in chunks(ids):
         # K03: do NOT clear staged bodies by content hash. An identical body in
         # another session/job is an independent source; published staged rows

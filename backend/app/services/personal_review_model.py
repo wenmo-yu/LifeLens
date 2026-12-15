@@ -99,6 +99,9 @@ async def clear_grant(db, schedule: PersonalReviewSchedule) -> None:
                 }
         task.status = "revoked"
     schedule.model_grant = None
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(db)
 
 
 async def queue(db, schedule: PersonalReviewSchedule, review_id: str) -> None:

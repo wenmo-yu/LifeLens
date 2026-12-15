@@ -104,6 +104,12 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
         summary["findings_invalidated"] = 0
         return summary
 
+    # Any non-append change rewrites or erases current authority; never let a
+    # backup restore silently rewind it to the pre-change state (F8).
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(db)
+
     if change.change_kind in ("correct", "reclassify"):
         summary["claims_flagged"] = await profile.flag_source_claims(db, change.owner, prefix)
         targets = None
