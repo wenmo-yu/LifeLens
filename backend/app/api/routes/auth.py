@@ -177,6 +177,9 @@ async def revoke_token(
             detail="Create another manager token before revoking this token",
         )
     record.active = False
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(session)
     await session.commit()
     await session.refresh(record)
     return record

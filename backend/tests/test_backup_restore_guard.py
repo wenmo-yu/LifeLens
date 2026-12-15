@@ -59,9 +59,11 @@ def test_preview_blocks_deleted_facts_and_credentials(tmp_path):
         "--allow-deleted", "--allow-sensitive",
     ]) == 0
     connection = sqlite3.connect(database)
+    # F8: acknowledgement allows the restore to proceed, but the current
+    # deletion tombstone is replayed and the deleted row never comes back live.
     assert connection.execute(
         "select deleted_at from personal_records where id = 'r1'"
-    ).fetchone()[0] is None
+    ).fetchone()[0] == "2026-12-02"
     connection.close()
 
 

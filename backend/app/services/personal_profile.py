@@ -1071,6 +1071,9 @@ async def _withdraw_claims(
     await forget_recoverable_source(session, user_id, "claim_ids", ids)
     await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
     await scope(session, user_id, bump=True)
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(session)
 
 
 async def spec_view(session: AsyncSession, user_id: str, today: date | None = None) -> SpecRead:

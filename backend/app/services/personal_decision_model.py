@@ -263,6 +263,9 @@ async def revoke(db: AsyncSession, actor: Principal, task_id: str) -> DecisionMo
     await _lock_actor(db, actor)
     task = await _task(db, actor, task_id)
     task.status = "revoked"
+    from app.runtime.epochs import bump_epoch
+
+    await bump_epoch(db)
     result = _view(task)
     await db.commit()
     return result
