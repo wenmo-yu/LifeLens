@@ -1263,7 +1263,7 @@ async def _forget_messages(
                 revision=Conversation.revision + 1,
             )
         )
-        await invalidate_messages(db, owner, group, "消息已忘记或删除")
+        await invalidate_messages(db, owner, group, "消息已忘记或删除", erase=True)
         await db.execute(delete(Link).where(Link.message_id.in_(group)))
         if tombstone:
             await db.execute(

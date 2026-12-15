@@ -13,7 +13,7 @@ import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.personal_finding import (
@@ -593,10 +593,10 @@ async def invalidate_sources(
 ERASED_STATEMENT = "[已按隐私请求擦除]"
 
 
-async def erase_finding_bodies(
+async def erase_finding_copies(
     db, owner: str, source_kind: str, source_ids: list[str],
-) -> int:
-    """Privacy erase (A1): purge per-version bodies derived from erased sources.
+) -> tuple[int, set[str]]:
+    """Privacy erase (K12): purge EVERY body property derived from a source.
 
     INV09 / §3.5: a derivation body may retain private content even when OTHER
     legal support exists for the same version - a composite statement cannot be
@@ -606,14 +606,17 @@ async def erase_finding_bodies(
     all) are untouched. Remaining legal support is used to REBUILD a new
     candidate elsewhere, never to keep the old composite body.
 
-    A user confirming a finding into a Claim does NOT make it independent - the
-    derived body still carries private content from the erased source. Truly
-    independent statements are direct Claims with a ``manual:`` source and never
-    enter this path. Citation metadata (hashes, offsets, roles) is kept for
-    audit without raw text.
+    K12: a statement is not the only generated text. ``limitation`` and
+    ``scene_scope`` are free text produced from the same evidence and can carry
+    the erased content just as easily, so both are cleared with the statement.
+    Citation metadata (hashes, offsets, roles) is kept for audit without raw
+    text, and ``statement_hash`` remains an irreversible tombstone.
+
+    Returns the number of version rows actually redacted and the affected
+    Finding ids, so the caller can also purge frozen/model copies.
     """
     if not source_ids:
-        return 0
+        return 0, set()
     # Every (finding, version) that has ANY citation into an erased source.
     affected = await db.execute(
         select(
@@ -625,18 +628,39 @@ async def erase_finding_bodies(
         ).distinct()
     )
     erased = 0
+    finding_ids: set[str] = set()
     for finding_id, revision in affected.all():
+        finding_ids.add(finding_id)
+        # Idempotent: re-running must still clear a half-redacted row whose
+        # statement was rewritten but whose limitation/scope survived an older
+        # writer. The OR predicate prevents a no-op WHERE from hiding them.
         result = await db.execute(
             update(PersonalFindingVersion)
             .where(
                 PersonalFindingVersion.finding_id == finding_id,
                 PersonalFindingVersion.revision == revision,
-                PersonalFindingVersion.statement != ERASED_STATEMENT,
+                or_(
+                    PersonalFindingVersion.statement != ERASED_STATEMENT,
+                    PersonalFindingVersion.limitation.is_not(None),
+                    PersonalFindingVersion.scene_scope.is_not(None),
+                ),
             )
-            .values(statement=ERASED_STATEMENT)
+            .values(
+                statement=ERASED_STATEMENT,
+                limitation=None,
+                scene_scope=None,
+            )
         )
         erased += result.rowcount or 0
     await db.flush()
+    return erased, finding_ids
+
+
+async def erase_finding_bodies(
+    db, owner: str, source_kind: str, source_ids: list[str],
+) -> int:
+    """Backwards-compatible count wrapper around :func:`erase_finding_copies`."""
+    erased, _ = await erase_finding_copies(db, owner, source_kind, source_ids)
     return erased
 
 

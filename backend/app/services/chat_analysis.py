@@ -1741,9 +1741,15 @@ async def _forget_targets(db: AsyncSession, owner: str, row: Insight) -> None:
 
 
 async def invalidate_messages(
-    db: AsyncSession, owner: str, message_ids: list[str], reason: str = "来源已失效"
+    db: AsyncSession, owner: str, message_ids: list[str], reason: str = "来源已失效",
+    *, erase: bool = False,
 ) -> None:
-    """Coverage and task inputs are fenced before any insight-specific handling."""
+    """Coverage and task inputs are fenced before any insight-specific handling.
+
+    ``erase`` marks a privacy removal (message forgotten/import batch withdrawn):
+    generated copies that actually read the message are tombstoned as well, not
+    only invalidated. Identity reclassification keeps the default (no body wipe).
+    """
     if not message_ids:
         return
     from app.services import personal_dependency as dependency
@@ -1760,10 +1766,36 @@ async def invalidate_messages(
     await unified_findings.invalidate_sources(
         db, owner, "chat_message", message_ids, reason
     )
-    await withdraw_evidence(db, owner, message_ids)
+    insight_ids = set(await db.scalars(
+        select(Citation.insight_id).where(Citation.message_id.in_(message_ids))
+    ))
+    await withdraw_evidence(db, owner, message_ids, erase=erase)
+    if erase:
+        from app.services.intelligence import erasure
+        from app.services.personal_reflection import withdraw_projections
+
+        # K12: a forgotten message must purge derived Finding bodies (all text
+        # properties) and their projected Claim fragments, frozen job snapshots
+        # and review/artifact projections in the same transaction.
+        _, finding_ids = await unified_findings.erase_finding_copies(
+            db, owner, "chat_message", message_ids
+        )
+        affected_claims: set[str] = set()
+        for finding_id in sorted(finding_ids):
+            projected = await profile.withdraw_source_claims(
+                db, owner, f"finding:{finding_id}"
+            )
+            if isinstance(projected, dict):
+                affected_claims |= set(projected.get("claim_ids", ()))
+        await erasure.erase_job_snapshots(db, owner, finding_ids)
+        projection_ids = set(message_ids) | insight_ids | affected_claims
+        if projection_ids:
+            await withdraw_projections(db, owner, projection_ids)
 
 
-async def withdraw_evidence(db: AsyncSession, owner: str, message_ids: list[str]) -> None:
+async def withdraw_evidence(
+    db: AsyncSession, owner: str, message_ids: list[str], *, erase: bool = False,
+) -> None:
     sources = select(Citation.insight_id).where(Citation.message_id.in_(message_ids))
     rows = await db.scalars(
         select(Insight).where(Insight.user_id == owner, Insight.id.in_(sources))
@@ -1792,13 +1824,26 @@ async def withdraw_evidence(db: AsyncSession, owner: str, message_ids: list[str]
                     "known_at": datetime.now(UTC).isoformat(),
                 },
             ]
-            if row.claim_id:
+            if erase:
+                # The composite statement/limitation may still carry the erased
+                # message (INV09); rebuild from remaining support later.
+                row.statement = "[已按隐私请求擦除]"
+                row.limitation = ""
+                row.scene_scope = None
+                row.temporal_scope = None
+                if row.claim_id:
+                    await profile.withdraw_source_claims(
+                        db, owner, "chat-insight:" + row.id
+                    )
+            elif row.claim_id:
                 await profile.flag_source_claims(db, owner, "chat-insight:" + row.id)
             continue
         await _forget_targets(db, owner, row)
         if row.claim_id:
             await profile.withdraw_source_claims(db, owner, "chat-insight:" + row.id)
         row.status, row.statement, row.history, row.claim_id = "withdrawn", "", [], None
+        row.limitation = ""
+        row.scene_scope = row.temporal_scope = None
         row.topic_key = row.stance = None
     vanished = set(message_ids)
     affected = select(Message.session_id).where(Message.id.in_(message_ids))

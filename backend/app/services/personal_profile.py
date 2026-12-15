@@ -869,7 +869,82 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
     return affected
 
 
-async def withdraw_source_claims(session: AsyncSession, user_id: str, source: str) -> None:
+ERASED_CLAIM = "[已按隐私请求擦除]"
+
+
+def _cites_source(refs: list | None, prefixes: list[str]) -> bool:
+    """Exact prefix match for claim source refs (``kind:id[:version]``)."""
+    for ref in refs or []:
+        if not isinstance(ref, str):
+            continue
+        if any(ref == prefix or ref.startswith(prefix + ":") for prefix in prefixes):
+            return True
+    return False
+
+
+async def erase_source_claim_fragments(
+    session: AsyncSession, user_id: str, prefixes: list[str],
+) -> dict:
+    """K12: close and redact every claim fragment that cites an erased source.
+
+    Previous behaviour closed only live fragments and kept their ``value`` and
+    ``context_excerpt`` intact, so the erased text stayed readable in history and
+    export. Every version that actually cites the source is now closed (when it
+    was still live) and its generated body is replaced by an irreversible
+    tombstone. A ``manual_independent`` fragment is the user's own words - the
+    source was only an association - so its text is preserved; derived or
+    legacy-unknown bodies cannot be proven unrelated and are redacted (INV09).
+
+    Returns the affected claim ids, the fragments that became empty, and counts.
+    Callers still own the claim-level soft delete and projection invalidation.
+    """
+    from sqlalchemy import update as _update
+
+    from app.models.personal_dependency import PersonalDependency
+
+    rows = await _versions(session, user_id)
+    now = datetime.now(UTC)
+    claim_ids: set[str] = set()
+    closed = erased = 0
+    for claim, version in rows:
+        if not _cites_source(version.source_refs, prefixes):
+            continue
+        claim_ids.add(claim.id)
+        if version.known_to is None:
+            version.known_to = now
+            closed += 1
+            # Its exact downstream edges must not remain usable for current use.
+            await session.execute(_update(PersonalDependency).where(
+                PersonalDependency.owner_id == user_id,
+                PersonalDependency.child_kind == "claim",
+                PersonalDependency.child_id == claim.id,
+                PersonalDependency.child_version == str(version.revision),
+                PersonalDependency.state == "active",
+            ).values(state="invalidated", invalidated_at=now, reason="来源已撤回"[:200]))
+        if (
+            version.provenance != "manual_independent"
+            and (
+                version.value != {"text": ERASED_CLAIM}
+                or version.context_excerpt != ERASED_CLAIM
+            )
+        ):
+            version.value = {"text": ERASED_CLAIM}
+            version.context_excerpt = ERASED_CLAIM
+            erased += 1
+    live: dict[str, bool] = {}
+    for claim, version in rows:
+        live[claim.id] = live.get(claim.id, False) or version.known_to is None
+    emptied = {claim_id for claim_id in claim_ids if not live.get(claim_id, False)}
+    await session.flush()
+    return {
+        "claim_ids": claim_ids,
+        "emptied": emptied,
+        "fragments_closed": closed,
+        "fragments_erased": erased,
+    }
+
+
+async def withdraw_source_claims(session: AsyncSession, user_id: str, source: str) -> dict:
     """Close only the knowledge fragments that actually cite ``source``.
 
     K11: a source withdrawal must not delete every version of a claim that also
@@ -878,62 +953,47 @@ async def withdraw_source_claims(session: AsyncSession, user_id: str, source: st
     a claim has no remaining live fragment is the claim itself soft-deleted.
     Independent fragments (``manual:`` sources) never reference this prefix and
     are therefore untouched.
+
+    K12: closing a fragment is not enough - the generated value/excerpt must be
+    purged too, and every model/agent copy that selected the claim must be
+    revoked, otherwise the erased text remains readable through history, export
+    or a finished run.
     """
     from sqlalchemy import update as _update
 
-    from app.models.personal_dependency import PersonalDependency
     from app.models.personal_finding import PersonalFinding
     from app.services.personal_model import forget_recoverable_source
     from app.services.personal_reflection import withdraw_projections
 
-    rows = await _versions(session, user_id)
+    result = await erase_source_claim_fragments(session, user_id, [source])
+    if not result["claim_ids"]:
+        return result
     now = datetime.now(UTC)
-    touched_claims: dict[str, PersonalClaim] = {}
-    for claim, version in rows:
-        if version.known_to is not None:
-            continue
-        refs = version.source_refs or []
-        if not any(
-            isinstance(ref, str) and (ref == source or ref.startswith(source + ":"))
-            for ref in refs
-        ):
-            continue
-        version.known_to = now
-        touched_claims[claim.id] = claim
-        # Its exact downstream edges must not remain usable for current action.
-        await session.execute(_update(PersonalDependency).where(
-            PersonalDependency.owner_id == user_id,
-            PersonalDependency.child_kind == "claim",
-            PersonalDependency.child_id == claim.id,
-            PersonalDependency.child_version == str(version.revision),
-            PersonalDependency.state == "active",
-        ).values(state="invalidated", invalidated_at=now, reason="来源已撤回"[:200]))
-
-    if not touched_claims:
-        return
-    # A claim with any remaining live fragment stays; only fully-empty claims go.
-    live_claims: set[str] = set()
-    for claim, version in rows:
-        if claim.id in touched_claims and version.known_to is None:
-            live_claims.add(claim.id)
-    emptied = [cid for cid in touched_claims if cid not in live_claims]
-    affected = [touched_claims[cid] for cid in touched_claims]
-    if emptied:
-        for cid in emptied:
-            touched_claims[cid].deleted_at = now
+    if result["emptied"]:
         await session.execute(
             _update(PersonalFinding)
             .where(
                 PersonalFinding.user_id == user_id,
-                PersonalFinding.claim_id.in_(emptied),
+                PersonalFinding.claim_id.in_(result["emptied"]),
             )
             .values(status="withdrawn", claim_id=None, updated_at=now)
         )
-        await forget_recoverable_source(session, user_id, "claim_ids", set(emptied))
+        await session.execute(
+            _update(PersonalClaim)
+            .where(
+                PersonalClaim.user_id == user_id,
+                PersonalClaim.id.in_(result["emptied"]),
+            )
+            .values(deleted_at=now)
+        )
+    # Every touched claim (even one that keeps other live fragments) can appear
+    # in frozen tasks/runs; revoke those copies, not only fully emptied claims.
+    await forget_recoverable_source(session, user_id, "claim_ids", result["claim_ids"])
     # Downstream projections (advice/plan/review) must re-check for ALL touched.
-    await withdraw_projections(session, user_id, {c.id for c in affected})
+    await withdraw_projections(session, user_id, result["claim_ids"])
     await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
     await scope(session, user_id, bump=True)
+    return result
 
 
 async def import_proposal_ids(
