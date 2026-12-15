@@ -214,11 +214,14 @@ async def test_upgrade_flow_backfills_reconciles_and_retires(session_factory):
         assert run is not None and run.status == "requires_reauthorize"
         shard = await db.get(ChatAnalysisShard, (run_id, 0))
         assert shard is not None and shard.status == "cancelled"
-        assert await migration.run_upgrade(db, OWNER, batch=1) == {
+        second = await migration.run_upgrade(db, OWNER, batch=1)
+        assert second == {
             "migration": {
                 "insights": 1, "created": 0, "reused": 1,
                 "citations": 0, "quarantined": 0, "pages": 2,
             },
+            "plan_authority": result["plan_authority"],
             "reconcile": result["reconcile"],
             "legacy_runs_retired": 0,
         }
+        assert second["plan_authority"]["plans"] == 0

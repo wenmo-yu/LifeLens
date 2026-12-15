@@ -164,6 +164,10 @@ class DecisionModelTaskRead(BaseModel):
 
 
 class PlanRevisions(_Strict):
+    # Clients may echo the authority metadata carried in PlanRead.input_revision_set
+    # (evidence_version/evidence_refs/provenance/advice); those keys are
+    # server-maintained and never accepted from this request.
+    model_config = ConfigDict(extra="ignore")
     capacity_revision: int = Field(ge=0)
     ledger_revision: int = Field(ge=0)
     goal_revisions: dict[str, int] = Field(default_factory=dict)

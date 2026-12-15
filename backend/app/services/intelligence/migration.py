@@ -243,12 +243,18 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
             FindingCitation.state == "active",
         )
     )
+    from app.services import personal_planning as planning
+
+    authority = await planning.plan_authority_summary(db, owner)
     return {
         "legacy_insights": int(legacy or 0),
         "migrated_findings": int(migrated or 0),
         "quarantined": int(quarantined or 0),
         "active_citations": int(orphan_citations or 0),
         "balanced": int(legacy or 0) == int(migrated or 0) + int(quarantined or 0),
+        # K01/F5 reporting only: legacy plans must be classified before their
+        # authority is trusted; this never changes state inside reconcile.
+        "plan_authority": authority,
     }
 
 
@@ -310,6 +316,12 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     """
 
     migrated = await migrate_all(db, owner, batch=batch)
+    from app.services import personal_planning as planning
+
+    # F5/K01: classify legacy plan authority before reporting the owner as
+    # reconciled; a plan row with an unprovable authority is quarantined, not
+    # silently treated as current.
+    plan_authority = await planning.migrate_plan_authority(db, owner)
     report = await reconcile(db, owner)
     if not report["balanced"]:
         raise RuntimeError(
@@ -318,6 +330,7 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     retired = await retire_legacy_runs(db, owner)
     return {
         "migration": migrated,
+        "plan_authority": plan_authority,
         "reconcile": report,
         "legacy_runs_retired": retired,
     }
