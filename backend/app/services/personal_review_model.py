@@ -120,7 +120,10 @@ async def queue(db, schedule: PersonalReviewSchedule, review_id: str) -> None:
         user_id=schedule.user_id, id=identifier, actor_token_id=grant["actor"],
         decision_id=review_id, decision_revision=1, operation=OPERATION,
         selection={"schedule_id": schedule.id, "grant_id": grant["id"]},
-        authorization=grant["target"], fingerprint=bound._digest([review_id, grant["id"]]),
+        authorization={
+            **grant["target"], "receipt_contract": bound.RECEIPT_CONTRACT,
+        },
+        fingerprint=bound._digest([review_id, grant["id"]]),
         status="ready", expires_at=min(until, now + timedelta(hours=24)), created_at=now,
     ))
 
@@ -153,11 +156,15 @@ async def _check(db, owner: str, identifier: str, expected: str):
     )
     now = datetime.now(UTC)
     target = _target()
+    stored_target = {
+        key: value for key, value in (task.authorization or {}).items()
+        if key != "receipt_contract"
+    }
     if (
         not grant or row.status != "active" or grant["id"] != task.selection["grant_id"]
         or grant["actor"] != task.actor_token_id or authorized_until(row) <= now
         or not still_authorized
-        or target is None or target.model_dump() != task.authorization
+        or target is None or target.model_dump() != stored_target
     ):
         raise bound.Conflict("排程授权已撤回、过期或模型已变更")
     review = await db.get(PersonalReview, task.decision_id, populate_existing=True)

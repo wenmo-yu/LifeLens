@@ -176,7 +176,11 @@ async def authorize(
         task = PersonalDecisionModelTask(
             id=task_id, user_id=actor.user_id, actor_token_id=token_id,
             decision_id=decision_id, decision_revision=current.decision_revision,
-            fingerprint=current.fingerprint, authorization=current.target.model_dump(),
+            fingerprint=current.fingerprint,
+            authorization={
+                **current.target.model_dump(),
+                "receipt_contract": "f6-advice-receipt-v1",
+            },
             status="ready", expires_at=now + TASK_TTL, created_at=now,
         )
         db.add(task)

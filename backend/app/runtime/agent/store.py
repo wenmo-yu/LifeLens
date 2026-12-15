@@ -507,6 +507,17 @@ async def claim_agent_run(
             await end(session, run, "failed", reason="owner_migration_required")
             await session.flush()
             return None
+        # F7: a legacy personal-selection run without the frozen snapshot and
+        # confinement contract cannot prove what was authorised. Never replay
+        # it; retire it and require a new turn/authorisation.
+        if (
+            not isinstance(payload.get("personal_snapshot"), str)
+            or not payload.get("personal_snapshot")
+            or payload.get("personal_history_confined") is not True
+        ):
+            await end(session, run, "failed", reason="legacy_contract_required")
+            await session.flush()
+            return None
     if payload.pop("user_input_pending", False):
         record = await get_session(session, run.user_id, run.session_id)
         message = await append_message(

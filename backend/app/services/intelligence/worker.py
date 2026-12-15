@@ -44,6 +44,30 @@ class WorkerError(ValueError):
     pass
 
 
+def _missing_contract(job: IntelligenceJob, unit: IntelligenceUnit) -> bool:
+    """F7: true when the unit/authorisation predates the frozen outbound contract.
+
+    A unit is dispatchable only with BOTH digests, real input/output ceilings,
+    the conservative reserve ceiling, and a fully declared job authorisation
+    (fingerprint, policy/prompt/schema/pipeline versions, expiry). Anything
+    less is a legacy authorisation: it may be shown as history, but must be
+    re-authorised instead of replayed.
+    """
+    return (
+        not unit.outbound_digest
+        or not unit.evidence_digest
+        or unit.input_upper_bound is None
+        or unit.output_upper_bound is None
+        or unit.reserve_upper_bound is None
+        or not job.authorization_fingerprint
+        or not job.policy
+        or not job.prompt_version
+        or not job.schema_version
+        or not job.pipeline_version
+        or job.authorization_expiry is None
+    )
+
+
 def _render_spec(job: IntelligenceJob) -> tuple[str, dict]:
     """Prompt/schema for this job's operation handler (B1 / D1 shared spec)."""
     handler = operations.spec(job.operation or operations.EXTRACT_OPERATION)
@@ -237,9 +261,9 @@ async def _claim(db: AsyncSession) -> dict | None:
             IntelligenceAttempt.billing_state.in_(("held", "settled", "unknown")),
         )
     ) or 0
-    # D1 fail closed: a unit with no frozen outbound contract predates the full
-    # grant and must be re-authorised, never dispatched on the old manifest.
-    if not unit.outbound_digest:
+    # D1/F7 fail closed: a unit with no frozen outbound contract predates the
+    # full grant and must be re-authorised, never dispatched on the old manifest.
+    if _missing_contract(job, unit):
         await _close_unit(
             db, job, unit, attempt=None, status="needs_reauthorize",
             reason="missing_outbound_contract",
