@@ -212,6 +212,12 @@ async def test_synthesis_requires_two_independent_messages(session_factory):
                 )
             )
         await db.commit()
+        # F9: finish the owner's legacy migration before publishing new
+        # cognition under the unified kernel.
+        from app.services.intelligence import migration
+
+        await migration.run_upgrade(db, OWNER)
+        await db.commit()
         result = await synthesis.synthesize_topic(db, OWNER, topic)
         assert result["status"] == "created"
         assert result["level"] == "observation"

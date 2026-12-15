@@ -223,5 +223,8 @@ async def test_upgrade_flow_backfills_reconciles_and_retires(session_factory):
             "plan_authority": result["plan_authority"],
             "reconcile": result["reconcile"],
             "legacy_runs_retired": 0,
+            "owner_state": result["owner_state"],
         }
+        assert second["owner_state"]["status"] == "ready"
+        assert second["owner_state"]["ready"] is True
         assert second["plan_authority"]["plans"] == 0

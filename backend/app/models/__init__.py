@@ -37,6 +37,7 @@ from app.models.learning import LearningProgress, SavedJob
 from app.models.mcp_connector import AgentMcpConnector
 from app.models.multi import AgentTask, AgentTaskBudgetUse, AgentTeamMessage
 from app.models.notification import AgentNotificationRead
+from app.models.owner_migration import OwnerMigrationState
 from app.models.parsed_block import ParsedBlock
 from app.models.personal_calendar import PersonalCalendarRule
 from app.models.personal_dependency import PersonalDependency
@@ -113,6 +114,7 @@ __all__ = [
     "AgentNotificationRead",
     "AgentRole",
     "AgentWakeReport",
+    "OwnerMigrationState",
     "ParsedBlock",
     "PersonalDependency",
     "PersonalFinding",

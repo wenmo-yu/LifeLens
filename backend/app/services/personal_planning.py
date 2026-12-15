@@ -1202,6 +1202,12 @@ def decision_demo_available() -> bool:
 
 async def save_draft(db: AsyncSession, user_id: str, data: PlanInput) -> PlanRead:
     await check_write_scope(db, user_id)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, user_id)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise PlanConflict(str(exc)) from exc
     existing = await db.scalar(
         select(PersonalPlan).where(
             PersonalPlan.user_id == user_id, PersonalPlan.request_key == str(data.request_key)

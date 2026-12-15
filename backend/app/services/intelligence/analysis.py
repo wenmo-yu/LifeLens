@@ -128,6 +128,12 @@ async def preview(
 ) -> dict:
     """Build a frozen, fully-bound manifest. No model call is made here."""
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner, persist=False)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise AnalysisError(str(exc)) from exc
     if level not in ("L0", "L1", "L2"):
         raise AnalysisError("未知的能力等级")
     if mode not in ("quick", "incremental", "full"):
@@ -343,6 +349,12 @@ async def authorize(
 ) -> dict:
     """Create a job and its units from a just-recomputed, verified preview."""
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise AnalysisError(str(exc)) from exc
     existing = await db.scalar(
         select(IntelligenceJob).where(
             IntelligenceJob.user_id == owner, IntelligenceJob.request_key == request_key
@@ -498,9 +510,13 @@ async def verify_dispatch_live(
     if verdict is not None:
         return verdict
     from app.services import personal_evidence_policy as policy
+    from app.services.intelligence import migration as migration_service
 
     if live_target is None:
         return "model_unavailable"
+    state = await migration_service.owner_migration_status(db, owner, persist=False)
+    if not state["ready"]:
+        return "owner_migration_required"
     try:
         capability.require_capability(live_target, job.level)
     except capability.CapabilityError as exc:
@@ -560,6 +576,12 @@ async def reauthorize_job(
     invalidated.
     """
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise AnalysisError(str(exc)) from exc
     job = await db.scalar(
         select(IntelligenceJob).where(
             IntelligenceJob.id == job_id, IntelligenceJob.user_id == owner
@@ -690,6 +712,13 @@ async def job_control(
     }
     if action not in transitions or job.execution_state not in transitions[action]:
         raise AnalysisError("该状态不允许此操作")
+    if action in ("resume", "reauthorize", "retry"):
+        from app.services.intelligence import migration as migration_service
+
+        try:
+            await migration_service.require_owner_ready(db, owner)
+        except migration_service.OwnerMigrationRequired as exc:
+            raise AnalysisError(str(exc)) from exc
     if action == "pause":
         job.execution_state = "paused"
         await db.execute(
@@ -809,6 +838,12 @@ async def job_ledger(db: AsyncSession, owner: str, job_id: str) -> dict:
 async def job_retry(db: AsyncSession, owner: str, job_id: str) -> dict:
     """Re-queue only units with a recoverable failure, under the current authority."""
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise AnalysisError(str(exc)) from exc
     job = await db.scalar(
         select(IntelligenceJob).where(
             IntelligenceJob.id == job_id, IntelligenceJob.user_id == owner

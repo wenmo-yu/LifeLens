@@ -106,6 +106,12 @@ async def confirm_finding(
 ) -> dict:
     """Run one idempotent review decision in the caller's transaction."""
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise AdoptionError(str(exc)) from exc
     if privacy_scope == "sensitive" and any(purpose != "self" for purpose in purposes):
         raise AdoptionError("私密认知只可用于个人助手")
     _validate_decision(decision, purposes)

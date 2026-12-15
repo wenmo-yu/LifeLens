@@ -274,6 +274,12 @@ async def synthesize_local(
     """Deterministic L0/L1 grouping, explicitly never a semantic synthesis."""
 
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise SynthesisError(str(exc)) from exc
     manifest = await build_manifest(db, owner, topic_id)
     if len(manifest["support"]) < MIN_INDEPENDENT or not manifest["independent"]:
         raise SynthesisError("至少需要两条独立来源片段才能本地汇总")
@@ -331,6 +337,12 @@ async def synthesize_model(
     """L3 path: gate first, then call only with the bounded topic manifest."""
 
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise SynthesisError(str(exc)) from exc
     try:
         require_capability(target, "L3", report=report)
     except CapabilityError as exc:
@@ -573,7 +585,12 @@ async def build_authority(
     """
     from app.runtime.store import DELETION, read_scope
     from app.services.intelligence import fingerprints as fp
+    from app.services.intelligence import migration as migration_service
 
+    try:
+        await migration_service.require_owner_ready(db, owner, persist=False)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise SynthesisError(str(exc)) from exc
     try:
         require_capability(target, "L3", report=report)
     except CapabilityError as exc:
@@ -708,6 +725,12 @@ async def prepare_job(
     from app.services.intelligence import segment as segmenter
 
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise SynthesisError(str(exc)) from exc
     authority = await build_authority(
         db, owner, topic_id, target=target, report=report,
         budget=budget, token_id=token_id,

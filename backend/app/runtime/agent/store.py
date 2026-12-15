@@ -265,6 +265,12 @@ async def submit_turn(
             raise AgentConflict("请先预览所选资料后再发送")
         if record.workspace_id != "default":
             raise AgentConflict("Personal sources require the personal workspace")
+        from app.services.intelligence import migration as migration_service
+
+        try:
+            await migration_service.require_owner_ready(session, user_id)
+        except migration_service.OwnerMigrationRequired as exc:
+            raise AgentConflict(str(exc)) from exc
         try:
             fingerprint = await personal_tools.selection_fingerprint(
                 session, user_id, personal_selection,
@@ -489,6 +495,18 @@ async def claim_agent_run(
     if run.status not in ACTIVE_QUEUE:
         return None
     payload = dict(run.payload or {})
+    if payload.get("personal_selection"):
+        # F9: a run queued before the owner migration state was fenced must not
+        # use the new personal authority until the owner is ready.
+        from app.services.intelligence import migration as migration_service
+
+        state = await migration_service.owner_migration_status(
+            session, run.user_id, persist=False,
+        )
+        if not state["ready"]:
+            await end(session, run, "failed", reason="owner_migration_required")
+            await session.flush()
+            return None
     if payload.pop("user_input_pending", False):
         record = await get_session(session, run.user_id, run.session_id)
         message = await append_message(

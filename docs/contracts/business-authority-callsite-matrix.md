@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`93e5d5c`（PR #27 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`a206014`（PR #28 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -54,6 +54,12 @@
 |---|---|---|
 | K01 | 已修复并回归（F5 分类迁移 + 生产显式写入 + 对账） | `personal_planning.migrate_plan_authority` 对每个计划行分类：已有 `evidence_version` 的行只读校验真实依赖边与冻结 refs，不一致标 `authority_status=needs_review`（不重建 active 边）；无版本行仅在唯一、完整、一致的证据集合（冻结 refs 或唯一历史边组）下写稳定 `evidence_version`/`evidence_refs`，保留全部旧边状态，失效或混合边隔离待重核；多版本组、缺边、仅有 Advice/模型采纳痕迹、未知 provenance 一律隔离，不自动独立、不取最大值/默认 1 猜测；仅无引用、无边、无 advice、无模型任务 `applied_plan` 痕迹的计划显式 `manual_independent`；写 body-free `authority_migration` 标记保证幂等。`inputs_current` 对 `authority_status=needs_review` 直接 fail-closed；`plan_authority_summary` 只读汇总；`migration.reconcile` 增加 `plan_authority` 报告；`migration.run_upgrade` 串行执行计划分类并返回 `plan_authority`。生产写入显式：`save_draft` 新草稿声明 `manual_independent`/`evidence_version="1"`/`evidence_refs=[]`；`PlanRevisions` 容忍客户端回传 authority 元数据但忽略（服务端权威不接受客户端输入）；修复 `personal_model.adopt_plan` 与 `action_drafts.create_draft` 依赖边绑定草稿真实 `evidence_version`（原固定 `"1"`，继承版本 >1 时会错配）。新增 `test_round8_plan_authority_migration.py` 8 项回归（含非空旧库复用/失效边/多版本/模型痕迹/幂等）。 |
 
+## 二 E、工作包 F（K27/F9 owner 迁移状态门禁，本轮已闭合）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| K27/F9 | 已修复并回归（owner 级状态 + 启动对账 + 新生产门禁） | 新增 `OwnerMigrationState`（表 `owner_migration_states`，迁移 `o8a1b2c3d4e5`，additive）记录 `step`/`status`（ready/pending/failed）/`reason`/仅计数与计划摘要的 `report`，不存正文或凭据。`migration.py` 新增 `owner_migration_status`、`require_owner_ready`、`record_owner_state`、`reconcile_owner_state`、`reconcile_owner_states`、`mark_owner_upgrade_failed`：无状态行的新 owner 无旧资料时立即判 ready（不等其他 owner）；有未迁移旧 ChatInsight 或未分类旧 Plan 的 owner 判 pending 并持久化；旧 step 的 ready 行视为过期重算；pending/failed 行严格 fail-closed。策略选择**维护窗口（显式 `run_upgrade`） + 启动对账**：`Scheduler.startup` 改为调用 `reconcile_owner_states` 核对全部 owner 并落状态、只对 balanced 且计划无未分类的 owner 退役旧 run，pending owner 记警告并保持历史只读；不自动迁移不双写。新生产门禁统一调用 `require_owner_ready`：`analysis.preview/authorize/reauthorize_job/job_control(resume/retry/reauthorize)/job_retry`、`synthesis.build_authority/prepare_job/synthesize_local/synthesize_model`、`findings.create`、`planning.save_draft`、`action_drafts.create_draft`、`adoption.confirm_finding`、`personal_review_model._check`、Agent `store.submit_turn`（选材）与 `claim_agent_run`（已有带选材的旧 run 失败为 `owner_migration_required`）；`analysis.verify_dispatch_live` 对未 ready owner 返回 `owner_migration_required` 阻断派发。`run_upgrade` 成功写 ready 并返回 `owner_state`，不平衡写 failed 并抛错（CLI 捕获后在独立事务落 failed 状态）；CLI 新增 `--status` 与 `--reconcile-owners`。新增 `test_round9_owner_migration_gate.py` 6 项回归；两处旧测试按新规则先完成 owner 升级再发布。 |
+
 ## 二 B、已核查保留（源码确认满足）
 
 - `personal_dependency.invalidate/invalidate_edge`：按 `(kind,id,version)` 精确传播，已满足 INV08。
@@ -64,13 +70,13 @@
 
 | 编号 | 现状 | 原因 |
 |---|---|---|
-| F3/F6–F9（K27 剩余） | 工作包 F 的其余迁移状态机未完整落地：旧 Claim/Finding 显式 provenance 数据分类（运行时 legacy_unknown 已 fail-closed，但未做独立回填分类，F3）；旧生成回执/saved_result 的 verified 迁移（F6）；旧 Job/Unit/Attempt/AgentRun 未具备冻结契约的授权审计与退役（F7，费用历史已有保留）；恢复墓碑与删除数据不复活（F8，`runtime/backup.py` 已撤销在途模型任务/授权，但未做 schema/data epoch 与 tombstone 对账）；`Scheduler.startup`/新 Job/Agent 入口的 owner 迁移状态门禁（F9，当前只退役已对账 owner 的旧 run，未对未迁移 owner 的新权威生产做显式阻断）。 | 未实施；需跨模块设计与非空库演练。 |
+| F3/F6–F8（K27 剩余） | 工作包 F 的其余迁移状态机未完整落地：旧 Claim/Finding 显式 provenance 数据分类（运行时 legacy_unknown 已 fail-closed，但未做独立回填分类，F3）；旧生成回执/saved_result 的 verified 迁移（F6）；旧 Job/Unit/Attempt/AgentRun 未具备冻结契约的授权审计与退役（F7，费用历史已有保留）；恢复墓碑与删除数据不复活（F8，`runtime/backup.py` 已撤销在途模型任务/授权，但未做 schema/data epoch 与 tombstone 对账）。 | 未实施；Owner 迁移状态门禁 F9 已在本轮完成（见第二 E 节）。 |
 | K12 | 核心副本已修（见第二 C 节），仍有以下未覆盖边界，未宣称全闭合：（1）导入/聊天暂存草稿是独立草稿，按 TTL 清理，不随正式消息删除联动；（2）Goal/Plan/Decision 的生成文字未做字段级来源映射，按规范不做字符串匹配擦除，依赖边失效后 `inputs_current` 为 false/`needs_review`，保留业务骨架；（3）职业档案生成版本（`CareerDocumentVersion`，来源为职业条目/旧 evidence 体系，已有 `forget_document` 与旧 evidence 删除路径）与访谈模型派生问题（归 K26）；（4）用户已下载到外部的本地备份无法远程删除（规范要求诚实说明，恢复墓碑归 K27/K29/F）。 | 需字段级来源追踪或跨工作包（K26/K27/K29）协同，本轮不扩大表结构。 |
 | K15–K20 | 已在工作包 D 完成（见第二节），并如实保留边界：token 为保守上界而非 Provider 精确分词；Provider 内部隐式重试仍无法逐次观测，需按最坏上界授权。 | — |
-| K24–K27/K29 | L3 独立性/召回池/访谈复盘统一、历史迁移状态机、账户恢复/备份/旧路由未处理。 | 未实施；K27/K29 属 F 迁移切换。 |
+| K24–K26/K29 | L3 独立性/召回池/访谈复盘统一、账户恢复/备份/旧路由未处理；K27/F9 已完成，F3/F6–F8 仍见上行。 | 未实施；K29/F 恢复墓碑与旧路由属后续工作。 |
 
 ## 四、验证事实
 
-最新一轮改动后：后端 875 通过 / 13 跳过、覆盖率 83.97%、Ruff 全绿、Alembic 单 head `n7a1b2c3d4e5`；前端 lint/18 单测通过；Playwright 登录态 13/13。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 均为 nullable 加列，空库与旧库均可升级。K12、K01/F5 均无新增迁移。
+最新一轮改动后：后端 881 通过 / 13 跳过、覆盖率 83.92%、Ruff 全绿、Alembic 单 head `o8a1b2c3d4e5`；前端 lint/18 单测通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5` 为新增表（均幂等检查存在性），空库与旧库均可升级。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。

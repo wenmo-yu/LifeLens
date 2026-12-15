@@ -787,6 +787,11 @@ async def test_synthesis_keeps_exact_spans_roles_and_independent_sources(session
             messages.append(message)
             await _insight(db, owner, message, status="confirmed", start=1, topic="工作节奏")
         await db.flush()
+        # F9: legacy rows belong to a migrated owner before new cognition can
+        # be published under the unified kernel.
+        from app.services.intelligence import migration
+
+        await migration.run_upgrade(db, owner)
         result = await synthesis.synthesize_topic(db, owner, "工作节奏")
         assert result["status"] == "created"
         from app.models.personal_finding import FindingCitation
