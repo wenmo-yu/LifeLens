@@ -487,6 +487,716 @@ async def knowledge_provenance_summary(db: AsyncSession, owner: str) -> dict:
     }
 
 
+F6_STEP = "f6-advice-receipt-v1"
+F7_STEP = "f7-legacy-authority-v1"
+_F6_ADVICE_OPERATIONS = {
+    "personal.decision_candidate", "personal.advice", "personal.synthesis",
+    "agent_turn", "synthesis",
+}
+_F6_ADVISED_TASK_STATES = {"succeeded", "applied", "consumed", "completed"}
+
+
+def _valid_verified_receipt(receipt: object) -> bool:
+    return (
+        isinstance(receipt, dict)
+        and receipt.get("verified") is True
+        and receipt.get("source") == "server_task"
+    )
+
+
+def _digest(value: object) -> str:
+    import hashlib
+
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _normalize_task_receipt(
+    receipt: dict, task, auth: dict,
+) -> dict | None:
+    """Validate/normalize a server-stored receipt on its own task (F6).
+
+    The task row belongs to the server, so a receipt bound to THIS task id,
+    operation and fingerprint with an explicit evidence list is traceable even
+    when it predates the verified/source marker shape.
+    """
+    if receipt.get("task_id") != task.id:
+        return None
+    operation = receipt.get("operation")
+    if operation not in (None, "") and operation != task.operation:
+        return None
+    fingerprint = receipt.get("fingerprint")
+    if fingerprint not in (None, "") and str(fingerprint) != str(task.fingerprint):
+        return None
+    evidence_refs = receipt.get("evidence_refs")
+    if not isinstance(evidence_refs, list):
+        return None
+    return {
+        "task_id": task.id,
+        "operation": task.operation,
+        "fingerprint": task.fingerprint,
+        "evidence_refs": evidence_refs,
+        "suggestion_revision": receipt.get("suggestion_revision"),
+        "verified": True,
+        "source": "server_task",
+    }
+
+
+async def _validate_plan_receipt(
+    db: AsyncSession, owner: str, receipt: object, advice: dict,
+) -> dict | None:
+    """Re-verify an old Advice receipt against the real server record."""
+    if not isinstance(receipt, dict) or not receipt:
+        return None
+    from app.models.personal_planning import PersonalDecisionModelTask
+    from app.models.run import AgentRun
+
+    run_id = str(receipt.get("run_id") or "").strip()
+    task_id = str(receipt.get("task_id") or "").strip()
+    advice_fp = advice.get("manifest_fingerprint")
+    if run_id:
+        run = await db.get(AgentRun, run_id)
+        if (
+            run is None or run.user_id != owner or run.status != "succeeded"
+            or run.operation not in _F6_ADVICE_OPERATIONS
+        ):
+            return None
+        payload = run.payload or {}
+        result = run.result or {}
+        record_fp = (
+            payload.get("manifest_fingerprint") or result.get("manifest_fingerprint")
+            or run.request_hash
+        )
+        if not record_fp:
+            return None
+        if advice_fp and str(advice_fp) != str(record_fp):
+            return None
+        if receipt.get("manifest_fingerprint") and str(
+            receipt["manifest_fingerprint"]
+        ) != str(record_fp):
+            return None
+        refs = result.get("evidence_refs") or result.get("adopted_evidence_refs")
+        if not isinstance(refs, list):
+            return None
+        return {
+            "run_id": run.id,
+            "task_id": None,
+            "operation": run.operation,
+            "manifest_fingerprint": str(record_fp),
+            "suggestion_revision": (
+                result.get("suggestion_revision") or result.get("revision")
+                or receipt.get("suggestion_revision")
+            ),
+            "verified": True,
+            "source": "server_task",
+        }
+    if not task_id:
+        return None
+    task = await db.get(
+        PersonalDecisionModelTask, (owner, task_id), populate_existing=True,
+    )
+    if (
+        task is None or task.status not in _F6_ADVISED_TASK_STATES
+        or task.operation not in _F6_ADVICE_OPERATIONS
+    ):
+        return None
+    auth = task.authorization or {}
+    record_fp = auth.get("fingerprint") or task.fingerprint
+    if not record_fp:
+        return None
+    if advice_fp and str(advice_fp) != str(record_fp):
+        return None
+    if receipt.get("manifest_fingerprint") and str(
+        receipt["manifest_fingerprint"]
+    ) != str(record_fp):
+        return None
+    saved = auth.get("saved_result") if isinstance(auth.get("saved_result"), dict) else {}
+    refs = (saved.get("evidence_refs") if saved else None) or receipt.get("evidence_refs")
+    if not isinstance(refs, list):
+        return None
+    return {
+        "run_id": None,
+        "task_id": task.id,
+        "operation": task.operation,
+        "manifest_fingerprint": str(record_fp),
+        "suggestion_revision": (
+            (saved.get("suggestion_revision") if saved else None)
+            or receipt.get("suggestion_revision")
+        ),
+        "verified": True,
+        "source": "server_task",
+    }
+
+
+def _plan_evidence_refs_from_saved(saved: dict, task) -> list | None:
+    """Reconstruct the exact model input refs from a traceable saved result."""
+    refs = saved.get("evidence_refs")
+    if isinstance(refs, list):
+        return refs
+    if task.operation != "plan_options":
+        return None
+    revisions = saved.get("revisions")
+    if not isinstance(revisions, dict):
+        return None
+    selection = task.selection if isinstance(task.selection, dict) else {}
+    week = saved.get("week") or selection.get("week")
+    refs: list[dict] = []
+    for goal_id, revision in (revisions.get("goal_revisions") or {}).items():
+        refs.append({
+            "kind": "goal", "source_id": str(goal_id),
+            "source_version": str(revision),
+        })
+    if week:
+        if revisions.get("capacity_revision") is not None:
+            refs.append({
+                "kind": "capacity", "source_id": str(week),
+                "source_version": str(revisions["capacity_revision"]),
+            })
+        if revisions.get("ledger_revision") is not None:
+            refs.append({
+                "kind": "ledger", "source_id": str(week),
+                "source_version": str(revisions["ledger_revision"]),
+            })
+    return refs or None
+
+
+async def _trace_plan_task_receipt(
+    db: AsyncSession, owner: str, plan_id: str, advice: dict,
+    plan_refs: list[dict],
+) -> dict | None:
+    """An old plan may trace its model origin through ``applied_plan``."""
+    from app.models.personal_planning import PersonalDecisionModelTask, PersonalPlan
+
+    plan = await db.get(PersonalPlan, plan_id, populate_existing=True)
+    if plan is None or plan.user_id != owner:
+        return None
+    tasks = list(await db.scalars(
+        select(PersonalDecisionModelTask).where(
+            PersonalDecisionModelTask.user_id == owner,
+        )
+    ))
+    matches = []
+    for task in tasks:
+        auth = task.authorization or {}
+        if str(auth.get("applied_plan") or "") == plan_id:
+            matches.append(task)
+            continue
+        saved = auth.get("saved_result")
+        if isinstance(saved, dict) and str(saved.get("adopted_plan_id") or "") == plan_id:
+            matches.append(task)
+    if len(matches) != 1:
+        return None
+    task = matches[0]
+    if task.status not in _F6_ADVISED_TASK_STATES or not task.fingerprint:
+        return None
+    advice_fp = advice.get("manifest_fingerprint")
+    if advice_fp and str(advice_fp) != str(task.fingerprint):
+        return None
+    saved = (task.authorization or {}).get("saved_result")
+    evidence_refs = list(plan_refs)
+    suggestion_revision = None
+    if isinstance(saved, dict):
+        suggestion_revision = saved.get("suggestion_revision") or saved.get("revision")
+    return {
+        "task_id": task.id,
+        "operation": task.operation,
+        "fingerprint": task.fingerprint,
+        "evidence_refs": evidence_refs,
+        "suggestion_revision": suggestion_revision,
+        "verified": True,
+        "source": "server_task",
+    }
+
+
+async def _plan_refs_for_task(db: AsyncSession, owner: str, plan_id: object) -> list | None:
+    if not plan_id:
+        return None
+    from app.models.personal_planning import PersonalPlan
+
+    plan = await db.get(PersonalPlan, str(plan_id), populate_existing=True)
+    if plan is None or plan.user_id != owner:
+        return None
+    refs = (plan.input_revision_set or {}).get("evidence_refs")
+    return list(refs) if isinstance(refs, list) else None
+
+
+async def migrate_advice_receipts(db: AsyncSession, owner: str) -> dict:
+    """F6: classify legacy Advice receipts and model task generations.
+
+    A receipt is kept/built as verified only when it can be matched to a real
+    server-side task/run (owner, status, operation, fingerprint and declared
+    evidence). Otherwise the row is explicitly marked ``legacy_unknown`` and
+    any unverified client dict is replaced so it can never masquerade as model
+    advice. Already-contracted new rows (``generation_source`` on plan advice
+    or ``receipt_contract`` on tasks) are not touched by the compatibility pass.
+    """
+    from app.models.personal_planning import PersonalDecisionModelTask, PersonalPlan
+
+    stats = {
+        "plans": 0, "plan_verified": 0, "plan_local_deterministic": 0,
+        "plan_legacy_unknown": 0, "plans_already_classified": 0,
+        "tasks": 0, "task_verified_receipt": 0, "task_legacy_unknown": 0,
+        "task_no_advice": 0, "task_current": 0, "tasks_already_classified": 0,
+    }
+    tasks = list(await db.scalars(
+        select(PersonalDecisionModelTask).where(
+            PersonalDecisionModelTask.user_id == owner,
+        )
+    ))
+    plans = list(await db.scalars(
+        select(PersonalPlan).where(PersonalPlan.user_id == owner)
+    ))
+
+    for plan in plans:
+        auth = dict(plan.input_revision_set or {})
+        advice = auth.get("advice")
+        if not isinstance(advice, dict) or not advice:
+            continue
+        stats["plans"] += 1
+        marker = advice.get("receipt_migration")
+        if isinstance(marker, dict) and marker.get("step") == F6_STEP:
+            stats["plans_already_classified"] += 1
+            continue
+        new_advice = dict(advice)
+        receipt = new_advice.get("generation_receipt")
+        plan_refs = [
+            ref for ref in (auth.get("evidence_refs") or []) if isinstance(ref, dict)
+        ]
+        normalized = await _validate_plan_receipt(db, owner, receipt, new_advice)
+        source = new_advice.get("generation_source")
+        if new_advice.get("receipt_contract") == F6_STEP:
+            # Written by the contracted producer (verified at write time).
+            if source == "local_deterministic" and receipt is None:
+                cls = "local_deterministic"
+            elif source == "model_task" and _valid_verified_receipt(receipt):
+                cls = "verified"
+            else:
+                new_advice["generation_receipt"] = None
+                new_advice["generation_source"] = "legacy_unknown"
+                cls = "legacy_unknown"
+        elif normalized is not None:
+            new_advice["generation_receipt"] = normalized
+            new_advice["generation_source"] = "model_task"
+            if not new_advice.get("manifest_fingerprint") and normalized.get(
+                "manifest_fingerprint"
+            ):
+                new_advice["manifest_fingerprint"] = normalized["manifest_fingerprint"]
+            cls = "verified"
+        elif source == "local_deterministic" and receipt is None:
+            cls = "local_deterministic"
+        elif source == "legacy_unknown":
+            new_advice["generation_receipt"] = None
+            cls = "legacy_unknown"
+        else:
+            traced = await _trace_plan_task_receipt(
+                db, owner, plan.id, new_advice, plan_refs,
+            )
+            if traced is not None:
+                new_advice["generation_receipt"] = traced
+                new_advice["generation_source"] = "model_task"
+                if not new_advice.get("manifest_fingerprint"):
+                    new_advice["manifest_fingerprint"] = traced["fingerprint"]
+                cls = "verified"
+            else:
+                new_advice["generation_receipt"] = None
+                new_advice["generation_source"] = "legacy_unknown"
+                cls = "legacy_unknown"
+        new_advice["receipt_migration"] = {"step": F6_STEP, "class": cls}
+        plan.input_revision_set = {**auth, "advice": new_advice}
+        stats[f"plan_{cls}"] += 1
+
+    for task in tasks:
+        auth = dict(task.authorization or {})
+        marker = auth.get("generation_receipt_migration")
+        if isinstance(marker, dict) and marker.get("step") == F6_STEP:
+            stats["tasks_already_classified"] += 1
+            continue
+        stats["tasks"] += 1
+        if auth.get("receipt_contract") == F6_STEP:
+            cls = "current"
+        else:
+            receipt = auth.get("generation_receipt")
+            saved = auth.get("saved_result")
+            applied = bool(auth.get("applied_targets")) or any(
+                key.startswith("applied_") for key in auth
+            )
+            normalized = (
+                _normalize_task_receipt(receipt, task, auth)
+                if isinstance(receipt, dict) and receipt else None
+            )
+            if normalized is None and isinstance(saved, dict):
+                digest = auth.get("result_digest")
+                if digest and digest == _digest(saved):
+                    evidence_refs = saved.get("evidence_refs")
+                    if not isinstance(evidence_refs, list):
+                        evidence_refs = await _plan_refs_for_task(
+                            db, owner, auth.get("applied_plan"),
+                        )
+                    if not isinstance(evidence_refs, list):
+                        evidence_refs = _plan_evidence_refs_from_saved(saved, task)
+                    if isinstance(evidence_refs, list):
+                        normalized = {
+                            "task_id": task.id,
+                            "operation": task.operation,
+                            "fingerprint": task.fingerprint,
+                            "evidence_refs": evidence_refs,
+                            "suggestion_revision": (
+                                saved.get("suggestion_revision")
+                                or saved.get("revision")
+                            ),
+                            "verified": True,
+                            "source": "server_task",
+                        }
+            if normalized is None and auth.get("applied_plan"):
+                plan_refs = await _plan_refs_for_task(
+                    db, owner, auth.get("applied_plan"),
+                )
+                if isinstance(plan_refs, list):
+                    normalized = {
+                        "task_id": task.id,
+                        "operation": task.operation,
+                        "fingerprint": task.fingerprint,
+                        "evidence_refs": plan_refs,
+                        "suggestion_revision": None,
+                        "verified": True,
+                        "source": "server_task",
+                    }
+            if normalized is not None:
+                auth["generation_receipt"] = normalized
+                cls = "verified_receipt"
+            elif applied or receipt or saved:
+                # Not provable: keep only a sanitized body-free unverified mark
+                # so a client dict can never impersonate a verified receipt.
+                auth["generation_receipt"] = {
+                    "task_id": task.id,
+                    "operation": task.operation,
+                    "verified": False,
+                    "source": "legacy_unknown",
+                }
+                cls = "legacy_unknown"
+            else:
+                cls = "no_advice"
+        auth["generation_receipt_migration"] = {"step": F6_STEP, "class": cls}
+        task.authorization = auth
+        stats[f"task_{cls}"] += 1
+
+    await db.flush()
+    return stats
+
+
+def _plan_advice_class(advice: dict) -> str:
+    marker = advice.get("receipt_migration")
+    if isinstance(marker, dict) and marker.get("step") == F6_STEP:
+        cls = marker.get("class")
+        return cls if cls in (
+            "verified", "local_deterministic", "legacy_unknown",
+        ) else "unclassified"
+    if advice.get("receipt_contract") == F6_STEP:
+        if (
+            advice.get("generation_source") == "model_task"
+            and _valid_verified_receipt(advice.get("generation_receipt"))
+        ):
+            return "verified"
+        if (
+            advice.get("generation_source") == "local_deterministic"
+            and advice.get("generation_receipt") is None
+        ):
+            return "local_deterministic"
+    source = advice.get("generation_source")
+    if source == "model_task" and _valid_verified_receipt(advice.get("generation_receipt")):
+        return "verified"
+    if source == "local_deterministic" and advice.get("generation_receipt") is None:
+        return "local_deterministic"
+    if source == "legacy_unknown":
+        return "legacy_unknown"
+    return "unclassified"
+
+
+def _task_receipt_class(auth: dict) -> str:
+    marker = auth.get("generation_receipt_migration")
+    if isinstance(marker, dict) and marker.get("step") == F6_STEP:
+        cls = marker.get("class")
+        return cls if cls in (
+            "verified_receipt", "legacy_unknown", "no_advice", "current",
+        ) else "unclassified"
+    if auth.get("receipt_contract") == F6_STEP:
+        return "current"
+    return "unclassified"
+
+
+async def advice_receipt_summary(db: AsyncSession, owner: str) -> dict:
+    """Read-only F6 report of plan Advice and model task receipt states."""
+    from app.models.personal_planning import PersonalDecisionModelTask, PersonalPlan
+
+    plans = list(await db.scalars(
+        select(PersonalPlan).where(PersonalPlan.user_id == owner)
+    ))
+    plan_counts = {
+        "verified": 0, "local_deterministic": 0,
+        "legacy_unknown": 0, "unclassified": 0,
+    }
+    plans_with_advice = 0
+    for plan in plans:
+        advice = (plan.input_revision_set or {}).get("advice")
+        if not isinstance(advice, dict) or not advice:
+            continue
+        plans_with_advice += 1
+        plan_counts[_plan_advice_class(advice)] += 1
+    tasks = list(await db.scalars(
+        select(PersonalDecisionModelTask).where(
+            PersonalDecisionModelTask.user_id == owner,
+        )
+    ))
+    task_counts = {
+        "current": 0, "verified_receipt": 0, "legacy_unknown": 0,
+        "no_advice": 0, "unclassified": 0,
+    }
+    for task in tasks:
+        task_counts[_task_receipt_class(task.authorization or {})] += 1
+    return {
+        "plans_with_advice": plans_with_advice,
+        "plan_verified": plan_counts["verified"],
+        "plan_local_deterministic": plan_counts["local_deterministic"],
+        "plan_legacy_unknown": plan_counts["legacy_unknown"],
+        "plan_unclassified": plan_counts["unclassified"],
+        "tasks_total": len(tasks),
+        "tasks_current_contract": task_counts["current"],
+        "tasks_verified_receipt": task_counts["verified_receipt"],
+        "tasks_legacy_unknown": task_counts["legacy_unknown"],
+        "tasks_no_advice": task_counts["no_advice"],
+        "tasks_unclassified": task_counts["unclassified"],
+        "unclassified": plan_counts["unclassified"] + task_counts["unclassified"],
+    }
+
+
+def _job_contract_complete(job, units: list) -> bool:
+    """F7: does this job/unit set carry the full frozen outbound contract?"""
+    if (
+        not job.authorization_fingerprint
+        or not job.policy
+        or not job.prompt_version
+        or not job.schema_version
+        or not job.pipeline_version
+        or job.authorization_expiry is None
+    ):
+        return False
+    snapshot = job.target_snapshot or {}
+    if not isinstance(snapshot.get("target_refs"), list):
+        return False
+    if job.level == "L3" or job.operation == "synthesis":
+        if not snapshot.get("payload_digest"):
+            return False
+    else:
+        digests = snapshot.get("unit_digests")
+        if not isinstance(digests, list) or not digests:
+            return False
+    for unit in units:
+        if unit.authorized_revision != job.revision:
+            continue
+        if unit.status not in ("queued", "leased", "paused"):
+            continue
+        if (
+            not unit.outbound_digest
+            or not unit.evidence_digest
+            or unit.input_upper_bound is None
+            or unit.output_upper_bound is None
+            or unit.reserve_upper_bound is None
+        ):
+            return False
+    return True
+
+
+def _legacy_agent_payload(payload: dict | None) -> bool:
+    payload = payload or {}
+    if not payload.get("personal_selection"):
+        return False
+    snapshot = payload.get("personal_snapshot")
+    return not (
+        isinstance(snapshot, str) and snapshot
+        and payload.get("personal_history_confined") is True
+    )
+
+
+async def migrate_legacy_authorities(db: AsyncSession, owner: str) -> dict:
+    """F7: audit and retire pre-contract Job/Unit/Attempt/AgentRun authority.
+
+    Already-dispatched/settled/unknown fee rows are never rewritten or freed.
+    Unsent held attempts of legacy units are cancelled; sent-but-unsettled ones
+    become honest ``unknown``. Pending legacy jobs/units move to
+    ``needs_reauthorize`` (fresh preview is required, old grants never replay);
+    terminal legacy rows keep their status and receive a body-free marker.
+    Legacy personal-selection Agent runs without frozen snapshot/confinement
+    are failed with ``legacy_contract_required``.
+    """
+    from sqlalchemy.orm import undefer
+
+    from app.models.intelligence_job import (
+        IntelligenceAttempt,
+        IntelligenceJob,
+        IntelligenceUnit,
+    )
+    from app.models.run import AgentRun
+    from app.runtime.store import end as end_run
+
+    now = datetime.now(UTC)
+    stats = {
+        "jobs": 0, "jobs_current": 0, "jobs_retired": 0,
+        "jobs_legacy_terminal": 0, "units_retired": 0,
+        "attempts_cancelled": 0, "attempts_unknown_preserved": 0,
+        "agent_runs_active": 0, "agent_runs_current": 0,
+        "agent_runs_retired": 0,
+    }
+    jobs = list(await db.scalars(
+        select(IntelligenceJob).where(IntelligenceJob.user_id == owner)
+    ))
+    stats["jobs"] = len(jobs)
+    for job in jobs:
+        units = list(await db.scalars(
+            select(IntelligenceUnit).where(IntelligenceUnit.job_id == job.id)
+        ))
+        if _job_contract_complete(job, units):
+            stats["jobs_current"] += 1
+            continue
+        active_units = [
+            unit for unit in units
+            if unit.status in ("queued", "leased", "paused")
+        ]
+        active_job = job.execution_state in ("queued", "running", "paused")
+        if active_job or active_units:
+            job.execution_state = "needs_reauthorize"
+            job.selection = {
+                **(job.selection or {}),
+                "contract_migration": {
+                    "step": F7_STEP, "class": "retired_requires_reauthorize",
+                },
+            }
+            for unit in active_units:
+                unit.status = "needs_reauthorize"
+                unit.lease_id, unit.lease_until, unit.fence = None, None, ""
+                stats["units_retired"] += 1
+            attempts = list(await db.scalars(
+                select(IntelligenceAttempt).where(
+                    IntelligenceAttempt.job_id == job.id,
+                )
+            ))
+            for attempt in attempts:
+                if attempt.dispatch_state == "sent" or attempt.billing_state == "unknown":
+                    if attempt.billing_state == "held":
+                        attempt.billing_state = "unknown"
+                        attempt.dispatch_state = "unknown_result"
+                        attempt.error_code = "legacy_contract_retired"
+                        attempt.finished_at = attempt.finished_at or now
+                        stats["attempts_unknown_preserved"] += 1
+                elif attempt.billing_state == "held":
+                    attempt.billing_state = "cancelled"
+                    attempt.dispatch_state = "cancelled"
+                    attempt.error_code = "legacy_contract_retired"
+                    attempt.finished_at = attempt.finished_at or now
+                    stats["attempts_cancelled"] += 1
+            stats["jobs_retired"] += 1
+        else:
+            stats["jobs_legacy_terminal"] += 1
+            marker = (job.selection or {}).get("contract_migration")
+            if not (isinstance(marker, dict) and marker.get("step") == F7_STEP):
+                job.selection = {
+                    **(job.selection or {}),
+                    "contract_migration": {
+                        "step": F7_STEP, "class": "legacy_terminal_history",
+                    },
+                }
+
+    runs = list(await db.scalars(
+        select(AgentRun)
+        .options(undefer(AgentRun.payload))
+        .where(
+            AgentRun.user_id == owner,
+            AgentRun.executor_kind == "agent",
+            AgentRun.status.in_(("queued", "interrupted", "running", "waiting_confirmation")),
+        )
+    ))
+    stats["agent_runs_active"] = len(runs)
+    for run in runs:
+        if not _legacy_agent_payload(run.payload):
+            stats["agent_runs_current"] += 1
+            continue
+        await end_run(db, run, "failed", reason="legacy_contract_required")
+        stats["agent_runs_retired"] += 1
+    await db.flush()
+    return stats
+
+
+async def legacy_authority_summary(db: AsyncSession, owner: str) -> dict:
+    """Read-only F7 audit report of Job/Unit/Attempt/AgentRun contract state."""
+    from sqlalchemy.orm import undefer
+
+    from app.models.intelligence_job import (
+        IntelligenceAttempt,
+        IntelligenceJob,
+        IntelligenceUnit,
+    )
+    from app.models.run import AgentRun
+
+    jobs = list(await db.scalars(
+        select(IntelligenceJob).where(IntelligenceJob.user_id == owner)
+    ))
+    units = list(await db.scalars(
+        select(IntelligenceUnit).where(IntelligenceUnit.user_id == owner)
+    ))
+    by_job: dict[str, list] = {}
+    for unit in units:
+        by_job.setdefault(unit.job_id, []).append(unit)
+    jobs_current = 0
+    jobs_active_legacy = 0
+    jobs_legacy_terminal = 0
+    units_active_legacy = 0
+    for job in jobs:
+        job_units = by_job.get(job.id, [])
+        if _job_contract_complete(job, job_units):
+            jobs_current += 1
+            continue
+        active_units = [
+            unit for unit in job_units
+            if unit.status in ("queued", "leased", "paused")
+        ]
+        if job.execution_state in ("queued", "running", "paused") or active_units:
+            jobs_active_legacy += 1
+            units_active_legacy += len(active_units)
+        else:
+            jobs_legacy_terminal += 1
+    attempts = list(await db.scalars(
+        select(IntelligenceAttempt).where(IntelligenceAttempt.user_id == owner)
+    ))
+    attempts_open_legacy = sum(
+        1 for attempt in attempts
+        if attempt.billing_state == "held"
+    )
+    runs = list(await db.scalars(
+        select(AgentRun)
+        .options(undefer(AgentRun.payload))
+        .where(
+            AgentRun.user_id == owner,
+            AgentRun.executor_kind == "agent",
+            AgentRun.status.in_(("queued", "interrupted", "running", "waiting_confirmation")),
+        )
+    ))
+    agent_runs_active_legacy = sum(
+        1 for run in runs if _legacy_agent_payload(run.payload)
+    )
+    return {
+        "jobs_total": len(jobs),
+        "jobs_current": jobs_current,
+        "jobs_active_legacy": jobs_active_legacy,
+        "jobs_legacy_terminal": jobs_legacy_terminal,
+        "units_active_legacy": units_active_legacy,
+        "attempts_open_legacy": attempts_open_legacy,
+        "agent_runs_active": len(runs),
+        "agent_runs_active_legacy": agent_runs_active_legacy,
+        "active_legacy": jobs_active_legacy + agent_runs_active_legacy,
+    }
+
+
 async def reconcile(db: AsyncSession, owner: str) -> dict:
     """Data-integrity report; never changes state."""
     legacy = await db.scalar(
@@ -514,6 +1224,8 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
 
     authority = await planning.plan_authority_summary(db, owner)
     knowledge = await knowledge_provenance_summary(db, owner)
+    receipts = await advice_receipt_summary(db, owner)
+    authorities = await legacy_authority_summary(db, owner)
     return {
         "legacy_insights": int(legacy or 0),
         "migrated_findings": int(migrated or 0),
@@ -526,6 +1238,10 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
         # F3 reporting only: every Claim/Finding version must carry an explicit
         # provenance (provable or quarantined legacy_unknown) before cutover.
         "knowledge_provenance": knowledge,
+        # F6: legacy Advice receipts/tasks must be verified or marked unknown.
+        "advice_receipts": receipts,
+        # F7: pre-contract Job/Unit/Attempt/AgentRun must not replay old grants.
+        "legacy_authority": authorities,
     }
 
 
@@ -551,10 +1267,14 @@ async def _compute_owner_state(db: AsyncSession, owner: str) -> dict:
     report = await reconcile(db, owner)
     authority = report.get("plan_authority") or {}
     knowledge = report.get("knowledge_provenance") or {}
+    receipts = report.get("advice_receipts") or {}
+    authorities = report.get("legacy_authority") or {}
     complete = (
         bool(report.get("balanced"))
         and int(authority.get("legacy_unclassified") or 0) == 0
         and int(knowledge.get("unclassified") or 0) == 0
+        and int(receipts.get("unclassified") or 0) == 0
+        and int(authorities.get("active_legacy") or 0) == 0
     )
     if complete:
         if report["legacy_insights"] == 0 and int(authority.get("total") or 0) == 0:
@@ -758,6 +1478,10 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     # manual/source/derived rows get an explicit authority, unknown rows are
     # quarantined as legacy_unknown (no edges invented, no auto-independent).
     knowledge_provenance = await migrate_knowledge_provenance(db, owner)
+    # F6: verify/classify legacy Advice receipts and model task generations.
+    advice_receipts = await migrate_advice_receipts(db, owner)
+    # F7: retire pre-contract jobs/agent runs; keep dispatched fee history.
+    legacy_authority = await migrate_legacy_authorities(db, owner)
     # F5/K01: classify legacy plan authority before reporting the owner as
     # reconciled; a plan row with an unprovable authority is quarantined, not
     # silently treated as current.
@@ -765,10 +1489,14 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     report = await reconcile(db, owner)
     authority = report.get("plan_authority") or {}
     knowledge = report.get("knowledge_provenance") or {}
+    receipts = report.get("advice_receipts") or {}
+    authorities = report.get("legacy_authority") or {}
     complete = (
         bool(report["balanced"])
         and int(authority.get("legacy_unclassified") or 0) == 0
         and int(knowledge.get("unclassified") or 0) == 0
+        and int(receipts.get("unclassified") or 0) == 0
+        and int(authorities.get("active_legacy") or 0) == 0
     )
     if not complete:
         await record_owner_state(
@@ -785,6 +1513,8 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     return {
         "migration": migrated,
         "knowledge_provenance": knowledge_provenance,
+        "advice_receipts": advice_receipts,
+        "legacy_authority": legacy_authority,
         "plan_authority": plan_authority,
         "reconcile": report,
         "legacy_runs_retired": retired,

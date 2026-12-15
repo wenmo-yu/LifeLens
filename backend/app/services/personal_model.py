@@ -71,6 +71,9 @@ from app.services import personal_reflection as reflection
 from app.services import personal_source_review as source_review
 
 Conflict = consent.DecisionTaskConflict
+# F6: marker stamped on newly issued model tasks so the maintenance migration
+# can distinguish already-contracted authorisations from pre-contract rows.
+RECEIPT_CONTRACT = "f6-advice-receipt-v1"
 _SELECTION = TypeAdapter(ModelSelection)
 RECOVERABLE_OPERATIONS = (
     "personal_briefing", "plan_options", "import_extract", "record_extract",
@@ -568,7 +571,10 @@ async def authorize(
             ),
             decision_revision=request.revision, operation=data.selection.operation,
             selection=data.selection.model_dump(mode="json"), fingerprint=data.fingerprint,
-            authorization=request.preview.target.model_dump(), status="ready", created_at=now,
+            authorization={
+                **request.preview.target.model_dump(),
+                "receipt_contract": RECEIPT_CONTRACT,
+            }, status="ready", created_at=now,
             expires_at=now + consent.TASK_TTL,
         )
         db.add(task)
@@ -957,6 +963,11 @@ async def recover(db: AsyncSession, actor: Principal, task_id: str) -> dict:
         if "saved_result" not in task.authorization:
             raise LookupError("找不到本次模型结果")
         result = task.authorization["saved_result"]
+        # F6: a stored result is only returned when it still matches the
+        # server-recorded digest; tampered/legacy unverified text is not
+        # presented as a model suggestion.
+        if task.authorization.get("result_digest") != _digest(result):
+            raise LookupError("模型结果无法核验，请重新生成")
         if isinstance(selection, BriefSelection):
             result = {**result, "history": request.preview.inputs.get("history", [])}
         return {
@@ -1213,9 +1224,11 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
         receipt = {
             "task_id": task.id,
             "operation": task.operation,
-            "fingerprint": task.authorization.get("fingerprint"),
+            "fingerprint": task.fingerprint,
             "evidence_refs": saved.get("evidence_refs") or inputs,
             "suggestion_revision": saved.get("suggestion_revision"),
+            "verified": True,
+            "source": "server_task",
         }
     task.authorization = {
         key: value for key, value in task.authorization.items() if key != "saved_result"

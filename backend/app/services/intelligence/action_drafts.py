@@ -22,6 +22,9 @@ from app.services import personal_planning as planning
 from app.services import personal_profile as profile
 
 PIPELINE = "assistant-action-adoption-1"
+# F6: marker written on new Advice so the maintenance migration can tell an
+# already-contracted receipt from a pre-contract legacy row.
+RECEIPT_CONTRACT = "f6-advice-receipt-v1"
 
 # Operations that legitimately produce an Advice the user may adopt. A receipt
 # from any other operation is not a suggestion and must not be trusted.
@@ -41,9 +44,15 @@ def _server_suggestion_revision(record, run_id: str | None) -> object | None:
     if run_id:
         result = record.result or {}
         return result.get("suggestion_revision") or result.get("revision")
-    saved = (record.authorization or {}).get("saved_result") or {}
+    auth = record.authorization or {}
+    saved = auth.get("saved_result") or {}
     if isinstance(saved, dict):
-        return saved.get("suggestion_revision") or saved.get("revision")
+        revision = saved.get("suggestion_revision") or saved.get("revision")
+        if revision is not None:
+            return revision
+    receipt = auth.get("generation_receipt")
+    if isinstance(receipt, dict) and receipt.get("verified") is True:
+        return receipt.get("suggestion_revision")
     return None
 
 
@@ -100,8 +109,30 @@ async def verify_generation_receipt(
         ):
             raise ActionAdoptionError("生成回执对应的任务不存在、未完成或不属于当前用户")
         record_fp = (record.authorization or {}).get("fingerprint") or record.fingerprint
-        saved = (record.authorization or {}).get("saved_result") or {}
-        generated_refs = saved.get("evidence_refs") if isinstance(saved, dict) else None
+        auth = record.authorization or {}
+        saved = auth.get("saved_result") or {}
+        generated_refs = None
+        if isinstance(saved, dict) and saved.get("evidence_refs") is not None:
+            # F6: a saved result is only evidence when it still matches the
+            # server-recorded digest; unverifiable legacy text cannot pass.
+            from app.services.personal_model import _digest
+
+            if auth.get("result_digest") == _digest(saved):
+                generated_refs = saved.get("evidence_refs")
+        if generated_refs is None:
+            # F6: a task whose old result body was cleared can still prove its
+            # generation through the server-normalized verified receipt.
+            persisted = auth.get("generation_receipt")
+            if (
+                isinstance(persisted, dict)
+                and persisted.get("verified") is True
+                and persisted.get("source") == "server_task"
+                and persisted.get("task_id") == record.id
+                and persisted.get("operation") == record.operation
+                and persisted.get("fingerprint") == record.fingerprint
+                and isinstance(persisted.get("evidence_refs"), list)
+            ):
+                generated_refs = persisted["evidence_refs"]
 
     # K13: the receipt must bind THIS adoption's manifest, not just any manifest.
     # (1) it must match the caller's actual manifest_fingerprint; (2) it must
@@ -239,6 +270,7 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         # an explicitly local deterministic suggestion, not a model inference.
         "generation_receipt": receipt,
         "generation_source": "model_task" if receipt else "local_deterministic",
+        "receipt_contract": RECEIPT_CONTRACT,
         "adopted_evidence_refs": refs,
         "adopted_revision": 1,
     }

@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`a85faad`（PR #30 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`16cf10a`（PR #31 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -72,6 +72,13 @@
 |---|---|---|
 | F3/K06 数据分类 | 已修复并回归（分类迁移 + 隔离 + 生产显式写入） | `migration.migrate_knowledge_provenance(db, owner)` 对 owner 的全部 `PersonalClaimVersion` 与 `PersonalFindingVersion`（当前与历史）分类且幂等：有效显式值不覆盖；`finding:`/`chat-insight:` 引用或 Finding `claim_id` 血缘 → `model_derived`（严格派生，缺边即 `dependencies_invalid`）；原始来源引用（`record:`/`import:` 等）仅当每条引用都有精确匹配的既有依赖边（任意状态，不新建/不复活边）时 → `source_attested`，缺任一边 → `legacy_unknown`；纯 `manual:` 引用且无 Finding 血缘、或空引用且无血缘 → `manual_independent`；`manual:` + 来源混合只能是 `source_attested` 或 `legacy_unknown`，不得独立；Finding 版本仅在自身有持久化 `FindingCitation` 时 → `model_derived`，无精确 citation 的历史快照 → `legacy_unknown`；未知显式值归为 `legacy_unknown`。`migration._write_once` 对迁移生成的 Finding 版本显式写 `model_derived`（当前陈述）/`legacy_unknown`（无精确 citation 的历史快照）；`adoption.decide` 的 review 版本与 `chat_analysis.decide` 的 Claim 版本显式写 `model_derived`；`personal_profile._claim_provenance` 将 `chat-insight:` 亦判为 `model_derived`。运行时 `personal_dependency.eligibility` 对迁移持久化的 `legacy_unknown` 返回 `legacy_quarantined`（不再走 NULL 兼容分支），`selected_claims`/`personal_evidence_policy`（`evidence_registry._claim` 透传 `provenance`）均拒绝当前使用；`decide_claim` 对隔离片段确认明确报错并引导新建独立陈述/从认知中心重新确认（拒绝/撤回仍允许）；空引用+无血缘的新旧陈述仍按人工独立。`migration.knowledge_provenance_summary` 只读汇总；`reconcile` 增加 `knowledge_provenance`；owner 就绪与 `run_upgrade` 完整性要求 `knowledge_provenance.unclassified == 0`；启动对账 owner 范围增加 `PersonalClaim`/`PersonalFinding` owner；`OWNER_STATE_STEP` 升级为 `f3-knowledge-provenance-v1`；`run_upgrade` 串行执行分类并返回 `knowledge_provenance`。新增 `test_round11_knowledge_provenance.py` 4 项回归（分类/幂等/不造边、隔离与无假确认、失效边保留与派生缺边拒绝、迁移 Finding 历史显式 provenance）。 |
 
+## 二 H、工作包 F（F6 旧 Advice 回执 + F7 旧授权审计与退役，本轮已闭合）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| F6 | 已修复并回归（回执追溯 + 显式隔离 + 生产显式契约） | `migration.migrate_advice_receipts` 与 `advice_receipt_summary`：对 owner 的计划 `advice` 和全部 `PersonalDecisionModelTask` 幂等分类。计划 Advice 的旧 `generation_receipt` 仅当能匹配真实服务端任务/运行（owner、状态、operation、manifest/选材指纹、实际证据列表）时才归一化为 `verified: true, source: server_task` 回执；无回执但可经模型任务 `applied_plan`/`adopted_plan_id` 唯一追溯时建立 verified 回执并补齐 `manifest_fingerprint`/`generation_source=model_task`；无任何可证明来源（含伪造 task_id、客户端自报 verified 字典）一律清空回执并标 `generation_source=legacy_unknown`，不冒充模型建议；已有 `generation_source=local_deterministic` 且无回执保留本地确定性；新生产写入 `receipt_contract=f6-advice-receipt-v1` 视为已契约行。任务侧：新任务在 `personal_model.authorize`/`personal_decision_model.authorize`/`personal_review_model.queue` 写 `receipt_contract` 标记；旧任务仅当自身 `saved_result` 的 `result_digest` 校验通过且能取得证据列表（`evidence_refs` 或 plan_options `revisions`+`week` 重建）或 `applied_plan` 指向计划证据、或既有回执绑定本任务 id/operation/fingerprint 与证据列表时，才归一化写 verified 回执；否则写入 body-free 的 `{verified:false, source:legacy_unknown}` 标记覆盖任意旧客户端字典；无输出证据的任务标记 `no_advice`。`verify_generation_receipt` 任务分支仅在 `saved_result` 摘要匹配时使用其结果，否则接受服务端归一化的 verified 回执（可跨越旧结果正文被清除），伪造/未验证回执仍拒绝；`_server_suggestion_revision` 同步支持已持久化回执；`personal_model.recover` 仅在 `saved_result` 与服务端 `result_digest` 匹配时返回结果；`adoption` 计划采纳回执补 `verified/source/fingerprint=task.fingerprint`。`reconcile` 增加 `advice_receipts`；owner 就绪与 `run_upgrade` 要求 `unclassified == 0`；`run_upgrade` 串行执行并返回 `advice_receipts`。新增 `test_round12_f6_f7_migration.py` 3 项回归（F6 两项分支/幂等/伪造拒绝/清除结果后仍可验证）。 |
+| F7 | 已修复并回归（旧授权审计 + 未发退役 + 费用历史保留 + 运行时 fail-closed） | `migration.migrate_legacy_authorities` 与 `legacy_authority_summary`：对 owner 的 `IntelligenceJob`/`IntelligenceUnit`/`IntelligenceAttempt`/`AgentRun` 审计。Job 冻结契约完整性要求 `authorization_fingerprint`、`policy/prompt_version/schema_version/pipeline_version`、`authorization_expiry`、`target_snapshot.target_refs`、非 L3 的 `unit_digests`（L3 的 `payload_digest`），以及当前 revision 非终态 Unit 的 `outbound_digest`/`evidence_digest`/`input_upper_bound`/`output_upper_bound`/`reserve_upper_bound`。未具备契约的在途/可派发 Job 置 `needs_reauthorize` 并在 `selection.contract_migration` 落 body-free 标记，非终态 Unit 置 `needs_reauthorize` 并清租约/fence；未发送的 held Attempt 取消，已发送未结算的 held Attempt 保守置 `unknown/unknown_result`，已结算/已取消/已 unknown 的费用记录原样保留不篡改。终态旧 Job 保持状态与 Attempt 历史，仅落 `legacy_terminal_history` 标记，重复迁移幂等。AgentRun：活跃（queued/interrupted/running/waiting_confirmation）中带 `personal_selection` 但缺 `personal_snapshot` 或 `personal_history_confined` 的旧运行由 `runtime.store.end` 置 `failed`、`error_code=legacy_contract_required`（payload 清空），有效当前运行不动；`runtime/agent/store.claim_agent_run` 在领取时对同形旧选材运行同样 fail-closed，禁止重播。`runtime/agent/scheduler` 的 worker `_claim` 以 `_missing_contract` 完整校验 Job/Unit 契约（不再只查 `outbound_digest`），缺失即 `needs_reauthorize/missing_outbound_contract`。`reconcile` 增加 `legacy_authority`；owner 就绪与 `run_upgrade` 要求 `active_legacy == 0`；`run_upgrade` 串行执行并返回 `legacy_authority`。新增回归覆盖未发退役、已发费用保留、终态历史不动、幂等、调度领取与 Agent 领取双重 guard。 |
+
 ## 二 B、已核查保留（源码确认满足）
 
 - `personal_dependency.invalidate/invalidate_edge`：按 `(kind,id,version)` 精确传播，已满足 INV08。
@@ -82,13 +89,13 @@
 
 | 编号 | 现状 | 原因 |
 |---|---|---|
-| F6–F7（K27 剩余） | 工作包 F 的其余迁移状态机尚未完整落地：旧生成回执/`saved_result` 的 verified 迁移（F6）；旧 Job/Unit/Attempt/AgentRun 未具备冻结契约的授权审计与退役（F7，费用历史已有保留）。F3 知识 provenance 分类已在本轮完成（见第二 G 节），F5/F8/F9 已在前面轮次完成（见第二 D/E/F 节）。 | 未实施；需跨模块授权审计与非空库演练。 |
+| F6–F7（K27 剩余） | 原列旧回执迁移与旧授权审计已在本轮 F6/F7 完成（见第二 H 节），工作包 F 的 F1–F9 设计步骤均已落地；不宣称覆盖所有未来新数据形态。 | — |
 | K12 | 核心副本已修（见第二 C 节），仍有以下未覆盖边界，未宣称全闭合：（1）导入/聊天暂存草稿是独立草稿，按 TTL 清理，不随正式消息删除联动；（2）Goal/Plan/Decision 的生成文字未做字段级来源映射，按规范不做字符串匹配擦除，依赖边失效后 `inputs_current` 为 false/`needs_review`，保留业务骨架；（3）职业档案生成版本（`CareerDocumentVersion`，来源为职业条目/旧 evidence 体系，已有 `forget_document` 与旧 evidence 删除路径）与访谈模型派生问题（归 K26）；（4）用户已下载到外部的本地备份无法远程删除（规范要求诚实说明，恢复墓碑归 K27/K29/F）。 | 需字段级来源追踪或跨工作包（K26/K27/K29）协同，本轮不扩大表结构。 |
 | K15–K20 | 已在工作包 D 完成（见第二节），并如实保留边界：token 为保守上界而非 Provider 精确分词；Provider 内部隐式重试仍无法逐次观测，需按最坏上界授权。 | — |
 | K24–K26/K29 | L3 独立性/召回池/访谈复盘统一未处理；K29 中备份恢复已在本轮按 F8 闭合（见第二 F 节），账户恢复、旧路由与桌面入口仍待核查/整改。 | 未实施；K29 剩余属账户恢复与旧路由。 |
 
 ## 四、验证事实
 
-最新一轮改动后：后端 891 通过 / 13 跳过、覆盖率 84.00%、Ruff 全绿、Alembic 单 head `p9a1b2c3d4e5`（F3 无新增迁移）；前端 lint/单测通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表（均幂等检查存在性），空库与旧库均可升级；真实迁移库完成备份恢复演练。
+最新一轮改动后：后端 894 通过 / 13 跳过、覆盖率 83.99%、Ruff 全绿、Alembic 单 head `p9a1b2c3d4e5`（F6/F7 无新增迁移）；前端 lint/单测通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表（均幂等检查存在性），空库与旧库均可升级；真实迁移库完成备份恢复演练。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。
