@@ -220,6 +220,7 @@ async def test_upgrade_flow_backfills_reconciles_and_retires(session_factory):
                 "insights": 1, "created": 0, "reused": 1,
                 "citations": 0, "quarantined": 0, "pages": 2,
             },
+            "knowledge_provenance": result["knowledge_provenance"],
             "plan_authority": result["plan_authority"],
             "reconcile": result["reconcile"],
             "legacy_runs_retired": 0,

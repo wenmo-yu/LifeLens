@@ -112,7 +112,10 @@ def _claim_provenance(refs: list) -> str:
     through ``upsert_from_finding`` and are labelled model_derived there.
     """
     texts = [str(ref) for ref in refs if isinstance(ref, str)]
-    if any(text.startswith("finding:") for text in texts):
+    if any(
+        text.startswith("finding:") or text.startswith("chat-insight:")
+        for text in texts
+    ):
         return "model_derived"
     return "manual_independent"
 
@@ -663,6 +666,12 @@ async def decide_claim(
     )
     if current is None or current.known_to is not None:
         raise ClaimError("陈述版本不存在")
+    if decision == "confirm" and current.provenance == "legacy_unknown":
+        # F3: a quarantined legacy fragment cannot be confirmed into current
+        # authority without provable evidence. Do not fake success.
+        raise ClaimError(
+            "该历史陈述的来源无法自动核对，请新建独立陈述或从认知中心重新确认"
+        )
     latest = await session.scalar(
         select(PersonalClaimVersion.revision)
         .where(PersonalClaimVersion.claim_id == claim_id)

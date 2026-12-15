@@ -220,6 +220,7 @@ async def confirm_finding(
         status_snapshot=_STATUS_MAP.get(decision, decision),
         statement_hash=findings._statement_hash(statement, effective_category, effective_modality),
         rejected=decision == "reject",
+        provenance="model_derived",
     )
     db.add(review_version)
 

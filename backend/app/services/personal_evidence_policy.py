@@ -76,6 +76,7 @@ async def resolve_ref(db, owner: str, ref: EvidenceRef, use: EvidenceUse) -> dic
             if await dependency.eligibility(
                 db, owner, source["kind"], source["source_id"],
                 source.get("source_version"),
+                persisted_provenance=source.get("provenance"),
                 source_refs=source.get("source_refs"),
             ) != "allowed":
                 return _result(source, use.action, False, "dependency_invalid", "")

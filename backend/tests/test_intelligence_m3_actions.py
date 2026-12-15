@@ -39,9 +39,10 @@ async def _seed_claim(db):
         claim_id=identifier, revision=1, user_id=OWNER,
         subject_key="custom.m3.action", value={"text": "工作日晚上学习一小时。"},
         valid_from=None, valid_to=None, date_precision="day", known_from=now,
-        known_to=None, recorded_at=now, approval_status="confirmed",
+        known_to=None, recorded_at=now,         approval_status="confirmed",
         source_refs=[f"record:{identifier}:1"], supersedes_id=None,
         context_excerpt="工作日晚上学习一小时。",
+        provenance="manual_independent",
     ))
     await db.flush()
     return identifier

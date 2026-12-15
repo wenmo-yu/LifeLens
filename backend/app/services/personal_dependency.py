@@ -379,6 +379,12 @@ async def eligibility(
         return "allowed"
     if resolved != "legacy_unknown":
         return "unknown_provenance"
+    # F3 quarantine: ``legacy_unknown`` explicitly persisted by the migration
+    # is isolated from current use. Only an unmigrated NULL row keeps the
+    # historical compatibility branch, and that branch still rejects any
+    # invalidated edge. A quarantined row is never silently promoted.
+    if persisted_provenance == "legacy_unknown":
+        return "legacy_quarantined"
     # Legacy (NULL) rows only: absence of edges is their legal historical state;
     # existing edges, when present, must still be live.
     rows = (await db.scalars(
