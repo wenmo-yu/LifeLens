@@ -127,6 +127,12 @@ async def _check(db, owner: str, identifier: str, expected: str):
         await check_write_scope(db, owner)
     except StaleInput as exc:
         raise bound.Conflict("账户已注销") from exc
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise bound.Conflict(str(exc)) from exc
     task = await db.get(Task, (owner, identifier), populate_existing=True, with_for_update=True)
     if (
         task is None or task.operation != OPERATION or task.status != expected

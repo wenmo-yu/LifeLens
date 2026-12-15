@@ -226,15 +226,23 @@ class AgentScheduler:
                 )
             )
         await self._reconcile_after_gap()
-        # E2: legacy cognition runs are retired only for owners whose migration
-        # reconciles. Unmigrated/failed owners keep readable history and their
-        # runs untouched; startup never retires ahead of migration.
+        # E2/F9: check every owner's migration state before new Job/Agent
+        # production is allowed. Reconciled owners become ready and their
+        # legacy runs are retired; unmigrated/failed owners stay readable but
+        # their new-authority writes are fenced until the maintenance upgrade
+        # completes. New owners are classified ready without waiting.
         async with self.factory.begin() as session:
-            from app.services.intelligence.migration import retire_migrated_owners
+            from app.services.intelligence.migration import reconcile_owner_states
 
-            retired = await retire_migrated_owners(session)
-        if retired:
-            LOG.info("agent scheduler retired migrated legacy runs: %s", retired)
+            report = await reconcile_owner_states(session)
+        if report["retired"]:
+            LOG.info("agent scheduler retired migrated legacy runs: %s", report["retired"])
+        if report["pending"]:
+            LOG.warning(
+                "agent scheduler found %s owner(s) pending migration; "
+                "new cognition production is fenced until upgrade",
+                len(report["pending"]),
+            )
         LOG.info("agent scheduler %s started", self.owner)
 
     async def _reconcile_after_gap(self) -> None:

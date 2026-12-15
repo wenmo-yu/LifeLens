@@ -153,6 +153,12 @@ async def verify_generation_receipt(
 
 async def create_draft(db: AsyncSession, owner: str, data) -> dict:
     """Create a plan draft from a manifest the user has just authorized."""
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise ActionAdoptionError(str(exc)) from exc
     selection = data.selection.model_dump(mode="json")
     frozen = await personal_tools.assert_current_manifest(
         db, owner, selection, data.manifest_fingerprint,

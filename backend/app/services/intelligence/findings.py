@@ -126,6 +126,12 @@ async def create(
     Finding never silently becomes a new fact). An exact replay changes nothing.
     """
     await check_write_scope(db, owner)
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, owner)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise FindingError(str(exc)) from exc
     if category not in KINDS or modality not in MODALITIES:
         raise FindingError("认知类别或模态无效")
     statement = statement.strip()
