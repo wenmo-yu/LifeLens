@@ -1527,25 +1527,29 @@ async def withdraw_projections(db: AsyncSession, user_id: str, source_ids: set[s
         row.id
         for row in reviews
         if any(
-            item.get("id") in source_ids
-            for field in ("claims", "goals", "decisions", "plans")
-            for item in row.input_snapshot.get(field, [])
+            isinstance(item, dict) and item.get("id") in source_ids
+            for field in (
+                "claims",
+                "goals",
+                "decisions",
+                "plans",
+                # K12: a review snapshot that cites the erased record or one of
+                # its generated outcomes/insights contains derived text from it;
+                # it is purged as a whole, not merely stripped of the id.
+                "record_evidence",
+                "outcome_evidence",
+                "chat_insights",
+            )
+            for item in (row.input_snapshot.get(field) or [])
         )
     }
     artifacts = await db.scalars(
         select(PersonalArtifact).where(PersonalArtifact.user_id == user_id)
     )
-    for row in reviews:
-        if row.id in review_ids:
-            continue
-        records = row.input_snapshot.get("record_evidence", [])
-        retained = [item for item in records if item.get("id") not in source_ids]
-        if len(retained) != len(records):
-            row.input_snapshot = {**row.input_snapshot, "record_evidence": retained}
     artifact_ids = {
         row.id
         for row in artifacts
-        if source_ids.intersection(row.source_refs)
+        if source_ids.intersection(row.source_refs or [])
         or row.input_manifest.get("review_id") in review_ids
     }
     now = _now()

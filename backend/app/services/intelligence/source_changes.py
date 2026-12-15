@@ -151,24 +151,57 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
     # erase: privacy withdrawal - strongest, purges bodies and copies.
     from app.services import personal_model as model
     from app.services import personal_reflection as reflection
+    from app.services.intelligence import erasure
 
-    await profile.withdraw_source_claims(db, change.owner, prefix)
+    claim_erasure = await profile.withdraw_source_claims(db, change.owner, prefix)
+    affected_claims = (
+        set(claim_erasure.get("claim_ids", ())) if isinstance(claim_erasure, dict) else set()
+    )
+    summary["claim_fragments_closed"] = (
+        claim_erasure.get("fragments_closed", 0) if isinstance(claim_erasure, dict) else 0
+    )
+    summary["claim_fragments_erased"] = (
+        claim_erasure.get("fragments_erased", 0) if isinstance(claim_erasure, dict) else 0
+    )
     summary["findings_invalidated"] = await _invalidate_grouped(
         db, change.owner, grouped, change.reason or "来源已撤回"
     )
     # Privacy erase, unlike unlink/correct: purge statement bodies whose only
     # support was erased. Independent claims and other-supported cognition stay.
+    # K12: this also clears limitation/scope and returns the affected findings
+    # so their frozen copies (L3 snapshots) can be purged below.
     summary["finding_bodies_erased"] = 0
+    affected_findings: set[str] = set()
     for kind, ids in grouped.items():
-        summary["finding_bodies_erased"] += await finding_service.erase_finding_bodies(
+        count, finding_ids = await finding_service.erase_finding_copies(
             db, change.owner, kind, ids
         )
+        summary["finding_bodies_erased"] += count
+        affected_findings |= finding_ids
+    # A Claim projected from an affected Finding carries the same generated
+    # text even when the Finding still has other live support (K12). Close and
+    # redact those derived fragments too; idempotent if invalidate already did.
+    for finding_id in sorted(affected_findings):
+        projected = await profile.withdraw_source_claims(
+            db, change.owner, f"finding:{finding_id}"
+        )
+        if isinstance(projected, dict):
+            affected_claims |= set(projected.get("claim_ids", ()))
+            summary["claim_fragments_closed"] += projected.get("fragments_closed", 0)
+            summary["claim_fragments_erased"] += projected.get("fragments_erased", 0)
     await dependency.invalidate(
         db, change.owner, change.kind, change.source_id, change.reason or "来源已撤回"
     )
     summary["model_ops_marked"] = await model.forget_source_for_change(
         db, change.owner, change.kind, change.source_id, list(change.refs)
     )
-    if change.kind == "record":
-        await reflection.withdraw_projections(db, change.owner, {change.source_id})
+    # K12: the erased text can also live in frozen model inputs and projections.
+    summary["job_snapshots"] = await erasure.erase_job_snapshots(
+        db, change.owner, affected_findings
+    )
+    projection_ids = set(affected_claims)
+    for ids in grouped.values():
+        projection_ids.update(ids)
+    if projection_ids:
+        await reflection.withdraw_projections(db, change.owner, projection_ids)
     return summary
