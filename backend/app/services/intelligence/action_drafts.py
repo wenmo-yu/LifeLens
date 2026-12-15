@@ -182,6 +182,13 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
     # D3: register dependencies for EVERY input in the frozen manifest, not only
     # claims. A goal/decision/career/ledger input that later changes must also
     # put this draft into needs-review and block new activation.
+    stored = existing_plan
+    # K01: bind to the draft's stable evidence version (not a literal "1"),
+    # so inherited/replayed rows keep matching their authority.
+    plan_version = str(
+        ((stored.input_revision_set if stored is not None else {}) or {})
+        .get("evidence_version") or "1"
+    )
     refs: list[dict] = []
     for ref in frozen["manifest"].get("refs", []):
         kind = str(ref.get("kind") or "")
@@ -200,10 +207,9 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
             db, owner, kind, identifier, edge_version,
             # Bind to the stable evidence version, not the mutable entity
             # revision, so status/progress writes cannot drop the grant.
-            "plan", plan.id, "1", "analysis_input",
+            "plan", plan.id, plan_version, "analysis_input",
         )
         refs.append({"kind": kind, "source_id": identifier, "source_version": str(edge_version)})
-    stored = await db.get(PersonalPlan, plan.id, populate_existing=True)
     # D2: the Advice receipt binds the frozen ContextManifest actually used to
     # produce this draft: what was selected, its budget/target and the exact
     # authorisation fingerprint. It is body-free and survives source changes.
@@ -235,7 +241,7 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         "evidence_refs": refs,
         "provenance": "derived" if refs else "manual_independent",
         "advice": advice,
-        "evidence_version": "1",
+        "evidence_version": plan_version,
     }
     await db.flush()
     return {

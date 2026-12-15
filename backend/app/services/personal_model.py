@@ -1152,11 +1152,18 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
     # registered as required inputs, so later changes put the draft to review.
     from app.services import personal_dependency as dependency
 
+    stored_plan = await db.get(PersonalPlan, draft.id, populate_existing=True)
+    # K01: bind new edges to the draft's stable evidence version, never a
+    # literal "1" that would not match an inherited/re-authorised version.
+    edge_version = str(
+        ((stored_plan.input_revision_set if stored_plan is not None else {}) or {})
+        .get("evidence_version") or "1"
+    )
     inputs: list[dict] = []
     for goal_id, revision in (data.result.revisions.goal_revisions or {}).items():
         await dependency.register(
             db, actor.user_id, "goal", str(goal_id), revision,
-            "plan", draft.id, "1", "analysis_input",
+            "plan", draft.id, edge_version, "analysis_input",
         )
         inputs.append({"kind": "goal", "source_id": str(goal_id), "source_version": str(revision)})
     for kind, version in (
@@ -1165,12 +1172,11 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
     ):
         await dependency.register(
             db, actor.user_id, kind, str(selection.week), version,
-            "plan", draft.id, "1", "analysis_input",
+            "plan", draft.id, edge_version, "analysis_input",
         )
         inputs.append({
             "kind": kind, "source_id": str(selection.week), "source_version": str(version),
         })
-    stored_plan = await db.get(PersonalPlan, draft.id, populate_existing=True)
     if stored_plan is not None:
         prior = stored_plan.input_revision_set or {}
         # K02: never clobber authority that a content edit already inherited.
@@ -1187,7 +1193,7 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
             "provenance": (
                 "derived" if merged_refs else prior.get("provenance", "manual_independent")
             ),
-            "evidence_version": prior.get("evidence_version", "1"),
+            "evidence_version": prior.get("evidence_version", edge_version),
             "advice": {
                 "manifest_fingerprint": task.authorization.get("fingerprint"),
                 "statement": "模型方案采纳为可编辑草稿",

@@ -96,6 +96,11 @@ async def inputs_current(db, plan: PersonalPlan) -> bool:
     """
 
     prior = _authority_of(plan)
+    if prior.get("authority_status") == "needs_review":
+        # K01/F5: a legacy authority that could not be uniquely classified is
+        # explicitly quarantined even though evidence_version() still falls
+        # back to "1" for legacy readers.
+        return False
     if prior.get("provenance") == "manual_independent":
         return True
     evidence = prior.get("evidence_refs") or []
@@ -1230,7 +1235,15 @@ async def save_draft(db: AsyncSession, user_id: str, data: PlanInput) -> PlanRea
         status="draft",
         goal_ids=list(dict.fromkeys(data.goal_ids)),
         actions=actions,
-        input_revision_set=data.revisions.model_dump(),
+        # K01/F1: a plan writer always declares its authority. A draft saved
+        # directly here is the user's own manual plan; model/advice adoption
+        # overrides these fields in the same transaction with real evidence.
+        input_revision_set={
+            **data.revisions.model_dump(),
+            "provenance": "manual_independent",
+            "evidence_version": "1",
+            "evidence_refs": [],
+        },
         feasibility=feasibility,
         created_at=_now(),
     )
@@ -1846,3 +1859,347 @@ async def purge_planning(db: AsyncSession, user_id: str) -> None:
         PersonalDecision, PersonalGoalVersion, PersonalGoal,
     ):
         await db.execute(delete(model).where(model.user_id == user_id))
+
+
+K01_MIGRATION_STEP = "k01-plan-authority-v1"
+
+_K01_COUNTERS = (
+    "plans", "deleted_skipped", "already_classified",
+    "validated_current", "validated_invalidated", "validated_manual",
+    "validated_inconsistent",
+    "migrated_current", "migrated_invalidated", "migrated_manual_independent",
+    "needs_review_ambiguous", "needs_review_missing_edges",
+    "needs_review_advice_only", "needs_review_mixed_state",
+)
+
+
+def _plan_ref_key(ref: object) -> tuple[str, str, str] | None:
+    if not isinstance(ref, dict):
+        return None
+    kind, source_id = ref.get("kind"), ref.get("source_id")
+    if not kind or not source_id:
+        return None
+    return (
+        str(kind),
+        str(source_id),
+        str(ref.get("source_version") or "0"),
+    )
+
+
+def _plan_edge_keys(edges: list) -> set[tuple[str, str, str]]:
+    return {
+        (str(edge.parent_kind), str(edge.parent_id), str(edge.parent_version))
+        for edge in edges
+    }
+
+
+def _plan_group_state(edges: list) -> str:
+    states = {str(edge.state) for edge in edges}
+    if states == {"active"}:
+        return "active"
+    if states == {"invalidated"}:
+        return "invalidated"
+    return "mixed"
+
+
+def _validate_explicit_plan_authority(auth: dict, edges: list, version: str) -> str:
+    """Classify an explicit authority against its real edges (read-only)."""
+    refs = list(auth.get("evidence_refs") or [])
+    ref_keys = [_plan_ref_key(ref) for ref in refs]
+    if any(key is None for key in ref_keys):
+        return "inconsistent"
+    if auth.get("provenance") == "manual_independent":
+        if refs or any(edge.state == "active" for edge in edges):
+            return "inconsistent"
+        return "manual"
+    group = [edge for edge in edges if str(edge.child_version) == str(version)]
+    if not refs or not group:
+        return "inconsistent"
+    if _plan_edge_keys(group) != set(ref_keys):
+        return "inconsistent"
+    state = _plan_group_state(group)
+    if state == "active":
+        return "current"
+    if state == "invalidated":
+        return "invalidated"
+    return "inconsistent"
+
+
+async def _model_adopted_plan_ids(db: AsyncSession, user_id: str) -> set[str]:
+    """Plan ids with a trace of model adoption in a legacy/model task."""
+    from app.models.personal_planning import PersonalDecisionModelTask
+
+    adopted: set[str] = set()
+    tasks = await db.scalars(select(PersonalDecisionModelTask).where(
+        PersonalDecisionModelTask.user_id == user_id,
+    ))
+    for task in tasks:
+        auth = task.authorization or {}
+        for key in ("applied_plan", "adopted_plan_id"):
+            value = auth.get(key)
+            if value:
+                adopted.add(str(value))
+        saved = auth.get("saved_result")
+        if isinstance(saved, dict) and saved.get("adopted_plan_id"):
+            adopted.add(str(saved["adopted_plan_id"]))
+    return adopted
+
+
+async def migrate_plan_authority(db: AsyncSession, user_id: str) -> dict:
+    """F5/K01: give legacy plans a stable authority without inventing grants.
+
+    Rules (spec §4.2):
+    * Rows with an explicit ``evidence_version`` are validated against their
+      real edges and frozen refs. Those that are inconsistent are quarantined
+      (``authority_status=needs_review``); no edge is rebuilt active.
+    * Rows without a version are classified only when the evidence set is
+      unique and consistent (frozen refs or historical edges). The chosen
+      version keeps EVERY old edge state; if any old edge was invalidated or
+      mixed, the row is marked needs_review and no active edge is created.
+    * Multiple versions, missing edges, advice/model traces without evidence, or
+      unprovable provenance are quarantined (never auto-independent).
+    * Only a row with no refs, no edges, no advice and no model-adoption trace
+      is classified ``manual_independent``.
+    * A body-free ``authority_migration`` marker makes the classification
+      idempotent: repeated runs never change the decision or revive history.
+    """
+    from app.models.personal_dependency import PersonalDependency
+
+    plans = list(await db.scalars(
+        select(PersonalPlan).where(PersonalPlan.user_id == user_id)
+        .order_by(PersonalPlan.created_at, PersonalPlan.id)
+    ))
+    plan_ids = [plan.id for plan in plans]
+    edges: list = []
+    if plan_ids:
+        edges = list(await db.scalars(
+            select(PersonalDependency).where(
+                PersonalDependency.owner_id == user_id,
+                PersonalDependency.child_kind == "plan",
+                PersonalDependency.child_id.in_(plan_ids),
+            )
+        ))
+    by_plan: dict[str, list] = {}
+    for edge in edges:
+        by_plan.setdefault(edge.child_id, []).append(edge)
+    adopted = await _model_adopted_plan_ids(db, user_id)
+    stats = {key: 0 for key in _K01_COUNTERS}
+
+    def _record(
+        auth: dict, cls: str, *, reason: str,
+        version: str | None = None, refs: list | None = None,
+        provenance: str | None = None, status: str | None = None,
+    ) -> None:
+        if version is not None:
+            auth["evidence_version"] = version
+        if refs is not None:
+            auth["evidence_refs"] = refs
+        if provenance is not None:
+            auth["provenance"] = provenance
+        if status is not None:
+            auth["authority_status"] = status
+        auth["authority_migration"] = {
+            "step": K01_MIGRATION_STEP, "class": cls, "reason": reason,
+        }
+        plan.input_revision_set = auth
+
+    for plan in plans:
+        if plan.deleted_at is not None:
+            stats["deleted_skipped"] += 1
+            continue
+        stats["plans"] += 1
+        auth = dict(plan.input_revision_set or {})
+        prior_marker = auth.get("authority_migration")
+        if (
+            isinstance(prior_marker, dict)
+            and prior_marker.get("step") == K01_MIGRATION_STEP
+        ):
+            stats["already_classified"] += 1
+            continue
+        plan_edges = by_plan.get(plan.id, [])
+        explicit = auth.get("evidence_version")
+        if explicit:
+            outcome = _validate_explicit_plan_authority(auth, plan_edges, str(explicit))
+            if outcome == "manual":
+                stats["validated_manual"] += 1
+                continue
+            if outcome == "current":
+                stats["validated_current"] += 1
+                continue
+            if outcome == "invalidated":
+                stats["validated_invalidated"] += 1
+                continue
+            stats["validated_inconsistent"] += 1
+            if auth.get("authority_status") != "needs_review":
+                _record(
+                    auth, "existing_inconsistent",
+                    reason="已有 evidence_version 与依赖边或引用不一致，隔离待重核",
+                    status="needs_review",
+                )
+            continue
+
+        frozen = list(auth.get("evidence_refs") or [])
+        frozen_keys = [_plan_ref_key(ref) for ref in frozen]
+        groups: dict[str, list] = {}
+        for edge in plan_edges:
+            groups.setdefault(str(edge.child_version), []).append(edge)
+        has_advice = bool(auth.get("advice")) or plan.id in adopted
+        provenance = auth.get("provenance")
+
+        if frozen:
+            if any(key is None for key in frozen_keys):
+                stats["needs_review_missing_edges"] += 1
+                _record(
+                    auth, "frozen_ref_invalid",
+                    reason="冻结输入引用无法解析，隔离待重核",
+                    provenance="derived", status="needs_review",
+                )
+                continue
+            wanted = set(frozen_keys)
+            candidates = [
+                version for version, group in groups.items()
+                if _plan_edge_keys(group) == wanted
+            ]
+            if len(candidates) > 1:
+                stats["needs_review_ambiguous"] += 1
+                _record(
+                    auth, "ambiguous_versions",
+                    reason="存在多个一致的依赖版本组，无法唯一确定历史授权版本",
+                    provenance="derived", status="needs_review",
+                )
+                continue
+            if not candidates:
+                stats["needs_review_missing_edges"] += 1
+                _record(
+                    auth, "missing_edges",
+                    reason="冻结输入缺少对应依赖边，不重建为活动授权",
+                    provenance="derived", status="needs_review",
+                )
+                continue
+            version = candidates[0]
+            state = _plan_group_state(groups[version])
+            if state == "active":
+                stats["migrated_current"] += 1
+                _record(
+                    auth, "frozen_current",
+                    reason="冻结输入与唯一活动依赖边组一致",
+                    version=version, provenance="derived",
+                )
+            elif state == "invalidated":
+                stats["migrated_invalidated"] += 1
+                _record(
+                    auth, "frozen_invalidated",
+                    reason="唯一依赖边组已失效，保留失效状态并隔离待重核",
+                    version=version, provenance="derived", status="needs_review",
+                )
+            else:
+                stats["needs_review_mixed_state"] += 1
+                _record(
+                    auth, "mixed_edges",
+                    reason="依赖边状态混合，保留历史但不作为当前依据",
+                    version=version, provenance="derived", status="needs_review",
+                )
+            continue
+
+        if groups:
+            if len(groups) > 1:
+                stats["needs_review_ambiguous"] += 1
+                _record(
+                    auth, "ambiguous_versions",
+                    reason="同一计划存在多个依赖版本组，无法唯一确定当前授权",
+                    provenance="derived", status="needs_review",
+                )
+                continue
+            version, group = next(iter(groups.items()))
+            refs = [
+                {"kind": kind, "source_id": source_id, "source_version": ref_version}
+                for kind, source_id, ref_version in sorted(_plan_edge_keys(group))
+            ]
+            state = _plan_group_state(group)
+            if state == "active":
+                stats["migrated_current"] += 1
+                _record(
+                    auth, "edges_current",
+                    reason="按唯一历史依赖边组重建稳定版本与引用",
+                    version=version, refs=refs, provenance="derived",
+                )
+            elif state == "invalidated":
+                stats["migrated_invalidated"] += 1
+                _record(
+                    auth, "edges_invalidated",
+                    reason="唯一历史依赖边组已失效，保留失效状态并隔离待重核",
+                    version=version, refs=refs, provenance="derived",
+                    status="needs_review",
+                )
+            else:
+                stats["needs_review_mixed_state"] += 1
+                _record(
+                    auth, "mixed_edges",
+                    reason="依赖边状态混合，保留历史但不作为当前依据",
+                    version=version, refs=refs, provenance="derived",
+                    status="needs_review",
+                )
+            continue
+
+        if has_advice or provenance in ("derived", "dependent"):
+            stats["needs_review_advice_only"] += 1
+            _record(
+                auth, "advice_without_evidence",
+                reason="存在建议/派生标记但无可用证据与依赖边，隔离待重核",
+                provenance="derived", status="needs_review",
+            )
+            continue
+        if provenance in (None, "", "legacy_unknown", "manual_independent"):
+            stats["migrated_manual_independent"] += 1
+            _record(
+                auth, "manual_independent",
+                reason="无证据引用、无依赖边、无建议回执或模型采纳记录，判为直接人工计划",
+                version="1", refs=[], provenance="manual_independent",
+            )
+            continue
+        stats["needs_review_advice_only"] += 1
+        _record(
+            auth, "unknown_provenance",
+            reason="未知来源标记且无证据，隔离待重核",
+            provenance="derived", status="needs_review",
+        )
+
+    await db.flush()
+    return stats
+
+
+async def plan_authority_summary(db: AsyncSession, user_id: str) -> dict:
+    """Read-only classification summary used by the upgrade reconciliation."""
+    plans = list(await db.scalars(
+        select(PersonalPlan).where(
+            PersonalPlan.user_id == user_id,
+            PersonalPlan.deleted_at.is_(None),
+        )
+    ))
+    summary = {
+        "total": len(plans),
+        "stable": 0,
+        "manual_independent": 0,
+        "needs_review": 0,
+        "legacy_unclassified": 0,
+    }
+    for plan in plans:
+        auth = plan.input_revision_set or {}
+        if auth.get("authority_status") == "needs_review":
+            summary["needs_review"] += 1
+        elif auth.get("evidence_version"):
+            refs = auth.get("evidence_refs") or []
+            if auth.get("provenance") == "manual_independent" and not refs:
+                summary["manual_independent"] += 1
+            elif auth.get("provenance") == "derived" and not refs:
+                summary["needs_review"] += 1
+            else:
+                summary["stable"] += 1
+        elif (
+            isinstance(auth.get("authority_migration"), dict)
+            and auth["authority_migration"].get("step") == K01_MIGRATION_STEP
+        ):
+            summary["needs_review"] += 1
+        else:
+            summary["legacy_unclassified"] += 1
+    return summary

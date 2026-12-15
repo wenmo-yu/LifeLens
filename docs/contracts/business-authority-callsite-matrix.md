@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`30509c5`（PR #25 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`93e5d5c`（PR #27 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -48,6 +48,12 @@
 |---|---|---|
 | K12 | 核心副本已修复并回归，剩余边界如实登记 | `findings.erase_finding_copies` 逐版本擦 `statement`/`limitation`/`scene_scope`（保留 citation 元数据与不可逆 hash），返回受影响 Finding；`personal_profile.erase_source_claim_fragments` 对所有引用被擦来源的 Claim 片段关闭并擦 `value`/`context_excerpt`，`manual_independent` 用户自述正文保留（引用来源片段仍关闭）；`source_changes.propagate(erase)` 对受影响 Finding 投影出的 Claim 片段同样关闭擦除，`forget_recoverable_source` 撤销匹配的 AgentRun/Task，并合并清理复盘/产物；`intelligence.erasure.erase_job_snapshots` 清除 L3 Job 冻结快照中受影响 findings 的正文、保留 refs/digest、将受影响在途 Job 标 `needs_reauthorize` 并把未终态 Unit 置 `superseded` 清租约（迟到结果不能发布、费用仍结算）；`personal_reflection.withdraw_projections` 对 `record_evidence`/`outcome_evidence`/`chat_insights` 命中也整体软删并清空快照/摘要/正文与关联产物；`chat_analysis.invalidate_messages(..., erase=True)` 由 `chat_archive._forget_messages` 在消息遗忘/删除或导入批次撤回时擦除混合来源 Finding/Claim 正文与 Job 快照，身份纠正路径保持仅失效不擦正文；`withdraw_evidence(erase=True)` 对部分来源被擦的 ChatInsight 清 statement/limitation/scope 并关闭派生 Claim。新增 `test_round7_erasure_copies.py` 3 项回归。 |
 
+## 二 D、工作包 F（K01/F5 旧计划权威分类迁移，本轮已闭合）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| K01 | 已修复并回归（F5 分类迁移 + 生产显式写入 + 对账） | `personal_planning.migrate_plan_authority` 对每个计划行分类：已有 `evidence_version` 的行只读校验真实依赖边与冻结 refs，不一致标 `authority_status=needs_review`（不重建 active 边）；无版本行仅在唯一、完整、一致的证据集合（冻结 refs 或唯一历史边组）下写稳定 `evidence_version`/`evidence_refs`，保留全部旧边状态，失效或混合边隔离待重核；多版本组、缺边、仅有 Advice/模型采纳痕迹、未知 provenance 一律隔离，不自动独立、不取最大值/默认 1 猜测；仅无引用、无边、无 advice、无模型任务 `applied_plan` 痕迹的计划显式 `manual_independent`；写 body-free `authority_migration` 标记保证幂等。`inputs_current` 对 `authority_status=needs_review` 直接 fail-closed；`plan_authority_summary` 只读汇总；`migration.reconcile` 增加 `plan_authority` 报告；`migration.run_upgrade` 串行执行计划分类并返回 `plan_authority`。生产写入显式：`save_draft` 新草稿声明 `manual_independent`/`evidence_version="1"`/`evidence_refs=[]`；`PlanRevisions` 容忍客户端回传 authority 元数据但忽略（服务端权威不接受客户端输入）；修复 `personal_model.adopt_plan` 与 `action_drafts.create_draft` 依赖边绑定草稿真实 `evidence_version`（原固定 `"1"`，继承版本 >1 时会错配）。新增 `test_round8_plan_authority_migration.py` 8 项回归（含非空旧库复用/失效边/多版本/模型痕迹/幂等）。 |
+
 ## 二 B、已核查保留（源码确认满足）
 
 - `personal_dependency.invalidate/invalidate_edge`：按 `(kind,id,version)` 精确传播，已满足 INV08。
@@ -58,13 +64,13 @@
 
 | 编号 | 现状 | 原因 |
 |---|---|---|
-| K01 | 旧计划无 `evidence_version` 时 `evidence_version()` 回退 `"1"`；边绑 2/3 的旧计划会被判 `needs_review`（保守 fail-closed，不是数据损坏）。 | 需专门 data migration（F5）按历史边/回执确定稳定版本，且要非空库演练；本轮未做。 |
+| F3/F6–F9（K27 剩余） | 工作包 F 的其余迁移状态机未完整落地：旧 Claim/Finding 显式 provenance 数据分类（运行时 legacy_unknown 已 fail-closed，但未做独立回填分类，F3）；旧生成回执/saved_result 的 verified 迁移（F6）；旧 Job/Unit/Attempt/AgentRun 未具备冻结契约的授权审计与退役（F7，费用历史已有保留）；恢复墓碑与删除数据不复活（F8，`runtime/backup.py` 已撤销在途模型任务/授权，但未做 schema/data epoch 与 tombstone 对账）；`Scheduler.startup`/新 Job/Agent 入口的 owner 迁移状态门禁（F9，当前只退役已对账 owner 的旧 run，未对未迁移 owner 的新权威生产做显式阻断）。 | 未实施；需跨模块设计与非空库演练。 |
 | K12 | 核心副本已修（见第二 C 节），仍有以下未覆盖边界，未宣称全闭合：（1）导入/聊天暂存草稿是独立草稿，按 TTL 清理，不随正式消息删除联动；（2）Goal/Plan/Decision 的生成文字未做字段级来源映射，按规范不做字符串匹配擦除，依赖边失效后 `inputs_current` 为 false/`needs_review`，保留业务骨架；（3）职业档案生成版本（`CareerDocumentVersion`，来源为职业条目/旧 evidence 体系，已有 `forget_document` 与旧 evidence 删除路径）与访谈模型派生问题（归 K26）；（4）用户已下载到外部的本地备份无法远程删除（规范要求诚实说明，恢复墓碑归 K27/K29/F）。 | 需字段级来源追踪或跨工作包（K26/K27/K29）协同，本轮不扩大表结构。 |
 | K15–K20 | 已在工作包 D 完成（见第二节），并如实保留边界：token 为保守上界而非 Provider 精确分词；Provider 内部隐式重试仍无法逐次观测，需按最坏上界授权。 | — |
 | K24–K27/K29 | L3 独立性/召回池/访谈复盘统一、历史迁移状态机、账户恢复/备份/旧路由未处理。 | 未实施；K27/K29 属 F 迁移切换。 |
 
 ## 四、验证事实
 
-最新一轮改动后：后端 867 通过 / 13 跳过、覆盖率 83.96%、Ruff 全绿、Alembic 单 head `n7a1b2c3d4e5`；前端 lint/18 单测/构建通过；Playwright 登录态 13/13。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 均为 nullable 加列，空库与旧库均可升级。K12 无新增迁移。
+最新一轮改动后：后端 875 通过 / 13 跳过、覆盖率 83.97%、Ruff 全绿、Alembic 单 head `n7a1b2c3d4e5`；前端 lint/18 单测通过；Playwright 登录态 13/13。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 均为 nullable 加列，空库与旧库均可升级。K12、K01/F5 均无新增迁移。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。
