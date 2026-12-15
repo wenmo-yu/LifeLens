@@ -26,13 +26,24 @@ from app.models.chat_archive import (
     ChatInsightCitation,
 )
 from app.models.owner_migration import OwnerMigrationState
+from app.models.personal_dependency import PersonalDependency
 from app.models.personal_finding import FindingCitation, PersonalFinding, PersonalFindingVersion
-from app.models.personal_profile import PersonalClaim
+from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
 
 PIPELINE = "m1-legacy-migration-2"
 # F9/K27: state rows written by an older step are stale and must be
 # recomputed; an owner is only "ready" for the exact current step.
-OWNER_STATE_STEP = f"{PIPELINE}:k01-plan-authority-v1"
+OWNER_STATE_STEP = f"{PIPELINE}:f3-knowledge-provenance-v1"
+# F3: every value the object-level migration may assign (or read back).
+CLASSIFIED_PROVENANCES = {
+    "manual_independent",
+    "source_attested",
+    "model_derived",
+    "adopted_derived",
+    "derived",
+    "legacy_unknown",
+}
+_DERIVED_REF_KINDS = {"finding", "chat-insight"}
 OWNER_READY = "ready"
 OWNER_PENDING = "pending"
 OWNER_FAILED = "failed"
@@ -150,7 +161,12 @@ async def _write_once(
             now,
             str(item.get("status") or "superseded"),
         ))
+    manifest_hash = "|".join(item["ref_key"] for item in evidence)[:64]
     for revision, text, known_from, known_to, snapshot in versions:
+        # F3/INV06: the migration writer declares provenance explicitly. The
+        # current statement carries its verified exact citations (model
+        # derived); a historical snapshot has no per-revision citations here,
+        # so it is honestly quarantined rather than claimed as supported.
         db.add(PersonalFindingVersion(
             finding_id=finding.id, revision=revision, user_id=owner,
             statement=text, category=row.kind, modality="assertion",
@@ -160,10 +176,11 @@ async def _write_once(
             valid_from=row.valid_from, valid_to=row.valid_to,
             known_from=known_from, known_to=known_to, limitation=row.limitation,
             evidence_revision=row.evidence_revision or 1,
-            manifest_hash="|".join(item["ref_key"] for item in evidence)[:64],
+            manifest_hash=manifest_hash,
             pipeline_version=PIPELINE, quality_state="self_report",
             status_snapshot=snapshot,
             statement_hash=kernel._statement_hash(text, row.kind, "assertion"),
+            provenance="model_derived" if revision == 1 else "legacy_unknown",
         ))
     for item in evidence:
         db.add(FindingCitation(
@@ -240,6 +257,236 @@ async def migrate_all(
     return total
 
 
+_KNOWLEDGE_COUNTERS = (
+    "claims", "claim_versions", "finding_versions",
+    "claims_classified", "findings_classified", "already_classified",
+    "claim_manual_independent", "claim_source_attested", "claim_model_derived",
+    "claim_legacy_unknown",
+    "finding_model_derived", "finding_legacy_unknown",
+)
+
+
+def _provenance_ref_tuple(ref: object) -> tuple[str, str, str | None] | None:
+    """Parse one legacy source ref without guessing compound identifiers."""
+    if isinstance(ref, dict):
+        kind = ref.get("kind")
+        source_id = ref.get("source_id")
+        if not kind or not source_id:
+            return None
+        version = ref.get("source_version")
+        return (
+            str(kind),
+            str(source_id),
+            str(version) if version not in (None, "") else None,
+        )
+    if isinstance(ref, str) and ref:
+        kind, sep, rest = ref.partition(":")
+        if not sep or not kind or not rest:
+            return None
+        source_id, sep2, version = rest.partition(":")
+        return kind, source_id, (version if sep2 and version else None)
+    return None
+
+
+def classify_claim_provenance(
+    refs: object,
+    edges: list[tuple[str, str, str]],
+    *,
+    finding_lineage: bool = False,
+) -> str:
+    """Conservative F3 classification of one legacy Claim fragment.
+
+    Only a proof that the server actually holds counts:
+
+    * ``finding:`` / ``chat-insight:`` refs are provably AI-derived, so the
+      strict derived rule applies (missing edges deny, never legacy pass).
+    * Raw source refs (``record:``, ``import:`` ...) are ``source_attested``
+      ONLY when every referenced source has a matching exact dependency edge
+      (any state - an invalidated edge is preserved and will deny at read
+      time). Missing edges cannot be fabricated, so the row is quarantined as
+      ``legacy_unknown`` instead of being promoted to independent.
+    * Explicit ``manual:`` refs without derived lineage are independent; a
+      mixed manual + source fragment is never promoted to independent.
+    * Empty refs with no Finding lineage are the historical shape of a
+      manually entered statement, matching the new ``create_claim`` rule;
+      a Finding lineage without refs is derived.
+    """
+    if not isinstance(refs, list):
+        return "legacy_unknown"
+    parsed: list[tuple[str, str, str | None]] = []
+    for ref in refs:
+        item = _provenance_ref_tuple(ref)
+        if item is None:
+            return "legacy_unknown"
+        parsed.append(item)
+    if any(kind in _DERIVED_REF_KINDS for kind, _, _ in parsed):
+        return "model_derived"
+    manual = [item for item in parsed if item[0] == "manual"]
+    raw = [item for item in parsed if item[0] != "manual"]
+    if raw:
+        for kind, source_id, version in raw:
+            matched = any(
+                edge_kind == kind
+                and edge_id == source_id
+                and (version is None or edge_version == version)
+                for edge_kind, edge_id, edge_version in edges
+            )
+            if not matched:
+                return "legacy_unknown"
+        # manual: + source mixed is source-attested, never independent.
+        return "source_attested"
+    if manual:
+        return "model_derived" if finding_lineage else "manual_independent"
+    return "model_derived" if finding_lineage else "manual_independent"
+
+
+async def migrate_knowledge_provenance(db: AsyncSession, owner: str) -> dict:
+    """F3: classify provenance of every Claim/Finding version (current + history).
+
+    Only NULL/invalid rows are written; a valid explicit value is never
+    overwritten, so re-running is idempotent. The classification is derived
+    from persisted refs and real dependency edges only - it never creates an
+    edge, never promotes a provenance-poor row to independent, and never
+    validates an old authorization. Rows that cannot be proven become
+    ``legacy_unknown`` and are quarantined from current use by eligibility.
+    """
+    stats = {key: 0 for key in _KNOWLEDGE_COUNTERS}
+    claims = list(await db.scalars(
+        select(PersonalClaim).where(PersonalClaim.user_id == owner)
+    ))
+    stats["claims"] = len(claims)
+    claim_ids = [claim.id for claim in claims]
+    findings = list(await db.scalars(
+        select(PersonalFinding).where(PersonalFinding.user_id == owner)
+    ))
+    lineage = {finding.claim_id for finding in findings if finding.claim_id}
+
+    edges_by_version: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
+    if claim_ids:
+        edges = await db.scalars(
+            select(PersonalDependency).where(
+                PersonalDependency.owner_id == owner,
+                PersonalDependency.child_kind == "claim",
+                PersonalDependency.child_id.in_(claim_ids),
+            )
+        )
+        for edge in edges:
+            edges_by_version.setdefault(
+                (edge.child_id, str(edge.child_version)), []
+            ).append((edge.parent_kind, edge.parent_id, edge.parent_version))
+
+    claim_versions = list(await db.scalars(
+        select(PersonalClaimVersion).where(PersonalClaimVersion.user_id == owner)
+    ))
+    for version in claim_versions:
+        stats["claim_versions"] += 1
+        if version.provenance in CLASSIFIED_PROVENANCES:
+            stats["already_classified"] += 1
+            continue
+        if version.provenance is not None:
+            chosen = "legacy_unknown"
+        else:
+            chosen = classify_claim_provenance(
+                version.source_refs,
+                edges_by_version.get((version.claim_id, str(version.revision)), []),
+                finding_lineage=version.claim_id in lineage,
+            )
+        version.provenance = chosen
+        stats["claims_classified"] += 1
+        stats[f"claim_{chosen}"] += 1
+
+    cited_pairs = {
+        (row[0], row[1])
+        for row in (await db.execute(
+            select(FindingCitation.finding_id, FindingCitation.finding_revision)
+            .where(FindingCitation.user_id == owner)
+            .distinct()
+        )).all()
+    }
+    finding_versions = list(await db.scalars(
+        select(PersonalFindingVersion).where(PersonalFindingVersion.user_id == owner)
+    ))
+    for version in finding_versions:
+        stats["finding_versions"] += 1
+        if version.provenance in CLASSIFIED_PROVENANCES:
+            stats["already_classified"] += 1
+            continue
+        if version.provenance is not None:
+            chosen = "legacy_unknown"
+        else:
+            # A Finding version is AI-derived only when its exact revision has
+            # persisted citations proving the evidence set. A historical
+            # snapshot without its own citations cannot be proven -> quarantine.
+            chosen = (
+                "model_derived"
+                if (version.finding_id, version.revision) in cited_pairs
+                else "legacy_unknown"
+            )
+        version.provenance = chosen
+        stats["findings_classified"] += 1
+        stats[f"finding_{chosen}"] += 1
+
+    await db.flush()
+    return stats
+
+
+async def knowledge_provenance_summary(db: AsyncSession, owner: str) -> dict:
+    """Read-only F3 report: classified / quarantined / still unclassified."""
+    claim_counts = {
+        ("unclassified" if key is None else str(key)): int(count)
+        for key, count in (await db.execute(
+            select(PersonalClaimVersion.provenance, func.count())
+            .where(PersonalClaimVersion.user_id == owner)
+            .group_by(PersonalClaimVersion.provenance)
+        )).all()
+    }
+    finding_counts = {
+        ("unclassified" if key is None else str(key)): int(count)
+        for key, count in (await db.execute(
+            select(PersonalFindingVersion.provenance, func.count())
+            .where(PersonalFindingVersion.user_id == owner)
+            .group_by(PersonalFindingVersion.provenance)
+        )).all()
+    }
+
+    def _bucket(counts: dict[str, int]) -> tuple[int, int, int, int, int, int]:
+        total = sum(counts.values())
+        unclassified = counts.get("unclassified", 0)
+        manual = counts.get("manual_independent", 0)
+        attested = counts.get("source_attested", 0)
+        derived = sum(
+            counts.get(key, 0)
+            for key in ("model_derived", "adopted_derived", "derived")
+        )
+        known = unclassified + manual + attested + derived + counts.get("legacy_unknown", 0)
+        # Unknown explicit values are treated as quarantined too.
+        quarantined = counts.get("legacy_unknown", 0) + max(total - known, 0)
+        return total, unclassified, manual, attested, derived, quarantined
+
+    (
+        claim_total, claim_unclassified, claim_manual,
+        claim_attested, claim_derived, claim_quarantined,
+    ) = _bucket(claim_counts)
+    (
+        finding_total, finding_unclassified, _, _,
+        finding_derived, finding_quarantined,
+    ) = _bucket(finding_counts)
+    return {
+        "claim_versions": claim_total,
+        "claim_unclassified": claim_unclassified,
+        "claim_manual_independent": claim_manual,
+        "claim_source_attested": claim_attested,
+        "claim_derived": claim_derived,
+        "claim_quarantined": claim_quarantined,
+        "finding_versions": finding_total,
+        "finding_unclassified": finding_unclassified,
+        "finding_derived": finding_derived,
+        "finding_quarantined": finding_quarantined,
+        "unclassified": claim_unclassified + finding_unclassified,
+        "quarantined": claim_quarantined + finding_quarantined,
+    }
+
+
 async def reconcile(db: AsyncSession, owner: str) -> dict:
     """Data-integrity report; never changes state."""
     legacy = await db.scalar(
@@ -266,6 +513,7 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
     from app.services import personal_planning as planning
 
     authority = await planning.plan_authority_summary(db, owner)
+    knowledge = await knowledge_provenance_summary(db, owner)
     return {
         "legacy_insights": int(legacy or 0),
         "migrated_findings": int(migrated or 0),
@@ -275,6 +523,9 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
         # K01/F5 reporting only: legacy plans must be classified before their
         # authority is trusted; this never changes state inside reconcile.
         "plan_authority": authority,
+        # F3 reporting only: every Claim/Finding version must carry an explicit
+        # provenance (provable or quarantined legacy_unknown) before cutover.
+        "knowledge_provenance": knowledge,
     }
 
 
@@ -299,9 +550,12 @@ async def _compute_owner_state(db: AsyncSession, owner: str) -> dict:
     """Classify an owner from real legacy rows without changing source data."""
     report = await reconcile(db, owner)
     authority = report.get("plan_authority") or {}
-    complete = bool(report.get("balanced")) and int(
-        authority.get("legacy_unclassified") or 0
-    ) == 0
+    knowledge = report.get("knowledge_provenance") or {}
+    complete = (
+        bool(report.get("balanced"))
+        and int(authority.get("legacy_unclassified") or 0) == 0
+        and int(knowledge.get("unclassified") or 0) == 0
+    )
     if complete:
         if report["legacy_insights"] == 0 and int(authority.get("total") or 0) == 0:
             reason = "new_owner_no_legacy"
@@ -410,6 +664,8 @@ async def _owners_with_migration_scope(db: AsyncSession) -> list[str]:
         select(ChatInsight.user_id).distinct(),
         select(OwnerMigrationState.owner_id).distinct(),
         select(PersonalPlan.user_id).where(PersonalPlan.deleted_at.is_(None)).distinct(),
+        select(PersonalClaim.user_id).distinct(),
+        select(PersonalFinding.user_id).distinct(),
     )
     for query in queries:
         owners.update(
@@ -498,15 +754,22 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     migrated = await migrate_all(db, owner, batch=batch)
     from app.services import personal_planning as planning
 
+    # F3: classify every Claim/Finding version before readiness; provable
+    # manual/source/derived rows get an explicit authority, unknown rows are
+    # quarantined as legacy_unknown (no edges invented, no auto-independent).
+    knowledge_provenance = await migrate_knowledge_provenance(db, owner)
     # F5/K01: classify legacy plan authority before reporting the owner as
     # reconciled; a plan row with an unprovable authority is quarantined, not
     # silently treated as current.
     plan_authority = await planning.migrate_plan_authority(db, owner)
     report = await reconcile(db, owner)
     authority = report.get("plan_authority") or {}
-    complete = bool(report["balanced"]) and int(
-        authority.get("legacy_unclassified") or 0
-    ) == 0
+    knowledge = report.get("knowledge_provenance") or {}
+    complete = (
+        bool(report["balanced"])
+        and int(authority.get("legacy_unclassified") or 0) == 0
+        and int(knowledge.get("unclassified") or 0) == 0
+    )
     if not complete:
         await record_owner_state(
             db, owner, status=OWNER_FAILED,
@@ -521,6 +784,7 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     )
     return {
         "migration": migrated,
+        "knowledge_provenance": knowledge_provenance,
         "plan_authority": plan_authority,
         "reconcile": report,
         "legacy_runs_retired": retired,

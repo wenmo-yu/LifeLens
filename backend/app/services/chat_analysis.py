@@ -1629,6 +1629,7 @@ async def decide(db: AsyncSession, owner: str, key: str, data: InsightDecision) 
                     source_refs=payload["source_refs"],
                     supersedes_id=claim.id,
                     context_excerpt=statement,
+                    provenance="model_derived",
                 )
             )
             claim.revision, claim.allowed_purposes = revision, data.purposes

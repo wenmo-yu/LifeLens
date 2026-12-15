@@ -336,6 +336,9 @@ async def _claim(db, owner: str, identifier: str) -> dict:
         # Provenance derivation input for the single eligibility gate; the
         # claim's own refs decide whether it is an independent user statement.
         "source_refs": list(item.source_refs or []),
+        # F3: persisted server-assigned authority; a migrated legacy_unknown
+        # fragment stays quarantined even through evidence-resolution paths.
+        "provenance": item.provenance,
     }
 
 
