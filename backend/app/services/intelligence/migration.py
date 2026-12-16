@@ -28,12 +28,19 @@ from app.models.chat_archive import (
 from app.models.owner_migration import OwnerMigrationState
 from app.models.personal_dependency import PersonalDependency
 from app.models.personal_finding import FindingCitation, PersonalFinding, PersonalFindingVersion
+from app.models.personal_interview import PersonalInterview
 from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+from app.models.personal_reflection import (
+    PersonalArtifact,
+    PersonalReview,
+    PersonalReviewFeedback,
+)
 
 PIPELINE = "m1-legacy-migration-2"
 # F9/K27: state rows written by an older step are stale and must be
 # recomputed; an owner is only "ready" for the exact current step.
-OWNER_STATE_STEP = f"{PIPELINE}:f3-knowledge-provenance-v1"
+OWNER_STATE_STEP = f"{PIPELINE}:k26-reflection-sources-v1"
+K26_STEP = "k26-reflection-sources-v1"
 # F3: every value the object-level migration may assign (or read back).
 CLASSIFIED_PROVENANCES = {
     "manual_independent",
@@ -1197,6 +1204,205 @@ async def legacy_authority_summary(db: AsyncSession, owner: str) -> dict:
     }
 
 
+def _interview_question_state(question: dict, answers: dict) -> str:
+    explicit = question.get("status")
+    if explicit in {"open", "answered", "skipped", "superseded", "withdrawn"}:
+        return str(explicit)
+    answer = answers.get(question.get("id", "")) or {}
+    if answer.get("answer") and not answer.get("skipped"):
+        return "answered"
+    if answer.get("skipped"):
+        return "skipped"
+    return "open"
+
+
+async def migrate_reflection_sources(db: AsyncSession, owner: str) -> dict:
+    """K26: mark legacy interview/review/artifact source provenance explicitly.
+
+    Legacy question bindings and snapshots are never guessed into a current
+    source. They are labeled ``legacy_unknown`` so they remain readable history
+    but cannot be used as current model/export authority without a new version.
+    Idempotent; returns final-state counts so repeated runs are identical.
+    """
+    from app.services.personal_reflection import SOURCE_CONTRACT
+
+    interviews = list(await db.scalars(
+        select(PersonalInterview).where(
+            PersonalInterview.user_id == owner,
+            PersonalInterview.deleted_at.is_(None),
+        )
+    ))
+    for row in interviews:
+        answers = dict(row.answers or {})
+        changed = False
+        questions = []
+        for item in row.questions or []:
+            if not isinstance(item, dict):
+                questions.append(item)
+                continue
+            question = dict(item)
+            status = _interview_question_state(question, answers)
+            if "status" not in question or not isinstance(question.get("binding"), dict):
+                existing_binding = question.get("binding")
+                binding = existing_binding if isinstance(existing_binding, dict) else None
+                if not binding:
+                    binding = {
+                        "provenance": (
+                            "model_derived" if question.get("origin") == "model"
+                            else "legacy_unknown"
+                        ),
+                        "migrated_step": K26_STEP,
+                    }
+                question["status"] = status
+                question["origin"] = str(question.get("origin") or "user")
+                question["binding"] = binding
+                if not question.get("state_history"):
+                    question["state_history"] = [{
+                        "status": status, "reason": "legacy_migration",
+                    }]
+                changed = True
+            question_id = question.get("id")
+            if question_id and isinstance(answers.get(question_id), dict):
+                answer = dict(answers[question_id])
+                if "revision" not in answer:
+                    answer["revision"] = 1
+                    answers[question_id] = answer
+                    changed = True
+                if "status" not in answer:
+                    answer["status"] = "skipped" if answer.get("skipped") else "answered"
+                    answers[question_id] = answer
+                    changed = True
+            questions.append(question)
+        if changed:
+            row.questions = questions
+            row.answers = answers
+
+    reviews = list(await db.scalars(
+        select(PersonalReview).where(PersonalReview.user_id == owner)
+    ))
+    for row in reviews:
+        snapshot = dict(row.input_snapshot or {})
+        raw_meta = snapshot.get("snapshot_meta")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        if meta.get("contract") == SOURCE_CONTRACT:
+            continue
+        if meta.get("legacy_migration_step") == K26_STEP:
+            continue
+        snapshot["snapshot_meta"] = {
+            **meta,
+            "contract": "legacy_unknown",
+            "provenance": "legacy_source_unknown",
+            "known_at": meta.get("known_at") or snapshot.get("goal_state_known_before") or (
+                row.created_at.isoformat() if row.created_at else None
+            ),
+            "valid_from": meta.get("valid_from") or row.period_start.isoformat(),
+            "valid_to": meta.get("valid_to") or row.period_end.isoformat(),
+            "legacy_migration_step": K26_STEP,
+        }
+        row.input_snapshot = snapshot
+
+    artifacts = list(await db.scalars(
+        select(PersonalArtifact).where(PersonalArtifact.user_id == owner)
+    ))
+    for row in artifacts:
+        manifest = dict(row.input_manifest or {})
+        if manifest.get("source_contract") == SOURCE_CONTRACT:
+            continue
+        if manifest.get("legacy_migration_step") == K26_STEP:
+            continue
+        manifest.update({
+            "source_contract": "legacy_unknown",
+            "source_provenance": "legacy_source_unknown",
+            "legacy_source_status": "unclassified_legacy",
+            "legacy_migration_step": K26_STEP,
+        })
+        row.input_manifest = manifest
+    await db.flush()
+    return await reflection_source_summary(db, owner)
+
+
+async def reflection_source_summary(db: AsyncSession, owner: str) -> dict:
+    """Read-only count of explicit vs unclassified reflection/interview sources."""
+    from app.services.personal_reflection import SOURCE_CONTRACT
+
+    interviews = list(await db.scalars(
+        select(PersonalInterview).where(
+            PersonalInterview.user_id == owner,
+            PersonalInterview.deleted_at.is_(None),
+        )
+    ))
+    questions_total = questions_legacy = questions_unclassified = 0
+    for row in interviews:
+        for question in row.questions or []:
+            if not isinstance(question, dict):
+                continue
+            questions_total += 1
+            status = question.get("status") in {
+                "open", "answered", "skipped", "superseded", "withdrawn",
+            }
+            binding = question.get("binding")
+            if not status or not isinstance(binding, dict):
+                questions_unclassified += 1
+                continue
+            if binding.get("provenance") == "legacy_unknown":
+                questions_legacy += 1
+            elif binding.get("provenance") == "model_derived" and binding.get("migrated_step"):
+                questions_legacy += 1
+
+    reviews = list(await db.scalars(
+        select(PersonalReview).where(PersonalReview.user_id == owner)
+    ))
+    reviews_contracted = reviews_legacy = reviews_unclassified = 0
+    for row in reviews:
+        meta = (row.input_snapshot or {}).get("snapshot_meta")
+        meta = meta if isinstance(meta, dict) else {}
+        contract = meta.get("contract")
+        if contract == SOURCE_CONTRACT:
+            reviews_contracted += 1
+        elif contract == "legacy_unknown" and meta.get("legacy_migration_step") == K26_STEP:
+            reviews_legacy += 1
+        else:
+            reviews_unclassified += 1
+
+    artifacts = list(await db.scalars(
+        select(PersonalArtifact).where(PersonalArtifact.user_id == owner)
+    ))
+    artifacts_contracted = artifacts_legacy = artifacts_unclassified = 0
+    for row in artifacts:
+        manifest = row.input_manifest if isinstance(row.input_manifest, dict) else {}
+        contract = manifest.get("source_contract")
+        if contract == SOURCE_CONTRACT:
+            artifacts_contracted += 1
+        elif (
+            contract == "legacy_unknown"
+            and manifest.get("legacy_migration_step") == K26_STEP
+        ):
+            artifacts_legacy += 1
+        else:
+            artifacts_unclassified += 1
+
+    feedback_total = int(await db.scalar(
+        select(func.count()).where(PersonalReviewFeedback.user_id == owner)
+    ) or 0)
+    return {
+        "reviews_total": len(reviews),
+        "reviews_contracted": reviews_contracted,
+        "reviews_legacy_unknown": reviews_legacy,
+        "reviews_unclassified": reviews_unclassified,
+        "artifacts_total": len(artifacts),
+        "artifacts_contracted": artifacts_contracted,
+        "artifacts_legacy_unknown": artifacts_legacy,
+        "artifacts_unclassified": artifacts_unclassified,
+        "interview_questions_total": questions_total,
+        "interview_questions_legacy_unknown": questions_legacy,
+        "interview_questions_unclassified": questions_unclassified,
+        "feedback_revisions_total": feedback_total,
+        "unclassified": (
+            reviews_unclassified + artifacts_unclassified + questions_unclassified
+        ),
+    }
+
+
 async def reconcile(db: AsyncSession, owner: str) -> dict:
     """Data-integrity report; never changes state."""
     legacy = await db.scalar(
@@ -1226,6 +1432,7 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
     knowledge = await knowledge_provenance_summary(db, owner)
     receipts = await advice_receipt_summary(db, owner)
     authorities = await legacy_authority_summary(db, owner)
+    reflection_sources = await reflection_source_summary(db, owner)
     return {
         "legacy_insights": int(legacy or 0),
         "migrated_findings": int(migrated or 0),
@@ -1242,6 +1449,9 @@ async def reconcile(db: AsyncSession, owner: str) -> dict:
         "advice_receipts": receipts,
         # F7: pre-contract Job/Unit/Attempt/AgentRun must not replay old grants.
         "legacy_authority": authorities,
+        # K26: legacy interview/review/artifact sources must be explicitly
+        # classified (current contract or quarantined legacy_unknown).
+        "reflection_sources": reflection_sources,
     }
 
 
@@ -1269,12 +1479,14 @@ async def _compute_owner_state(db: AsyncSession, owner: str) -> dict:
     knowledge = report.get("knowledge_provenance") or {}
     receipts = report.get("advice_receipts") or {}
     authorities = report.get("legacy_authority") or {}
+    reflection_sources = report.get("reflection_sources") or {}
     complete = (
         bool(report.get("balanced"))
         and int(authority.get("legacy_unclassified") or 0) == 0
         and int(knowledge.get("unclassified") or 0) == 0
         and int(receipts.get("unclassified") or 0) == 0
         and int(authorities.get("active_legacy") or 0) == 0
+        and int(reflection_sources.get("unclassified") or 0) == 0
     )
     if complete:
         if report["legacy_insights"] == 0 and int(authority.get("total") or 0) == 0:
@@ -1386,6 +1598,18 @@ async def _owners_with_migration_scope(db: AsyncSession) -> list[str]:
         select(PersonalPlan.user_id).where(PersonalPlan.deleted_at.is_(None)).distinct(),
         select(PersonalClaim.user_id).distinct(),
         select(PersonalFinding.user_id).distinct(),
+        select(PersonalInterview.user_id).where(
+            PersonalInterview.deleted_at.is_(None)
+        ).distinct(),
+        select(PersonalReview.user_id).where(
+            PersonalReview.deleted_at.is_(None)
+        ).distinct(),
+        select(PersonalArtifact.user_id).where(
+            PersonalArtifact.deleted_at.is_(None)
+        ).distinct(),
+        select(PersonalReviewFeedback.user_id).where(
+            PersonalReviewFeedback.deleted_at.is_(None)
+        ).distinct(),
     )
     for query in queries:
         owners.update(
@@ -1482,6 +1706,9 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     advice_receipts = await migrate_advice_receipts(db, owner)
     # F7: retire pre-contract jobs/agent runs; keep dispatched fee history.
     legacy_authority = await migrate_legacy_authorities(db, owner)
+    # K26: classify legacy interview/review/artifact source provenance; mark
+    # unprovable legacy rows legacy_unknown rather than inferring validity.
+    reflection_sources = await migrate_reflection_sources(db, owner)
     # F5/K01: classify legacy plan authority before reporting the owner as
     # reconciled; a plan row with an unprovable authority is quarantined, not
     # silently treated as current.
@@ -1491,12 +1718,14 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
     knowledge = report.get("knowledge_provenance") or {}
     receipts = report.get("advice_receipts") or {}
     authorities = report.get("legacy_authority") or {}
+    reflection_sources_report = report.get("reflection_sources") or {}
     complete = (
         bool(report["balanced"])
         and int(authority.get("legacy_unclassified") or 0) == 0
         and int(knowledge.get("unclassified") or 0) == 0
         and int(receipts.get("unclassified") or 0) == 0
         and int(authorities.get("active_legacy") or 0) == 0
+        and int(reflection_sources_report.get("unclassified") or 0) == 0
     )
     if not complete:
         await record_owner_state(
@@ -1515,6 +1744,7 @@ async def run_upgrade(db: AsyncSession, owner: str, *, batch: int = 500) -> dict
         "knowledge_provenance": knowledge_provenance,
         "advice_receipts": advice_receipts,
         "legacy_authority": legacy_authority,
+        "reflection_sources": reflection_sources,
         "plan_authority": plan_authority,
         "reconcile": report,
         "legacy_runs_retired": retired,

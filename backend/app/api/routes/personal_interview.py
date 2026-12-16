@@ -13,7 +13,6 @@ from app.schemas.personal_interview import (
     InterviewStatusInput,
 )
 from app.services import personal_interview as interviews
-from app.services.intelligence import interview_policy as interview_policy
 
 router = APIRouter(prefix="/personal", default_response_class=PrivateJSONResponse)
 
@@ -70,7 +69,6 @@ async def answer_interview_question(
     owner = await personal_owner(db, authorization, "write")
     try:
         result = await interviews.answer_question(db, owner, interview_id, payload)
-        await interview_policy.accept_answer(db, owner, interview_id, payload.question_id)
         await db.commit()
         return result
     except (interviews.InterviewConflict, ValueError, LookupError) as exc:
@@ -88,6 +86,26 @@ async def change_interview_status(
         db, interviews.set_status,
         await personal_owner(db, authorization, "write"), interview_id, payload,
     )
+
+
+@router.delete("/interviews/{interview_id}/questions/{question_id}")
+async def withdraw_interview_question(
+    interview_id: str,
+    question_id: str,
+    revision: Annotated[int, Query(ge=1)],
+    db: Session,
+    authorization: Auth = None,
+):
+    """K26: explicitly delete one question and erase its answer-derived copies."""
+    owner = await personal_owner(db, authorization, "delete")
+    try:
+        result = await interviews.withdraw_question(
+            db, owner, interview_id, question_id, revision,
+        )
+        await db.commit()
+        return result
+    except (interviews.InterviewConflict, ValueError, LookupError) as exc:
+        raise _error(exc) from exc
 
 
 @router.delete("/interviews/{interview_id}", status_code=204, response_class=Response)

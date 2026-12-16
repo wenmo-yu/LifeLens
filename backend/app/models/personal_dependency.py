@@ -32,10 +32,10 @@ class PersonalDependency(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(128), index=True)
     parent_kind: Mapped[str] = mapped_column(String(32))
-    parent_id: Mapped[str] = mapped_column(String(64))
+    parent_id: Mapped[str] = mapped_column(String(192))
     parent_version: Mapped[str] = mapped_column(String(64))
     child_kind: Mapped[str] = mapped_column(String(32))
-    child_id: Mapped[str] = mapped_column(String(64))
+    child_id: Mapped[str] = mapped_column(String(192))
     child_version: Mapped[str] = mapped_column(String(64))
     edge_kind: Mapped[str] = mapped_column(String(32))
     # A4: provenance decides whether the absence of input edges is legal.

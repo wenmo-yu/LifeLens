@@ -293,6 +293,15 @@ class ReviewFeedbackIn(StrictModel):
     create_candidate: bool = True
 
 
+class ReviewFeedbackRevision(StrictModel):
+    """K26 correction of one feedback source as a new immutable revision."""
+
+    request_key: UUID
+    verdict: Literal["useful", "not_applicable"]
+    reason: str = Field(min_length=1, max_length=2000)
+    create_candidate: bool = True
+
+
 class IndependentGoalIn(StrictModel):
     """A new manual declaration after the original cognition lost its evidence."""
 

@@ -221,6 +221,7 @@ export type InterviewQuestion = {
   topic_key: string; topic_id: string; topic_label: string; trigger: string; prompt: string;
   finding_ids: string[]; claim_ids: string[]; evidence_refs: string[];
   statements: string[];
+  linked_question?: { interview_id: string; question_id: string; status: string } | null;
 };
 
 export function listTopics(signal?: AbortSignal) {
@@ -343,6 +344,23 @@ export function recordReviewFeedback(input: {
     feedback: { feedback_id: string; source_ref: string; finding_id: string | null };
     finding: { id: string; status: string } | null; replayed: boolean;
   }>(`${ROOT}/review-feedback`, input);
+}
+
+export function reviseReviewFeedback(feedbackId: string, input: {
+  request_key: string; verdict: "useful" | "not_applicable"; reason: string;
+}) {
+  return personalArchivePost<{
+    feedback: { feedback_id: string; revision: number; source_ref: string };
+    finding: { id: string; status: string } | null; replayed: boolean;
+  }>(`${ROOT}/review-feedback/${encodeURIComponent(feedbackId)}/revision`, input);
+}
+
+export function withdrawReviewFeedback(feedbackId: string) {
+  return personalArchiveRequest<{
+    feedback_id: string; withdrawn: boolean; revisions: number;
+  }>(`${ROOT}/review-feedback/${encodeURIComponent(feedbackId)}`, {
+    method: "DELETE",
+  });
 }
 
 export function reviewChanges(reviewId?: string, signal?: AbortSignal) {

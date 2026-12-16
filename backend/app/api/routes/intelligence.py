@@ -33,6 +33,7 @@ from app.schemas.intelligence import (
     JobUnitRead,
     ManualFindingIn,
     ReviewFeedbackIn,
+    ReviewFeedbackRevision,
     SynthesisIn,
     TopicMergeIn,
     TopicRenameIn,
@@ -568,6 +569,41 @@ async def record_review_feedback(
     owner = await personal_owner(db, authorization, "write")
     try:
         result = await reflection_loop.record_feedback(db, owner, payload)
+        await db.commit()
+        return result
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/review-feedback/{feedback_id}/revision")
+async def revise_review_feedback(
+    feedback_id: str,
+    payload: ReviewFeedbackRevision,
+    db: Session,
+    authorization: Auth = None,
+) -> dict:
+    owner = await personal_owner(db, authorization, "write")
+    from app.services.intelligence import reflection_loop
+
+    try:
+        result = await reflection_loop.revise_feedback(db, owner, feedback_id, payload)
+        await db.commit()
+        return result
+    except (ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/review-feedback/{feedback_id}")
+async def withdraw_review_feedback(
+    feedback_id: str,
+    db: Session,
+    authorization: Auth = None,
+) -> dict:
+    owner = await personal_owner(db, authorization, "delete")
+    from app.services.intelligence import reflection_loop
+
+    try:
+        result = await reflection_loop.withdraw_feedback(db, owner, feedback_id)
         await db.commit()
         return result
     except (ValueError, LookupError) as exc:

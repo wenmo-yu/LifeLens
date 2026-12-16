@@ -95,61 +95,78 @@ async def test_j1_to_confirmed_claim(session_factory):
         assert any(item.id == result["claim_id"] for item in claims)
 
 
-async def test_j2_cross_source_cognition_and_change(session_factory):
-    """J2：多时段、多来源自述在主题时间线中呈现变化、支持、范围与未知项。"""
-    from datetime import date, datetime, timedelta
+async def _seed_finding(db, owner: str, text: str, *, topic: str,
+                        known_from, status: str = "confirmed", valid_from=None):
+    from datetime import date
     from uuid import uuid4
 
-    from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+    from app.models.personal_finding import PersonalFinding, TopicMembership
+    from app.models.personal_record import PersonalRecord, PersonalRecordVersion
+    from app.services.intelligence import findings as kernel
+    from app.services.intelligence import source_refs as refs
+
+    record_id = str(uuid4())
+    db.add(PersonalRecord(
+        id=record_id, user_id=owner, request_key=str(uuid4()),
+        recorded_at=known_from, revision=1,
+    ))
+    db.add(PersonalRecordVersion(
+        record_id=record_id, revision=1, body=text,
+        event_date=valid_from or date(2026, 9, 8), source_note="self_note",
+    ))
+    await db.flush()
+    created = await kernel.create(
+        db, owner, refs=[{
+            "kind": "record", "source_id": record_id, "source_version": "1",
+            "span_start": 0, "span_end": len(text),
+            "span_hash": refs.span_hash(text, 0, len(text)),
+            "subject": "self", "role": "support", "category": "self_report",
+            "valid_from": valid_from,
+            "date_precision": "day" if valid_from else "unknown",
+        }], statement=text, category="self_report", modality="assertion",
+    )
+    finding = await db.get(PersonalFinding, created["finding_id"], populate_existing=True)
+    finding.status = status
+    from app.models.personal_finding import PersonalFindingVersion
+    version = await db.get(PersonalFindingVersion, (finding.id, finding.current_revision))
+    version.known_from = known_from
+    if valid_from is not None:
+        version.valid_from = valid_from
+        version.date_precision = "day"
+    db.add(TopicMembership(
+        id=str(uuid4()), topic_id=topic, finding_id=finding.id,
+        finding_revision=finding.current_revision, relation="support",
+        stance=None, review_state="pending", revision=10,
+    ))
+    await db.flush()
+    return finding.id
+
+
+async def test_j2_cross_source_cognition_and_change(session_factory):
+    """J2：多时段、多来源自述在统一主题时间线中呈现变化、支持与未知项。"""
+    from datetime import date, datetime, timedelta
+
     from app.services import intelligence_topics as topics
 
     now = datetime.now(UTC)
     async with session_factory() as db:
         owner = "j2-journey"
-        old_claim = PersonalClaim(
-            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
-            subject_key="learning_time", kind="preference", privacy_scope="personal",
-            allowed_purposes=["self"], revision=1, created_at=now,
+        await _seed_finding(
+            db, owner, "我更喜欢上午学习。", topic="learning_time",
+            known_from=now - timedelta(days=60), valid_from=date(2026, 9, 8),
         )
-        new_claim = PersonalClaim(
-            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
-            subject_key="learning_time", kind="preference", privacy_scope="personal",
-            allowed_purposes=["self"], revision=1, created_at=now,
+        await _seed_finding(
+            db, owner, "工作日早晨忙，晚上学习更合适。", topic="learning_time",
+            known_from=now - timedelta(days=10), valid_from=date(2026, 10, 12),
         )
-        db.add(old_claim)
-        db.add(new_claim)
-        db.add(PersonalClaimVersion(
-            claim_id=old_claim.id, revision=1, user_id=owner,
-            subject_key="learning_time", value={"text": "我更喜欢上午学习。"},
-            valid_from=date(2026, 9, 8), valid_to=None, date_precision="day",
-            known_from=now - timedelta(days=60), known_to=None,
-            recorded_at=now, approval_status="confirmed",
-            source_refs=["chat-insight:sep-chat"], supersedes_id=None,
-            context_excerpt="我更喜欢上午学习。",
-        ))
-        db.add(PersonalClaimVersion(
-            claim_id=new_claim.id, revision=1, user_id=owner,
-            subject_key="learning_time", value={"text": "工作日早晨忙，晚上学习更合适。"},
-            valid_from=date(2026, 10, 12), valid_to=None, date_precision="day",
-            known_from=now - timedelta(days=10), known_to=None,
-            recorded_at=now, approval_status="confirmed",
-            source_refs=["record:oct-note"], supersedes_id=old_claim.id,
-            context_excerpt="工作日早晨忙，晚上学习更合适。",
-        ))
-        await db.flush()
-
         page = await topics.topic_timeline(db, owner, limit=20)
         topic = next(item for item in page["topics"] if item["topic_key"] == "learning_time")
         entries = topic["entries"]
-        assert len(entries) == 2
         assert [item["statement"] for item in entries] == [
             "我更喜欢上午学习。", "工作日早晨忙，晚上学习更合适。",
         ]
-        # 变化被显式呈现：新版本反例指向旧陈述，支持来源保持精确且不混淆
         assert entries[1]["counter"][0]["statement"] == "我更喜欢上午学习。"
-        assert entries[0]["support"] == ["chat-insight:sep-chat"]
-        assert entries[1]["support"] == ["record:oct-note"]
-        # 明确未知项与本地聚合标识，不宣称语义综合或跨场景稳定规律
+        assert entries[0]["support"] and entries[0]["support"][0].startswith("record:")
         assert page["is_semantic_synthesis"] is False
         assert "current_applicability_unknown" in entries[1]["unknowns"]
 
@@ -159,31 +176,20 @@ async def test_j3_evidence_driven_interview(session_factory):
     from datetime import datetime
     from uuid import uuid4
 
-    from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
     from app.services import intelligence_interview as interview
     from app.services import personal_profile as profile
 
     now = datetime.now(UTC)
     async with session_factory() as db:
         owner = "j3-journey"
-        claim = PersonalClaim(
-            id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
-            subject_key="custom.j3_topic", kind="preference", privacy_scope="personal",
-            allowed_purposes=["self"], revision=1, created_at=now,
+        finding_id = await _seed_finding(
+            db, owner, "我大概喜欢阅读。", topic="custom.j3_topic", known_from=now,
         )
-        db.add(claim)
-        db.add(PersonalClaimVersion(
-            claim_id=claim.id, revision=1, user_id=owner, subject_key=claim.subject_key,
-            value={"text": "我大概喜欢阅读。"}, valid_from=None, valid_to=None,
-            date_precision="unknown", known_from=now, known_to=None, recorded_at=now,
-            approval_status="confirmed", source_refs=[], supersedes_id=None,
-            context_excerpt="我大概喜欢阅读。",
-        ))
-        await db.flush()
-
-        page = await interview.question_candidates(db, owner, limit=20)
+        page = await interview.question_candidates(db, owner, limit=50)
         candidate = next(
-            item for item in page["candidates"] if item["topic_key"] == "custom.j3_topic"
+            item for item in page["candidates"]
+            if item["topic_key"] == "custom.j3_topic"
+            and finding_id in item["finding_ids"]
         )
         assert candidate["trigger"] in {"no_precise_source", "time_unknown"}
         assert candidate["question_version"] == 1
@@ -203,8 +209,9 @@ async def test_j3_evidence_driven_interview(session_factory):
             db, owner, new_claim.id, new_claim.revision, "confirm"
         )
         assert confirmed.approval_status == "confirmed"
-        old = await db.get(PersonalClaimVersion, (claim.id, 1))
-        assert old.value["text"] == "我大概喜欢阅读。"
+        from app.models.personal_finding import PersonalFindingVersion
+        old = await db.get(PersonalFindingVersion, (finding_id, 1))
+        assert old.statement == "我大概喜欢阅读。"
 
 
 async def test_j4_personalised_assistant(session_factory):

@@ -1,4 +1,4 @@
-"""M2 evidence-driven interview policy over the Finding authority."""
+"""M2/K26 evidence-driven interview policy over the Finding authority."""
 
 from __future__ import annotations
 
@@ -86,10 +86,20 @@ def _aware(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-async def question_candidates(
-    db: AsyncSession, owner: str, *, offset: int = 0, limit: int = 20
-) -> dict:
-    """Generate traceable question candidates from unresolved Finding states."""
+def _question_status(question: dict, answers: dict) -> str:
+    explicit = question.get("status")
+    if explicit in {"open", "answered", "skipped", "superseded", "withdrawn"}:
+        return str(explicit)
+    answer = answers.get(question.get("id", "")) or {}
+    if answer.get("answer") and not answer.get("skipped"):
+        return "answered"
+    if answer.get("skipped"):
+        return "skipped"
+    return "open"
+
+
+async def _candidate_items(db: AsyncSession, owner: str) -> list[dict]:
+    """Generate traceable candidates from currently CONFIRMED Finding states."""
 
     rows = await db.execute(
         select(PersonalFinding, PersonalFindingVersion)
@@ -99,7 +109,10 @@ async def question_candidates(
         )
         .where(
             PersonalFinding.user_id == owner,
-            PersonalFinding.status.in_(("confirmed", "needs_revalidation")),
+            # K26: needs_revalidation / rejected / withdrawn findings are not
+            # current authority; a SourceChange invalidation removes the old
+            # candidate instead of asking the same stale question again.
+            PersonalFinding.status == "confirmed",
             PersonalFindingVersion.user_id == owner,
             PersonalFindingVersion.known_to.is_(None),
             PersonalFindingVersion.rejected.is_(False),
@@ -167,9 +180,9 @@ async def question_candidates(
             )
         ) or 1
         for trigger in sorted(triggers):
-            # C4: the question id binds owner + topic revision + exact finding
-            # revisions + trigger. Any source/topic change yields a new id, so
-            # an answered/stale question never silently persists.
+            # C4/K26: question id binds owner + topic revision + exact finding
+            # revisions + trigger; source/topic changes yield a new id so an
+            # invalidated question never silently persists.
             binding_text = "|".join(
                 [owner, topic_id, str(topic_revision), trigger, *finding_revisions]
             )
@@ -194,6 +207,60 @@ async def question_candidates(
                     "relations": sorted(set(relations)),
                 },
             })
+    return candidates
+
+
+async def _linked_questions(
+    db: AsyncSession, owner: str,
+) -> tuple[set[str], dict[str, dict]]:
+    """Candidate ids already answered, and open/skipped question links."""
+    answered: set[str] = set()
+    links: dict[str, dict] = {}
+    rows = await db.scalars(
+        select(PersonalInterview).where(
+            PersonalInterview.user_id == owner,
+            PersonalInterview.deleted_at.is_(None),
+        )
+    )
+    for row in rows:
+        answers = row.answers or {}
+        for question in row.questions or []:
+            if not isinstance(question, dict):
+                continue
+            binding = question.get("binding") or {}
+            candidate_id = binding.get("candidate_id") if isinstance(binding, dict) else None
+            if not candidate_id:
+                continue
+            status = _question_status(question, answers)
+            if status == "answered":
+                answered.add(str(candidate_id))
+            elif status in {"open", "skipped"}:
+                links[str(candidate_id)] = {
+                    "interview_id": row.id,
+                    "question_id": question.get("id"),
+                    "status": status,
+                }
+    return answered, links
+
+
+async def _resolved_candidates(db: AsyncSession, owner: str) -> list[dict]:
+    items = await _candidate_items(db, owner)
+    answered, links = await _linked_questions(db, owner)
+    result = []
+    for item in items:
+        if item["question_id"] in answered:
+            continue  # 已回答/已解决的问题不无限重复
+        linked = links.get(item["question_id"])
+        result.append({**item, "linked_question": linked} if linked else item)
+    return result
+
+
+async def question_candidates(
+    db: AsyncSession, owner: str, *, offset: int = 0, limit: int = 20
+) -> dict:
+    """Generate traceable question candidates from unresolved Finding states."""
+
+    candidates = await _resolved_candidates(db, owner)
     window = candidates[offset:offset + limit]
     return {
         "level": "local_aggregation",
@@ -205,19 +272,88 @@ async def question_candidates(
     }
 
 
+async def current_candidate_map(db: AsyncSession, owner: str) -> dict[str, dict]:
+    return {item["question_id"]: item for item in await _resolved_candidates(db, owner)}
+
+
+async def refresh_interview_questions(
+    db: AsyncSession, owner: str, row: PersonalInterview,
+) -> int:
+    """Mark bound open/skipped questions superseded after source/topic changes."""
+    changed = 0
+    answers = row.answers or {}
+    questions = [dict(item) if isinstance(item, dict) else item for item in (row.questions or [])]
+    for index, question in enumerate(questions):
+        if not isinstance(question, dict):
+            continue
+        if _question_status(question, answers) not in {"open", "skipped"}:
+            continue
+        binding = question.get("binding") or {}
+        if not isinstance(binding, dict) or not binding.get("finding_revisions"):
+            continue
+        valid = True
+        for pair in binding.get("finding_revisions") or []:
+            finding_id, _, revision = str(pair).rpartition(":")
+            finding = await db.get(PersonalFinding, finding_id, populate_existing=True)
+            if (
+                finding is None or finding.user_id != owner
+                or finding.status != "confirmed"
+                or str(finding.current_revision) != revision
+            ):
+                valid = False
+                break
+        if valid and binding.get("topic_id") not in (None, "", "ungrouped"):
+            current_topic = await db.scalar(
+                select(func.max(PersonalTopic.revision)).where(
+                    PersonalTopic.user_id == owner,
+                    PersonalTopic.topic_id == binding.get("topic_id"),
+                )
+            ) or 1
+            if binding.get("topic_revision") is not None and int(
+                binding["topic_revision"]
+            ) != int(current_topic):
+                valid = False
+        if valid:
+            continue
+        moment = datetime.now(UTC)
+        question["status"] = "superseded"
+        history = list(question.get("state_history") or [])
+        history.append({
+            "status": "superseded", "at": moment.isoformat(),
+            "reason": "source_or_topic_changed",
+        })
+        question["state_history"] = history[-20:]
+        questions[index] = question
+        changed += 1
+    if changed:
+        row.questions = questions
+        await db.flush()
+    return changed
+
+
 async def accept_answer(
-    db: AsyncSession, owner: str, interview_id: str, question_id: str
+    db: AsyncSession, owner: str, interview_id: str, question_id: str,
+    *, expected_revision: int | None = None,
 ) -> dict | None:
-    """Turn a saved interview answer into one exact-evidence Finding candidate."""
+    """Turn a saved interview answer version into one exact-evidence Finding."""
 
     row = await db.get(PersonalInterview, interview_id, populate_existing=True)
     if row is None or row.user_id != owner or row.deleted_at is not None:
         return None
+    question = next(
+        (item for item in (row.questions or [])
+         if isinstance(item, dict) and item.get("id") == question_id),
+        None,
+    )
+    if question is None or question.get("status") == "withdrawn":
+        return None
     answer = (row.answers or {}).get(question_id)
     if not answer or answer.get("skipped") or not answer.get("answer"):
         return None
-    text = str(answer["answer"])
     revision = int(answer.get("revision", 1))
+    if expected_revision is not None and revision != int(expected_revision):
+        return None
+    text = str(answer["answer"])
     source_id = f"{interview_id}:{question_id}"
     ref = {
         "kind": "interview_answer", "source_id": source_id,
@@ -235,28 +371,30 @@ async def accept_answer(
     version = await db.get(
         PersonalFindingVersion, (created["finding_id"], created["revision"])
     )
-    question = next(
-        (item for item in row.questions if item.get("id") == question_id), {}
-    )
-    topic_id = question.get("topic_id") or row.topic or "interview"
-    if version is not None:
+    topic_id = question.get("binding", {}).get("topic_id") if isinstance(
+        question.get("binding"), dict
+    ) else None
+    topic_id = topic_id or question.get("topic_id") or row.topic or "interview"
+    if version is not None and created.get("effect") in {"created", "revised"}:
         version.topic_id = topic_id
         version.limitation = "访谈直接自述；只表示用户当时如此回答，当前适用性待确认。"
-    membership_revision = await db.scalar(
-        select(func.max(TopicMembership.revision)).where(
-            TopicMembership.topic_id == topic_id,
-            TopicMembership.finding_id == created["finding_id"],
-            TopicMembership.relation == "support",
-        )
-    ) or 0
-    db.add(TopicMembership(
-        id=str(uuid4()), topic_id=topic_id,
-        finding_id=created["finding_id"], finding_revision=created["revision"],
-        relation="support", stance=None, review_state="pending",
-        revision=membership_revision + 1,
-    ))
+    if created.get("effect") in {"created", "revised"}:
+        membership_revision = await db.scalar(
+            select(func.max(TopicMembership.revision)).where(
+                TopicMembership.topic_id == topic_id,
+                TopicMembership.finding_id == created["finding_id"],
+                TopicMembership.relation == "support",
+            )
+        ) or 0
+        db.add(TopicMembership(
+            id=str(uuid4()), topic_id=topic_id,
+            finding_id=created["finding_id"], finding_revision=created["revision"],
+            relation="support", stance=None, review_state="pending",
+            revision=membership_revision + 1,
+        ))
     await db.flush()
     return {
         "finding_id": created["finding_id"], "revision": created["revision"],
         "topic_id": topic_id, "replayed": bool(created.get("replayed")),
+        "answer_revision": revision,
     }

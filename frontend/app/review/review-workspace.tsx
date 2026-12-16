@@ -12,7 +12,9 @@ import {
   reviseReview, savePlanDraft, type ContextSelection, type MigrationBatch, type ModelReview,
   type GoalMilestone, type PeriodicReview, type PersonalArtifact, type PersonalGoal,
 } from "@/lib/api";
-import { recordReviewFeedback, reviewChanges } from "@/lib/intelligence";
+import {
+  recordReviewFeedback, reviewChanges, reviseReviewFeedback, withdrawReviewFeedback,
+} from "@/lib/intelligence";
 import { useEffect, useState, type FormEvent } from "react";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
@@ -100,26 +102,67 @@ function ReviewFeedbackForm({ reviewId, targets }: {
 }) {
   const [message, setMessage] = useState("");
   const [summary, setSummary] = useState<string[]>([]);
+  const [lastFeedback, setLastFeedback] = useState<{
+    feedbackId: string; verdict: "useful" | "not_applicable"; reason: string;
+  } | null>(null);
+
+  async function refreshSummary(prefix: string) {
+    const changes = await reviewChanges(reviewId);
+    setSummary([
+      prefix,
+      `复盘反馈 ${changes.user_feedback.length} 条；真实投入 ${changes.actual_logs.length} 条。`,
+    ]);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     setMessage("");
     try {
+      const verdict = String(values.get("verdict")) === "not_applicable" ? "not_applicable" : "useful";
+      const reason = String(values.get("reason"));
       const result = await recordReviewFeedback({
         request_key: crypto.randomUUID(), review_id: reviewId,
         target_key: String(values.get("target") || "observation-0"),
-        verdict: String(values.get("verdict")) === "not_applicable" ? "not_applicable" : "useful",
-        reason: String(values.get("reason")),
+        verdict, reason,
       });
-      const changes = await reviewChanges(reviewId);
-      setSummary([
+      setLastFeedback({
+        feedbackId: result.feedback.feedback_id, verdict, reason,
+      });
+      await refreshSummary(
         result.replayed ? "该反馈已保存，未重复生成候选。" : "反馈已保存为待核对候选。",
-        `复盘反馈 ${changes.user_feedback.length} 条；真实投入 ${changes.actual_logs.length} 条。`,
-      ]);
+      );
     } catch (cause) {
       setMessage(errorMessage(cause));
     }
   }
+
+  async function revise() {
+    if (!lastFeedback) return;
+    const reason = window.prompt("修正反馈原因", lastFeedback.reason)?.trim();
+    if (!reason || reason === lastFeedback.reason) return;
+    try {
+      await reviseReviewFeedback(lastFeedback.feedbackId, {
+        request_key: crypto.randomUUID(), verdict: lastFeedback.verdict, reason,
+      });
+      setLastFeedback({ ...lastFeedback, reason });
+      await refreshSummary("反馈已修正为新版本；旧候选已按来源变更失效。");
+    } catch (cause) {
+      setMessage(errorMessage(cause));
+    }
+  }
+
+  async function withdraw() {
+    if (!lastFeedback || !window.confirm("撤回这条复盘反馈并清理其派生候选？")) return;
+    try {
+      await withdrawReviewFeedback(lastFeedback.feedbackId);
+      setLastFeedback(null);
+      await refreshSummary("反馈已撤回，派生候选已清理。");
+    } catch (cause) {
+      setMessage(errorMessage(cause));
+    }
+  }
+
   return <details className={styles.extra}>
     <summary>这条建议对我有用吗？</summary>
     <form className={styles.form} onSubmit={(event) => { void submit(event); }}>
@@ -133,6 +176,10 @@ function ReviewFeedbackForm({ reviewId, targets }: {
       <label>原因<textarea name="reason" rows={2} required maxLength={2000} /></label>
       <button type="submit" className="secondary">保存反馈</button>
     </form>
+    {lastFeedback && <div className={styles.actions}>
+      <button type="button" className="secondary" onClick={() => void revise()}>修正最近反馈</button>
+      <button type="button" className="secondary" onClick={() => void withdraw()}>撤回最近反馈</button>
+    </div>}
     {message && <p role="alert" className={styles.error}>{message}</p>}
     {!!summary.length && <p role="status">{summary.join(" ")}</p>}
   </details>;

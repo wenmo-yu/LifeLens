@@ -5,7 +5,7 @@ import { ExtractionCandidates, ExtractionReceipts } from "@/components/model-ext
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import {
   SESSION_CHANGE, adoptModelFollowup, answerInterview, changeInterviewStatus, createInterview, deleteInterview,
-  listInterviews, workspaceRequestSignal,
+  listInterviews, withdrawInterviewQuestion, workspaceRequestSignal,
   type FollowupCandidate, type ModelExtraction, type PersonalInterview,
 } from "@/lib/api";
 import { listInterviewQuestions, type InterviewQuestion } from "@/lib/intelligence";
@@ -80,8 +80,9 @@ function InterviewBody() {
     return () => controller.abort();
   }, []);
 
-  async function startFromCandidates(topic: string, prompts: string[]) {
-    const input = { topic, questions: prompts.slice(0, 5) };
+  async function startFromCandidates(topic: string, candidateIds: string[], prompts: string[]) {
+    const selectedIds = candidateIds.slice(0, 5);
+    const input = { topic, questions: prompts.slice(0, 5), candidate_ids: selectedIds };
     const created = await run(() => createInterview({
       ...input, request_key: requestKey({ evidenceDriven: topic, prompts: input.questions }),
     }), "已根据未解决认知开始访谈。");
@@ -175,6 +176,15 @@ function InterviewBody() {
     if (updated) updateList(updated);
   }
 
+  async function removeQuestion(questionId: string) {
+    if (!selected || !window.confirm("删除这道问题及由它产生的候选认知？")) return;
+    const updated = await run(
+      () => withdrawInterviewQuestion(selected.id, questionId, selected.revision),
+      "已删除这道问题及其派生候选。",
+    );
+    if (updated) updateList(updated);
+  }
+
   async function remove() {
     if (!selected || !window.confirm("删除这次访谈及其中的全部问题和答案？")) return;
     const removed = await run(async () => {
@@ -195,7 +205,9 @@ function InterviewBody() {
       {!candidates.length && <p>当前没有待核对的认知，可自行开始访谈。</p>}
       {!!candidates.length && (() => {
         const topic = candidates[0].topic_key;
-        const prompts = candidates.filter((item) => item.topic_key === topic).map((item) => item.prompt);
+        const selectedCandidates = candidates.filter((item) => item.topic_key === topic).slice(0, 5);
+        const prompts = selectedCandidates.map((item) => item.prompt);
+        const candidateIds = selectedCandidates.map((item) => item.question_id);
         return <div className={styles.form}>
           <p>主题：{topic} · {candidates.length} 个待核对点</p>
           <ul>{candidates.slice(0, 6).map((item) => <li key={item.question_id}>
@@ -203,7 +215,7 @@ function InterviewBody() {
             {!!item.evidence_refs.length && <small>（依据：{item.evidence_refs.join("、")}）</small>}
           </li>)}</ul>
           <button type="button" disabled={busy || loading}
-            onClick={() => void startFromCandidates(topic, prompts)}>用这些问题开始访谈</button>
+            onClick={() => void startFromCandidates(topic, candidateIds, prompts)}>用这些问题开始访谈</button>
         </div>;
       })()}
       <h2>开始访谈</h2>
@@ -240,6 +252,8 @@ function InterviewBody() {
             disabled={busy} onClick={() => void changeStatus("active")}>继续回答</button>}
           {selected.status !== "completed" && <button type="button" className="secondary"
             disabled={busy} onClick={() => void changeStatus("completed")}>完成访谈</button>}
+          {selected.status === "completed" && <button type="button" className="secondary"
+            disabled={busy} onClick={() => void changeStatus("active")}>重新打开</button>}
           <button type="button" className="secondary" disabled={busy} onClick={() => void remove()}>
             删除访谈
           </button>
@@ -251,14 +265,20 @@ function InterviewBody() {
               <label>{index + 1}. {question.prompt}
                 <textarea name="answer" rows={3} maxLength={4000} required
                   defaultValue={question.answer ?? ""}
-                  readOnly={busy || selected.status !== "active"} />
+                  readOnly={busy || selected.status !== "active" || question.status === "superseded"} />
               </label>
-              {question.skipped && <small>已跳过{selected.status === "active" ? "，仍可补答。" : "。"}</small>}
-              {selected.status === "active" && <div className={styles.actions}>
+              {question.status === "superseded" && <small>该问题绑定的来源已变化，已失效；请刷新待核对问题。</small>}
+              {question.skipped && question.status !== "superseded" && <small>已跳过{selected.status === "active" ? "，仍可补答。" : "。"}</small>}
+              {question.status === "answered" && question.answer_revision && <small>
+                回答版本 {question.answer_revision}{question.finding_id ? " · 已形成待审核候选" : ""}
+              </small>}
+              {question.status !== "superseded" && selected.status === "active" && <div className={styles.actions}>
                 <button type="submit" disabled={busy}>{question.skipped ? "保存补答" : "保存本题"}</button>
                 {!question.skipped && !question.answer && <button className="secondary" type="submit"
                   value="skip" formNoValidate disabled={busy}>跳过这题</button>}
               </div>}
+              <button type="button" className="secondary" disabled={busy}
+                onClick={() => void removeQuestion(question.id)}>删除这题</button>
             </form>
           ))}
         </div>

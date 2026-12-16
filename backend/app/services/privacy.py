@@ -21,7 +21,9 @@ from app.models.intelligence_job import (
 )
 from app.models.job_analysis import JobAnalysis
 from app.models.learning import LearningProgress, SavedJob
+from app.models.owner_migration import OwnerMigrationState
 from app.models.parsed_block import ParsedBlock
+from app.models.personal_dependency import PersonalDependency
 from app.models.personal_finding import (
     FindingCitation,
     FindingDecision,
@@ -919,6 +921,16 @@ async def delete_user_account(
     await purge_planning(session, user_id)
     await purge_interviews(session, user_id)
     await purge_reflection(session, user_id)
+    # K29: account deletion also clears the exact-dependency graph and the
+    # owner migration state so no owner-scoped metadata survives a tombstone.
+    dependency_deleted = await session.execute(
+        delete(PersonalDependency).where(PersonalDependency.owner_id == user_id)
+    )
+    deleted_counts["personal_dependencies"] = dependency_deleted.rowcount or 0
+    owner_state_deleted = await session.execute(
+        delete(OwnerMigrationState).where(OwnerMigrationState.owner_id == user_id)
+    )
+    deleted_counts["owner_migration_states"] = owner_state_deleted.rowcount or 0
 
     pending_ids = set(await session.scalars(
         select(EvidenceIndexWork.evidence_id).where(EvidenceIndexWork.user_id == user_id)
