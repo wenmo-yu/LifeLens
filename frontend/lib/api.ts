@@ -745,6 +745,34 @@ export type PersonalAgentSelection = {
   budget?: number;
 };
 
+export type CandidateScope = {
+  label?: string | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
+  known_at?: string | null;
+  time_basis?: string | null;
+  purpose: string;
+  privacy_scope: string | null;
+};
+
+export type RecallSearchScope = {
+  mode: string;
+  is_semantic_search: boolean;
+  source_types: string[];
+  page_size: number;
+  max_pool: number;
+  pages_scanned: number;
+  scanned: number;
+  available_total: number;
+  truncated: boolean;
+  deduplicated: number;
+  returned: number;
+  limit: number;
+  date_scope: string;
+  excludes_pending_review: boolean;
+  note: string;
+};
+
 export type AssistantCandidate = {
   source_type: PersonalSourceCandidate["source_type"];
   id: string;
@@ -759,6 +787,10 @@ export type AssistantCandidate = {
   counter_evidence: boolean;
   score: number;
   why: string[];
+  valid_from?: string | null;
+  valid_to?: string | null;
+  scope?: CandidateScope;
+  duplicate_group?: string[];
 };
 
 export function recommendAgentSources(
@@ -771,6 +803,7 @@ export function recommendAgentSources(
       is_semantic_synthesis: boolean;
       candidates: AssistantCandidate[];
       total: number;
+      search_scope: RecallSearchScope;
       suggested_selection: PersonalAgentSelection;
     }>;
 }

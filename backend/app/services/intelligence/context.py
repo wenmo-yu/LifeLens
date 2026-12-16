@@ -91,15 +91,24 @@ async def recommend(
     page_size = personal_tools.MAX_SEARCH
     max_pool = page_size * 8
     pool: list[dict] = []
+    pages_scanned = 0
+    available_total = 0
+    has_more = False
     for offset in range(0, max_pool, page_size):
         page = await personal_tools.search_personal_sources(
             db, owner,
             {"query": "", "purpose": purpose, "offset": offset, "limit": page_size},
             None,
         )
+        pages_scanned += 1
+        available_total = max(available_total, int(page.get("total") or 0))
         pool.extend(page["items"])
-        if not page.get("next_offset"):
+        has_more = bool(page.get("next_offset"))
+        if not has_more:
             break
+    # K25: never imply full-library recall. The scan is a bounded pool over
+    # currently usable/purpose-allowed sources, and callers/UI must show that.
+    truncated = bool(has_more and len(pool) >= max_pool)
     claim_items = [item for item in pool if item["source_type"] == "claim"]
     claims = await _claim_details(db, owner, claim_items, purpose)
     pending = await review.pending_ids(db, owner)
@@ -173,7 +182,23 @@ async def recommend(
             "selected": False,
             # D1: equivalence key for duplicate grouping (semantic text + scope
             # + source kind). Text equality alone was removed before scoring.
-            "dedupe_key": f"{kind}|{text.strip().casefold()}|{item.get('label')}",
+            # Deduplication keeps scope/validity/time in the key so two
+            # identical statements with different time scopes or relevance are
+            # NOT silently collapsed into one (K25).
+            "dedupe_key": "|".join([
+                kind, text.strip().casefold(), str(item.get("label") or ""),
+                str(item.get("valid_at") or ""), str(item.get("valid_to") or ""),
+                str(item.get("privacy_scope") or ""),
+            ]),
+            "scope": {
+                "label": item.get("label"),
+                "valid_from": item.get("valid_at"),
+                "valid_to": item.get("valid_to"),
+                "known_at": item.get("known_at"),
+                "time_basis": item.get("time_basis"),
+                "purpose": purpose,
+                "privacy_scope": item.get("privacy_scope"),
+            },
         })
     # Balanced ordering: exact hits first, then counter-evidence, then id.
     scored.sort(key=lambda item: (
@@ -189,12 +214,16 @@ async def recommend(
         group_members.setdefault(item["dedupe_key"], []).append(item["id"])
     per_group: dict[str, int] = {}
     seen_groups: set[str] = set()
+    deduplicated_count = 0
     for item in scored:
         key = item["dedupe_key"]
         if key in seen_groups:
+            deduplicated_count += 1
             continue
         group = f"{item['source_type']}:{item.get('label')}"
-        if per_group.get(group, 0) >= 2:
+        # Keep up to four distinct scoped statements per label so relevance
+        # and time scope are not lost to an arbitrary two-per-label cut.
+        if per_group.get(group, 0) >= 4:
             continue
         item["duplicate_group"] = group_members.get(key, [item["id"]])
         seen_groups.add(key)
@@ -218,6 +247,28 @@ async def recommend(
         "purpose_date": today.isoformat(),
         "candidates": selected,
         "total": len(candidates),
+        # Explicit, honest recall range for the UI: local keyword matching over
+        # a bounded pool of currently usable sources, not the whole history.
+        "search_scope": {
+            "mode": "local_keyword",
+            "is_semantic_search": False,
+            "source_types": ["record", "claim", "goal", "decision", "career"],
+            "page_size": page_size,
+            "max_pool": max_pool,
+            "pages_scanned": pages_scanned,
+            "scanned": len(pool),
+            "available_total": available_total,
+            "truncated": truncated,
+            "deduplicated": deduplicated_count,
+            "returned": len(selected),
+            "limit": limit,
+            "date_scope": "不限日期，仅当前有效且用途允许的来源",
+            "excludes_pending_review": True,
+            "note": (
+                "本地关键词匹配，仅扫描当前可用、有权限的来源池（有界分页）；"
+                "不检索待核对/已撤回来源，不代表全部历史资料，也不等同于语义理解。"
+            ),
+        },
         "suggested_selection": {
             "purpose": purpose,
             **by_kind,

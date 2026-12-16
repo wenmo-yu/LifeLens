@@ -13,6 +13,7 @@ import {
   adoptModelPlan, listGoals, listPendingSources, listPersonalRecords, recommendAgentSources,
   type AssistantCandidate, type PersonalBrief, type PersonalGoal, type PersonalModelSelection,
   type PersonalRankingOperation, type PersonalRecord, type PlanningOptions,
+  type RecallSearchScope,
 } from "@/lib/api";
 import { desktopServer } from "@/lib/desktop";
 import styles from "../records/records.module.css";
@@ -56,6 +57,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
   const [goals, setGoals] = useState<PersonalGoal[]>([]);
   const [selected, setSelected] = useState<SourceChoice[]>([]);
   const [recommendation, setRecommendation] = useState<AssistantCandidate[]>([]);
+  const [recommendScope, setRecommendScope] = useState<RecallSearchScope | null>(null);
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<PersonalModelSelection | null>(null);
   const week = calendar?.data?.window.week_start;
@@ -123,11 +125,13 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
         }
       });
       setRecommendation(result.candidates);
+      setRecommendScope(result.search_scope);
       changeSources(suggestions);
       setLookup("done");
     } catch (cause) {
       if (controller.signal.aborted) return;
       setLookup("idle");
+      setRecommendScope(null);
       setError(cause instanceof Error ? cause.message : "本地候选推荐失败。");
     }
   }
@@ -154,6 +158,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
           lookupController.current?.abort();
           setQuestion(event.target.value);
           setLookup("idle");
+          setRecommendScope(null);
           setFollowup(null);
           setRankSelection(null);
         }} /></label>
@@ -164,10 +169,20 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
     {lookup === "done" && <p role="status">{selected.length
       ? `已选 ${selected.length} 条本地资料，你可以调整选择。`
       : "没有找到匹配的本地资料。可以手工选材，或直接预览问题。"} </p>}
+    {lookup === "done" && recommendScope && <p role="note">
+      召回范围：本地关键词匹配（非语义搜索），仅扫描当前可用且有权使用的来源
+      {recommendScope.scanned}/{recommendScope.available_total} 条，共 {recommendScope.pages_scanned} 页
+      （单页 {recommendScope.page_size}，扫描上限 {recommendScope.max_pool} 条）；保留 {recommendScope.returned} 条候选，
+      去重 {recommendScope.deduplicated} 条。不包含待核对或已撤回来源。
+      {recommendScope.truncated && " 已达到本次扫描上限，可能仍有未纳入的来源；可缩小问题或手工选材。"}
+    </p>}
     {!!recommendation.length && <ul className={styles.list} aria-label="本地候选理由">
       {recommendation.map((item) => <li key={`${item.source_type}:${item.id}`}>
         <strong>{item.source_type}</strong> · {item.why.join("、")}
         {item.counter_evidence && " · 含反例或时间限制"}
+        {(item.valid_from || item.valid_to) && ` · 作用域有效期 ${item.valid_from ?? "未注起始"} 至 ${item.valid_to ?? "未注结束"}`}
+        {item.duplicate_group && item.duplicate_group.length > 1
+          && ` · 同内容其他来源 ${item.duplicate_group.length - 1} 条`}
       </li>)}
     </ul>}
     <PersonalSourcePicker purpose="self" limits={briefingLimits}
