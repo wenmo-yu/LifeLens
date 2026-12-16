@@ -198,6 +198,13 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
     await dependency.invalidate(
         db, change.owner, change.kind, change.source_id, change.reason or "来源已撤回"
     )
+    # K12: clear generated Goal/Plan/Decision text fields whose field-level
+    # provenance points at the erased source nodes; keep the skeleton.
+    from app.services import personal_planning as planning
+
+    summary["generated_text_redacted"] = await planning.erase_generated_text(
+        db, change.owner, {kind: list(ids) for kind, ids in grouped.items()},
+    )
     summary["model_ops_marked"] = await model.forget_source_for_change(
         db, change.owner, change.kind, change.source_id, list(change.refs)
     )

@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`b6dfd35`（PR #33 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -99,17 +99,23 @@
 - `personal_dependency.assert_registered`：非空 manifest 逐条精确匹配 active 边，已满足。
 - `analysis`/`synthesis` 已有 per-unit `unit_digests`、L3 `payload_digest` 与授权指纹绑定、授权版本 Unit 唯一约束（PR #19–#22）。
 
+## 二 K、工作包 E（K12 剩余边界：Goal/Plan/Decision 生成文字字段级来源映射，本轮已闭合本项）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| K12 边界（2） | 已修复并回归（字段级来源映射 + 精确擦除，不做字符串匹配） | 新增 `personal_text_provenance.py`（`CONTRACT=k12-field-provenance-v1`、`normalize_sources`/`field_entry`/`merge_fields`/`matching_sources`/`keep_unchanged`/`redact_matching`/`sources_from_inputs`/`candidate_source_ref`、固定占位 `REDACTED_TEXT`）：来源按擦除节点身份 `(kind,id,version?)` 记录，不保存正文。`PersonalGoal`/`PersonalDecision`/`PersonalPlan` 新增 nullable JSON 列 `field_provenance`（迁移 `r1a1b2c3d4e5`，additive nullable 加列，旧行为 NULL 不猜来源）；`personal_planning.py` 新增 `set_generated_fields`/`erase_generated_text`/`_drop_provenance_prefixes` 与各对象字段读取/擦除路径：写入点包括 `personal_model_adoption.apply_candidate`（模型提取采纳的 Goal `title`、Decision `question` 绑定真实来源节点）、`personal_model.adopt_plan`（新生成行动 `title`/`expected_outcome` 绑定 `request.preview.inputs` 各来源，pinned 用户行动不标）、`personal_model.adopt_stage_plan`（阶段路线行动文本绑定预览输入）、`action_drafts.create_draft`（按冻结 manifest `refs` 绑定行动文本来源与 `model_derived`/`adopted_derived` 区分）；`GoalRead` 对应历史快照 `PersonalGoalVersion.snapshot` 同步保存 `field_provenance` 并在设置来源时更新当前版本快照。用户编辑：`update_goal` 改动 `title`/`success_criteria`/`milestones` 时丢弃对应字段来源，仅改结构字段则保留；`update_draft` 用 `keep_unchanged` 只保留值未变的字段来源，用户改写字段即失去来源；`adopt_career_learning` 继承已有字段来源；`decide` 清除 `rationale` 来源；`forget_goal`/`forget_decision` 清空来源。擦除：`source_changes.propagate(erase)` 与 `personal_profile._withdraw_claims` 触发 `erase_generated_text`，对 owner 当前 Goal/Decision/Plan 与全部历史 Goal 快照按 kind+id 匹配（不共享场景/不做子串删除），匹配字段清为固定占位 `（原内容已随来源删除）` 并把字段条目移入 `redacted`（保留仅 ID/原因的审计元数据，重复调用幂等）；保留独立自述、用户改写文本、目标 id/domain/priority/date、决策 options、行动 id/planned_minutes/week_start/depends_on 等业务骨架；受影响计划 `feasibility` 置 `needs_input`。`_withdraw_claims` 同步对 Claim 依赖边调用 `dependency.invalidate`，使引用该 Claim 的计划/目标 `inputs_current` 失效。新增 `test_round15_k12_field_provenance.py` 4 项回归（候选 Goal/Decision 来源与擦除、计划用户编辑保留字段来源与 Claim 删除擦除历史版本、目标历史快照擦除与用户改写保留、行动草稿 manifest 来源与擦除）。保留边界：历史旧行无 `field_provenance` 无法判断字段是否生成，不清洗也不猜测（保持历史可读）；该映射仅覆盖已追踪的机器生成文本字段，不扩张为任意未来文字形态。 |
+
 ## 三、未完成（如实列出，未宣称闭合）
 
 | 编号 | 现状 | 原因 |
 |---|---|---|
 | F6–F7（K27 剩余） | 原列旧回执迁移与旧授权审计已在本轮 F6/F7 完成（见第二 H 节），工作包 F 的 F1–F9 设计步骤均已落地；不宣称覆盖所有未来新数据形态。 | — |
-| K12 | 核心副本已修（见第二 C 节），仍有以下未覆盖边界，未宣称全闭合：（1）导入/聊天暂存草稿是独立草稿，按 TTL 清理，不随正式消息删除联动；（2）Goal/Plan/Decision 的生成文字未做字段级来源映射，按规范不做字符串匹配擦除，依赖边失效后 `inputs_current` 为 false/`needs_review`，保留业务骨架；（3）职业档案生成版本（`CareerDocumentVersion`，来源为职业条目/旧 evidence 体系，已有 `forget_document` 与旧 evidence 删除路径）；访谈模型派生问题已在 K26 绑定 `model_derived` 并随来源变更失效/删除擦除；（4）用户已下载到外部的本地备份无法远程删除（规范要求诚实说明，恢复墓碑归 K27/K29/F）。 | 需字段级来源追踪或跨工作包（K26/K27/K29）协同，本轮不扩大表结构。 |
+| K12 | 核心副本已修（见第二 C 节），Goal/Plan/Decision 生成文字字段级来源映射已在第二 K 节闭合；仍有以下未覆盖边界，未宣称全闭合：（1）导入/聊天暂存草稿是独立草稿，按 TTL 清理（提交/取消/过期即清空正文），不随正式消息删除联动，K03 明确独立暂存不得按正文哈希误删；（2）职业档案生成版本（`CareerDocumentVersion`，来源为职业条目/旧 evidence 体系，删除 evidence 时 `privacy._redact_derived_data` 删除引用该 evidence/受影响分析的生成文档、移除档案条目来源引用，另有 `forget_document` 删除整套文档版本）；访谈模型派生问题已在 K26 绑定 `model_derived` 并随来源变更失效/删除擦除；（3）用户已下载到外部的本地备份无法远程删除（规范要求诚实说明，恢复墓碑归 K27/K29/F）；（4）无 `field_provenance` 的历史 Goal/Decision/Plan 旧行无法判断字段是否由模型复制，未做字符串匹配清洗、保持历史可读。 | 独立草稿生命周期、历史来源不明行与外部下载备份属规范明确保留边界；不宣称覆盖所有未来数据形态。 |
 | K15–K20 | 已在工作包 D 完成（见第二节），并如实保留边界：token 为保守上界而非 Provider 精确分词；Provider 内部隐式重试仍无法逐次观测，需按最坏上界授权。 | — |
-| K26/K29 剩余边界 | K26 访谈/反馈来源统一、问题状态/回答版本/跳过删除重开、复盘事实与假设分层已实施；K29 备份恢复（第二 F 节）、账户注销清理、缓存禁用、旧 facade 委托与桌面启动对账已实施（见第二 J 节）。剩余边界：旧复盘/产物迁移后标 `legacy_source_unknown`，不能直接作为当前模型/导出依据，需重新生成新版本；旧 career 兼容路由仍作为独立职业域保留，不并入个人 Claim/Finding；K12 的 Goal/Plan/Decision 生成文本字段级来源映射与外部下载备份不可远程删除仍如实保留。 | 历史数据隔离与域边界，不宣称所有历史数据可自动验证或所有未来数据形态已覆盖。 |
+| K26/K29 剩余边界 | K26 访谈/反馈来源统一、问题状态/回答版本/跳过删除重开、复盘事实与假设分层已实施；K29 备份恢复（第二 F 节）、账户注销清理、缓存禁用、旧 facade 委托与桌面启动对账已实施（见第二 J 节）。剩余边界：旧复盘/产物迁移后标 `legacy_source_unknown`，不能直接作为当前模型/导出依据，需重新生成新版本；旧 career 兼容路由仍作为独立职业域保留，不并入个人 Claim/Finding；K12 外部下载备份不可远程删除与历史无 `field_provenance` 旧行无法判定来源仍如实保留。 | 历史数据隔离与域边界，不宣称所有历史数据可自动验证或所有未来数据形态已覆盖。 |
 
 ## 四、验证事实
 
-最新一轮改动后：后端 906 通过 / 13 跳过、覆盖率 84.22%、Ruff 全绿、Alembic 单 head `q0a1b2c3d4e5`（K26/K29 新增列宽迁移）；前端 lint / 18 单测 / 构建通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列（均幂等检查存在性/可重复升版），空库与旧库均可升级；真实迁移库完成备份恢复演练。
+最新一轮改动后：后端 910 通过 / 13 跳过、覆盖率 84.19%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（K12 字段级来源 nullable 加列迁移）；前端本轮未改动（上一轮 lint / 18 单测 / 构建通过）。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。

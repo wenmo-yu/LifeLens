@@ -1077,6 +1077,14 @@ async def _withdraw_claims(
         )
     )
     await withdraw_projections(session, user_id, ids)
+    from app.services import personal_dependency as dependency
+    from app.services import personal_planning as planning
+
+    for claim_id in sorted(ids):
+        await dependency.invalidate(session, user_id, "claim", claim_id, "陈述已删除")
+    await planning.erase_generated_text(
+        session, user_id, {"claim": sorted(ids)},
+    )
     await forget_recoverable_source(session, user_id, "claim_ids", ids)
     await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
     await scope(session, user_id, bump=True)

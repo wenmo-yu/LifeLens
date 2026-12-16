@@ -54,6 +54,7 @@ from app.schemas.personal_planning import (
     PlanStatusInput,
 )
 from app.services import personal_calendar as calendar
+from app.services import personal_text_provenance as provenance
 from app.services import personal_week as weeks
 
 ACTIVE_GOAL_STATUSES = {"draft", "active"}
@@ -755,10 +756,242 @@ def _goal_view(goal: PersonalGoal) -> GoalRead:
 
 
 def _save_goal_version(db: AsyncSession, goal: PersonalGoal, known_at: datetime) -> None:
+    snapshot = _goal_view(goal).model_dump(mode="json")
+    if goal.field_provenance:
+        snapshot["field_provenance"] = goal.field_provenance
     db.add(PersonalGoalVersion(
         goal_id=goal.id, revision=goal.revision, user_id=goal.user_id, known_at=known_at,
-        snapshot=_goal_view(goal).model_dump(mode="json"),
+        snapshot=snapshot,
     ))
+
+
+def _goal_value_map(goal: PersonalGoal) -> dict[str, object]:
+    values: dict[str, object] = {
+        "title": goal.title or "",
+        "success_criteria": goal.success_criteria or "",
+    }
+    for item in goal.milestones or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        identifier = str(item["id"])
+        for field in ("stage", "title", "expected_outcome"):
+            values[f"milestones.{identifier}.{field}"] = item.get(field) or ""
+    return values
+
+
+def _goal_redact_path(goal: PersonalGoal, path: str) -> bool:
+    if path == "title":
+        goal.title = provenance.REDACTED_TEXT
+        return True
+    if path == "success_criteria":
+        goal.success_criteria = provenance.REDACTED_TEXT
+        return True
+    parts = path.split(".")
+    if len(parts) == 3 and parts[0] == "milestones" and parts[2] in {
+        "stage", "title", "expected_outcome",
+    }:
+        entries = [
+            dict(item) if isinstance(item, dict) else item
+            for item in (goal.milestones or [])
+        ]
+        hit = False
+        for item in entries:
+            if isinstance(item, dict) and str(item.get("id")) == parts[1]:
+                item[parts[2]] = provenance.REDACTED_TEXT
+                hit = True
+        if hit:
+            goal.milestones = entries
+        return hit
+    return False
+
+
+def _decision_value_map(row: PersonalDecision) -> dict[str, object]:
+    return {
+        "question": row.question or "",
+        "assumptions": row.assumptions or "",
+        "rationale": row.rationale or "",
+    }
+
+
+def _decision_redact_path(row: PersonalDecision, path: str) -> bool:
+    if path in {"question", "assumptions", "rationale"}:
+        setattr(row, path, provenance.REDACTED_TEXT)
+        return True
+    return False
+
+
+def _plan_value_map(row: PersonalPlan) -> dict[str, object]:
+    values: dict[str, object] = {}
+    for action in row.actions or []:
+        if not isinstance(action, dict):
+            continue
+        identifier = str(action.get("id"))
+        values[f"actions.{identifier}.title"] = action.get("title") or ""
+        values[f"actions.{identifier}.expected_outcome"] = action.get("expected_outcome") or ""
+    return values
+
+
+def _plan_redact_path(row: PersonalPlan, path: str) -> bool:
+    parts = path.split(".")
+    if len(parts) != 3 or parts[0] != "actions" or parts[2] not in {
+        "title", "expected_outcome",
+    }:
+        return False
+    entries = [
+        dict(item) if isinstance(item, dict) else item for item in (row.actions or [])
+    ]
+    hit = False
+    for item in entries:
+        if isinstance(item, dict) and str(item.get("id")) == parts[1]:
+            item[parts[2]] = provenance.REDACTED_TEXT
+            hit = True
+    if hit:
+        row.actions = entries
+        row.feasibility = "needs_input"
+    return hit
+
+
+def _drop_provenance_prefixes(row, prefixes: set[str]) -> None:
+    document = getattr(row, "field_provenance", None)
+    if not isinstance(document, dict) or document.get("contract") != provenance.CONTRACT:
+        return
+    fields = {
+        path: entry
+        for path, entry in (document.get("fields") or {}).items()
+        if not any(path == prefix or path.startswith(prefix + ".") for prefix in prefixes)
+    }
+    if fields != (document.get("fields") or {}):
+        row.field_provenance = {**document, "fields": fields}
+
+
+async def set_generated_fields(
+    db: AsyncSession, owner: str, kind: str, target_id: str, fields: dict[str, dict],
+) -> int:
+    """Record which source nodes a generated text field was derived from (K12)."""
+    models = {"goal": PersonalGoal, "decision": PersonalDecision, "plan": PersonalPlan}
+    model = models.get(kind)
+    if model is None:
+        raise ValueError("不支持的目标类型")
+    row = await db.get(model, target_id)
+    if row is None or row.user_id != owner:
+        return 0
+    prior = row.field_provenance if isinstance(row.field_provenance, dict) else None
+    document = provenance.merge_fields(prior, fields)
+    row.field_provenance = document
+    if kind == "goal":
+        version = await db.scalar(
+            select(PersonalGoalVersion).where(
+                PersonalGoalVersion.user_id == owner,
+                PersonalGoalVersion.goal_id == row.id,
+                PersonalGoalVersion.revision == row.revision,
+            )
+        )
+        if version is not None:
+            version.snapshot = {**(version.snapshot or {}), "field_provenance": document}
+    await db.flush()
+    return len(document.get("fields") or {})
+
+
+async def erase_generated_text(
+    db: AsyncSession, owner: str, grouped: dict[str, list[str] | set[str]],
+) -> dict:
+    """K12: clear generated text fields whose source nodes are being erased.
+
+    Only fields with an explicit provenance match are redacted; independent
+    text, business skeleton values and legacy rows (no provenance) stay. Every
+    stored goal snapshot is treated the same way so history cannot keep a copy.
+    """
+    normalized = {
+        str(kind): {str(item) for item in ids or ()}
+        for kind, ids in (grouped or {}).items()
+        if ids
+    }
+    summary = {"fields_redacted": 0, "goals": 0, "decisions": 0, "plans": 0}
+    if not normalized:
+        return summary
+
+    goals = list(await db.scalars(
+        select(PersonalGoal).where(PersonalGoal.user_id == owner)
+    ))
+    for goal in goals:
+        document, paths = provenance.redact_matching(goal.field_provenance, normalized)
+        if not paths:
+            continue
+        changed = [path for path in paths if _goal_redact_path(goal, path)]
+        if changed:
+            goal.field_provenance = document
+            summary["goals"] += 1
+            summary["fields_redacted"] += len(changed)
+    # Historical snapshots are scanned for the whole owner: a later user edit
+    # drops current provenance but the older generated version still holds a copy.
+    versions = list(await db.scalars(
+        select(PersonalGoalVersion).where(PersonalGoalVersion.user_id == owner)
+    ))
+    for version in versions:
+        snapshot = dict(version.snapshot or {})
+        document, paths = provenance.redact_matching(
+            snapshot.get("field_provenance"), normalized,
+        )
+        if not paths:
+            continue
+        changed = []
+        for path in paths:
+            if path == "title":
+                snapshot["title"] = provenance.REDACTED_TEXT
+                changed.append(path)
+            elif path == "success_criteria":
+                snapshot["success_criteria"] = provenance.REDACTED_TEXT
+                changed.append(path)
+            elif path.startswith("milestones."):
+                parts = path.split(".")
+                if len(parts) != 3 or parts[2] not in {
+                    "stage", "title", "expected_outcome",
+                }:
+                    continue
+                items = [
+                    dict(item) if isinstance(item, dict) else item
+                    for item in (snapshot.get("milestones") or [])
+                ]
+                hit = False
+                for item in items:
+                    if isinstance(item, dict) and str(item.get("id")) == parts[1]:
+                        item[parts[2]] = provenance.REDACTED_TEXT
+                        hit = True
+                if hit:
+                    snapshot["milestones"] = items
+                    changed.append(path)
+        if changed:
+            snapshot["field_provenance"] = document
+            version.snapshot = snapshot
+            summary["fields_redacted"] += len(changed)
+
+    decisions = list(await db.scalars(
+        select(PersonalDecision).where(PersonalDecision.user_id == owner)
+    ))
+    for decision in decisions:
+        document, paths = provenance.redact_matching(decision.field_provenance, normalized)
+        if not paths:
+            continue
+        changed = [path for path in paths if _decision_redact_path(decision, path)]
+        if changed:
+            decision.field_provenance = document
+            summary["decisions"] += 1
+            summary["fields_redacted"] += len(changed)
+
+    plans = list(await db.scalars(
+        select(PersonalPlan).where(PersonalPlan.user_id == owner)
+    ))
+    for plan in plans:
+        document, paths = provenance.redact_matching(plan.field_provenance, normalized)
+        if not paths:
+            continue
+        changed = [path for path in paths if _plan_redact_path(plan, path)]
+        if changed:
+            plan.field_provenance = document
+            summary["plans"] += 1
+            summary["fields_redacted"] += len(changed)
+    await db.flush()
+    return summary
 
 
 async def goals_before(
@@ -834,6 +1067,7 @@ async def update_goal(db: AsyncSession, user_id: str, goal_id: str, data: GoalUp
         raise PlanConflict("里程碑期限不能晚于目标期限")
     for field, value in changes.items():
         setattr(goal, field, value)
+    _drop_provenance_prefixes(goal, set(changes) & {"title", "success_criteria", "milestones"})
     if changes:
         old_revision = goal.revision
         goal.revision += 1
@@ -869,6 +1103,7 @@ async def forget_goal(db: AsyncSession, user_id: str, goal_id: str, revision: in
     goal.success_criteria = ""
     goal.target_date = None
     goal.milestones = None
+    goal.field_provenance = None
     await db.flush()
 
 
@@ -1034,6 +1269,7 @@ async def decide(
     old_revision = row.revision
     row.selected_option = data.selected_option
     row.rationale = data.rationale
+    _drop_provenance_prefixes(row, {"rationale"})
     row.decided_at = _now()
     row.revision += 1
     await _invalidate_old_version(
@@ -1108,6 +1344,7 @@ async def forget_decision(db: AsyncSession, user_id: str, decision_id: str, revi
     decision.rationale = ""
     decision.decided_at = None
     decision.followups = None
+    decision.field_provenance = None
 
 
 async def decision_candidate(
@@ -1342,6 +1579,11 @@ async def update_draft(db: AsyncSession, user_id: str, data: PlanDraftUpdate) ->
         input_revision_set=data.revisions.model_dump(),
         feasibility=feasibility,
         created_at=_now(),
+    )
+    version.field_provenance = provenance.keep_unchanged(
+        current.field_provenance,
+        _plan_value_map(current),
+        _plan_value_map(version),
     )
     db.add(version)
     await db.flush()
@@ -1694,6 +1936,7 @@ async def adopt_career_learning(
         feasibility=feasibility,
         created_at=_now(),
     )
+    version.field_provenance = row.field_provenance
     db.add(version)
     await db.flush()
     await _carry_input_set(db, row, version, business=data.revisions.model_dump())

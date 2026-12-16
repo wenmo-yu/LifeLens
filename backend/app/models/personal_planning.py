@@ -28,6 +28,9 @@ class PersonalGoal(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # K12: field-level provenance for machine-generated text; lets privacy
+    # erase clear copied descriptions while preserving the business skeleton.
+    field_provenance: Mapped[dict | None] = mapped_column(JSON)
 
 
 class PersonalGoalVersion(Base):
@@ -62,6 +65,7 @@ class PersonalDecision(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    field_provenance: Mapped[dict | None] = mapped_column(JSON)
 
 
 class PersonalDecisionModelTask(Base):
@@ -119,6 +123,7 @@ class PersonalPlan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     was_activated: Mapped[bool] = mapped_column(nullable=False, default=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    field_provenance: Mapped[dict | None] = mapped_column(JSON)
 
 
 class PersonalPlanLog(Base):

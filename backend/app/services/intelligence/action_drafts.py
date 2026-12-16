@@ -281,6 +281,26 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         "advice": advice,
         "evidence_version": plan_version,
     }
+    # K12: mark generated action text with the exact manifest inputs it came
+    # from so privacy erasure can clear copied descriptions without string
+    # matching while preserving action IDs, minutes and dependencies.
+    from app.services import personal_text_provenance as text_provenance
+
+    provenance_sources = [
+        {"kind": ref["kind"], "id": ref["source_id"],
+         "version": ref.get("source_version")}
+        for ref in refs
+    ]
+    action_fields = {
+        f"actions.{action['id']}.{field}": text_provenance.field_entry(
+            provenance_sources,
+            origin="model_derived" if receipt else "adopted_derived",
+        )
+        for action in stored.actions
+        for field in ("title", "expected_outcome")
+    } if provenance_sources else {}
+    if action_fields:
+        await planning.set_generated_fields(db, owner, "plan", stored.id, action_fields)
     await db.flush()
     return {
         "pipeline": PIPELINE,
