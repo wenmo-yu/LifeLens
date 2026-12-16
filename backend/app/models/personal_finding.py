@@ -138,7 +138,7 @@ class FindingEffect(Base):
     attempt_id: Mapped[str | None] = mapped_column(String(36), index=True)
     finding_id: Mapped[str | None] = mapped_column(String(36), index=True)
     finding_revision: Mapped[int | None] = mapped_column(Integer)
-    effect_key: Mapped[str] = mapped_column(String(64))
+    effect_key: Mapped[str] = mapped_column(String(192))
     effect: Mapped[str] = mapped_column(String(24))
     reason_code: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
