@@ -218,7 +218,11 @@ async def search_personal_sources(db, owner: str, args: dict, _context) -> dict:
             start = max(0, full.casefold().find(query) - 60)
         item["source_excerpt"] = ("…" if start else "") + full[start:start + 399]
         item.pop("_date_matched", None)
-    return {"items": page, "total": total, "offset": offset}
+    next_offset = offset + limit if offset + limit < total else None
+    return {
+        "items": page, "total": total, "offset": offset,
+        "limit": limit, "next_offset": next_offset,
+    }
 
 
 async def list_personal_claims(db, owner: str, args: dict, _context) -> dict:

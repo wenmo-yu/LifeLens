@@ -119,6 +119,9 @@ async def _chat_message(db: AsyncSession, owner: str, source_id: str) -> dict:
         "identity_revision": session.identity_revision,
         "observed_at": message.occurred_at,
         "origin_hint": f"{session.source_key}:{message.source_key}",
+        # C3/K24: one logical conversation is one origin family regardless of
+        # how many messages it contains (distinct message ids are NOT independent).
+        "origin_group": f"chat:{session.source_key}",
         "is_current": True,
     }
 
@@ -154,6 +157,8 @@ async def _import_item(db: AsyncSession, owner: str, source_id: str) -> dict:
         "identity_revision": None,
         "observed_at": message.occurred_at,
         "origin_hint": f"import:{message.batch_id}:{message.identity}",
+        # Same imported identity re-imported in another batch stays one family.
+        "origin_group": f"import:{message.identity}",
         "is_current": True,
     }
 
@@ -184,6 +189,7 @@ async def _record(db: AsyncSession, owner: str, source_id: str, version: str) ->
         "identity_revision": None,
         "observed_at": None,
         "origin_hint": f"record:{row.id}:{item.revision}",
+        "origin_group": f"record:{row.id}",
         "is_current": item.revision == row.revision,
     }
 
@@ -207,6 +213,8 @@ async def _interview_answer(db: AsyncSession, owner: str, source_id: str) -> dic
         "identity_revision": None,
         "observed_at": None,
         "origin_hint": f"interview:{source_id}",
+        # All answers of one interview share the same situation/origin family.
+        "origin_group": f"interview:{interview_id}",
         "is_current": True,
     }
 
@@ -233,6 +241,7 @@ async def _review_feedback(
         "identity_revision": None,
         "observed_at": row.created_at,
         "origin_hint": f"review_feedback:{source_id}:{row.revision}",
+        "origin_group": f"review_feedback:{source_id}",
         "is_current": row.revision == await _review_feedback_latest(db, owner, source_id),
     }
 

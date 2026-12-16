@@ -77,33 +77,103 @@ def _ref(citation: FindingCitation) -> dict:
         "span_hash": citation.span_hash,
         "subject": citation.subject, "role": citation.role,
         "identity_revision": citation.identity_revision,
+        "observed_at": _utc(citation.observed_at),
+        "origin_hint": citation.origin_hint,
+        "origin_group": None,
+        "scene_scope": None,
         "category": "reflection", "modality": "assertion",
     }
 
 
 def _independent(items: list[dict]) -> bool:
-    """Conservative source independence: distinct origins AND distinct situations.
+    """Conservative independence by real ORIGIN FAMILY and situation (K24).
 
-    Two messages from different chats in the same scene are not automatically
-    independent evidence of a cross-situation pattern. A scene is only known to
-    overlap when both sides name the same non-empty scope.
+    Distinct message ids or timestamps are not enough: many messages from one
+    logical conversation, one imported identity, one interview or one review
+    feedback are a single origin family. Independence needs at least two
+    distinct families, distinct exact spans, and not one shared named scene.
+    When actual event times are available, two items within the same hour are
+    one situation; without event time the two-family signal is used but the
+    caller keeps the limitation for review.
     """
-    distinct = len({(item["kind"], item["source_id"]) for item in items})
-    if distinct < MIN_INDEPENDENT:
+    families = {
+        str(item.get("origin_group") or f"{item['kind']}:{item['source_id']}")
+        for item in items
+    }
+    if len(families) < MIN_INDEPENDENT:
+        return False
+    spans = {
+        (
+            item.get("kind"), item.get("source_id"), item.get("source_version"),
+            item.get("span_start"), item.get("span_end"), item.get("span_hash"),
+        )
+        for item in items
+    }
+    if len(spans) < MIN_INDEPENDENT:
         return False
     scenes = [str(item.get("scene_scope") or "").strip() for item in items]
     named = [scene for scene in scenes if scene]
     if len(named) >= MIN_INDEPENDENT and len(set(named)) == 1:
         return False
-    times = sorted(value for value in (item.get("observed_at") for item in items) if value)
+    parsed = [_parse_time(value) if value else None for value in (
+        item.get("observed_at") for item in items
+    )]
+    times = sorted(value for value in parsed if value is not None)
     if len(times) >= MIN_INDEPENDENT:
         return any(
             (right - left).total_seconds() >= 3600
             for left, right in zip(times, times[1:], strict=False)
         )
-    # No time metadata: distinct origins alone are a weak but usable signal;
-    # the finding keeps its experimental/validated limitation for review.
+    # No event-time metadata: two distinct origin families remain a weak but
+    # usable signal; the finding keeps its limitation for review.
     return True
+
+
+def _adopted_independent(keys: list[str], ref_by_key: dict[str, dict]) -> bool:
+    items = []
+    for key in keys:
+        item = ref_by_key.get(key)
+        if item is None:
+            continue
+        items.append({**item, "observed_at": _parse_time(item.get("observed_at"))})
+    return _independent(items)
+
+
+# C3/K24: an output that ignores counter-evidence or lacks independent support
+# is downgraded to a hypothesis and must carry a follow-up question.
+_COUNTER_OMITTED_LIMIT = "快照中包含反例或不同场景证据，本次结论未纳入这些证据。"
+_INSUFFICIENT_LIMIT = "证据不足或来源不独立，本次仅作为待核对假设。"
+_COUNTER_QUESTION = "快照中的反例或不同场景证据是否适用？在什么条件下结论成立？"
+_INSUFFICIENT_QUESTION = "还需要哪些具体的独立经历或场景来核对这一假设？"
+
+
+def _apply_evidence_caveats(
+    *,
+    level: str,
+    adopted_independent: bool,
+    support_count: int,
+    manifest_has_counter: bool,
+    adopted_counter: list[str],
+    limitations: list[str],
+    questions: list[str],
+) -> tuple[str, list[str], list[str], list[str]]:
+    """Downgrade unsupported observations and add explicit follow-up (K24)."""
+    caveats: list[str] = []
+    insufficient = support_count < MIN_INDEPENDENT or not adopted_independent
+    if level == "observation" and insufficient:
+        level = "hypothesis"
+        caveats.append("insufficient_independent_evidence")
+        if _INSUFFICIENT_LIMIT not in limitations:
+            limitations.append(_INSUFFICIENT_LIMIT)
+        if _INSUFFICIENT_QUESTION not in questions:
+            questions.append(_INSUFFICIENT_QUESTION)
+    acknowledged = bool(limitations) or bool(questions)
+    if manifest_has_counter and not adopted_counter and not acknowledged:
+        level = "hypothesis"
+        caveats.append("important_counter_omitted")
+        limitations.append(_COUNTER_OMITTED_LIMIT)
+        questions.append(_COUNTER_QUESTION)
+    return level, limitations, questions, caveats
 
 
 async def _owned_topic(db: AsyncSession, owner: str, topic_id: str) -> PersonalTopic:
@@ -163,8 +233,22 @@ async def build_manifest(
                 FindingCitation.state == "active",
             )
         )).all()
-        citation_refs = [_ref(item) for item in citations]
-        for item in citation_refs:
+        for citation in citations:
+            item = _ref(citation)
+            # K24: resolve the real source for the server-derived origin family
+            # and event time; never trust a client hint or a message-id count.
+            try:
+                resolved = await refs.resolve(db, owner, item, require_current=True)
+            except (refs.RefError, ValueError, KeyError, TypeError):
+                # A citation whose exact source is no longer readable cannot
+                # support a new synthesis; it is omitted instead of guessed.
+                continue
+            item["origin_group"] = (
+                resolved.get("origin_group") or f"{item['kind']}:{item['source_id']}"
+            )
+            item["origin_hint"] = resolved.get("origin_hint") or item["origin_hint"]
+            item["observed_at"] = _utc(resolved.get("observed_at")) or item["observed_at"]
+            item["scene_scope"] = version.scene_scope
             item["finding_id"] = finding.id
             item["finding_revision"] = version.revision
             evidence[_manifest_ref_key(item)] = item
@@ -193,6 +277,7 @@ async def build_manifest(
     ).hexdigest()
     return {
         "topic_id": topic.topic_id, "topic_label": topic.label,
+        "topic_revision": topic.revision,
         "manifest_hash": manifest_hash, "findings": selected,
         "support": support, "counter": counter,
         "independent": _independent([
@@ -238,7 +323,14 @@ async def _store_observation(
     )
     if version is not None:
         version.topic_id = manifest["topic_id"]
-        version.limitation = limitation
+        # Keep follow-up questions visible on the stored version so a
+        # downgraded hypothesis is actionable after the job finishes.
+        stored_limitation = limitation
+        if questions:
+            stored_limitation = (
+                f"{limitation}；待核对问题：" + "；".join(questions)
+            )[:2000]
+        version.limitation = stored_limitation
         if scope:
             # Preserve the model's structured applicability instead of dropping
             # it; a compact JSON string keeps the existing column contract.
@@ -314,18 +406,29 @@ def validate_model_output(output: dict, manifest: dict) -> dict:
     level = output.get("level", "hypothesis")
     if level not in ("observation", "hypothesis"):
         raise SynthesisError("未知的综合等级")
-    if level == "observation" and (len(support) < MIN_INDEPENDENT or not manifest["independent"]):
-        level = "hypothesis"
     statement = str(output.get("statement") or "").strip()
     if not statement or len(statement) > 1200:
         raise SynthesisError("综合陈述无效")
     scope = output.get("scope") if isinstance(output.get("scope"), dict) else {}
     questions = [str(item) for item in (output.get("question_candidates") or [])][:5]
+    limitations = [str(item) for item in (output.get("limitations") or [])][:5]
+    ref_by_key = {_manifest_ref_key(item): item for item in (
+        manifest["support"] + manifest["counter"]
+    )}
+    level, limitations, questions, caveats = _apply_evidence_caveats(
+        level=level,
+        adopted_independent=_adopted_independent(support, ref_by_key),
+        support_count=len(support),
+        manifest_has_counter=bool(manifest.get("counter")),
+        adopted_counter=counter,
+        limitations=limitations,
+        questions=questions,
+    )
     return {
         "statement": statement, "level": level,
         "support_ids": support, "counter_ids": counter,
         "scope": scope, "questions": questions,
-        "limitations": [str(item) for item in (output.get("limitations") or [])][:5],
+        "limitations": limitations, "caveats": caveats,
     }
 
 
@@ -361,6 +464,7 @@ async def synthesize_model(
     }
     manifest_view = {
         "topic_id": manifest["topic_id"], "topic_label": manifest["topic_label"],
+        "topic_revision": manifest.get("topic_revision"),
         "findings": manifest["findings"],
         "support_ids": [_manifest_ref_key(item) for item in manifest["support"]],
         "counter_ids": [_manifest_ref_key(item) for item in manifest["counter"]],
@@ -471,6 +575,7 @@ def synthesis_refs(manifest: dict) -> list[dict]:
         ref = {key: item.get(key) for key in (
             "kind", "source_id", "source_version", "span_start", "span_end",
             "span_hash", "subject", "role", "identity_revision",
+            "origin_group", "observed_at", "scene_scope",
         )}
         ref["category"] = "reflection"
         ref["modality"] = "assertion"
@@ -610,6 +715,7 @@ async def build_authority(
     deletion_epoch = await read_scope(db, owner, DELETION)
     manifest_view = {
         "topic_id": manifest["topic_id"], "topic_label": manifest["topic_label"],
+        "topic_revision": manifest.get("topic_revision"),
         "findings": manifest["findings"],
         "support_ids": [_manifest_ref_key(item) for item in manifest["support"]],
         "counter_ids": [_manifest_ref_key(item) for item in manifest["counter"]],
@@ -824,6 +930,42 @@ async def publish_from_job(
     level = output.get("level", "hypothesis")
     if level not in ("observation", "hypothesis"):
         level = "hypothesis"
+    # K24: re-verify the current topic snapshot, membership and Finding
+    # revisions before publishing. Stale synthesis may remain as history but
+    # must never be written as a current conclusion.
+    topic_id = manifest_view.get("topic_id")
+    topic = await db.scalar(
+        select(PersonalTopic).where(
+            PersonalTopic.user_id == owner,
+            PersonalTopic.topic_id == topic_id,
+            PersonalTopic.status == "active",
+        ).order_by(PersonalTopic.revision.desc()).limit(1)
+    )
+    if topic is None:
+        raise SynthesisError("综合主题已变化，请重新预览并授权")
+    expected_revision = manifest_view.get("topic_revision")
+    if expected_revision is not None and topic.revision != expected_revision:
+        raise SynthesisError("综合主题版本已变化，请重新预览并授权")
+    from app.services.intelligence import topics as topic_service
+
+    memberships = await topic_service.active_memberships(db, owner, topic_id=topic_id)
+    for item in manifest_view.get("findings") or []:
+        finding_id = item.get("finding_id")
+        revision = item.get("revision")
+        finding = await db.get(PersonalFinding, finding_id, populate_existing=True)
+        version = await db.get(
+            PersonalFindingVersion, (finding_id, revision), populate_existing=True,
+        )
+        if (
+            finding is None or finding.user_id != owner
+            or finding.status not in ("needs_review", "confirmed")
+            or finding.current_revision != revision
+            or version is None or version.rejected
+            or version.known_to is not None
+            or version.pipeline_version in (PIPELINE, LOCAL_PIPELINE)
+            or memberships.get(finding_id) != topic_id
+        ):
+            raise SynthesisError("综合所依据的认知或主题归属已变化，请重新预览并授权")
     # Independent is recomputed on the ACTUALLY adopted support subset. Map
     # IDs back to exact frozen ref dicts; never lose subject/span via a string.
     ref_by_key = {_manifest_ref_key(item): item for item in snapshot.get("target_refs", [])}
@@ -847,12 +989,7 @@ async def publish_from_job(
             raise SynthesisError(
                 "综合采用的证据不符合使用授权：" + str(gate.get("reason_code") or "not_allowed")
             )
-    independent = _independent([
-        {**item, "observed_at": _parse_time(item.get("observed_at"))}
-        for item in adopted_support
-    ])
-    if level == "observation" and (len(chosen_support) < MIN_INDEPENDENT or not independent):
-        level = "hypothesis"
+    independent = _adopted_independent(chosen_support, ref_by_key)
     manifest = {
         "topic_id": manifest_view.get("topic_id"),
         "manifest_hash": snapshot.get("manifest_hash"),
@@ -862,11 +999,21 @@ async def publish_from_job(
         "independent": independent,
     }
     limitations = [str(item) for item in (output.get("limitations") or [])][:5]
+    questions = [str(item) for item in (output.get("question_candidates") or [])][:5]
+    level, limitations, questions, _caveats = _apply_evidence_caveats(
+        level=level,
+        adopted_independent=independent,
+        support_count=len(chosen_support),
+        manifest_has_counter=bool(counter_ids),
+        adopted_counter=chosen_counter,
+        limitations=limitations,
+        questions=questions,
+    )
     scope = output.get("scope")
     return await _store_observation(
         db, owner, manifest, statement, level=level,
         limitation="; ".join(limitations) or "基于所选快照；当前适用性待用户确认。",
-        questions=[str(item) for item in (output.get("question_candidates") or [])][:5],
+        questions=questions,
         pipeline=PIPELINE,
         effect_key=f"synthesis-job:{job.id}:{unit.id}",
         scope=scope if isinstance(scope, dict) else None,
