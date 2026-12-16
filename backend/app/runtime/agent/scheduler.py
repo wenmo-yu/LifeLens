@@ -210,6 +210,7 @@ class AgentScheduler:
         self.started_at = time.time()
         self.last_heartbeat = 0.0
         self.last_dispatch = 0.0
+        self.last_staged_purge = 0.0
 
     # ---- lifecycle ---------------------------------------------------
     async def startup(self) -> None:
@@ -300,6 +301,19 @@ class AgentScheduler:
             async with self.factory.begin() as session:
                 await process_heartbeat.beat(session, "scheduler", self.owner)
             self.last_heartbeat = now
+        # K12: staged import drafts are independent sources with a 7-day TTL.
+        # Enforce it on a maintenance tick as well as every read path so an
+        # untouched draft cannot keep chat bodies indefinitely. K03 forbids
+        # matching unrelated drafts by body hash; only expired jobs are purged.
+        if now - self.last_staged_purge >= 60.0:
+            self.last_staged_purge = now
+            try:
+                from app.services import chat_archive as chats
+
+                async with self.factory.begin() as session:
+                    await chats.purge_expired_staged_all(session)
+            except SQLAlchemyError:
+                LOG.exception("Expired chat staging purge failed")
         # Durable schedules are internal planners: they only enqueue ordinary
         # agent runs, so they stay on the same authority path as user turns.
         try:
