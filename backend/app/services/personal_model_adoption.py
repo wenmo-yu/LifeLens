@@ -16,6 +16,7 @@ from app.services import career_documents as career
 from app.services import personal_planning as planning
 from app.services import personal_profile as profile
 from app.services import personal_record as records
+from app.services import personal_text_provenance as text_provenance
 from app.services import personal_week as weeks
 
 
@@ -63,11 +64,21 @@ async def apply_candidate(
             request_key=key, title=text, domain="personal", priority=1,
             target_date=entry.event_date,
         ))
+        source_ref = await text_provenance.candidate_source_ref(db, owner, source)
+        if source_ref is not None:
+            await planning.set_generated_fields(db, owner, "goal", goal.id, {
+                "title": text_provenance.field_entry([source_ref], origin="model_derived"),
+            })
         return _saved(kind, goal.id)
     if kind == "decision":
         decision = await planning.create_decision(db, owner, DecisionInput(
             request_key=key, question=text, options=entry.decision_options,
         ))
+        source_ref = await text_provenance.candidate_source_ref(db, owner, source)
+        if source_ref is not None:
+            await planning.set_generated_fields(db, owner, "decision", decision.id, {
+                "question": text_provenance.field_entry([source_ref], origin="model_derived"),
+            })
         return _saved(kind, decision.id)
     if kind == "career":
         if entry.career_section is None or not entry.career_title:
