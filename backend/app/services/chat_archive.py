@@ -434,6 +434,7 @@ async def create_import_job(
             warnings.append({"file": filename, "reason": str(exc)})
     if not sessions:
         raise archive.ArchiveError(warnings[0]["reason"] if warnings else "未找到可以导入的聊天")
+    await purge_expired_staged(db, owner)
     parser_version = "chat-archive-v2"
     source_hash = archive.digest(
         owner,
@@ -565,6 +566,7 @@ async def preview_import_selection(
     persist: bool = True,
 ) -> dict:
     """Fixed selection for a durable job; no in-memory scan state is authoritative."""
+    await purge_expired_staged(db, owner)
     job = await owned_job(db, owner, identifier)
     if job.status not in ("ready_for_review", "paused"):
         raise archive.ArchiveError("该导入任务不能预览")
@@ -643,6 +645,7 @@ async def commit_import_selection(
 ) -> dict:
     """Publish only after the whole selection has been written in one transaction."""
     await check_write_scope(db, owner)
+    await purge_expired_staged(db, owner)
     job = await owned_job(db, owner, identifier)
     if archives_expired(job):
         raise archive.ArchiveError("导入任务已过期，请重新上传")
@@ -955,8 +958,13 @@ def job_view(row: ImportJob, warnings: list[dict] | None = None) -> dict:
     }
 
 
-async def purge_expired_staged(db: AsyncSession, owner: str) -> None:
-    """Expired drafts must not retain the chat body; keep only the receipt columns."""
+async def purge_expired_staged(db: AsyncSession, owner: str) -> int:
+    """Expired drafts must not retain the chat body; keep only receipt columns.
+
+    Called on every staged-data access path and by the scheduler, so TTL is
+    enforced even when the user never lists import jobs. Independent drafts in
+    other sessions/jobs are never matched by body hash (K03).
+    """
     now = datetime.now(UTC)
     expired = (await db.scalars(
         select(ImportJob.id).where(
@@ -966,7 +974,7 @@ async def purge_expired_staged(db: AsyncSession, owner: str) -> None:
         )
     )).all()
     if not expired:
-        return
+        return 0
     await db.execute(
         update(StagedMessage)
         .where(StagedMessage.job_id.in_(expired), StagedMessage.text != "")
@@ -978,6 +986,23 @@ async def purge_expired_staged(db: AsyncSession, owner: str) -> None:
         .values(status="expired", error="导入任务已过期，正文已清理")
     )
     await db.flush()
+    return len(expired)
+
+
+async def purge_expired_staged_all(db: AsyncSession) -> int:
+    """Enforce staged-draft TTL for every owner (maintenance/scheduler path)."""
+    owners = (await db.scalars(
+        select(ImportJob.user_id)
+        .where(
+            ImportJob.expires_at <= datetime.now(UTC),
+            ImportJob.status.notin_(("completed", "cancelled", "expired")),
+        )
+        .distinct()
+    )).all()
+    total = 0
+    for owner in owners:
+        total += await purge_expired_staged(db, owner)
+    return total
 
 
 async def job_page(db: AsyncSession, owner: str, offset: int, limit: int) -> list[dict]:
@@ -1002,6 +1027,7 @@ async def owned_job(db: AsyncSession, owner: str, identifier: str) -> ImportJob:
 async def staged_page(
     db: AsyncSession, owner: str, identifier: str, offset: int, limit: int
 ) -> dict:
+    await purge_expired_staged(db, owner)
     job = await owned_job(db, owner, identifier)
     total = await db.scalar(select(func.count()).where(StagedMessage.job_id == job.id)) or 0
     rows = await db.scalars(
@@ -1037,6 +1063,7 @@ async def staged_page(
 
 async def cancel_import_job(db: AsyncSession, owner: str, identifier: str, revision: int) -> dict:
     await check_write_scope(db, owner)
+    await purge_expired_staged(db, owner)
     job = await owned_job(db, owner, identifier)
     if job.revision != revision:
         raise archive.ArchiveError("导入任务已变化，请刷新后重试")
@@ -1341,6 +1368,7 @@ async def purge(db: AsyncSession, owner: str) -> None:
 
 async def export_archive(db: AsyncSession, owner: str) -> dict:
     """User-accessible chat archive data; no tokens, secrets or credentials."""
+    await purge_expired_staged(db, owner)
     from app.models.chat_archive import (
         ChatAnalysisAttempt,
         ChatAnalysisCoverage,
