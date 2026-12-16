@@ -683,6 +683,12 @@ async def chat_insight_snapshot(
 async def project(db: AsyncSession, actor, key: str, data) -> dict:
     """Project a confirmed Finding into a planning/career target."""
     from app.ingestion.conversations.archive import ArchiveError
+    from app.services.intelligence import migration as migration_service
+
+    try:
+        await migration_service.require_owner_ready(db, actor.user_id)
+    except migration_service.OwnerMigrationRequired as exc:
+        raise ArchiveError(str(exc)) from exc
     from app.schemas.personal_model import ExtractEdit, ExtractedItem
     from app.services import personal_dependency as dependency
     from app.services import personal_model_adoption as adoption_base

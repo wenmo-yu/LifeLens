@@ -247,6 +247,32 @@ def run_daemon(config: DaemonConfig, *, log: Callable[[str], None] = print) -> i
                     probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 probe.bind(("127.0.0.1", DESKTOP_PORT))
             run_migrations(config.base_env["DATABASE_URL"], backup_before_upgrade=True)
+            # K29: the desktop entry reconciles owner migration state before
+            # serving; pending legacy owners stay readable but new production is
+            # fenced until the explicit maintenance upgrade completes.
+            try:
+                from sqlalchemy.ext.asyncio import async_sessionmaker
+
+                from app.core.database import build_engine
+                from app.services.intelligence.migration import reconcile_owner_states
+
+                async def _reconcile_owners():
+                    engine = build_engine(config.base_env["DATABASE_URL"])
+                    try:
+                        factory = async_sessionmaker(engine, expire_on_commit=False)
+                        async with factory.begin() as session:
+                            return await reconcile_owner_states(session)
+                    finally:
+                        await engine.dispose()
+
+                owner_report = asyncio.run(_reconcile_owners())
+                if owner_report.get("pending"):
+                    log(
+                        "owner.migration_pending count="
+                        f"{len(owner_report['pending'])}"
+                    )
+            except Exception as exc:  # pragma: no cover - startup diagnostics only
+                log(f"owner.reconcile_failed {type(exc).__name__}")
             if config.local_session_file:
                 from .model_settings import load
                 from .private_session import prepare

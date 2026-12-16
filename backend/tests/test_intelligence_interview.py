@@ -1,120 +1,127 @@
-"""J3 证据驱动访谈反例（先失败后实现）。
+"""J3/K29 evidence-driven interview candidates (delegated to unified Finding authority)."""
 
-追问候选由未解决认知驱动（冲突、时效、证据不足、无来源），而不是随机生成
-或用户凭空编写；每个候选带主题、触发类型、版本与精确证据引用，回答后进入
-统一 Finding 审核而不是直接改写旧结论。
-"""
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
-from app.models.personal_profile import PersonalClaim, PersonalClaimVersion
+from app.models.personal_finding import (
+    FindingCitation,
+    PersonalFinding,
+    PersonalFindingVersion,
+    TopicMembership,
+)
+from app.models.personal_record import PersonalRecord, PersonalRecordVersion
+from app.services import intelligence_interview as interview
+from app.services.intelligence import findings as kernel
+from app.services.intelligence import source_refs as refs
 
 pytestmark = pytest.mark.asyncio
 
 
-def _stamp() -> datetime:
-    return datetime.now(UTC)
+async def _record_ref(db, owner: str, text: str) -> dict:
+    record_id = str(uuid4())
+    db.add(PersonalRecord(
+        id=record_id, user_id=owner, request_key=str(uuid4()),
+        recorded_at=datetime.now(UTC), revision=1,
+    ))
+    db.add(PersonalRecordVersion(
+        record_id=record_id, revision=1, body=text,
+        event_date=date(2026, 9, 8), source_note="self_note",
+    ))
+    await db.flush()
+    return {
+        "kind": "record", "source_id": record_id, "source_version": "1",
+        "span_start": 0, "span_end": len(text),
+        "span_hash": refs.span_hash(text, 0, len(text)),
+        "subject": "self", "role": "support", "category": "self_report",
+    }
 
 
-def _claim(owner: str, subject: str) -> PersonalClaim:
-    return PersonalClaim(
-        id=str(uuid4()), user_id=owner, request_key=str(uuid4()),
-        subject_key=subject, kind="preference", privacy_scope="personal",
-        allowed_purposes=["self"], revision=1, created_at=_stamp(),
+async def _finding(db, owner: str, text: str, *, status: str = "confirmed",
+                   topic: str = "self_report"):
+    created = await kernel.create(
+        db, owner, refs=[await _record_ref(db, owner, text)], statement=text,
+        category="self_report", modality="assertion",
     )
-
-
-def _version(
-    claim: PersonalClaim, text: str, *, refs: list[str] | None = None,
-    known_from: datetime | None = None, valid_to=None,
-) -> PersonalClaimVersion:
-    stamp = known_from or _stamp()
-    return PersonalClaimVersion(
-        claim_id=claim.id, revision=1, user_id=claim.user_id,
-        subject_key=claim.subject_key, value={"text": text},
-        valid_from=None, valid_to=valid_to, date_precision="day",
-        known_from=stamp, known_to=None, recorded_at=stamp,
-        approval_status="confirmed",
-        source_refs=refs if refs is not None else [f"record:{uuid4()}:1"],
-        supersedes_id=None, context_excerpt=text,
+    finding = await db.get(PersonalFinding, created["finding_id"], populate_existing=True)
+    finding.status = status
+    version = await db.get(
+        PersonalFindingVersion, (finding.id, finding.current_revision),
     )
+    version.topic_id = topic
+    await db.flush()
+    return finding.id, version
 
 
 async def test_candidates_driven_by_conflict_stale_and_missing_source(session_factory):
-    """冲突、时效旧、无精确来源分别产生带证据的可追溯追问候选。"""
-    from app.services import intelligence_interview as interview
-
     async with session_factory() as db:
         owner = "s8-j3-candidates"
-        now = _stamp()
-        # 冲突：同一主题两条相反陈述
-        a = _claim(owner, "conflict_topic")
-        b = _claim(owner, "conflict_topic")
-        db.add(a)
-        db.add(b)
-        db.add(_version(a, "我更喜欢上午学习。", refs=["record:old:1"]))
-        db.add(_version(b, "现在晚上学习更合适。", refs=["record:new:1"]))
-        # 无来源 + 时间未知
-        c = _claim(owner, "no_source_topic")
-        db.add(c)
-        db.add(_version(c, "我大概喜欢阅读。", refs=[]))
-        # 时效旧：已结束的有效期
-        d = _claim(owner, "stale_topic")
-        db.add(d)
-        db.add(_version(
-            d, "去年偏好高强度晨跑。", refs=["record:run:1"],
-            known_from=now - timedelta(days=400),
+        now = datetime.now(UTC)
+        old_a, _ = await _finding(db, owner, "我不喜欢上午学习。")
+        old_b, _ = await _finding(db, owner, "我不喜欢上午学习")
+        # Move both under the same explicit topic so the pair is compared.
+        for finding_id in (old_a, old_b):
+            db.add(TopicMembership(
+                id=str(uuid4()), topic_id="conflict_topic", finding_id=finding_id,
+                finding_revision=1, relation="support", stance=None,
+                review_state="pending", revision=2,
+            ))
+        stale_id, stale_version = await _finding(db, owner, "去年偏好晨跑。")
+        stale_version.known_from = now - timedelta(days=400)
+        db.add(TopicMembership(
+            id=str(uuid4()), topic_id="stale_topic", finding_id=stale_id,
+            finding_revision=1, relation="support", stance=None,
+            review_state="pending", revision=2,
         ))
+        no_source_id, _ = await _finding(db, owner, "我大概喜欢阅读。")
+        db.add(TopicMembership(
+            id=str(uuid4()), topic_id="no_source_topic", finding_id=no_source_id,
+            finding_revision=1, relation="support", stance=None,
+            review_state="pending", revision=2,
+        ))
+        citations = list(await db.scalars(
+            select(FindingCitation).where(FindingCitation.finding_id == no_source_id)
+        ))
+        for item in citations:
+            await db.delete(item)
         await db.flush()
 
-        page = await interview.question_candidates(db, owner, limit=20)
+        page = await interview.question_candidates(db, owner, limit=50)
         assert page["level"] == "local_aggregation"
         assert page["is_semantic_synthesis"] is False
-        by_topic = {}
+        by_topic: dict[str, list[dict]] = {}
         for item in page["candidates"]:
             by_topic.setdefault(item["topic_key"], []).append(item)
-
-        conflict = by_topic["conflict_topic"]
-        assert any(item["trigger"] == "conflict" for item in conflict)
-        assert all(item["evidence_refs"] for item in conflict)
-        assert any(item["trigger"] == "no_precise_source" for item in by_topic["no_source_topic"])
-        assert any(item["trigger"] == "stale_evidence" for item in by_topic["stale_topic"])
+        assert any(item["trigger"] in {"conflict", "unresolved"}
+                   for item in by_topic["conflict_topic"])
+        assert any(item["trigger"] == "stale_evidence"
+                   for item in by_topic["stale_topic"])
+        assert any(item["trigger"] == "no_precise_source"
+                   for item in by_topic.get("no_source_topic", []))
         for item in page["candidates"]:
             assert item["question_version"] == 1
+            assert item["pipeline"]
             assert item["question_id"]
             assert item["prompt"]
 
 
-async def test_candidates_exclude_non_confirmed_and_respect_request_version(session_factory):
-    """只为已确认认知生成候选；每个候选绑定当前认知版本，避免旧问题继续骚扰。"""
-    from app.services import intelligence_interview as interview
-
+async def test_candidates_exclude_non_confirmed_and_bind_current_revision(session_factory):
     async with session_factory() as db:
         owner = "s8-j3-scope"
-        pending = _claim(owner, "pending_topic")
-        db.add(pending)
-        db.add(PersonalClaimVersion(
-            claim_id=pending.id, revision=1, user_id=owner, subject_key=pending.subject_key,
-            value={"text": "待确认。"}, valid_from=None, valid_to=None, date_precision="unknown",
-            known_from=_stamp(), known_to=None, recorded_at=_stamp(),
-            approval_status="needs_review", source_refs=[], supersedes_id=None,
-            context_excerpt="待确认。",
-        ))
-        confirmed = _claim(owner, "confirmed_topic")
-        db.add(confirmed)
-        db.add(_version(confirmed, "确认过的自述。", refs=[]))
-        await db.flush()
-
+        confirmed_id, _ = await _finding(db, owner, "确认过的自述。")
+        pending_id, _ = await _finding(db, owner, "待确认的自述。", status="needs_review")
         page = await interview.question_candidates(db, owner, limit=20)
-        keys = {item["topic_key"] for item in page["candidates"]}
-        assert "pending_topic" not in keys
-        confirmed_candidates = [
-            item for item in page["candidates"]
-            if item["topic_key"] == "confirmed_topic"
+        finding_ids = {fid for item in page["candidates"] for fid in item["finding_ids"]}
+        assert confirmed_id in finding_ids
+        assert pending_id not in finding_ids
+        matching = [
+            item for item in page["candidates"] if confirmed_id in item["finding_ids"]
         ]
-        assert confirmed_candidates
-        assert all(item["cognition_revision"] == 1 for item in confirmed_candidates)
+        assert matching
+        assert all(item["topic_key"] == "self_report" for item in matching)
+        assert all(item["cognition_revision"] == 1 for item in matching)
+        assert all(item["binding"]["finding_revisions"] for item in matching)

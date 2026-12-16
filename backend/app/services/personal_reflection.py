@@ -47,6 +47,17 @@ from app.services import personal_source_review as source_review
 from app.services import personal_week as weeks
 
 SCHEMA_VERSION = "lifelens-context-1"
+# K26: explicit source contract for review snapshots and generated artifacts.
+# Legacy rows without this contract are quarantined as legacy_source_unknown by
+# migration and never assumed valid from an ID list alone.
+SOURCE_CONTRACT = "k26-reflection-sources-v1"
+SNAPSHOT_LAYERS = {
+    "original_plan": "goals/decisions/plans frozen in the review snapshot",
+    "actual_effort_and_outcome": "personal_plan_logs and records (facts)",
+    "user_observation": "review.findings authored by the user",
+    "model_inference": "model_advice / artifact model_notes (unconfirmed, never formal knowledge)",
+    "suggested_adjustment": "review.next_adjustment (user-authored suggestion)",
+}
 SUPPORTED_MIGRATION_VERSIONS = {"1.0"}
 SUPPORTED_MIGRATION_TYPES = {"profile", "evidence", "learning_progress"}
 UNSUPPORTED_MIGRATION_TYPES = {
@@ -90,6 +101,7 @@ async def _record_evidence(
     start: date,
     end: date,
     time_zone: str,
+    cutoff: datetime | None = None,
 ) -> tuple[int, list[dict]]:
     zone = ZoneInfo(time_zone)
     lower = datetime.combine(start, time.min, zone).astimezone(UTC)
@@ -111,6 +123,10 @@ async def _record_evidence(
         .where(
             PersonalRecord.user_id == user_id,
             PersonalRecord.deleted_at.is_(None),
+            # K26: historical periods only include records that were already
+            # known at the period cutoff; later entries cannot masquerade as
+            # knowledge available at the time.
+            *([PersonalRecord.recorded_at <= cutoff] if cutoff is not None else []),
             or_(
                 PersonalRecordVersion.event_date.between(start, end),
                 and_(
@@ -305,7 +321,7 @@ async def _snapshot(
     # S14：重排需求使用全域账本，不用普通周计划视图；月/年容量是相交周整周
     # 容量之和，显式标注口径，避免冒充窗口内精确容量。
     ledgers = [await planning.week_ledger_summary(db, user_id, week) for week in week_starts]
-    record_count, records = await _record_evidence(db, user_id, start, end, time_zone)
+    record_count, records = await _record_evidence(db, user_id, start, end, time_zone, cutoff)
     results.sort(key=lambda item: (item["date"], item["id"]), reverse=True)
     summary = {
         "record_count": record_count,
@@ -350,6 +366,15 @@ async def _snapshot(
         "period_start": start.isoformat(),
         "period_end": end.isoformat(),
         "generated_at": _now().isoformat(),
+        "snapshot_meta": {
+            "contract": SOURCE_CONTRACT,
+            "known_at": cutoff.isoformat(),
+            "valid_from": start.isoformat(),
+            "valid_to": end.isoformat(),
+            "provenance": "deterministic_snapshot",
+            "layers": dict(SNAPSHOT_LAYERS),
+            "record_cutoff": "recorded_at <= known_at",
+        },
         "goals": goals,
         "goal_state_known_before": cutoff.isoformat(),
         "decisions": [
@@ -378,6 +403,61 @@ async def _snapshot(
         "chat_insights": await _chat_insight_snapshot(db, user_id, start, end, time_zone),
         "summary": summary,
     }
+
+
+_REVIEW_INPUT_FIELDS = (
+    ("claims", "claim", "revision"),
+    ("goals", "goal", "revision"),
+    ("decisions", "decision", "revision"),
+    ("plans", "plan", "revision"),
+    ("record_evidence", "record", "revision"),
+    ("chat_insights", "finding", "evidence_revision"),
+)
+_REVIEW_INPUT_FIELDS_LIST = tuple(field for field, _kind, _version in _REVIEW_INPUT_FIELDS)
+
+
+def _snapshot_has_inputs(snapshot: dict) -> bool:
+    return any(snapshot.get(field) for field in _REVIEW_INPUT_FIELDS_LIST)
+
+
+async def _register_review_edges(db: AsyncSession, owner: str, row: PersonalReview) -> int:
+    """K26: register exact input edges for one immutable review version."""
+    from app.services import personal_dependency as dependency
+
+    snapshot = row.input_snapshot or {}
+    registered = 0
+    for field, kind, version_key in _REVIEW_INPUT_FIELDS:
+        for item in snapshot.get(field) or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            version = str(item.get(version_key) or item.get("revision") or 1)
+            await dependency.register(
+                db, owner, kind, str(item["id"]), version,
+                "review", row.id, str(row.revision), "review_input",
+                provenance="derived",
+            )
+            registered += 1
+    return registered
+
+
+async def _review_dependencies_current(
+    db: AsyncSession, owner: str, review: ReviewRead,
+) -> bool:
+    from app.models.personal_dependency import PersonalDependency
+
+    rows = list(await db.scalars(
+        select(PersonalDependency).where(
+            PersonalDependency.owner_id == owner,
+            PersonalDependency.child_kind == "review",
+            PersonalDependency.child_id == review.id,
+            PersonalDependency.child_version == str(review.revision),
+        )
+    ))
+    if any(row.state != "active" for row in rows):
+        return False
+    if _snapshot_has_inputs(review.input_snapshot) and not rows:
+        return False
+    return True
 
 
 def _review_view(row: PersonalReview) -> ReviewRead:
@@ -449,6 +529,8 @@ async def create_review(db: AsyncSession, user_id: str, data: ReviewInput):
     )
     db.add(row)
     await db.flush()
+    await _register_review_edges(db, user_id, row)
+    await db.flush()
     return _review_view(row)
 
 
@@ -510,6 +592,8 @@ async def revise_review(db: AsyncSession, user_id: str, review_id: str, data: Re
     )
     db.add(row)
     await db.flush()
+    await _register_review_edges(db, user_id, row)
+    await db.flush()
     return _review_view(row)
 
 
@@ -558,7 +642,18 @@ async def review_freshness(db: AsyncSession, user_id: str, review_id: str) -> di
             for identifier, item in older.items()
         ):
             changed.append(field)
-    return {"stale": bool(changed), "changed": changed}
+    meta = previous.get("snapshot_meta") or {}
+    deps_ok = (
+        meta.get("contract") == SOURCE_CONTRACT
+        and await _review_dependencies_current(db, user_id, review)
+    )
+    if not deps_ok:
+        changed.append("sources")
+    return {
+        "stale": bool(changed), "changed": changed,
+        "source_contract": meta.get("contract"),
+        "dependencies_current": deps_ok,
+    }
 
 
 def _artifact_view(row: PersonalArtifact) -> ArtifactRead:
@@ -577,6 +672,11 @@ def _artifact_view(row: PersonalArtifact) -> ArtifactRead:
 
 
 async def require_review_sources(db: AsyncSession, owner: str, review: ReviewRead) -> None:
+    meta = review.input_snapshot.get("snapshot_meta") or {}
+    if meta.get("contract") != SOURCE_CONTRACT:
+        raise ReflectionConflict("该复盘来源未核实（历史未知来源），请基于当前资料创建新版本")
+    if not await _review_dependencies_current(db, owner, review):
+        raise ReflectionConflict("该复盘的来源已变化，请生成新版本后再使用")
     pending = await source_review.pending_ids(db, owner)
     for kind in ("goal", "decision"):
         used = {item["id"] for item in review.input_snapshot.get(kind + "s", [])}
@@ -590,11 +690,11 @@ async def require_review_disclosure(db: AsyncSession, owner: str, review: Review
     复盘中的 findings/next_adjustment 可能来自已撤回用途的陈述；任何把复盘
     交给模型或重新生成产物的入口都先核对当前披露政策，而不是只在下载时检查。
     """
-    await require_review_sources(db, owner, review)
     try:
         await _require_exportable_claims(db, owner, _review_claim_ids(review.input_snapshot))
     except ReflectionConflict as exc:
         raise ReflectionConflict("该复盘含当前不可披露的陈述，请核对来源或重新生成") from exc
+    await require_review_sources(db, owner, review)
 
 
 async def _generate_content(
@@ -711,6 +811,11 @@ async def _generate_content(
             ]
         )
         source_refs = [item.id for item in goals] + [item.id for item in plans]
+        manifest["inputs"] = [
+            {"type": "goal", "id": item.id, "revision": item.revision} for item in goals
+        ] + [
+            {"type": "plan", "id": item.id, "revision": item.revision} for item in plans
+        ]
     elif artifact_type == "decision_memo":
         lines.append("## 决策备忘")
         if not decisions:
@@ -729,6 +834,10 @@ async def _generate_content(
                 if outcome.learning:
                     lines.append(f"  - 下次参考：{outcome.learning}")
         source_refs = [item.id for item in decisions]
+        manifest["inputs"] = [
+            {"type": "decision", "id": item.id, "revision": item.revision}
+            for item in decisions
+        ]
     elif artifact_type == "review_report":
         summary = snapshot.get("summary", {})
         recorded = (
@@ -848,6 +957,66 @@ async def preview_context_pack(
     }
 
 
+_ARTIFACT_INPUT_TYPES = {
+    "claim", "claims", "goal", "goals", "decision", "decisions", "plan", "plans",
+    "review", "record", "records", "career", "ledger", "capacity", "finding", "chat_insight",
+}
+
+
+async def _register_artifact_edges(
+    db: AsyncSession, owner: str, artifact_id: str, version: int, manifest: dict,
+) -> int:
+    """K26: exact input -> artifact-version edges (never inferred from IDs)."""
+    from app.services import personal_dependency as dependency
+
+    registered = 0
+    seen: set[tuple] = set()
+    candidates = list(manifest.get("inputs") or [])
+    review_id = manifest.get("review_id")
+    if review_id:
+        candidates.append({
+            "type": "review", "id": review_id,
+            "revision": manifest.get("review_revision"),
+        })
+    for item in candidates:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        kind = str(item.get("type") or "unknown")
+        if kind.endswith("s"):
+            kind = kind[:-1]
+        if kind not in _ARTIFACT_INPUT_TYPES:
+            continue
+        version_text = str(item.get("revision") or item.get("entity_revision") or "1")
+        key = (kind, str(item["id"]), version_text)
+        if key in seen:
+            continue
+        seen.add(key)
+        await dependency.register(
+            db, owner, kind, key[1], version_text,
+            "artifact", artifact_id, str(version), "artifact_input",
+            provenance="derived",
+        )
+        registered += 1
+    return registered
+
+
+async def _artifact_edges_current(
+    db: AsyncSession, owner: str, artifact_id: str, version: int,
+) -> tuple[bool, bool]:
+    """Return (has_edges, all_active)."""
+    from app.models.personal_dependency import PersonalDependency
+
+    rows = list(await db.scalars(
+        select(PersonalDependency).where(
+            PersonalDependency.owner_id == owner,
+            PersonalDependency.child_kind == "artifact",
+            PersonalDependency.child_id == artifact_id,
+            PersonalDependency.child_version == str(version),
+        )
+    ))
+    return bool(rows), all(row.state == "active" for row in rows)
+
+
 async def generate_artifact(
     db: AsyncSession,
     user_id: str,
@@ -887,6 +1056,15 @@ async def generate_artifact(
                 f"- {item}" for item in model_notes.observations + model_notes.next_steps
             )
             manifest["model_assisted"] = True
+            manifest["model_inference"] = {
+                "field": "model_notes", "confirmed": False,
+                "enters_formal_knowledge": False,
+                "kind": "model_inference",
+                "note": "模型观察与建议仅为待核对产物内容，不自动写入个人知识",
+            }
+    manifest["source_contract"] = SOURCE_CONTRACT
+    manifest["source_provenance"] = "deterministic_snapshot"
+    manifest["source_layers"] = dict(SNAPSHOT_LAYERS)
     row = PersonalArtifact(
         version_id=str(uuid4()),
         id=str(data.request_key),
@@ -902,6 +1080,8 @@ async def generate_artifact(
         created_at=_now(),
     )
     db.add(row)
+    await db.flush()
+    await _register_artifact_edges(db, user_id, row.id, 1, manifest)
     await db.flush()
     return _artifact_view(row)
 
@@ -1033,6 +1213,15 @@ async def create_analysis_artifact(
             kind: sum(1 for item in typed if item["type"] == kind)
             for kind in {item["type"] for item in typed}
         },
+        "source_contract": SOURCE_CONTRACT,
+        "source_provenance": "model_assisted_analysis",
+        "model_inference": {
+            "field": "content.structured",
+            "confirmed": False,
+            "enters_formal_knowledge": False,
+            "kind": "model_inference",
+            "note": "模型生成的观察、假设和建议仅为待核对产物内容，不自动写入个人知识",
+        },
     }
     row = PersonalArtifact(
         version_id=str(uuid4()),
@@ -1050,6 +1239,8 @@ async def create_analysis_artifact(
     )
     db.add(row)
     await db.flush()
+    await _register_artifact_edges(db, user_id, row.id, 1, manifest)
+    await db.flush()
     return _artifact_view(row)
 
 
@@ -1066,6 +1257,14 @@ async def edit_artifact(db: AsyncSession, user_id: str, artifact_id: str, data: 
     )
     if current is None:
         raise LookupError("找不到该产物")
+    manifest = dict(current.input_manifest or {})
+    has_edges, edges_active = await _artifact_edges_current(
+        db, user_id, artifact_id, current.version,
+    )
+    if has_edges and not edges_active:
+        manifest["lineage_invalidated"] = True
+    manifest["edited_from_version"] = current.version
+    manifest["edited_by_user"] = True
     row = PersonalArtifact(
         version_id=str(uuid4()),
         id=artifact_id,
@@ -1074,7 +1273,7 @@ async def edit_artifact(db: AsyncSession, user_id: str, artifact_id: str, data: 
         title=data.title or current.title,
         version=current.version + 1,
         content=dict(data.content),
-        input_manifest=dict(current.input_manifest),
+        input_manifest=manifest,
         source_refs=list(current.source_refs),
         privacy_scope=current.privacy_scope,
         status="confirmed",
@@ -1082,6 +1281,13 @@ async def edit_artifact(db: AsyncSession, user_id: str, artifact_id: str, data: 
     )
     db.add(row)
     await db.flush()
+    if manifest.get("source_contract") == SOURCE_CONTRACT and not manifest.get(
+        "lineage_invalidated"
+    ):
+        await _register_artifact_edges(
+            db, user_id, row.id, row.version, manifest,
+        )
+        await db.flush()
     return _artifact_view(row)
 
 
@@ -1169,9 +1375,24 @@ async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> Non
     recursively (review -> claims/goals/decisions/records), not only direct IDs.
     Legacy source references are checked when their entity type can be resolved.
     """
+    manifest = artifact.input_manifest or {}
+    if manifest.get("source_contract") != SOURCE_CONTRACT:
+        raise ReflectionConflict(
+            "该历史产物来源未核实（来源不明），不能仅凭标识列表判断有效；请基于当前资料重新生成"
+        )
+    if manifest.get("lineage_invalidated"):
+        raise ReflectionConflict("该产物基于已失效的来源版本，请基于当前资料重新生成")
+    has_edges, edges_active = await _artifact_edges_current(
+        db, user_id, artifact.id, artifact.version,
+    )
+    has_inputs = _snapshot_has_inputs(manifest) or bool(manifest.get("review_id")) or bool(
+        artifact.source_refs
+    )
+    if has_inputs and (not has_edges or not edges_active):
+        raise ReflectionConflict("该产物引用的来源已变化或依赖缺失，请重新生成")
     inputs = [
         item
-        for item in artifact.input_manifest.get("inputs", [])
+        for item in manifest.get("inputs", [])
         if isinstance(item, dict) and "id" in item
     ]
     typed: dict[str, set[str]] = {}

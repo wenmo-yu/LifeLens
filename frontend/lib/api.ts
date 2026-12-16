@@ -534,6 +534,7 @@ async function scopedFetch(path: string, init: RequestInit = {}) {
   scope.throwIfAborted();
   const response = await fetch(base + path, {
     ...init, headers, signal: init.signal ? AbortSignal.any([scope, init.signal]) : scope,
+    cache: "no-store",
     ...(server || localToken ? { redirect: "error", credentials: "omit" } : {}),
   });
   scope.throwIfAborted();
@@ -1021,6 +1022,7 @@ async function upload<T>(path: string, form: FormData, headers?: Record<string, 
     method: "POST",
     headers,
     body: form,
+    cache: "no-store",
   });
   if (!response.ok) throw await responseError(response);
   return response.json() as Promise<T>;
@@ -2220,22 +2222,33 @@ export function activateCareerLearningToWeek(input: {
 }
 export type InterviewQuestion = {
   id: string; prompt: string; answer: string | null; skipped: boolean;
-  answered_at: string | null;
+  answered_at: string | null; status?: string; origin?: string;
+  answer_revision?: number | null; finding_id?: string | null;
+  binding?: Record<string, unknown>; state_history?: Record<string, unknown>[];
 };
 export type PersonalInterview = {
   id: string; topic: string; status: string; revision: number;
   questions: InterviewQuestion[]; answered_count: number; skipped_count: number;
   remaining_count: number; created_at: string; updated_at: string;
+  question_contract?: string;
 };
 export function listInterviews(signal?: AbortSignal) {
   return request<PersonalInterview[]>("/personal/interviews", { signal });
 }
 export function createInterview(input: {
-  request_key: string; topic: string; questions: string[];
+  request_key: string; topic: string; questions: string[]; candidate_ids?: string[];
 }) {
   return request<PersonalInterview>("/personal/interviews", {
     method: "POST", body: JSON.stringify(input),
   });
+}
+export function withdrawInterviewQuestion(
+  id: string, questionId: string, revision: number,
+) {
+  return request<PersonalInterview>(
+    `/personal/interviews/${id}/questions/${encodeURIComponent(questionId)}?revision=${revision}`,
+    { method: "DELETE" },
+  );
 }
 export function answerInterview(
   id: string,

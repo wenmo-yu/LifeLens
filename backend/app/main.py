@@ -99,6 +99,16 @@ def create_app() -> FastAPI:
             headers = SUBMISSION_REJECTED
         return JSONResponse(status_code=422, content={"detail": errors}, headers=headers)
 
+    @application.middleware("http")
+    async def no_store_api_responses(request: Request, call_next):
+        # K29: personal data must never be stored in browser/proxy caches,
+        # including legacy CareerLens routes that predate PrivateJSONResponse.
+        response = await call_next(request)
+        if request.url.path.startswith(settings.api_prefix + "/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+            response.headers.setdefault("Pragma", "no-cache")
+        return response
+
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,

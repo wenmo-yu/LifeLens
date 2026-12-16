@@ -277,3 +277,83 @@ async def recommend(
         },
         "note": "本地确定性召回，仍须用户编辑并显式授权才能外发。",
     }
+
+
+# ---------------------------------------------------------------------------
+# K29: unified home for the deterministic balanced context (old facade
+# ``intelligence_assistant`` only delegates here). Reads confirmed Claims
+# through the single profile Gate; no duplicate authority is introduced.
+# ---------------------------------------------------------------------------
+BALANCED_PIPELINE = "assistant-balanced-context-1"
+
+
+def _balanced_statement(value: dict) -> str:
+    text = value.get("text")
+    return text if isinstance(text, str) else ""
+
+
+async def balanced_context(
+    db, owner: str, *, claim_ids: list[str], purpose: str = "self",
+) -> dict:
+    """在选中范围内按主题构造去重的支持/反例平衡视图。"""
+    from collections import defaultdict
+
+    from app.services import personal_profile as profile
+
+    claims = []
+    for identifier in dict.fromkeys(claim_ids):
+        try:
+            claims.extend(await profile.selected_claims(db, owner, [identifier], purpose, None))
+        except LookupError:
+            continue
+    grouped: dict[str, list] = defaultdict(list)
+    for item in claims:
+        if profile.allows_purpose(item, purpose):
+            grouped[item.subject_key].append(item)
+
+    topics = []
+    for key in sorted(grouped):
+        rows = grouped[key]
+        support_by_text: dict[str, dict] = {}
+        for item in rows:
+            text = _balanced_statement(item.value)
+            if not text:
+                continue
+            entry = support_by_text.setdefault(text, {
+                "claim_id": item.id,
+                "revision": item.revision,
+                "statement": text,
+                "source_refs": [],
+                "valid_from": item.valid_from.isoformat() if item.valid_from else None,
+            })
+            for ref in item.source_refs or []:
+                if ref not in entry["source_refs"]:
+                    entry["source_refs"].append(ref)
+        text_by_id = {item.id: _balanced_statement(item.value) for item in rows}
+        superseded_ids = {
+            item.supersedes_id for item in rows
+            if item.supersedes_id and item.supersedes_id in text_by_id
+        }
+        counter: dict[str, dict] = {}
+        for item in rows:
+            text = text_by_id[item.id]
+            if not text:
+                continue
+            if item.id in superseded_ids or item.valid_to is not None:
+                counter.setdefault(text, {
+                    "claim_id": item.id, "revision": item.revision, "statement": text,
+                    "source_refs": list(item.source_refs or []),
+                })
+        topics.append({
+            "topic_key": key,
+            "support_statements": [support_by_text[text] for text in support_by_text],
+            "counter_statements": [counter[text] for text in counter],
+        })
+    return {
+        "level": "local_aggregation",
+        "pipeline": BALANCED_PIPELINE,
+        "is_semantic_synthesis": False,
+        "purpose": purpose,
+        "note": "已选陈述的去重平衡视图；反例与支持分离，不代表语义综合。",
+        "topics": topics,
+    }

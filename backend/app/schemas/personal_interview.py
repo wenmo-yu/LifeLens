@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 InterviewStatus = Literal["active", "paused", "completed"]
+QuestionStatus = Literal["open", "answered", "skipped", "superseded", "withdrawn"]
 
 _QuestionText = Annotated[str, Field(min_length=1, max_length=500)]
 
@@ -19,6 +20,11 @@ class InterviewInput(_Strict):
     request_key: UUID
     topic: str = Field(min_length=1, max_length=200)
     questions: list[_QuestionText] = Field(min_length=1, max_length=20)
+    # K26: optional ids of current interview question candidates returned by
+    # GET /personal/intelligence/interview/questions. The server re-resolves
+    # each id against the current unified Finding authority and copies the
+    # binding itself; client-provided binding metadata is never trusted.
+    candidate_ids: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator("questions")
     @classmethod
@@ -52,6 +58,13 @@ class InterviewQuestionRead(BaseModel):
     answer: str | None = None
     skipped: bool = False
     answered_at: datetime | None = None
+    # K26 question state / binding / answer version (additive fields).
+    status: str = "open"
+    origin: str = "user"
+    answer_revision: int | None = None
+    finding_id: str | None = None
+    binding: dict = Field(default_factory=dict)
+    state_history: list[dict] = Field(default_factory=list)
 
 
 class InterviewRead(BaseModel):
@@ -65,3 +78,4 @@ class InterviewRead(BaseModel):
     remaining_count: int
     created_at: datetime
     updated_at: datetime
+    question_contract: str = "k26-interview-v1"
