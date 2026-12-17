@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节，PR #36 全链路复核 R01/R05/R07/R08 整改见第二 M 节，R03/R04 计划权威整改见第二 N 节，R06/R10/R11 擦除血缘整改见第二 O 节，R13/R14 复盘周期与列表/Unicode 整改见第二 P 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节，PR #36 全链路复核 R01/R05/R07/R08 整改见第二 M 节，R03/R04 计划权威整改见第二 N 节，R06/R10/R11 擦除血缘整改见第二 O 节，R13/R14 复盘周期与列表/Unicode 整改见第二 P 节，R12 建议回执证明整改见第二 Q 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -142,6 +142,12 @@
 | R13/K26 | 已修复并回归（指定复盘按周期隔离，导出逐层披露校验） | `reflection_loop.change_summary` 在 `review_id` 存在时先读取该复盘并以其 `period_start`/`period_end` 为边界：`actual_logs` 只保留该周窗口的真实投入，`cognition_changes` 只保留 `changed_at` 落在该周期的认知变化，全局近期变化不再冒充复盘输入；`purpose=export` 对返回的所有复盘（包括无反馈的复盘）逐一执行 `require_review_disclosure`。新增 `test_round20_review_period_listing.py` 双周反例，验证指定 A 周不会混入 B 周日志与认知。 |
 | R14/K15/K24/K25 | 已修复并回归（分页/等级/反例结构化/Unicode 跨度） | `synthesis.synthesize_page` 在 SQL 层只查询当前 revision 且 `pipeline_version` 属于 `PIPELINE`/`LOCAL_PIPELINE` 的 Finding，先算真实 `total` 再分页，`next_offset` 按总量判定；列表 `level` 由已存版本的 `category`/`modality` 派生，不再硬编码 `observation`。`_apply_evidence_caveats` 改为接收快照全部 counter id，只有包含所有遗漏 counter ID 的 `已核对反例：` 结构化说明才算已解释，任意自由文本不再抵消降级。前端 `insights/page.tsx` 用 `Array.from(record.body).length` 计算 Python code-point 跨度，emoji/星文字符不再因 UTF-16 `.length` 触发 span 超长。新增综合列表分页/等级、反例结构化确认与前端 lint/18 单测/构建通过。 |
 
+## 二 Q、PR #36 全链路复核整改（R12 建议回执证明，本轮已闭合明确缺口）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| R12/K13/K14/K28 | 已修复并回归（服务端指纹与 revision 不再由客户端补全） | `action_drafts.verify_generation_receipt` 对声称来自服务端任务的回执要求任务有可核验的选材指纹：缺失即拒绝，不再静默跳过比较；服务端未产生 `suggestion_revision` 时，客户端提交的任意 revision 明确拒绝，返回的 `suggestion_revision` 只取服务端值并附 `revision_verified`。仍然拒绝快照外证据与指纹不一致回执。新增 `test_round21_receipt_proof.py`：已验证任务回执可用但 revision 为 None/`revision_verified=False`，客户端伪造 revision 被拒绝。保留边界：回执与最终采纳行动文本的逐字内容摘要绑定、阶段路线采纳的完整 provenance 仍需结合 R04 后续验收，不把本次修复表述为所有建议来源均已证明。 |
+
 ## 三、未完成（如实列出，未宣称闭合）
 
 | 编号 | 现状 | 原因 |
@@ -153,6 +159,6 @@
 
 ## 四、验证事实
 
-最新一轮改动后：后端 928 通过 / 13 跳过、覆盖率 84.20%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（R13/R14 无新增迁移）；前端 lint / 18 单测 / 生产构建通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
+最新一轮改动后：后端 929 通过 / 13 跳过、覆盖率 84.20%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（R12 无新增迁移）；前端 lint / 18 单测 / 生产构建通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。
