@@ -1000,6 +1000,13 @@ async def withdraw_source_claims(session: AsyncSession, user_id: str, source: st
     await forget_recoverable_source(session, user_id, "claim_ids", result["claim_ids"])
     # Downstream projections (advice/plan/review) must re-check for ALL touched.
     await withdraw_projections(session, user_id, result["claim_ids"])
+    # R06: a fragment-level source withdrawal can invalidate a plan field that
+    # cites the affected Claim; close that copy in the same transaction.
+    from app.services import personal_planning as planning
+
+    result["generated_text_redacted"] = await planning.erase_generated_text(
+        session, user_id, {"claim": result["claim_ids"]},
+    )
     await scope(session, user_id, PERSONAL_CLAIM_DELETION, bump=True)
     await scope(session, user_id, bump=True)
     return result

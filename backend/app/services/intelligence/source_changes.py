@@ -169,6 +169,13 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
     summary["claim_fragments_erased"] = (
         claim_erasure.get("fragments_erased", 0) if isinstance(claim_erasure, dict) else 0
     )
+    fields_reported = 0
+    if isinstance(claim_erasure, dict) and isinstance(
+        claim_erasure.get("generated_text_redacted"), dict
+    ):
+        fields_reported += int(
+            claim_erasure["generated_text_redacted"].get("fields_redacted") or 0
+        )
     summary["findings_invalidated"] = await _invalidate_grouped(
         db, change.owner, grouped, change.reason or "来源已撤回"
     )
@@ -195,15 +202,33 @@ async def propagate(db: AsyncSession, change: SourceChange) -> dict:
             affected_claims |= set(projected.get("claim_ids", ()))
             summary["claim_fragments_closed"] += projected.get("fragments_closed", 0)
             summary["claim_fragments_erased"] += projected.get("fragments_erased", 0)
+            if isinstance(projected.get("generated_text_redacted"), dict):
+                fields_reported += int(
+                    projected["generated_text_redacted"].get("fields_redacted") or 0
+                )
     await dependency.invalidate(
         db, change.owner, change.kind, change.source_id, change.reason or "来源已撤回"
     )
-    # K12: clear generated Goal/Plan/Decision text fields whose field-level
-    # provenance points at the erased source nodes; keep the skeleton.
+    # R06: a plan field can be derived from an intermediate Finding or Claim
+    # rather than the raw source node. Propagate the erased node closure, not
+    # just the caller's first-level refs.
     from app.services import personal_planning as planning
 
-    summary["generated_text_redacted"] = await planning.erase_generated_text(
-        db, change.owner, {kind: list(ids) for kind, ids in grouped.items()},
+    field_nodes = {kind: set(ids) for kind, ids in grouped.items()}
+    field_nodes.setdefault("finding", set()).update(affected_findings)
+    field_nodes.setdefault("claim", set()).update(affected_claims)
+    final_redaction = await planning.erase_generated_text(
+        db, change.owner, {kind: list(ids) for kind, ids in field_nodes.items() if ids},
+    )
+    summary["generated_text_redacted"] = {
+        **final_redaction,
+        "fields_redacted": fields_reported + final_redaction["fields_redacted"],
+    }
+    # R11: generated interview questions can quote the same erased source.
+    from app.services.intelligence import interview_policy
+
+    summary["interview_questions_redacted"] = await interview_policy.erase_generated_questions(
+        db, change.owner, field_nodes,
     )
     summary["model_ops_marked"] = await model.forget_source_for_change(
         db, change.owner, change.kind, change.source_id, list(change.refs)

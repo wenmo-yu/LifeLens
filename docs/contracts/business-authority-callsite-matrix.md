@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节，PR #36 全链路复核 R01/R05/R07/R08 整改见第二 M 节，R03/R04 计划权威整改见第二 N 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节，PR #36 全链路复核 R01/R05/R07/R08 整改见第二 M 节，R03/R04 计划权威整改见第二 N 节，R06/R10/R11 擦除血缘整改见第二 O 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -127,6 +127,14 @@
 | R03/K02/K22 | 已修复并回归（冻结认知与可变账本约束分离） | `personal_planning.PLAN_CONSTRAINT_KINDS` 明确 `capacity`/`ledger` 是可变排期约束；`_cognition_refs` 只把其余精确引用视为不可变认知权威。`inputs_current`、`activate`、`change_status(resume)` 只校验认知依赖边的 active 状态，容量/账本继续由 `_validate` 以当前 revision 做资源 CAS；激活与暂停仍合法地 bump ledger，不再注销自己的认知授权。`activate` 对 `authority_status=needs_review` 无条件 fail-closed；派生计划若只有 capacity/ledger 而无认知引用不能激活。`_commit_activation` 在保留 evidence/provenance/advice/evidence_version 的同时保留 `authority_status`/`authority_migration`，隔离标记不因激活被洗白。新增 `test_round18_plan_authority_split.py`：模型方案保存→激活→实际投入→暂停→恢复在账本连续 bump 后成功；认知边失效仍阻断恢复但不阻断暂停；隔离计划不能激活。 |
 | R04/K01/K02/K14/K27 | 已修复并回归（职业与阶段入口共用计划权威） | `adopt_career_learning` 纳入学习步骤前调用 `inputs_current`，隔离/失效来源不能借职业入口洗白；`activate_career_learning` 对已有计划先做同一 current-use 判定，全新计划不再写空 `input_revision_set={}`，而是显式 `manual_independent`/`evidence_version=1`/空 `evidence_refs`。`personal_model.adopt_stage_plan` 不再只写字段 provenance：按预览输入注册真实 goal/claim/decision/record/career 依赖边，写入 `evidence_refs`/`provenance`/`advice`，`generation_receipt` 只复用已 verified 的服务端回执，否则明确 `local_deterministic`，不伪造模型证明；生成行动文字继续绑定同一批来源。新增职业学习激活权威回归，计划/模型/行动草稿/迁移/字段 provenance 相关回归通过。 |
 
+## 二 O、PR #36 全链路复核整改（R06/R10/R11 擦除血缘，本轮已闭合本组）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| R06/K08–K12 | 已修复并回归（擦除按完整节点闭包传播） | `source_changes.propagate(erase)` 把原始 source 节点与被擦出的 `finding`/`claim` 中间节点合并为 `field_nodes`，再调用 `planning.erase_generated_text`；`personal_profile.withdraw_source_claims` 关闭片段时也调用同一字段擦除并把计数写回结果，再由 propagate 汇总，避免中间 Claim 删除留下生成计划文字。`personal_profile._withdraw_claims` 继续对 Claim 依赖边失效。新增 `test_round19_erasure_closure.py`：原始 record → Claim → Plan 字段在 one transaction 内清空，保留行动 id/分钟数；全量隐私与字段来源回归通过。 |
+| R10/K08–K11 | 已修复并回归（历史引用不误伤当前版本） | `findings.invalidate_sources` 先收集所有含 active 命中的 Finding 以清理**每个 revision**的死节点 citation，再只用 `FindingCitation.finding_revision == PersonalFinding.current_revision` 的命中决定当前状态/撤回/下游投影；v1 引 A、v2 引 B 时删 A 只使历史 citation invalidated 且 v2 保持 confirmed，删 B 才撤回当前版本。新增同文件反例。 |
+| R11/K12/K26 | 已修复并回归（生成问题正文随来源擦除） | `interview_policy.erase_generated_questions(db, owner, grouped)` 按 binding 的 `evidence_refs`/`finding_revisions` 精确匹配被擦节点，只清理 `origin=model` 或 `local_aggregation`/`model_derived` 生成问题的 `prompt`/`binding`，写 `prompt_erased` 与 `state_history.reason=source_erased` 并置 `superseded`；用户自写问题与已保存答案保留为独立来源。`source_changes.propagate(erase)` 调用该入口并汇总计数。新增生成问题/用户问题混合访谈反例。 |
+
 ## 三、未完成（如实列出，未宣称闭合）
 
 | 编号 | 现状 | 原因 |
@@ -138,6 +146,6 @@
 
 ## 四、验证事实
 
-最新一轮改动后：后端 922 通过 / 13 跳过、覆盖率 84.14%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（R03/R04 无新增迁移）；前端本轮未改动（上一轮 lint / 18 单测 / 构建通过）。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
+最新一轮改动后：后端 925 通过 / 13 跳过、覆盖率 84.17%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（R06/R10/R11 无新增迁移）；前端本轮未改动（上一轮 lint / 18 单测 / 构建通过）。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。
