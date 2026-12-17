@@ -648,8 +648,15 @@ def restore_snapshot(
     *,
     migration_rollback: bool = False,
     expected_target_fingerprint: str | None = None,
+    allow_epoch_rollback: bool = False,
 ) -> None:
-    """Restore a verified SQLite snapshot before supervised services start."""
+    """Restore a verified SQLite snapshot before supervised services start.
+
+    A newer target ``data`` epoch means irreversible business facts (privacy
+    erasure, account deletion, revocation) happened after the snapshot. Rolling
+    that epoch back is refused by default, also for ``migration_rollback``;
+    only an explicit maintenance caller may opt in.
+    """
     expected = verify(snapshot)
     if not expected["ok"]:
         raise BackupError("Cannot restore an invalid SQLite snapshot")
@@ -672,12 +679,21 @@ def restore_snapshot(
     # Let SQLite replace the pages using its own locking and WAL protocol.
     with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as source:
         source_meta = _read_backup_meta(source)
-        if target_exists and not migration_rollback:
+        snapshot_epoch = int(
+            source_meta.get("data_epoch") or _read_epoch(source) or 0
+        )
+        if target_exists:
             with closing(sqlite3.connect(database)) as probe:
-                if _disclosure_conflicts(source, probe):
-                    raise BackupError("快照会恢复旧的披露权限或丢失待复核状态")
-                if _billing_conflicts(source, probe):
-                    raise BackupError("快照会回滚已派发费用，禁止恢复")
+                target_epoch = _read_epoch(probe)
+                if target_epoch > snapshot_epoch and not allow_epoch_rollback:
+                    raise BackupError(
+                        "目标 data epoch 晚于快照：禁止回退已擦除或已变更的业务状态"
+                    )
+                if not migration_rollback:
+                    if _disclosure_conflicts(source, probe):
+                        raise BackupError("快照会恢复旧的披露权限或丢失待复核状态")
+                    if _billing_conflicts(source, probe):
+                        raise BackupError("快照会回滚已派发费用，禁止恢复")
         with closing(sqlite3.connect(database)) as destination:
             source.backup(destination)
             _revoke_snapshot_model_tasks(destination)
@@ -1076,7 +1092,7 @@ def preview_restore(snapshot: Path, target: Path | None = None) -> dict:
     if authorization_conflicts:
         reasons.append("快照会恢复已撤销的令牌、调度或授权")
     if data_epoch["rollback"]:
-        reasons.append("目标 data epoch 晚于快照（将保留当前墓碑与撤销状态）")
+        reasons.append("目标 data epoch 晚于快照（禁止回退恢复已擦除的业务状态）")
     return {
         "ok": not reasons,
         "detail": "preview ok" if not reasons else "；".join(reasons),
@@ -1133,6 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
             schema_bad
             or report.get("disclosure_conflicts")
             or report.get("billing_conflicts")
+            or (report.get("data_epoch") or {}).get("rollback")
             or (report.get("deleted_rows") and not args.allow_deleted)
             or (report.get("account_tombstones") and not args.allow_deleted)
             or (report.get("sensitive") and not args.allow_sensitive)

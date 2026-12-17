@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节，PR #36 全链路复核 R01/R05/R07/R08 整改见第二 M 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -111,6 +111,15 @@
 |---|---|---|
 | K12 边界（1） | 已修复并回归（TTL 不再依赖用户列举任务，独立草稿仍不按正文哈希误删） | `chat_archive.purge_expired_staged` 改为返回清理任务数并补充契约注释：只按 owner + 过期时间 + 非终态任务身份定位，清空 `StagedMessage.text`、任务置 `expired` 并写 body-free 错误说明，保留 receipt 元数据；新增 `purge_expired_staged_all(db)` 跨 owner 批量执行。所有暂存数据访问路径在读取/写入前调用：`create_import_job`（导入新草稿前）、`preview_import_selection`、`commit_import_selection`、`staged_page`、`cancel_import_job`、`export_archive`（避免导出已过期草稿正文），`job_page` 原有调用保留。`AgentScheduler.tick` 增加 60 秒节流的 `purge_expired_staged_all` 后台维护调用（失败仅记日志不影响调度），使长期运行且无人列举任务时 TTL 仍被强制；`last_staged_purge` 为调度器实例状态。`_forget_messages` 的 K03 语义不变：正式消息删除不得按相同正文哈希清除其他会话/任务的独立暂存草稿；本轮清理只针对已过期任务，不扩大删除范围。新增 `test_round16_staging_ttl.py` 2 项回归（不列举任务时 `staged_page`/`export_archive` 也清空过期正文并保留 receipt 元数据；调度器 tick 跨 owner 清理过期草稿而未过期草稿正文保留）。 |
 
+## 二 M、PR #36 全链路复核整改（R01/R05/R07/R08，本轮已闭合本组）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| R01/K12/K29/F8 | 已修复并回归（旧 epoch 恢复默认拒绝） | `runtime/backup.restore_snapshot` 在所有恢复路径（含 `migration_rollback`）先比较快照与目标 `data epoch`：目标较新且无显式 `allow_epoch_rollback=True` 时直接 `BackupError`，不允许用 `--allow-deleted`/`--allow-sensitive` 或只递增 epoch 绕过；`preview_restore` 明确标注禁止回退，`main()` CLI 把 epoch rollback 加入无条件阻断；空白目标库没有当前不可逆状态，仍不宣称全局防复活。新增 `test_round10_backup_tombstones.py` 反例：旧快照不能恢复已忘记聊天正文/已擦计划文字，迁移回滚也不能越权，目标库字节保持不变。 |
+| R05/K16/K24 | 已修复并回归（角色进入 wire 且双摘要绑定） | `intelligence/outbound.build_render_items` 成为预览、领取、派发前复核共用的唯一输入构造器，白名单保留 `role` 及 kind/source_id/version/span/subject/category/modality 等精确元数据；`render` 用同一批 items 生成 messages、`evidence_digest` 与 `outbound_digest`，角色不再只出现在可见视图而被 wire 丢弃。`worker._claim` 与 `before_dispatch` 从完整 typed ref 重新构造相同输入；`analysis.preview` 与 `synthesis` 预览同样改用共享构造器。分析/综合的 pipeline/prompt/schema 版本升至 `m1-extraction-3`、`synthesis-prompt-2`/`synthesis-schema-2`，旧授权不会沿用旧契约。新增 `test_round17_outbound_role_contract.py` 验证 counter/context 角色真实进入 provider messages，改角色会改变两个摘要，派发重渲染与预览摘要一致；相关流水线回归通过。 |
+| R07/K19/K20 | 已修复并回归（重试只有一套规则） | `analysis.job_control(..., "retry")` 直接委托 `job_retry`，不再用旧的 150–600 粗估把 `unknown` 当可重试；`job_retry` 只重排 `failed`/`insufficient_budget` 且限定 `authorized_revision == job.revision`，`unknown` 明确提示可能已产生费用并要求重新授权；旧 facade 同样经由统一端点。新增 `test_round17_retry_budget.py`：控制入口与 `job_retry` 同样拒绝 unknown，旧授权 revision 的 failed unit 不会被重新排队。 |
+| R08/K18–K20 | 已修复并回归（预算上界与迟到结算） | `tokens.output_upper_bound` 对非正 `budget_remaining`/`model_max` 返回 0，不再把 0/-1 过滤掉后继承模型上限；派发前 `StaleInput` 把 Attempt 取消、Unit 置 `needs_reauthorize` 并同步聚合父 Job 状态；迟到但真实的 provider usage 即使被 fence 拒绝仍结算为 `settled` 并记录实际输入/输出，仅释放自己持有的 lease，结果永不发布。更新 `test_intelligence_resilience.py` 期望并新增 0/负数预算回归，全量后端 918 通过。 |
+
 ## 三、未完成（如实列出，未宣称闭合）
 
 | 编号 | 现状 | 原因 |
@@ -122,6 +131,6 @@
 
 ## 四、验证事实
 
-最新一轮改动后：后端 912 通过 / 13 跳过、覆盖率 84.19%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（K12 字段级来源 nullable 加列迁移；本轮无新增迁移）；前端本轮未改动（上一轮 lint / 18 单测 / 构建通过）。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
+最新一轮改动后：后端 918 通过 / 13 跳过、覆盖率 84.16%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（PR #36 复核整改无新增迁移）；前端本轮未改动（上一轮 lint / 18 单测 / 构建通过）。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。

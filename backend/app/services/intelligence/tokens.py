@@ -45,9 +45,11 @@ def output_upper_bound(
     *, model_max: int, budget_remaining: int, requested: int | None = None,
 ) -> int:
     """Maximum output tokens we may grant: never beyond model or budget."""
-    caps = [value for value in (model_max, budget_remaining) if value > 0]
+    # A zero/negative remaining budget is not a missing cap: it must never be
+    # silently dropped and thereby inherit the model's full output ceiling.
+    if model_max <= 0 or budget_remaining <= 0:
+        return 0
+    caps = [model_max, budget_remaining]
     if requested is not None and requested > 0:
         caps.append(requested)
-    if not caps:
-        return 0
     return max(0, min(caps))

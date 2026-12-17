@@ -77,12 +77,14 @@ def test_data_epoch_is_reported_and_never_rolled_back(tmp_path):
     report = preview_restore(snapshot, database)
     assert report["data_epoch"] == {"snapshot": 2, "target": 5, "rollback": True}
 
-    restore_snapshot(database, snapshot)
+    with pytest.raises(BackupError, match="禁止回退已擦除"):
+        restore_snapshot(database, snapshot)
     with closing(sqlite3.connect(database)) as db:
         epochs = dict(db.execute("select kind, value from runtime_epochs").fetchall())
-        assert epochs["data"] >= 6
-        assert epochs["restore"] == 1
-        assert db.execute("select body from personal_records").fetchone()[0] == "snapshot body"
+        assert epochs["data"] == 5
+        assert "restore" not in epochs
+        # The older snapshot must not overwrite the newer body either.
+        assert db.execute("select body from personal_records").fetchone()[0] == "newer body"
 
 
 def test_deleted_tombstone_and_current_tokens_win_on_restore(tmp_path):
@@ -279,3 +281,74 @@ async def test_source_change_bumps_data_epoch(session_factory):
             refs=(f"record:{record.id}:1",), reason="记录已纠正",
         ))
         assert await read_epoch(db) == before + 1
+
+
+def test_old_epoch_restore_cannot_revive_forgotten_chat_or_redacted_plan(tmp_path):
+    """R01: an older snapshot must not bring back erased business text."""
+    database = _db(tmp_path / "erased.db")
+    with closing(sqlite3.connect(database)) as db:
+        db.execute(
+            "create table runtime_epochs (kind text primary key, value int, updated_at text)"
+        )
+        db.execute(
+            "insert into runtime_epochs values ('data', 1, ?)", (datetime.now(UTC).isoformat(),)
+        )
+        db.execute(
+            "create table chat_archive_messages (id text primary key, forgotten int, text text)"
+        )
+        db.execute(
+            "create table personal_plans (id text primary key, actions text)"
+        )
+        db.execute("insert into chat_archive_messages values ('m1', 0, 'synthetic private text')")
+        db.execute("insert into personal_plans values ('p1', 'synthetic private text')")
+        db.commit()
+    snapshot = backup(f"sqlite:///{database.as_posix()}", tmp_path / "backups")
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("update runtime_epochs set value = 2 where kind = 'data'")
+        db.execute("update chat_archive_messages set forgotten = 1, text = ''")
+        db.execute("update personal_plans set actions = 'redacted'")
+        db.commit()
+
+    report = preview_restore(snapshot, database)
+    assert report["data_epoch"]["rollback"] is True
+    assert report["ok"] is False
+    with pytest.raises(BackupError, match="禁止回退已擦除"):
+        restore_snapshot(database, snapshot)
+    # --allow-deleted / --allow-sensitive must not bypass the epoch fence.
+    assert main([
+        "--database-url", f"sqlite:///{database.as_posix()}",
+        "--restore", str(snapshot), "--allow-deleted", "--allow-sensitive",
+    ]) == 2
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute(
+            "select forgotten, text from chat_archive_messages where id = 'm1'"
+        ).fetchone() == (1, "")
+        plan = db.execute(
+            "select actions from personal_plans where id = 'p1'"
+        ).fetchone()
+        assert plan[0] == "redacted"
+        epochs = dict(db.execute("select kind, value from runtime_epochs").fetchall())
+        assert epochs["data"] == 2
+
+
+def test_migration_rollback_does_not_bypass_epoch_fence(tmp_path):
+    database = _db(tmp_path / "migration.db")
+    with closing(sqlite3.connect(database)) as db:
+        db.execute(
+            "create table runtime_epochs (kind text primary key, value int, updated_at text)"
+        )
+        db.execute(
+            "insert into runtime_epochs values ('data', 1, ?)", (datetime.now(UTC).isoformat(),)
+        )
+        db.execute("create table personal_records (id text primary key, body text)")
+        db.execute("insert into personal_records values ('r1', 'old body')")
+        db.commit()
+    snapshot = backup(f"sqlite:///{database.as_posix()}", tmp_path / "backups")
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("update runtime_epochs set value = 4 where kind = 'data'")
+        db.execute("update personal_records set body = 'new body'")
+        db.commit()
+    with pytest.raises(BackupError, match="禁止回退已擦除"):
+        restore_snapshot(database, snapshot, migration_rollback=True)
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("select body from personal_records").fetchone()[0] == "new body"

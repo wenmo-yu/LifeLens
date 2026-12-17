@@ -113,7 +113,10 @@ async def test_settle_rejects_result_when_source_deleted_in_flight(session_facto
             assert await _count(db, IntelligenceCoverage) == 0
             attempt = await db.get(IntelligenceAttempt, call["attempt_id"])
             assert attempt is not None
-            assert attempt.billing_state == "unknown"
+            # A late response cannot publish, but its real usage is still
+            # accounted for instead of being mislabelled as unknown.
+            assert attempt.billing_state == "settled"
+            assert attempt.actual_in == 10 and attempt.actual_out == 5
             assert attempt.dispatch_state == "stale"
             assert attempt.error_code == "fence_rejected"
     get_settings.cache_clear()
