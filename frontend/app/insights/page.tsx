@@ -544,7 +544,9 @@ function AnalysisTaskPanel() {
   const buildInput = async (): Promise<JobInput> => {
     const record = records.find((item) => item.id === selected);
     if (!record) throw new Error("请选择一条个人记录");
-    const end = record.body.length;
+    // Backend spans are Python code-point offsets; JS .length counts UTF-16
+    // units and overstates emoji/astral characters.
+    const end = Array.from(record.body).length;
     const ref: SourceRef = {
       kind: "record", source_id: record.id, source_version: String(record.revision),
       span_start: 0, span_end: end, span_hash: await sha256(record.body),

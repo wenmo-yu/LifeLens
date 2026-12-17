@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm.provider import ModelUnavailable, json_messages
@@ -144,6 +144,18 @@ def _adopted_independent(keys: list[str], ref_by_key: dict[str, dict]) -> bool:
 _COUNTER_OMITTED_LIMIT = "快照中包含反例或不同场景证据，本次结论未纳入这些证据。"
 _INSUFFICIENT_LIMIT = "证据不足或来源不独立，本次仅作为待核对假设。"
 _COUNTER_QUESTION = "快照中的反例或不同场景证据是否适用？在什么条件下结论成立？"
+_COUNTER_ACK_PREFIX = "已核对反例："
+
+
+def _counter_acknowledged(omitted: list[str], limitations: list[str]) -> bool:
+    """Only an explicit, id-bearing acknowledgement can explain omitted counters."""
+    if not omitted:
+        return True
+    return any(
+        str(text).startswith(_COUNTER_ACK_PREFIX)
+        and all(identifier in str(text) for identifier in omitted)
+        for text in limitations
+    )
 _INSUFFICIENT_QUESTION = "还需要哪些具体的独立经历或场景来核对这一假设？"
 
 
@@ -152,7 +164,7 @@ def _apply_evidence_caveats(
     level: str,
     adopted_independent: bool,
     support_count: int,
-    manifest_has_counter: bool,
+    counter_ids: list[str],
     adopted_counter: list[str],
     limitations: list[str],
     questions: list[str],
@@ -167,8 +179,9 @@ def _apply_evidence_caveats(
             limitations.append(_INSUFFICIENT_LIMIT)
         if _INSUFFICIENT_QUESTION not in questions:
             questions.append(_INSUFFICIENT_QUESTION)
-    acknowledged = bool(limitations) or bool(questions)
-    if manifest_has_counter and not adopted_counter and not acknowledged:
+    omitted = [identifier for identifier in counter_ids if identifier not in adopted_counter]
+    acknowledged = _counter_acknowledged(omitted, limitations)
+    if omitted and not acknowledged:
         level = "hypothesis"
         caveats.append("important_counter_omitted")
         limitations.append(_COUNTER_OMITTED_LIMIT)
@@ -419,7 +432,7 @@ def validate_model_output(output: dict, manifest: dict) -> dict:
         level=level,
         adopted_independent=_adopted_independent(support, ref_by_key),
         support_count=len(support),
-        manifest_has_counter=bool(manifest.get("counter")),
+        counter_ids=list(allowed_counter),
         adopted_counter=counter,
         limitations=limitations,
         questions=questions,
@@ -524,10 +537,19 @@ async def synthesize_model(
 async def synthesize_page(db: AsyncSession, owner: str, offset: int, limit: int) -> dict:
     """List local/model observations created by this service."""
 
+    current_versions = select(PersonalFindingVersion.finding_id).where(
+        PersonalFindingVersion.user_id == owner,
+        PersonalFindingVersion.known_to.is_(None),
+        PersonalFindingVersion.pipeline_version.in_((PIPELINE, LOCAL_PIPELINE)),
+    )
     query = select(PersonalFinding).where(
         PersonalFinding.user_id == owner,
         PersonalFinding.status != "withdrawn",
+        PersonalFinding.id.in_(current_versions),
     )
+    total = int(await db.scalar(
+        select(func.count()).select_from(query.subquery())
+    ) or 0)
     rows = (await db.scalars(
         query.order_by(PersonalFinding.updated_at.desc(), PersonalFinding.id)
         .offset(offset).limit(limit)
@@ -540,16 +562,21 @@ async def synthesize_page(db: AsyncSession, owner: str, offset: int, limit: int)
                 PersonalFindingVersion.revision == row.current_revision,
             )
         )
-        if version is None or version.pipeline_version not in (PIPELINE, LOCAL_PIPELINE):
+        if version is None:
             continue
+        level = (
+            "hypothesis"
+            if version.category == "hypothesis" or version.modality == "hypothesis"
+            else "observation"
+        )
         items.append({
             "id": row.id, "statement": version.statement, "status": row.status,
-            "level": "observation", "topic_id": version.topic_id,
+            "level": level, "topic_id": version.topic_id,
             "is_semantic_synthesis": version.pipeline_version == PIPELINE,
         })
     return {
-        "total": len(items),
-        "next_offset": offset + limit if len(items) == limit else None,
+        "total": total,
+        "next_offset": offset + limit if total > offset + limit else None,
         "items": items,
     }
 
@@ -1001,7 +1028,7 @@ async def publish_from_job(
         level=level,
         adopted_independent=independent,
         support_count=len(chosen_support),
-        manifest_has_counter=bool(counter_ids),
+        counter_ids=list(counter_ids),
         adopted_counter=chosen_counter,
         limitations=limitations,
         questions=questions,
