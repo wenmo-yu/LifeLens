@@ -1369,18 +1369,56 @@ async def adopt_stage_plan(
 
     stored_stage = await db.get(PersonalPlan, draft.id, populate_existing=True)
     stage_sources = text_provenance.sources_from_inputs(request.preview.inputs)
-    if stored_stage is not None and stage_sources:
-        stage_fields = {
-            f"actions.{action['id']}.{field}": text_provenance.field_entry(
-                stage_sources, origin="model_derived",
+    if stored_stage is not None:
+        from app.services import personal_dependency as dependency
+
+        edge_version = planning.evidence_version(stored_stage)
+        stage_refs: list[dict] = []
+        for source in stage_sources:
+            version = str(source.get("version") or "0")
+            await dependency.register(
+                db, actor.user_id, source["kind"], source["id"], version,
+                "plan", stored_stage.id, edge_version, "analysis_input",
             )
-            for action in stored_stage.actions
-            for field in ("title", "expected_outcome")
+            stage_refs.append({
+                "kind": source["kind"], "source_id": source["id"],
+                "source_version": version,
+            })
+        prior_authority = stored_stage.input_revision_set or {}
+        receipt = task.authorization.get("generation_receipt")
+        verified_receipt = receipt if (
+            isinstance(receipt, dict) and receipt.get("verified") is True
+        ) else None
+        stored_stage.input_revision_set = {
+            **prior_authority,
+            "evidence_refs": stage_refs,
+            "provenance": "derived" if stage_refs else prior_authority.get(
+                "provenance", "manual_independent",
+            ),
+            "evidence_version": edge_version,
+            "advice": {
+                "manifest_fingerprint": task.authorization.get("fingerprint") or task.fingerprint,
+                "statement": "阶段路线采纳为可编辑草稿",
+                "limitations": ["未来周容量未知，仅当前周经过程序校验"],
+                "pipeline": "stage-plan-adoption-1",
+                # F6: only an already verified server receipt may be reused.
+                "generation_receipt": verified_receipt,
+                "generation_source": "model_task" if verified_receipt else "local_deterministic",
+                "receipt_contract": RECEIPT_CONTRACT,
+            },
         }
-        if stage_fields:
-            await planning.set_generated_fields(
-                db, actor.user_id, "plan", stored_stage.id, stage_fields,
-            )
+        if stage_sources:
+            stage_fields = {
+                f"actions.{action['id']}.{field}": text_provenance.field_entry(
+                    stage_sources, origin="model_derived",
+                )
+                for action in stored_stage.actions
+                for field in ("title", "expected_outcome")
+            }
+            if stage_fields:
+                await planning.set_generated_fields(
+                    db, actor.user_id, "plan", stored_stage.id, stage_fields,
+                )
     saved_result["adopted_plan_id"] = draft.id
     artifact = await reflection.create_analysis_artifact(
         db, actor.user_id, request_key=task.id, artifact_type="stage_plan",

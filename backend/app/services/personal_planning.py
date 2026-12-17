@@ -61,6 +61,10 @@ ACTIVE_GOAL_STATUSES = {"draft", "active"}
 HISTORICAL_PLAN_STATUSES = {"paused", "cancelled", "superseded", "completed"}
 DECISION_OUTBOUND_UNAVAILABLE = "当前仅支持离线演示候选。你仍可手动记录决定。"
 PLAN_LOG_LIMIT = 500
+# Scheduling constraints are mutable business facts (week capacity and the
+# shared minute ledger). They are audited in the plan authority but are NOT
+# immutable cognition inputs: activation and progress legitimately bump them.
+PLAN_CONSTRAINT_KINDS = {"capacity", "ledger"}
 
 
 class PlanConflict(ValueError):
@@ -73,6 +77,14 @@ def _now() -> datetime:
 
 def _authority_of(plan: PersonalPlan) -> dict:
     return plan.input_revision_set or {}
+
+
+def _cognition_refs(evidence: list[dict] | None) -> list[dict]:
+    """Refs that constitute knowledge authority, excluding mutable scheduling."""
+    return [
+        ref for ref in (evidence or [])
+        if isinstance(ref, dict) and ref.get("kind") not in PLAN_CONSTRAINT_KINDS
+    ]
 
 
 def evidence_version(plan: PersonalPlan) -> str:
@@ -104,8 +116,10 @@ async def inputs_current(db, plan: PersonalPlan) -> bool:
         return False
     if prior.get("provenance") == "manual_independent":
         return True
-    evidence = prior.get("evidence_refs") or []
+    evidence = _cognition_refs(prior.get("evidence_refs"))
     if not evidence:
+        # A derived plan with no cognition inputs cannot be re-authorised by
+        # merely carrying mutable capacity/ledger refs.
         return prior.get("provenance") != "derived"
     from sqlalchemy import select
 
@@ -1637,7 +1651,10 @@ async def _commit_activation(db: AsyncSession, row: PersonalPlan, revisions: Pla
     # it is not a chance to forget why the draft was constrained.
     prior = row.input_revision_set or {}
     carried = dict(revisions.model_dump())
-    for key in ("evidence_refs", "provenance", "advice", "evidence_version"):
+    for key in (
+        "evidence_refs", "provenance", "advice", "evidence_version",
+        "authority_status", "authority_migration",
+    ):
         if key in prior:
             carried[key] = prior[key]
     row.input_revision_set = carried
@@ -1652,14 +1669,16 @@ async def activate(db: AsyncSession, user_id: str, data: PlanActivate) -> PlanRe
     if row.revision != data.revision:
         raise PlanConflict("计划已更新，请重新读取后再提交")
     inputs = row.input_revision_set or {}
-    evidence = inputs.get("evidence_refs") or []
+    evidence = _cognition_refs(inputs.get("evidence_refs"))
+    if inputs.get("authority_status") == "needs_review":
+        raise PlanConflict("该计划的来源尚未核实，不能激活；请重新生成新版本")
     if inputs.get("provenance") == "derived" and not evidence:
-        # D3: a plan declared as derived from advice but carrying no input
-        # dependencies is ungrounded; do not let an editing path launder it.
+        # D3: a plan declared as derived from advice but carrying no cognition
+        # input is ungrounded; mutable capacity/ledger refs do not count.
         raise PlanConflict("派生计划缺少认知依据，请重新从建议采纳")
     if evidence:
-        # One gate for first activation, edit and resume: both the registered
-        # edges and the referenced sources must still be current.
+        # One gate for first activation, edit and resume: only cognition edges
+        # are immutable authority. Ledger/capacity are re-validated by _validate.
         if not await inputs_current(db, row):
             raise PlanConflict("认知依据已失效，请重新核对后再激活")
         from app.services import personal_dependency as dependency
@@ -1697,7 +1716,9 @@ async def change_status(db: AsyncSession, user_id: str, data: PlanStatusInput) -
         # first activation apply. A paused plan whose evidence was invalidated
         # may not be revived just because the ledger still has capacity.
         inputs = row.input_revision_set or {}
-        evidence = inputs.get("evidence_refs") or []
+        evidence = _cognition_refs(inputs.get("evidence_refs"))
+        if inputs.get("authority_status") == "needs_review":
+            raise PlanConflict("该计划的来源尚未核实，不能恢复；请重新生成新版本")
         if inputs.get("provenance") == "derived" and not evidence:
             raise PlanConflict("派生计划缺少认知依据，请重新从建议采纳")
         inputs_ok = await inputs_current(db, row)
@@ -1887,6 +1908,8 @@ async def adopt_career_learning(
         raise LookupError("找不到该计划版本")
     if row.revision != data.revision or row.status == "active":
         raise PlanConflict("请在未激活的计划版本中纳入学习步骤")
+    if not await inputs_current(db, row):
+        raise PlanConflict("该计划的认知依据已失效，请重新核对后再纳入学习步骤")
     if data.goal_id not in row.goal_ids:
         raise PlanConflict("请先将该目标加入计划")
     action_id = str(uuid5(NAMESPACE_URL, f"lifelens:learning:{learning.id}"))
@@ -1998,6 +2021,8 @@ async def activate_career_learning(
             raise PlanConflict("计划已更新，请重新读取后再提交")
         if plan.status != "draft":
             raise PlanConflict("请选择未激活的计划版本")
+        if not await inputs_current(db, plan):
+            raise PlanConflict("该计划的认知依据已失效，请重新核对后再激活")
         if plan.week_start != data.week_start:
             raise PlanConflict("计划周窗口与学习步骤不一致")
         goal_ids = list(dict.fromkeys([*plan.goal_ids, data.goal_id]))
@@ -2055,7 +2080,11 @@ async def activate_career_learning(
             status="draft",
             goal_ids=[],
             actions=[],
-            input_revision_set={},
+            input_revision_set={
+                "provenance": "manual_independent",
+                "evidence_version": "1",
+                "evidence_refs": [],
+            },
             feasibility="feasible",
             created_at=_now(),
         )

@@ -1,6 +1,6 @@
 # 业务权威与调用点矩阵（收敛实施记录）
 
-基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节，PR #36 全链路复核 R01/R05/R07/R08 整改见第二 M 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
+基线：`baf6298`（PR #34 合并后），工作包 D 见第二 A 节，K12 派生副本擦除见第二 C 节，K01/F5 计划权威迁移见第二 D 节，K27/F9 owner 迁移状态门禁见第二 E 节，F8 备份恢复墓碑/epoch/授权保护见第二 F 节，F3 知识 provenance 分类迁移见第二 G 节，F6 旧 Advice 回执与 F7 旧授权审计退役见第二 H 节，K24 L3 综合独立性/发布前复核与 K25 本地召回池见第二 I 节，K26 访谈/反馈来源统一与 K29 账户清理/缓存/旧路由/桌面入口见第二 J 节，K12 目标/计划/决策生成文字字段级来源映射见第二 K 节，K12 导入暂存草稿 TTL 强制清理见第二 L 节，PR #36 全链路复核 R01/R05/R07/R08 整改见第二 M 节，R03/R04 计划权威整改见第二 N 节。本文件记录《全系统业务契约与最终收敛实施总规范》K01–K29 各项的处置状态与真实调用点，作为唯一收敛台账，不再另建规范。
 
 状态口径：**已修复并回归** = 代码改动 + 针对性/全量回归通过；**已核查保留** = 源码确认当前实现已满足，无需改动；**未完成** = 本轮未实施，按真实缺口如实列出，不宣称已闭合。
 
@@ -120,6 +120,13 @@
 | R07/K19/K20 | 已修复并回归（重试只有一套规则） | `analysis.job_control(..., "retry")` 直接委托 `job_retry`，不再用旧的 150–600 粗估把 `unknown` 当可重试；`job_retry` 只重排 `failed`/`insufficient_budget` 且限定 `authorized_revision == job.revision`，`unknown` 明确提示可能已产生费用并要求重新授权；旧 facade 同样经由统一端点。新增 `test_round17_retry_budget.py`：控制入口与 `job_retry` 同样拒绝 unknown，旧授权 revision 的 failed unit 不会被重新排队。 |
 | R08/K18–K20 | 已修复并回归（预算上界与迟到结算） | `tokens.output_upper_bound` 对非正 `budget_remaining`/`model_max` 返回 0，不再把 0/-1 过滤掉后继承模型上限；派发前 `StaleInput` 把 Attempt 取消、Unit 置 `needs_reauthorize` 并同步聚合父 Job 状态；迟到但真实的 provider usage 即使被 fence 拒绝仍结算为 `settled` 并记录实际输入/输出，仅释放自己持有的 lease，结果永不发布。更新 `test_intelligence_resilience.py` 期望并新增 0/负数预算回归，全量后端 918 通过。 |
 
+## 二 N、PR #36 全链路复核整改（R03/R04 计划权威，本轮已闭合本组）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| R03/K02/K22 | 已修复并回归（冻结认知与可变账本约束分离） | `personal_planning.PLAN_CONSTRAINT_KINDS` 明确 `capacity`/`ledger` 是可变排期约束；`_cognition_refs` 只把其余精确引用视为不可变认知权威。`inputs_current`、`activate`、`change_status(resume)` 只校验认知依赖边的 active 状态，容量/账本继续由 `_validate` 以当前 revision 做资源 CAS；激活与暂停仍合法地 bump ledger，不再注销自己的认知授权。`activate` 对 `authority_status=needs_review` 无条件 fail-closed；派生计划若只有 capacity/ledger 而无认知引用不能激活。`_commit_activation` 在保留 evidence/provenance/advice/evidence_version 的同时保留 `authority_status`/`authority_migration`，隔离标记不因激活被洗白。新增 `test_round18_plan_authority_split.py`：模型方案保存→激活→实际投入→暂停→恢复在账本连续 bump 后成功；认知边失效仍阻断恢复但不阻断暂停；隔离计划不能激活。 |
+| R04/K01/K02/K14/K27 | 已修复并回归（职业与阶段入口共用计划权威） | `adopt_career_learning` 纳入学习步骤前调用 `inputs_current`，隔离/失效来源不能借职业入口洗白；`activate_career_learning` 对已有计划先做同一 current-use 判定，全新计划不再写空 `input_revision_set={}`，而是显式 `manual_independent`/`evidence_version=1`/空 `evidence_refs`。`personal_model.adopt_stage_plan` 不再只写字段 provenance：按预览输入注册真实 goal/claim/decision/record/career 依赖边，写入 `evidence_refs`/`provenance`/`advice`，`generation_receipt` 只复用已 verified 的服务端回执，否则明确 `local_deterministic`，不伪造模型证明；生成行动文字继续绑定同一批来源。新增职业学习激活权威回归，计划/模型/行动草稿/迁移/字段 provenance 相关回归通过。 |
+
 ## 三、未完成（如实列出，未宣称闭合）
 
 | 编号 | 现状 | 原因 |
@@ -131,6 +138,6 @@
 
 ## 四、验证事实
 
-最新一轮改动后：后端 918 通过 / 13 跳过、覆盖率 84.16%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（PR #36 复核整改无新增迁移）；前端本轮未改动（上一轮 lint / 18 单测 / 构建通过）。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
+最新一轮改动后：后端 922 通过 / 13 跳过、覆盖率 84.14%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（R03/R04 无新增迁移）；前端本轮未改动（上一轮 lint / 18 单测 / 构建通过）。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。
