@@ -72,6 +72,37 @@ def redact(text: str) -> tuple[str, list[dict]]:
     return "".join(parts), mapping
 
 
+# Metadata that participates in the frozen evidence view. Preview, claim and
+# before_dispatch must all build the same items from the same typed refs; role
+# is part of the wire payload so a counter example cannot silently become
+# support between authorisation and sending.
+RENDER_REF_FIELDS = (
+    "kind", "source_id", "source_version", "span_start", "span_end",
+    "subject", "category", "modality", "role",
+)
+
+
+def build_render_items(refs: list[dict]) -> list[dict]:
+    """Canonical wire items for one frozen evidence view (single builder)."""
+    items: list[dict] = []
+    for index, ref in enumerate(refs):
+        identifier = str(ref.get("input_id") or ref.get("id") or index)
+        item: dict = {
+            "input_id": identifier,
+            "id": identifier,
+            "role": str(ref.get("role") or "support"),
+            "text": str(ref.get("text") or ""),
+        }
+        for field in RENDER_REF_FIELDS:
+            if field == "role":
+                continue
+            value = ref.get(field)
+            if value is not None:
+                item[field] = value
+        items.append(item)
+    return items
+
+
 def _canonical(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
@@ -106,23 +137,17 @@ def render(
     frozen contract and ``redaction_map`` lets a reviewer verify masking without
     revealing the original.
     """
-    items: list[dict] = []
-    evidence: list[dict] = []
+    items = build_render_items(refs)
     mapping: dict[str, list[dict]] = {}
-    for ref in refs:
-        identifier = str(ref.get("input_id") or ref.get("id") or "")
-        text = str(ref.get("text") or "")
+    for item in items:
+        identifier = str(item["input_id"])
         if redaction_policy == REDACTION_POLICY:
-            shown, spans = redact(text)
+            shown, spans = redact(str(item["text"]))
         else:
-            shown, spans = text, []
+            shown, spans = str(item["text"]), []
         mapping[identifier] = spans
-        items.append({"input_id": identifier, "id": identifier, "text": shown})
-        evidence.append({
-            "input_id": identifier,
-            "role": str(ref.get("role") or "support"),
-            "text": shown,
-        })
+        item["text"] = shown
+    evidence = [dict(item) for item in items]
     messages = json_messages(system_prompt, _canonical(items), schema)
     contract = {
         "operation": operation,

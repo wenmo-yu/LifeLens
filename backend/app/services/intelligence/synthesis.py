@@ -560,9 +560,9 @@ async def synthesize_page(db: AsyncSession, owner: str, offset: int, limit: int)
 # that carries the same Manifest/Grant/fence/budget as extraction.
 # ---------------------------------------------------------------------------
 
-SYNTH_PIPELINE = "m1-extraction-2"  # reuse ledger policy version for the gate
-SYNTH_PROMPT_VERSION = "synthesis-prompt-1"
-SYNTH_SCHEMA_VERSION = "synthesis-schema-1"
+SYNTH_PIPELINE = "m1-extraction-3"  # reuse ledger policy version for the gate
+SYNTH_PROMPT_VERSION = "synthesis-prompt-2"
+SYNTH_SCHEMA_VERSION = "synthesis-schema-2"
 SYNTH_REDACTION = "alias-redact-1"
 SYNTH_BUDGET_DEFAULT = 4000
 SYNTH_JOB_TTL = timedelta(minutes=10)
@@ -616,10 +616,7 @@ async def frozen_payload_view(
         text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
         # render() applies the redaction policy; pass the exact authorised span
         # so the preview digest equals the worker's dispatch-time digest.
-        items.append({
-            "input_id": ref["input_id"], "id": ref["input_id"], "text": text,
-            "role": ref.get("role"),
-        })
+        items.extend(outbound.build_render_items([{**ref, "text": text}]))
     handler = operations.spec(operations.SYNTHESIS_OPERATION)
     base = outbound.render(
         handler.system_prompt, items, schema=handler.schema,

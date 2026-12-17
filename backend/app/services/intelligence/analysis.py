@@ -28,9 +28,9 @@ from app.services.intelligence import fingerprints as fp
 from app.services.intelligence import operations, source_refs, tokens
 from app.services.intelligence import segment as segmenter
 
-PIPELINE_VERSION = "m1-extraction-2"
-PROMPT_VERSION = "m1-extract-prompt-2"
-SCHEMA_VERSION = "m1-extract-schema-2"
+PIPELINE_VERSION = "m1-extraction-3"
+PROMPT_VERSION = "m1-extract-prompt-3"
+SCHEMA_VERSION = "m1-extract-schema-3"
 REDACTION_POLICY = "m1-alias-redact-1"
 JOB_TTL = timedelta(minutes=10)
 DEFAULT_BUDGET = 4000
@@ -174,14 +174,9 @@ async def preview(
         ]
     whole_view = outbound.render(
         spec.system_prompt,
-        [
-            {
-                "input_id": ref["input_id"],
-                "role": ref.get("role"),
-                "text": span_text[ref["input_id"]],
-            }
-            for ref in verified
-        ],
+        outbound.build_render_items([
+            {**ref, "text": span_text[ref["input_id"]]} for ref in verified
+        ]),
         schema=spec.schema,
         redaction_policy=outbound.REDACTION_POLICY,
     )
@@ -202,14 +197,14 @@ async def preview(
     # fixed 150-600 guess (D3).
     prepared: list[dict] = []
     for segment in segments:
-        items = [
+        items = outbound.build_render_items([
             {
+                **ref,
                 "input_id": str(ref.get("input_id") or ""),
-                "role": ref.get("role"),
                 "text": span_text.get(str(ref.get("input_id") or ""), ""),
             }
             for ref in segment["refs"]
-        ]
+        ])
         input_upper = prompt_overhead + sum(
             tokens.estimate_text_tokens(item["text"]) for item in items
         ) + tokens.MESSAGE_OVERHEAD * len(items)
@@ -708,8 +703,10 @@ async def job_control(
         "resume": {"paused"},
         "cancel": {"queued", "running", "paused"},
         "reauthorize": {"expired", "authorization_changed", "needs_reauthorize", "paused"},
-        "retry": {"completed_with_exceptions", "partial_failed", "failed"},
     }
+    if action == "retry":
+        # One retry authority for the canonical API and the legacy facade.
+        return await job_retry(db, owner, job_id)
     if action not in transitions or job.execution_state not in transitions[action]:
         raise AnalysisError("该状态不允许此操作")
     if action in ("resume", "reauthorize", "retry"):
@@ -872,6 +869,7 @@ async def job_retry(db: AsyncSession, owner: str, job_id: str) -> dict:
         update(IntelligenceUnit)
         .where(
             IntelligenceUnit.job_id == job.id,
+            IntelligenceUnit.authorized_revision == job.revision,
             IntelligenceUnit.status.in_(("failed", "insufficient_budget")),
         )
         .values(status="queued", lease_id=None, lease_until=None, fence="")
@@ -880,6 +878,7 @@ async def job_retry(db: AsyncSession, owner: str, job_id: str) -> dict:
         unknown = await db.scalar(
             select(func.count()).where(
                 IntelligenceUnit.job_id == job.id,
+                IntelligenceUnit.authorized_revision == job.revision,
                 IntelligenceUnit.status == "unknown",
             )
         ) or 0

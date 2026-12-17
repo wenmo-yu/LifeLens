@@ -351,12 +351,15 @@ async def _claim(db: AsyncSession) -> dict | None:
             resolved = await refs.resolve(db, unit.user_id, ref, require_current=True)
             text = resolved["text"][resolved["span_start"]:resolved["span_end"]]
             input_id = str(ref.get("input_id") or index)
+            # Keep every typed ref field: the shared renderer binds role,
+            # span and source identity into both digests and the wire payload.
             payload_items.append({
+                **ref,
                 "input_id": input_id,
                 # ``id`` is the legacy producer's alias; it addresses the same
                 # authorised input and grants no additional scope.
                 "id": input_id,
-                "role": ref.get("role"),
+                "role": ref.get("role") or "support",
                 "text": text,
             })
     except (refs.RefError, ValueError, KeyError, TypeError):
@@ -454,7 +457,9 @@ async def process_one(factory) -> bool:
                 for index, ref in enumerate(call["refs"]):
                     resolved = await refs.resolve(db, call["owner"], ref, require_current=True)
                     live_items.append({
+                        **ref,
                         "input_id": str(ref.get("input_id") or index),
+                        "role": ref.get("role") or "support",
                         "text": resolved["text"][resolved["span_start"]:resolved["span_end"]],
                     })
             except (refs.RefError, ValueError, KeyError, TypeError) as exc:
@@ -490,12 +495,15 @@ async def process_one(factory) -> bool:
         async with factory.begin() as db:
             attempt = await db.get(IntelligenceAttempt, call["attempt_id"], populate_existing=True)
             unit = await db.get(IntelligenceUnit, call["unit_id"], populate_existing=True)
+            job = await db.get(IntelligenceJob, call["job_id"], populate_existing=True)
             if attempt is not None:
                 attempt.billing_state, attempt.dispatch_state = "cancelled", "cancelled"
                 attempt.error_code, attempt.finished_at = "authorization_revoked", _now()
             if unit is not None and unit.lease_id == call["lease"]:
                 unit.status = "needs_reauthorize"
                 unit.lease_id, unit.lease_until = None, None
+            if job is not None:
+                await _refresh_job_state(db, job)
         return False
     except ModelUnavailable as exc:
         error = "模型没有返回可核对结果"
@@ -571,12 +579,22 @@ async def _settle(
     except StaleInput:
         stale = True
     if stale:
-        # The call was already sent: its fee is unknown, never silently freed.
-        attempt.billing_state = "unknown"
+        # The call was already sent: a late response still settles whatever
+        # usage the provider reported, but can never publish its result.
+        incoming, outgoing = usage.get("input_tokens"), usage.get("output_tokens")
+        if isinstance(incoming, int) and isinstance(outgoing, int) and min(incoming, outgoing) >= 0:
+            attempt.actual_in, attempt.actual_out = incoming, outgoing
+            attempt.reserved_tokens = incoming + outgoing
+            attempt.billing_state = "settled"
+        else:
+            attempt.billing_state = "unknown"
         attempt.dispatch_state = "stale"
         attempt.error_code = "fence_rejected"
         attempt.finished_at = _now()
+        if unit.lease_id == call["lease"]:
+            unit.lease_id, unit.lease_until = None, None
         await db.flush()
+        await _refresh_job_state(db, job)
         return False
 
     incoming, outgoing = usage.get("input_tokens"), usage.get("output_tokens")
