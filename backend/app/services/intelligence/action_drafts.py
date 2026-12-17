@@ -143,7 +143,9 @@ async def verify_generation_receipt(
         raise ActionAdoptionError("生成回执缺少选材指纹，不能作为模型建议")
     if supplied_fp != str(manifest_fingerprint):
         raise ActionAdoptionError("生成回执与本次采纳的选材不一致，请重新生成建议")
-    if record_fp and supplied_fp != str(record_fp):
+    if not record_fp:
+        raise ActionAdoptionError("生成任务没有可核验的选材指纹，不能作为模型建议")
+    if supplied_fp != str(record_fp):
         raise ActionAdoptionError("生成回执与生成任务的选材指纹不一致")
 
     # K13: a model receipt with no generated evidence cannot be proven - reject
@@ -170,13 +172,17 @@ async def verify_generation_receipt(
     if server_revision is not None and client_revision is not None:
         if str(client_revision) != str(server_revision):
             raise ActionAdoptionError("采纳的建议版本与生成任务不一致")
+    if server_revision is None and client_revision is not None:
+        # R12: a revision the server never produced is client invention.
+        raise ActionAdoptionError("建议版本无法由服务端证明，不能作为模型建议")
 
     return {
         "run_id": run_id or None,
         "task_id": task_id or None,
         "operation": record.operation,
         "manifest_fingerprint": supplied_fp or None,
-        "suggestion_revision": server_revision if server_revision is not None else client_revision,
+        "suggestion_revision": server_revision,
+        "revision_verified": server_revision is not None,
         "verified": True,
         "source": "server_task",
     }

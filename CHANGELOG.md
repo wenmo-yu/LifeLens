@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- PR #36 全链路复核整改（R12 建议回执证明）：`verify_generation_receipt` 要求服务端任务有可核验选材指纹，缺失即拒绝；服务端未产生建议 revision 时不再接受客户端自报版本，返回 `revision_verified` 明确证明边界。新增 `test_round21_receipt_proof.py` 1 项回归，后端 929 通过 / 13 跳过、覆盖率 84.20%、Ruff 全绿、单 head `r1a1b2c3d4e5`。R02（不可变预览会话）与 R09（完整来源解析统一）仍按审计清单未完成；R12 的最终行动文本逐字绑定亦保留为后续验收边界，不宣称全部闭合。
+
 - PR #36 全链路复核 P1 整改（R13/R14 复盘周期与用户价值边界）：指定复盘的 `change_summary` 严格按 `period_start`/`period_end` 过滤实际日志与认知变化，导出对所有返回复盘逐一做披露校验；`synthesize_page` 在 SQL 层按当前版本/pipeline 过滤并计算真实 total/next_offset，等级由已存类别派生；遗漏反例必须有包含全部 ID 的 `已核对反例：` 结构化说明，否则降级 hypothesis；前端按 Unicode code point 计算引用跨度，避免 emoji UTF-16 长度误判。新增 `test_round20_review_period_listing.py` 3 项回归；后端 928 通过 / 13 跳过、覆盖率 84.20%、Ruff 全绿、单 head `r1a1b2c3d4e5`，前端 lint/18 单测/构建通过。审计中 R02/R09/R12 仍按清单未完成，不宣称全部闭合。
 
 - PR #36 全链路复核 P0/P1 整改（R06/R10/R11 擦除血缘）：`source_changes.propagate(erase)` 与 `personal_profile.withdraw_source_claims` 把 Finding/Claim 中间节点加入字段来源闭包，计划生成文字不再因只传第一层来源而残留；`findings.invalidate_sources` 区分历史 citation 清理与当前 revision 状态判定，删除 v1 来源不再误降 v2；访谈生成问题按精确绑定来源清空正文并保留用户自写问题与答案。新增 `test_round19_erasure_closure.py` 3 项回归，后端 925 通过 / 13 跳过、覆盖率 84.17%、Ruff 全绿、单 head `r1a1b2c3d4e5`。审计中 R02/R09/R12/R13/R14 仍按清单未完成，不宣称全部闭合。
