@@ -398,3 +398,75 @@ async def accept_answer(
         "topic_id": topic_id, "replayed": bool(created.get("replayed")),
         "answer_revision": revision,
     }
+
+
+def _question_binding_hits(binding: dict, grouped: dict[str, set[str]]) -> bool:
+    if not isinstance(binding, dict):
+        return False
+    for raw in binding.get("evidence_refs") or []:
+        parts = str(raw).split(":")
+        if len(parts) >= 2 and parts[0] and parts[1]:
+            if str(parts[1]) in grouped.get(parts[0], set()):
+                return True
+    for pair in binding.get("finding_revisions") or []:
+        finding_id = str(pair).rsplit(":", 1)[0]
+        if finding_id in grouped.get("finding", set()):
+            return True
+    return False
+
+
+async def erase_generated_questions(
+    db, owner: str, grouped: dict[str, list[str] | set[str]],
+) -> int:
+    """R11: clear generated question text whose bound source was erased.
+
+    User-authored prompts and saved answers are independent sources and stay;
+    only generated prompts tied to the erased nodes lose their body and become
+    a non-reusable tombstone.
+    """
+    nodes = {kind: {str(item) for item in ids or ()} for kind, ids in grouped.items()}
+    nodes = {kind: ids for kind, ids in nodes.items() if ids}
+    if not nodes:
+        return 0
+    rows = await db.scalars(
+        select(PersonalInterview).where(
+            PersonalInterview.user_id == owner,
+            PersonalInterview.deleted_at.is_(None),
+        )
+    )
+    erased = 0
+    for row in rows:
+        questions = [
+            dict(item) if isinstance(item, dict) else item
+            for item in (row.questions or [])
+        ]
+        changed = False
+        for question in questions:
+            if not isinstance(question, dict):
+                continue
+            binding = question.get("binding") or {}
+            generated = (
+                question.get("origin") == "model"
+                or (isinstance(binding, dict) and binding.get("provenance") in {
+                    "local_aggregation", "model_derived",
+                })
+            )
+            if not generated or not _question_binding_hits(binding, nodes):
+                continue
+            moment = datetime.now(UTC)
+            question["prompt"] = ""
+            question["binding"] = {}
+            question["prompt_erased"] = True
+            question["status"] = "superseded"
+            history = list(question.get("state_history") or [])
+            history.append({
+                "status": "superseded", "at": moment.isoformat(),
+                "reason": "source_erased",
+            })
+            question["state_history"] = history[-20:]
+            changed = True
+            erased += 1
+        if changed:
+            row.questions = questions
+    await db.flush()
+    return erased

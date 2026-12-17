@@ -520,19 +520,45 @@ async def invalidate_sources(
 
     if not source_ids:
         return 0
-    rows = await db.execute(
+    # R10: historical citations are cleaned for every affected Finding, but
+    # only a CURRENT-revision citation may change current status. A v2 that
+    # no longer cites the deleted source must not inherit v1's invalidation.
+    historical_ids = list((await db.scalars(
+        select(FindingCitation.finding_id).where(
+            FindingCitation.user_id == owner,
+            FindingCitation.source_kind == source_kind,
+            FindingCitation.source_id.in_(source_ids),
+            FindingCitation.state == "active",
+        )
+    )).all())
+    current_rows = await db.execute(
         select(PersonalFinding.id, PersonalFinding.current_revision).where(
             PersonalFinding.user_id == owner,
+            PersonalFinding.id.in_(historical_ids),
             PersonalFinding.id.in_(
                 select(FindingCitation.finding_id).where(
+                    FindingCitation.user_id == owner,
                     FindingCitation.source_kind == source_kind,
                     FindingCitation.source_id.in_(source_ids),
                     FindingCitation.state == "active",
+                    FindingCitation.finding_revision == PersonalFinding.current_revision,
                 )
             ),
         )
     )
-    finding_rows = list(rows.all())
+    finding_rows = list(current_rows.all())
+    for finding_id in historical_ids:
+        await db.execute(
+            update(FindingCitation)
+            .where(
+                FindingCitation.user_id == owner,
+                FindingCitation.finding_id == finding_id,
+                FindingCitation.source_kind == source_kind,
+                FindingCitation.source_id.in_(source_ids),
+                FindingCitation.state == "active",
+            )
+            .values(state="invalidated")
+        )
     for finding_id, current_revision in finding_rows:
         remaining = await db.scalar(
             select(func.count()).where(
@@ -550,20 +576,6 @@ async def invalidate_sources(
                 ),
             )
         ) or 0
-        # K09: mark EVERY revision's citation into the dead node invalid so no
-        # active citation lingers pointing at a removed source; the current
-        # revision's remaining support is what decides status above.
-        await db.execute(
-            update(FindingCitation)
-            .where(
-                FindingCitation.user_id == owner,
-                FindingCitation.finding_id == finding_id,
-                FindingCitation.source_kind == source_kind,
-                FindingCitation.source_id.in_(source_ids),
-                FindingCitation.state == "active",
-            )
-            .values(state="invalidated")
-        )
         finding = await db.get(PersonalFinding, finding_id, populate_existing=True)
         if finding is None:
             continue

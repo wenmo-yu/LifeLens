@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- PR #36 全链路复核 P0/P1 整改（R06/R10/R11 擦除血缘）：`source_changes.propagate(erase)` 与 `personal_profile.withdraw_source_claims` 把 Finding/Claim 中间节点加入字段来源闭包，计划生成文字不再因只传第一层来源而残留；`findings.invalidate_sources` 区分历史 citation 清理与当前 revision 状态判定，删除 v1 来源不再误降 v2；访谈生成问题按精确绑定来源清空正文并保留用户自写问题与答案。新增 `test_round19_erasure_closure.py` 3 项回归，后端 925 通过 / 13 跳过、覆盖率 84.17%、Ruff 全绿、单 head `r1a1b2c3d4e5`。审计中 R02/R09/R12/R13/R14 仍按清单未完成，不宣称全部闭合。
+
 - PR #36 全链路复核 P0 整改（R03/R04 计划权威）：拆分不可变认知依赖与可变 `capacity`/`ledger` 排期约束，`inputs_current`/激活/恢复只校验认知边，账本 bump 不再使自己的计划失效；隔离来源 `authority_status=needs_review` 在所有激活/恢复入口 fail-closed 且不被 `_commit_activation` 洗白；职业学习采纳/激活共用 current-use 判定，新计划显式声明 `manual_independent`；阶段路线采纳绑定预览输入真实依赖并只复用已 verified 的 generation receipt。新增 `test_round18_plan_authority_split.py` 4 项回归，后端 922 通过 / 13 跳过、覆盖率 84.14%、Ruff 全绿、单 head `r1a1b2c3d4e5`。审计中 R02/R06/R09–R14 仍按清单未完成，不宣称全部闭合。
 
 - PR #36 全链路复核 P0 整改（R01/R05/R07/R08）：备份恢复默认拒绝旧 data epoch 回退（含 migration_rollback，allow-deleted/allow-sensitive 不能绕过），避免旧快照复活已忘记聊天与已擦计划字段；统一 `outbound.build_render_items` 为预览/领取/派发前复核唯一输入构造器，role 与精确 ref 元数据进入 wire 与双摘要并升级契约版本；`job_control.retry` 委托 `job_retry`，unknown 不再自动重试且只重排当前授权 revision；非正预算不再继承模型输出上限，派发前失效同步聚合父状态，迟到 usage 结算实际费用但结果永不发布。新增 `test_round17_outbound_role_contract.py`、`test_round17_retry_budget.py` 与备份旧 epoch 反例；验证后端 918 通过 / 13 跳过、覆盖率 84.16%、Ruff 全绿、单 head `r1a1b2c3d4e5`，前端本轮未改动（上一轮通过）。审计中 R02/R03/R04/R06/R09–R14 仍按清单未完成，不宣称全部闭合；详见 `docs/contracts/business-authority-callsite-matrix.md` 第二 M 节与 2026-12-16 审计文件第三节。
