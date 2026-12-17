@@ -239,6 +239,9 @@ async def change_summary(
     if purpose not in {"review", "export"}:
         raise FeedbackError("未知的复盘用途")
     feed = await changes.change_feed(db, owner, limit=100)
+    selected_review = None
+    if review_id is not None:
+        selected_review = await reflection.read_review(db, owner, review_id)
     query = select(PersonalReviewFeedback).where(
         PersonalReviewFeedback.user_id == owner,
         PersonalReviewFeedback.deleted_at.is_(None),
@@ -257,11 +260,18 @@ async def change_summary(
         row for row in all_rows
         if row.revision == latest_revision.get(row.feedback_id, row.revision)
     ]
-    if purpose == "export":
-        for identifier in dict.fromkeys(row.review_id for row in rows):
-            await reflection.require_review_disclosure(
-                db, owner, await reflection.read_review(db, owner, identifier)
-            )
+    if selected_review is not None:
+        # A specified review is a period boundary: global recent changes are
+        # a separate module, never this review's input or fact layer.
+        start, end = selected_review.period_start, selected_review.period_end
+        feed = {
+            **feed,
+            "items": [
+                item for item in feed["items"]
+                if item.get("changed_at")
+                and start <= datetime.fromisoformat(item["changed_at"]).date() <= end
+            ],
+        }
     logs = (await db.execute(
         select(PersonalPlanLog, PersonalPlan.week_start)
         .join(PersonalPlan, PersonalPlan.id == PersonalPlanLog.plan_id)
@@ -273,6 +283,11 @@ async def change_summary(
         .order_by(PersonalPlanLog.occurred_on.desc())
         .limit(100)
     )).all()
+    if selected_review is not None:
+        logs = [
+            (log, week) for log, week in logs
+            if selected_review.period_start <= log.occurred_on <= selected_review.period_end
+        ]
 
     review_query = select(PersonalReview).where(
         PersonalReview.user_id == owner,
@@ -338,6 +353,15 @@ async def change_summary(
                         "enters_formal_knowledge": False,
                         "source_kind": "model_suggestion",
                     })
+    if purpose == "export":
+        # Export checks every layer that will be returned, including reviews
+        # that carry no feedback at all.
+        seen_reviews: set[str] = set()
+        for review in reviews:
+            if review.id in seen_reviews:
+                continue
+            seen_reviews.add(review.id)
+            await reflection.require_review_disclosure(db, owner, review)
     feedback_views = [_view(row) for row in rows]
     return {
         "level": "local_aggregation",
