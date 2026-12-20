@@ -4,6 +4,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-chrome";
+import { ApiError } from "@/lib/api";
+import {
+  createImmutablePreview, isFreshResponse, isPreviewUsable,
+  type ImmutablePreview,
+} from "@/lib/authorization-preview";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import {
   decideInsight, describe, formatChatTime, listInsights, listRelatedInsights,
@@ -13,8 +18,8 @@ import {
 import {
   authorizeJob, controlJob, createSynthesis, decideFinding, listCapabilities, prepareSynthesis,
   listChanges, listFindings, listInterviewQuestions, listJobs, listM2Synthesis,
-  listTopics, previewJob, readJobUnits, reauthorizeJob, sha256, topicTimeline,
-  type Capability, type Finding, type Job, type JobInput, type JobUnit, type SourceRef,
+  listTopics, previewJob, previewReauthorizeJob, readJobUnits, reauthorizeJob, sha256, topicTimeline,
+  type Capability, type Finding, type Job, type JobInput, type JobPreview, type JobUnit, type SourceRef,
 } from "@/lib/intelligence";
 import { listPersonalRecords, type PersonalRecord } from "@/lib/api";
 import styles from "../records/records.module.css";
@@ -187,18 +192,36 @@ function M2SynthesisPanel() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [plan, setPlan] = useState<Awaited<ReturnType<typeof prepareSynthesis>> | null>(null);
+  type SynthesisPlan = Awaited<ReturnType<typeof prepareSynthesis>>;
+  const [planSession, setPlanSession] = useState<ImmutablePreview<
+    { topic_id: string; level: "L3"; refs: never[]; purpose: "self"; mode: "synthesis"; budget: number; topicId: string },
+    SynthesisPlan
+  > | null>(null);
+  const planSeq = useRef(0);
+  const planScope = (id: string, budget: number) => ({
+    topic_id: id, level: "L3" as const, refs: [] as never[],
+    purpose: "self" as const, mode: "synthesis" as const, budget, topicId: id,
+  });
+  const cancelPlan = () => {
+    planSeq.current += 1;
+    setPlanSession(null);
+    setNotice("已取消，没有资料外发。");
+  };
   const authorizePlan = () => {
-    if (!plan) return;
+    if (!planSession) return;
     setBusy(true); setError(""); setNotice("");
     void createSynthesis(topicId, "L3", {
-      fingerprint: plan.fingerprint, requestKey: crypto.randomUUID(),
+      fingerprint: planSession.fingerprint, requestKey: planSession.requestKey,
     }).then((result) => {
-      setPlan(null);
+      cancelPlan();
       setNotice(result.job_id ? "已创建授权综合任务，等待统一执行器处理。" : "该观察已存在。");
       refresh();
-    }, (failure) => setError(describe(failure)))
-      .finally(() => setBusy(false));
+    }, (failure) => {
+      if (failure instanceof ApiError && failure.status === 409) {
+        cancelPlan();
+        setError("资料在预览后发生变化，请重新预览并确认。");
+      } else setError(describe(failure));
+    }).finally(() => setBusy(false));
   };
   const refresh = () => {
     const controller = new AbortController();
@@ -220,10 +243,15 @@ function M2SynthesisPanel() {
     <form className={styles.form} onSubmit={(event) => {
       event.preventDefault(); setError(""); setNotice("");
       if (level === "L3") {
-        // D1: fetch the frozen manifest and show the masked evidence in-page;
-        // the user authorises exactly this content, not a count or a hash.
+        // D1/R02: freeze the manifest, recipient, budget and request key in one
+        // session; a late response or later scope change can never be submitted.
+        const seq = ++planSeq.current;
         void prepareSynthesis(topicId).then((plan) => {
-          setPlan(plan);
+          if (!isFreshResponse(seq, planSeq.current)) return;
+          setPlanSession(createImmutablePreview(
+            planScope(topicId, plan.budget ?? 0), plan, crypto.randomUUID(), `l3-${seq}`,
+            Date.now(), { fingerprint: plan.fingerprint, recipient: plan.recipient },
+          ));
         }, (failure) => setError(describe(failure)));
         return;
       }
@@ -232,39 +260,46 @@ function M2SynthesisPanel() {
         refresh();
       }, (failure) => setError(describe(failure)));
     }}>
-      <label>主题<select value={topicId} onChange={(event) => setTopicId(event.target.value)} required>
+      <label>主题<select value={topicId} onChange={(event) => {
+        setTopicId(event.target.value);
+        planSeq.current += 1; setPlanSession(null);
+      }} required>
         {topics.map((topic) => <option key={topic.topic_id} value={topic.topic_id}>{topic.label}</option>)}
       </select></label>
-      <label>方式<select value={level} onChange={(event) => setLevel(event.target.value as "local" | "L3")}>
+      <label>方式<select value={level} onChange={(event) => {
+        setLevel(event.target.value as "local" | "L3");
+        planSeq.current += 1; setPlanSession(null);
+      }}>
         <option value="local">本地证据分组</option>
         <option value="L3" disabled={!l3?.available}>L3 语义综合</option>
       </select></label>
       <button type="submit" disabled={!topicId}>生成待审核观察</button>
     </form>
-    {plan && <div className={styles.extra} aria-label="L3 授权确认">
+    {planSession && <div className={styles.extra} aria-label="L3 授权确认">
       <p>
-        即将把下列冻结证据交给 <strong>{plan.recipient}</strong>：
-        预算上界 {plan.reserve_upper_bound ?? plan.budget} tokens
-        （输入 {(plan.input_upper_bound ?? 0)} + 输出 {(plan.output_upper_bound ?? 0)}），
-        支持 {plan.support_count} 条 / 反例 {plan.counter_count} 条
-        {(plan.expires_in_seconds ?? 0) > 0 ? `，授权 ${plan.expires_in_seconds}s 内有效` : ""}。
+        即将把下列冻结证据交给 <strong>{planSession.preview.recipient}</strong>：
+        预算上界 {planSession.preview.reserve_upper_bound ?? planSession.preview.budget} tokens
+        （输入 {(planSession.preview.input_upper_bound ?? 0)} + 输出 {(planSession.preview.output_upper_bound ?? 0)}），
+        支持 {planSession.preview.support_count} 条 / 反例 {planSession.preview.counter_count} 条
+        {(planSession.preview.expires_in_seconds ?? 0) > 0
+          ? `，授权 ${planSession.preview.expires_in_seconds}s 内有效` : ""}。
       </p>
       <ul className={styles.list}>
-        {(plan.evidence ?? []).map((item, index) => (
+        {(planSession.preview.evidence ?? []).map((item, index) => (
           <li key={item.input_id ?? index}>
             <span className={styles.muted}>{item.role ?? "support"}</span>
             {" "}{item.text}
           </li>
         ))}
-        {!plan.evidence?.length && <li className={styles.muted}>
+        {!planSession.preview.evidence?.length && <li className={styles.muted}>
           未返回可核对的遮盖正文，请升级后重新预览；未预览不发送。
         </li>}
       </ul>
       <div className={styles.actions}>
-        <button type="button" disabled={busy} onClick={authorizePlan}>确认授权并创建任务</button>
-        <button type="button" className="secondary" onClick={() => {
-          setPlan(null); setNotice("已取消，没有资料外发。");
-        }}>取消</button>
+        <button type="button" disabled={busy || !planSession.preview.evidence?.length ||
+          !isPreviewUsable(planSession, planScope(topicId, planSession.preview.budget ?? 0))}
+          onClick={authorizePlan}>确认授权并创建任务</button>
+        <button type="button" className="secondary" onClick={cancelPlan}>取消</button>
       </div>
     </div>}
     {notice && <p role="status">{notice}</p>}
@@ -514,8 +549,9 @@ function FindingCandidate({ item, onDecision, highlighted }: {
 function AnalysisTaskPanel() {
   const [records, setRecords] = useState<PersonalRecord[]>([]);
   const [selected, setSelected] = useState("");
-  const [input, setInput] = useState<JobInput | null>(null);
-  const [previewData, setPreviewData] = useState<Awaited<ReturnType<typeof previewJob>> | null>(null);
+  const [session, setSession] = useState<ImmutablePreview<JobInput, JobPreview> | null>(null);
+  const previewSeq = useRef(0);
+  const invalidate = () => { previewSeq.current += 1; setSession(null); };
   const [mode, setMode] = useState<JobInput["mode"]>("incremental");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [units, setUnits] = useState<Record<string, JobUnit[]>>({});
@@ -557,36 +593,58 @@ function AnalysisTaskPanel() {
 
   const preview = async () => {
     setBusy(true); setError("");
+    const seq = ++previewSeq.current;
     try {
       const built = await buildInput();
-      setPreviewData(await previewJob(built));
-      setInput(built);
+      const requestKey = crypto.randomUUID();
+      const frozen = await previewJob(built);
+      if (!isFreshResponse(seq, previewSeq.current)) return;
+      setSession(createImmutablePreview(
+        built, frozen, requestKey, `preview-${seq}`, Date.now(),
+        { fingerprint: frozen.fingerprint, recipient: frozen.recipient },
+      ));
     } catch (failure) { setError(describe(failure)); }
     finally { setBusy(false); }
   };
 
   const submit = async () => {
-    if (!input) return;
+    if (!session) return;
+    if (!isPreviewUsable(session, session.input)) {
+      invalidate(); setError("预览已失效，请重新预览后再确认。"); return;
+    }
     setBusy(true); setError("");
     try {
-      const frozen = await previewJob(input);
-      await authorizeJob({ ...input, request_key: crypto.randomUUID(), fingerprint: frozen.fingerprint });
-      setInput(null);
-      setPreviewData(null);
-      refresh();
-    } catch (failure) { setError(describe(failure)); }
-    finally { setBusy(false); }
+      // Never recompute here: submit exactly what the user saw, and reuse the
+      // same request key so a network retry cannot create a second authority.
+      const authority = {
+        ...session.input,
+        request_key: session.requestKey,
+        fingerprint: session.fingerprint,
+      };
+      if (session.jobId) await reauthorizeJob(session.jobId, authority);
+      else await authorizeJob(authority);
+      invalidate(); refresh();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        invalidate();
+        setError("资料在预览后发生变化，请重新预览并确认。");
+      } else setError(describe(failure));
+    } finally { setBusy(false); }
   };
 
   const reauthorize = async (job: Job) => {
     setBusy(true); setError("");
+    const seq = ++previewSeq.current;
     try {
-      const current = await buildInput();
-      const frozen = await previewJob(current);
-      await reauthorizeJob(job.id, {
-        ...current, request_key: crypto.randomUUID(), fingerprint: frozen.fingerprint,
-      });
-      refresh();
+      // The server rebuilds the preview from this job's frozen scope and its
+      // remaining budget; the global selection is never silently substituted.
+      const frozen = await previewReauthorizeJob(job.id);
+      if (!isFreshResponse(seq, previewSeq.current)) return;
+      const built = frozen.scope;
+      setSession(createImmutablePreview(
+        built, frozen, crypto.randomUUID(), `reauth-${seq}`, Date.now(),
+        { fingerprint: frozen.fingerprint, recipient: frozen.recipient, jobId: job.id, revision: frozen.revision },
+      ));
     } catch (failure) { setError(describe(failure)); }
     finally { setBusy(false); }
   };
@@ -602,7 +660,7 @@ function AnalysisTaskPanel() {
     <h2>分析任务（预览 → 授权 → 执行）</h2>
     <p className={styles.muted}>仅处理你明确选择的原文片段；L1 只保存本人原句。</p>
     <label>选择个人记录
-      <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+      <select value={selected} onChange={(event) => { setSelected(event.target.value); invalidate(); }}>
         {records.map((record) => (
           <option key={record.id} value={record.id}>
             {record.body.slice(0, 40)}{record.body.length > 40 ? "…" : ""}
@@ -613,8 +671,7 @@ function AnalysisTaskPanel() {
     <label>分析模式
       <select value={mode} onChange={(event) => {
         setMode(event.target.value as JobInput["mode"]);
-        setPreviewData(null);
-        setInput(null);
+        invalidate();
       }}>
         <option value="incremental">增量（跳过已成功覆盖）</option>
         <option value="quick">快速（各来源均衡取样）</option>
@@ -623,17 +680,19 @@ function AnalysisTaskPanel() {
     </label>
     <div className={styles.actions}>
       <button type="button" disabled={busy || !selected} onClick={() => void preview()}>预览外发内容</button>
-      <button type="button" disabled={busy || !input} onClick={() => void submit()}>确认授权并提交</button>
+      <button type="button" disabled={busy || !isPreviewUsable(session, session?.input ?? {
+        refs: [], level: "L1", purpose: "self", mode, budget: 4000,
+      })} onClick={() => void submit()}>确认授权并提交</button>
       <button type="button" className="secondary" onClick={refresh}>刷新任务</button>
     </div>
-    {previewData && <div className={styles.extra}>
+    {session && <div className={styles.extra}>
       <p className={styles.muted}>
-        接收方 {previewData.recipient ?? "未配置"} · 预算上界
-        {" "}{previewData.reserve_upper_bound}/{previewData.budget} tokens · 授权
-        {" "}{previewData.expires_in_seconds}s 内有效
+        {session.jobId ? `重新授权任务 ${session.jobId}` : "新授权"} · 接收方 {session.preview.recipient ?? "未配置"} · 预算上界
+        {" "}{session.preview.reserve_upper_bound}/{session.preview.budget} tokens · 授权
+        {" "}{session.preview.expires_in_seconds}s 内有效
       </p>
       <ul className={styles.list} aria-label="外发内容预览">
-        {previewData.segments.map((segment, index) => (
+        {session.preview.segments.map((segment, index) => (
           <li key={segment.coverage_key ?? index}>
             <strong>
               {segment.status === "selected" ? "将发送"

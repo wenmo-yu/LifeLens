@@ -548,6 +548,79 @@ async def verify_dispatch_live(
     return None
 
 
+# Identity of the material itself. Other ref metadata is re-resolved by
+# preview() and still bound by the echoed fingerprint, so it cannot be silently
+# changed without being rejected; optional fields may be absent on the wire.
+_REAUTHORIZE_SCOPE_KEYS = (
+    "kind", "source_id", "source_version", "span_start", "span_end", "span_hash",
+)
+
+
+def _scope_signature(refs: list[dict]) -> list[tuple[str, str]]:
+    """Exact identity of a frozen source set, independent of dict ordering."""
+    return sorted(
+        tuple((key, str(ref.get(key))) for key in _REAUTHORIZE_SCOPE_KEYS)
+        for ref in refs
+    )
+
+
+async def _remaining_job_budget(db: AsyncSession, job: IntelligenceJob) -> int:
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(IntelligenceAttempt.reserved_tokens), 0)).where(
+            IntelligenceAttempt.job_id == job.id,
+            IntelligenceAttempt.billing_state.in_(("held", "settled", "unknown")),
+        )
+    ) or 0
+    return max(0, int(job.budget) - int(spent))
+
+
+async def preview_reauthorize(
+    db: AsyncSession,
+    owner: str,
+    job_id: str,
+    *,
+    target: dict | None = None,
+    token_id: str | None = None,
+) -> dict:
+    """Preview a re-authorisation from the target job's own frozen scope.
+
+    R02: a re-authorisation must never silently adopt the caller's current
+    selection, model or budget. The only legal input is the job's frozen
+    manifest, and the ceiling is the budget that is actually still unspent.
+    """
+    await check_write_scope(db, owner)
+    job = await db.scalar(
+        select(IntelligenceJob).where(
+            IntelligenceJob.id == job_id, IntelligenceJob.user_id == owner
+        )
+    )
+    if job is None:
+        raise LookupError("找不到分析任务")
+    if job.operation == "synthesis":
+        raise AnalysisError("综合任务请使用综合预览，不走提取任务重新授权")
+    if job.execution_state not in ("expired", "needs_reauthorize", "paused", "cancelled"):
+        raise AnalysisError("该状态不允许重新授权")
+    refs = list((job.target_snapshot or {}).get("target_refs") or [])
+    if not refs:
+        raise AnalysisError("原任务缺少冻结来源，无法重新预览")
+    remaining = await _remaining_job_budget(db, job)
+    if remaining < 500:
+        raise AnalysisError("原任务剩余预算不足，请新建授权")
+    result = await preview(
+        db, owner, refs=refs, level=job.level, purpose=job.purpose,
+        mode=(job.selection or {}).get("mode", "incremental"),
+        budget=remaining, target=target, token_id=token_id,
+    )
+    result["job_id"] = job.id
+    result["revision"] = job.revision
+    result["scope"] = {
+        "refs": refs, "level": job.level, "purpose": job.purpose,
+        "mode": (job.selection or {}).get("mode", "incremental"),
+        "budget": remaining, "original_budget": job.budget,
+    }
+    return result
+
+
 async def reauthorize_job(
     db: AsyncSession,
     owner: str,
@@ -586,6 +659,15 @@ async def reauthorize_job(
         raise LookupError("找不到分析任务")
     if job.execution_state not in ("expired", "needs_reauthorize", "paused", "cancelled"):
         raise AnalysisError("该状态不允许重新授权")
+    if job.operation != "synthesis":
+        # R02: a re-authorisation may only re-confirm the job's own scope and
+        # its still-unspent budget. A changed selection is a new authorisation.
+        frozen = list((job.target_snapshot or {}).get("target_refs") or [])
+        if _scope_signature(refs) != _scope_signature(frozen):
+            raise AnalysisError("重新授权只能沿用原任务范围；范围变化请新建授权")
+        remaining = await _remaining_job_budget(db, job)
+        if budget > remaining:
+            raise AnalysisError("重新授权预算不得超过原任务剩余预算")
     # Different operations have different input preparation and output
     # validation. The execution infrastructure is shared, but an L3 synthesis
     # job must never be re-authorised through the L0-L2 extraction preview.

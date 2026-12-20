@@ -465,6 +465,29 @@ async def control_job(
     return JobRead(**result)
 
 
+@router.post("/jobs/{job_id}/reauthorize/preview")
+async def preview_job_reauthorize(
+    job_id: str,
+    db: Session,
+    authorization: Auth = None,
+) -> dict:
+    """Freeze a re-authorisation preview from the job's own scope and budget."""
+    from app.services import personal_decision_model as gateway
+
+    actor = await personal_principal(db, authorization, "write")
+    target = gateway.model_target()
+    target_dict = {
+        "provider": target.provider, "model": target.model,
+        "endpoint": target.endpoint, "max_output_tokens": target.max_output_tokens,
+    } if target else {}
+    try:
+        return await analysis.preview_reauthorize(
+            db, actor.user_id, job_id, target=target_dict, token_id=actor.token_id,
+        )
+    except (analysis.AnalysisError, refs.RefError, ValueError, LookupError) as exc:
+        raise _error(exc) from exc
+
+
 @router.post("/jobs/{job_id}/reauthorize", response_model=JobRead)
 async def reauthorize_job(
     job_id: str,
@@ -475,7 +498,8 @@ async def reauthorize_job(
     """Re-preview and explicitly confirm the current authority before resuming."""
     from app.services import personal_decision_model as gateway
 
-    owner = await personal_owner(db, authorization, "write")
+    actor = await personal_principal(db, authorization, "write")
+    owner = actor.user_id
     target = gateway.model_target()
     target_dict = {
         "provider": target.provider, "model": target.model,
@@ -488,7 +512,7 @@ async def reauthorize_job(
             refs=[_ref_to_dict(item) for item in payload.refs],
             level=payload.level, purpose=payload.purpose, budget=payload.budget,
             target=target_dict, mode=payload.mode,
-            token_id=getattr(authorization, "token_id", None),
+            token_id=actor.token_id,
         )
         await db.commit()
     except (analysis.AnalysisError, refs.RefError, ValueError, LookupError) as exc:

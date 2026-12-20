@@ -7,6 +7,8 @@ exact dependencies, and refuses adoption when that boundary has changed.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -39,6 +41,31 @@ class ActionAdoptionError(ValueError):
     """Authorization, dependency or planning authority rejected the adoption."""
 
 
+def action_text_digest(actions: list[dict], *, option: object | None = None) -> str:
+    """Digest of the exact adopted action text, not a loose manifest subset.
+
+    Only the fields the user sees as suggestion content are bound; action ids,
+    audit metadata and mutable progress are deliberately excluded so a status
+    write cannot change the proof.
+    """
+    canonical = {
+        "option": str(option) if option is not None else None,
+        "actions": [
+            {
+                "title": item.get("title"),
+                "expected_outcome": item.get("expected_outcome"),
+                "planned_minutes": item.get("planned_minutes"),
+                "goal_ids": list(item.get("goal_ids") or []),
+                "due_date": str(item.get("due_date")) if item.get("due_date") else None,
+            }
+            for item in actions
+            if isinstance(item, dict)
+        ],
+    }
+    raw = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _server_suggestion_revision(record, run_id: str | None) -> object | None:
     """The suggestion revision the server task actually produced, if recorded."""
     if run_id:
@@ -56,9 +83,34 @@ def _server_suggestion_revision(record, run_id: str | None) -> object | None:
     return None
 
 
+def _server_text_digest(record, run_id: str | None) -> str | None:
+    """Digest the SERVER recorded for the exact suggestion text, if any."""
+    sources: list[dict] = []
+    if run_id:
+        sources.append(record.result or {})
+    else:
+        auth = record.authorization or {}
+        saved = auth.get("saved_result")
+        if isinstance(saved, dict) and auth.get("result_digest"):
+            from app.services.personal_model import _digest
+
+            if auth["result_digest"] == _digest(saved):
+                sources.append(saved)
+        receipt = auth.get("generation_receipt")
+        if isinstance(receipt, dict) and receipt.get("verified") is True:
+            sources.append(receipt)
+    for source in sources:
+        for key in ("action_text_digest", "adopted_text_digest"):
+            value = source.get(key)
+            if isinstance(value, str) and len(value) == 64:
+                return value
+    return None
+
+
 async def verify_generation_receipt(
     db: AsyncSession, owner: str, receipt: dict | None, *,
     manifest_fingerprint: str, manifest_refs: list[dict],
+    adopted_actions: list[dict] | None = None, option: object | None = None,
 ) -> dict | None:
     """Validate a generation receipt against a SERVER-SIDE task record.
 
@@ -176,6 +228,12 @@ async def verify_generation_receipt(
         # R12: a revision the server never produced is client invention.
         raise ActionAdoptionError("建议版本无法由服务端证明，不能作为模型建议")
 
+    server_text = _server_text_digest(record, run_id)
+    submitted_text = (
+        action_text_digest(adopted_actions, option=option)
+        if adopted_actions is not None else None
+    )
+    verified_text = bool(server_text and submitted_text and server_text == submitted_text)
     return {
         "run_id": run_id or None,
         "task_id": task_id or None,
@@ -183,6 +241,12 @@ async def verify_generation_receipt(
         "manifest_fingerprint": supplied_fp or None,
         "suggestion_revision": server_revision,
         "revision_verified": server_revision is not None,
+        "server_text_digest": server_text,
+        "adopted_text_digest": submitted_text,
+        "text_verified": verified_text,
+        # A user edit is legal, but must not be presented as the model's exact
+        # wording. Absence of a server digest is likewise never proof.
+        "user_edited": bool(server_text and submitted_text and not verified_text),
         "verified": True,
         "source": "server_task",
     }
@@ -262,10 +326,18 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
     #    on which exact evidence subset, and which suggestion revision was used.
     # A claimed model receipt is verified against a real server-side task; an
     # arbitrary client dict is never accepted as trusted provenance.
+    client_receipt = getattr(data, "generation_receipt", None) or {}
     receipt = await verify_generation_receipt(
         db, owner, getattr(data, "generation_receipt", None),
         manifest_fingerprint=data.manifest_fingerprint, manifest_refs=refs,
+        adopted_actions=[action.model_dump(mode="json") for action in data.actions],
+        option=client_receipt.get("option") if isinstance(client_receipt, dict) else None,
     )
+    if receipt and not receipt.get("text_verified"):
+        receipt["generation_source"] = (
+            "model_task_user_edited" if receipt.get("user_edited")
+            else "model_task_unproven"
+        )
     advice = {
         "manifest_fingerprint": data.manifest_fingerprint,
         "manifest": frozen["manifest"],
@@ -275,7 +347,9 @@ async def create_draft(db: AsyncSession, owner: str, data) -> dict:
         # Trusted generation receipt (body-free IDs only). When absent this is
         # an explicitly local deterministic suggestion, not a model inference.
         "generation_receipt": receipt,
-        "generation_source": "model_task" if receipt else "local_deterministic",
+        "generation_source": (
+            receipt.get("generation_source") if receipt else "local_deterministic"
+        ),
         "receipt_contract": RECEIPT_CONTRACT,
         "adopted_evidence_refs": refs,
         "adopted_revision": 1,

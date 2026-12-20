@@ -1245,12 +1245,22 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
     saved = task.authorization.get("saved_result")
     receipt = None
     if isinstance(saved, dict):
+        # R12: bind the exact server-adopted action wording and option so a
+        # later draft can prove verbatim origin or be marked user-edited.
+        from app.services.intelligence.action_drafts import action_text_digest
+
+        adopted_actions = [
+            action.model_dump(mode="json") if hasattr(action, "model_dump") else dict(action)
+            for action in plan_values["actions"]
+        ]
         receipt = {
             "task_id": task.id,
             "operation": task.operation,
             "fingerprint": task.fingerprint,
             "evidence_refs": saved.get("evidence_refs") or inputs,
             "suggestion_revision": saved.get("suggestion_revision"),
+            "option": data.option,
+            "action_text_digest": action_text_digest(adopted_actions, option=data.option),
             "verified": True,
             "source": "server_task",
         }

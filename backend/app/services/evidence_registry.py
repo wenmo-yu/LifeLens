@@ -186,23 +186,39 @@ async def _finding(db, owner: str, identifier: str) -> dict:
     row = await db.get(PersonalFinding, finding_id, populate_existing=True)
     if row is None or row.user_id != owner or row.status in ("rejected", "withdrawn", "deleted"):
         raise LookupError("认知不存在或已撤回")
+    # R09: a current-use ref must name the exact revision it was confirmed at.
+    # A bare legacy id is only a retained historical read, never live authority.
+    if version and (not version.isdecimal() or int(version) != row.current_revision):
+        historical = True
+        wanted = int(version) if version.isdecimal() else row.current_revision
+    else:
+        historical = False
+        wanted = row.current_revision
     claim = await db.get(PersonalClaim, row.claim_id) if row.claim_id else None
-    allowed = row.status == "confirmed" and bool(claim) and profile.allows_purpose(claim, "self")
+    allowed = (
+        row.status == "confirmed" and not historical
+        and bool(claim) and profile.allows_purpose(claim, "self")
+    )
     citations = await db.execute(
         select(FindingCitation)
         .where(
             FindingCitation.finding_id == row.id,
-            FindingCitation.finding_revision == int(version) if version.isdecimal()
-            else FindingCitation.finding_revision == row.current_revision,
+            FindingCitation.finding_revision == wanted,
             FindingCitation.state == "active",
             FindingCitation.role == "support",
         )
         .limit(50)
     )
     excerpts = []
+    source_ref_list: list[str] = []
     from app.services.intelligence import source_refs
 
+    # R09: every frozen support citation must still resolve. One surviving
+    # excerpt is not proof that the complete necessary set is still available.
     for item in citations.scalars().all():
+        source_ref_list.append(
+            f"{item.source_kind}:{item.source_id}:{item.source_version}"
+        )
         try:
             # A3: bind the exact identity_revision recorded with the citation.
             # A historical version must never be authorised by the entity's
@@ -215,8 +231,8 @@ async def _finding(db, owner: str, identifier: str) -> dict:
                 "span_hash": item.span_hash, "subject": item.subject,
                 "identity_revision": item.identity_revision,
             })
-        except (source_refs.RefError, ValueError, KeyError, TypeError):
-            continue
+        except (source_refs.RefError, LookupError, ValueError, KeyError, TypeError) as exc:
+            raise LookupError("认知的必要来源无法解析，请重新核对") from exc
         excerpts.append({
             "source_kind": item.source_kind, "source_id": item.source_id,
             "span_start": item.span_start, "span_end": item.span_end,
@@ -227,7 +243,10 @@ async def _finding(db, owner: str, identifier: str) -> dict:
     return {
         "kind": "finding",
         "source_id": row.id,
-        "source_version": version or str(row.current_revision),
+        "source_version": str(wanted),
+        "is_current": not historical,
+        "source_refs": source_ref_list,
+        "provenance": "model_derived" if claim else "legacy_unknown",
         "owner": owner,
         "subject": "self",
         "evidence_allowed": allowed,
@@ -389,19 +408,25 @@ async def _import_item(db, owner: str, identifier: str) -> dict:
 
 
 async def _interview(db, owner: str, identifier: str) -> dict:
-    interview_id, _, question_id = identifier.partition(":")
-    if not interview_id or not question_id:
+    parts = identifier.split(":")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
         raise LookupError("访谈证据引用不完整")
+    interview_id, question_id = parts[0], parts[1]
+    wanted = parts[2] if len(parts) > 2 else None
     row = await db.get(PersonalInterview, interview_id, populate_existing=True)
     if row is None or row.user_id != owner or row.deleted_at is not None:
         raise LookupError("访谈不存在或已删除")
     answer = (row.answers or {}).get(question_id)
     if not answer or answer.get("skipped") or not answer.get("answer"):
         raise LookupError("该问题尚无有效回答")
+    revision = str(answer.get("revision", 1))
+    if wanted is not None and wanted != revision:
+        raise LookupError("访谈回答版本已变化，请重新选择")
     return {
         "kind": "interview_answer",
         "source_id": interview_id,
-        "source_version": str(answer.get("revision", 1)),
+        "source_version": revision,
+        "is_current": True,
         "owner": owner,
         "subject": "self",
         "evidence_allowed": True,

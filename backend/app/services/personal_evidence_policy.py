@@ -13,6 +13,45 @@ _MODEL = {"model_context", "model_self_evidence"}
 _BUSINESS = {"assistant", "planning", "review", "export"}
 
 
+_EDGE_KINDS = {
+    "chat-insight": "chat_insight", "interview": "interview_answer",
+    "review-feedback": "review_feedback", "import-item": "import_item",
+}
+
+
+async def _edge_refs(db, owner: str, source_refs: list | None) -> list[dict]:
+    """Turn persisted string refs into exact nodes for the dependency gate."""
+    from sqlalchemy import select
+
+    from app.models.personal_profile import PersonalImportMessage
+
+    refs: list[dict] = []
+    for ref in source_refs or []:
+        if not isinstance(ref, str) or ref.startswith("manual:") or ref.startswith("finding:"):
+            continue
+        kind, _, rest = ref.partition(":")
+        source_id, _, version = rest.partition(":")
+        if not kind or not source_id:
+            continue
+        if kind in ("import-item", "import"):
+            batch, _, identity = source_id.partition(":")
+            row = await db.scalar(
+                select(PersonalImportMessage).where(
+                    PersonalImportMessage.identity == identity,
+                    PersonalImportMessage.batch_id == batch,
+                ).limit(1)
+            )
+            if row is None:
+                continue
+            source_id, version = row.id, row.content_version
+        refs.append({
+            "kind": _EDGE_KINDS.get(kind, kind),
+            "source_id": source_id,
+            "source_version": version or "1",
+        })
+    return refs
+
+
 def _result(source: dict, action: str, allowed: bool, reason: str | None, excerpt: str) -> dict:
     # K08: a denied result must never carry the body back to the caller, even
     # when the resolver produced excerpts for local review.
@@ -62,22 +101,34 @@ async def resolve_ref(db, owner: str, ref: EvidenceRef, use: EvidenceUse) -> dic
         return _result(source, use.action, False, "subject_other", "")
     if source.get("subject") == "unknown" and use.action not in _LOCAL:
         return _result(source, use.action, False, "subject_unknown", "")
-    if use.action in _BUSINESS | {"model_self_evidence"}:
+    if use.action in _BUSINESS | _MODEL:
         purposes = source.get("allowed_purposes") or []
+        derived = source.get("kind") in ("claim", "finding", "chat_insight")
         if not source.get("evidence_allowed"):
             return _result(source, use.action, False, "status_not_confirmed", "")
-        if use.purpose and use.purpose not in purposes:
-            return _result(source, use.action, False, "purpose_not_allowed", "")
+        # Raw material may enter a model call only under a named recipient.
+        # Claim purposes must never be treated as a blanket raw-source grant.
+        if use.action in _MODEL and not use.recipient_fingerprint:
+            return _result(source, use.action, False, "recipient_unspecified", "")
+        if use.purpose:
+            if derived:
+                if use.purpose not in purposes:
+                    return _result(source, use.action, False, "purpose_not_allowed", "")
+            elif purposes and use.purpose not in purposes:
+                return _result(source, use.action, False, "purpose_not_allowed", "")
+            elif not purposes and use.purpose != "self":
+                return _result(source, use.action, False, "purpose_not_allowed", "")
         if use.action == "export" and use.purpose != "export":
             return _result(source, use.action, False, "export_requires_purpose", "")
-        # Derived cognition (claim/finding) must pass the single eligibility
-        # gate; raw sources have no derivation edges of their own.
-        if source["kind"] == "claim":
+        # Every derived node (claim/finding/insight) passes the same exact,
+        # complete-input eligibility gate; raw sources have no derivation edges.
+        if derived:
             if await dependency.eligibility(
                 db, owner, source["kind"], source["source_id"],
                 source.get("source_version"),
                 persisted_provenance=source.get("provenance"),
                 source_refs=source.get("source_refs"),
+                refs=await _edge_refs(db, owner, source.get("source_refs")),
             ) != "allowed":
                 return _result(source, use.action, False, "dependency_invalid", "")
         elif not await dependency.active(
@@ -115,7 +166,8 @@ def _reference(ref: EvidenceRef) -> str:
         identifier = f"{batch}:{message}"
     if ref.kind == "interview_answer":
         interview, _, question = ref.source_id.partition(":")
-        identifier = f"{interview}:{question}"
+        # R09: the answer revision is part of the evidence identity.
+        identifier = f"{interview}:{question}:{ref.source_version}"
     return f"{base}:{identifier}"
 
 
