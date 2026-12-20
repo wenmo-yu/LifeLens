@@ -169,18 +169,42 @@ async def _validate_sources(session: AsyncSession, user_id: str, refs: list) -> 
             exists = await session.scalar(query.limit(1))
             if exists is not None:
                 continue
-        if kind == "finding" and source_id and (not version or version.isdecimal()):
-            from app.models.personal_finding import PersonalFinding
+        if kind == "finding" and source_id and version and version.isdecimal():
+            from app.models.personal_finding import FindingCitation, PersonalFinding
+            from app.services.intelligence import source_refs as _refs
 
             finding = await session.get(PersonalFinding, source_id)
             if (
                 finding is not None and finding.user_id == user_id
-                # K05: a needs_revalidation finding is NOT current authority; a
-                # claim cannot be confirmed against cognition that is pending
-                # re-check. Only a truly confirmed finding validates a ref.
+                # K05/R09: only a confirmed finding at the exact current
+                # revision is live authority. Historical refs are migration
+                # input only, never a new claim's proof.
                 and finding.status == "confirmed"
+                and finding.current_revision == int(version)
             ):
-                continue
+                citations = (await session.scalars(
+                    select(FindingCitation).where(
+                        FindingCitation.finding_id == finding.id,
+                        FindingCitation.finding_revision == finding.current_revision,
+                        FindingCitation.state == "active",
+                        FindingCitation.role == "support",
+                    )
+                )).all()
+                complete = bool(citations)
+                for item in citations:
+                    try:
+                        await _refs.resolve(session, user_id, {
+                            "kind": item.source_kind, "source_id": item.source_id,
+                            "source_version": item.source_version,
+                            "span_start": item.span_start, "span_end": item.span_end,
+                            "span_hash": item.span_hash, "subject": item.subject,
+                            "identity_revision": item.identity_revision,
+                        })
+                    except (_refs.RefError, LookupError, ValueError, KeyError, TypeError):
+                        complete = False
+                        break
+                if complete:
+                    continue
         if kind == "chat-insight" and source_id and (not version or version.isdecimal()):
             from app.models.chat_archive import ChatInsight, ChatInsightCitation
 
@@ -575,6 +599,47 @@ async def read_claim(
     return _view(row, selected)
 
 
+_EDGE_KIND_ALIASES = {
+    "chat-insight": "chat_insight", "interview": "interview_answer",
+    "review-feedback": "review_feedback", "import-item": "import_item",
+}
+
+
+async def _required_refs(session: AsyncSession, source_refs: list | None) -> list[dict]:
+    """Exact input nodes a derived fragment was confirmed from.
+
+    ``finding:`` is a cognition link, not a dependency edge; the claim's real
+    inputs are the verified raw sources registered at confirmation. Imported
+    refs store a batch/identity pair while the edge stores the message id and
+    content version, so resolve that pair before comparing exact nodes.
+    """
+    refs: list[dict] = []
+    for ref in source_refs or []:
+        if not isinstance(ref, str) or ref.startswith("manual:") or ref.startswith("finding:"):
+            continue
+        kind, _, rest = ref.partition(":")
+        source_id, _, version = rest.partition(":")
+        if not kind or not source_id:
+            continue
+        if kind in ("import-item", "import"):
+            batch, _, identity = source_id.partition(":")
+            row = await session.scalar(
+                select(PersonalImportMessage).where(
+                    PersonalImportMessage.identity == identity,
+                    PersonalImportMessage.batch_id == batch,
+                ).limit(1)
+            )
+            if row is None:
+                continue
+            source_id, version = row.id, row.content_version
+        refs.append({
+            "kind": _EDGE_KIND_ALIASES.get(kind, kind),
+            "source_id": source_id,
+            "source_version": version or "1",
+        })
+    return refs
+
+
 async def selected_claims(
     session: AsyncSession,
     user_id: str,
@@ -617,6 +682,7 @@ async def selected_claims(
             session, user_id, "claim", item.id, item.version_revision,
             persisted_provenance=getattr(item, "provenance", None),
             source_refs=source_refs,
+            refs=await _required_refs(session, source_refs),
         ) != "allowed":
             raise LookupError("该陈述的来源依据已失效，请重新核对")
         result.append(item)
@@ -672,6 +738,17 @@ async def decide_claim(
         raise ClaimError(
             "该历史陈述的来源无法自动核对，请新建独立陈述或从认知中心重新确认"
         )
+    if decision == "confirm":
+        # R09: re-confirmation inherits only a COMPLETE, still-live input set.
+        from app.services import personal_dependency as _dependency
+
+        required = await _required_refs(session, current.source_refs)
+        if required and await _dependency.eligibility(
+            session, user_id, "claim", row.id, current.revision,
+            persisted_provenance=current.provenance,
+            source_refs=current.source_refs, refs=required,
+        ) != "allowed":
+            raise ClaimError("该陈述的必要来源不完整或已失效，请重新核对后再确认")
     latest = await session.scalar(
         select(PersonalClaimVersion.revision)
         .where(PersonalClaimVersion.claim_id == claim_id)
@@ -853,25 +930,32 @@ async def flag_source_claims(session: AsyncSession, user_id: str, source: str) -
         for version in fragments:
             version.known_to = now
             revision += 1
-            session.add(
-                PersonalClaimVersion(
-                    claim_id=claim_id,
-                    revision=revision,
-                    user_id=user_id,
-                    subject_key=version.subject_key,
-                    value=version.value,
-                    valid_from=version.valid_from,
-                    valid_to=version.valid_to,
-                    date_precision=version.date_precision,
-                    known_from=now,
-                    known_to=None,
-                    recorded_at=version.recorded_at,
-                    approval_status="proposed",
-                    source_refs=version.source_refs,
-                    supersedes_id=claim_id,
-                    context_excerpt=version.context_excerpt,
-                    provenance=version.provenance,
-                )
+            proposed = PersonalClaimVersion(
+                claim_id=claim_id,
+                revision=revision,
+                user_id=user_id,
+                subject_key=version.subject_key,
+                value=version.value,
+                valid_from=version.valid_from,
+                valid_to=version.valid_to,
+                date_precision=version.date_precision,
+                known_from=now,
+                known_to=None,
+                recorded_at=version.recorded_at,
+                approval_status="proposed",
+                source_refs=version.source_refs,
+                supersedes_id=claim_id,
+                context_excerpt=version.context_excerpt,
+                provenance=version.provenance,
+            )
+            session.add(proposed)
+            # R09: the proposed fragment inherits the SAME complete live input
+            # set. clone_edges copies only active edges, so an already-invalid
+            # input is never revived by a source correction.
+            from app.services import personal_dependency as _dependency
+
+            await _dependency.clone_edges(
+                session, user_id, "claim", claim_id, version.revision, revision,
             )
             affected += 1
         claim.revision = revision

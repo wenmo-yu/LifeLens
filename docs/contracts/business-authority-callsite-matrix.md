@@ -146,7 +146,15 @@
 
 | 编号 | 处置 | 真实调用点 / 实现 |
 |---|---|---|
-| R12/K13/K14/K28 | 已修复并回归（服务端指纹与 revision 不再由客户端补全） | `action_drafts.verify_generation_receipt` 对声称来自服务端任务的回执要求任务有可核验的选材指纹：缺失即拒绝，不再静默跳过比较；服务端未产生 `suggestion_revision` 时，客户端提交的任意 revision 明确拒绝，返回的 `suggestion_revision` 只取服务端值并附 `revision_verified`。仍然拒绝快照外证据与指纹不一致回执。新增 `test_round21_receipt_proof.py`：已验证任务回执可用但 revision 为 None/`revision_verified=False`，客户端伪造 revision 被拒绝。保留边界：回执与最终采纳行动文本的逐字内容摘要绑定、阶段路线采纳的完整 provenance 仍需结合 R04 后续验收，不把本次修复表述为所有建议来源均已证明。 |
+| R12/K13/K14/K28 | 已修复并回归（服务端指纹与 revision 不再由客户端补全） | `action_drafts.verify_generation_receipt` 对声称来自服务端任务的回执要求任务有可核验的选材指纹：缺失即拒绝，不再静默跳过比较；服务端未产生 `suggestion_revision` 时，客户端提交的任意 revision 明确拒绝，返回的 `suggestion_revision` 只取服务端值并附 `revision_verified`。仍然拒绝快照外证据与指纹不一致回执。新增 `test_round21_receipt_proof.py`：已验证任务回执可用但 revision 为 None/`revision_verified=False`，客户端伪造 revision 被拒绝。最终采纳行动文本的逐字摘要绑定已在第二 R 节闭合；阶段路线采纳的完整 provenance 见第二 N 节。 |
+
+## 二 R、PR #36 全链路复核整改收口（R02/R09/R12，本轮已闭合）
+
+| 编号 | 处置 | 真实调用点 / 实现 |
+|---|---|---|
+| R02/K15/K28 | 已修复并回归（不可变预览会话与原任务范围重新授权） | 后端 `analysis.preview_reauthorize` 只从目标 Job 的 `target_snapshot.target_refs`、原 level/purpose/mode 与扣除 held/settled/unknown 费用后的剩余预算重建预览，返回 `job_id`/`revision`/`scope`；`analysis.reauthorize_job` 对提取任务校验来源身份集合与预算上界，范围变化或超额明确拒绝并引导新建授权，API 改为从真实 principal 取 `token_id`（不再 `getattr(authorization, ...)`）。新增 `POST /intelligence/jobs/{id}/reauthorize/preview`。前端新增 `authorization-preview.ts`：预览时一次性冻结 input、recipient、fingerprint、scopeKey、requestKey 与 previewedAt，提交时只回放该快照，不再调用 `previewJob` 重算；切换记录/模式/主题/方式或迟到响应均使旧预览失效，409 清空面板要求重新浏览确认；重新授权从目标 Job 服务端预览取快照，不引入当前下拉框选材。L3 确认面板同样冻结 requestKey，未展示遮盖正文或范围变化即不发送。新增 `test_round22_preview_scope.py` 3 项与 `authorization-preview.test.mjs` 3 项回归。 |
+| R09/K04–K07/K21 | 已修复并回归（精确来源解析与完整必要集合统一） | `personal_profile._validate_sources` 的 `finding:` 引用必须给出精确 revision 且等于当前 revision，并逐条验证该版本全部 active support citation 仍可解析，历史版本只能作为迁移输入；`decide_claim` 确认前按完整输入集合跑统一 eligibility，不完整或失效即拒绝，再确认仅克隆仍 active 的精确边；`flag_source_claims` 为修正后的 proposed 片段克隆 active 边，不复活已失效边；`selected_claims` 把片段的真实输入节点传给 eligibility，导入项按 batch/identity 解析为消息 id + content version，不把 `finding:` 链接误当输入边。`evidence_registry._finding` 对任一 citation 解析失败即拒绝（不再一条成功即返回），返回 `is_current`/`source_refs`/`provenance`；访谈证据把答案 revision 编入标识并做精确版本校验。`personal_evidence_policy` 把 `model_context` 纳入与业务动作相同的确认/用途/依赖门禁，原始资料须有接收方指纹且不能借用 Claim 用途集合，Claim/Finding/Insight 均走依赖资格门。新增 `test_round23_source_resolution.py` 5 项回归，既有 Finding/迁移/证据/计划 48 项相关回归通过。 |
+| R12/K13/K14/K28 | 已修复并回归（采纳行动正文逐字绑定） | `action_drafts.action_text_digest` 对 option 与最终采纳的 title/expected_outcome/分钟/目标/到期日生成稳定 SHA-256；`personal_model.adopt_plan` 在清除 `saved_result` 前把服务端实际采纳的 option 与正文摘要写入不可变 generation receipt；`verify_generation_receipt` 比较服务端摘要与本次提交正文，返回 `text_verified`、`user_edited`、`server_text_digest`、`adopted_text_digest`，没有服务端摘要时明确不证明逐字来源；`create_draft` 将不匹配的草稿标 `model_task_user_edited`/`model_task_unproven`，不冒充模型原文，仍保留服务端指纹与 revision 证明。新增 `test_round24_adopted_text_digest.py` 3 项回归，既有 F6/F7、M3 行动与模型采纳回归通过。规范明确保留的历史无 provenance 旧行、外部下载备份与旧 career 兼容域仍按第三节如实登记。 |
 
 ## 三、未完成（如实列出，未宣称闭合）
 
@@ -159,6 +167,6 @@
 
 ## 四、验证事实
 
-最新一轮改动后：后端 929 通过 / 13 跳过、覆盖率 84.20%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（R12 无新增迁移）；前端 lint / 18 单测 / 生产构建通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
+最新一轮改动后：后端 940 通过 / 13 跳过、覆盖率 84.28%、Ruff 全绿、Alembic 单 head `r1a1b2c3d4e5`（R02/R09/R12 无新增迁移）；前端 lint / 21 单测 / 生产构建通过。迁移 `m6a1b2c3d4e5`/`n7a1b2c3d4e5` 为 nullable 加列，`o8a1b2c3d4e5`/`p9a1b2c3d4e5` 为新增表，`q0a1b2c3d4e5` 为加宽既有列，`r1a1b2c3d4e5` 为 nullable JSON 加列（均幂等检查存在性/可重复升版），空库与旧库均可升级（空库重复迁移验证通过）；真实迁移库完成备份恢复演练。
 
 > 说明：本文件不把“测试通过”等同“规范全部闭合”。第三节为真实剩余缺口，后续按规范以完整业务调用链继续，不以弱化权限或恢复旧写入维持表面可用。

@@ -181,6 +181,15 @@ export function controlJob(id: string, action: "pause" | "resume" | "cancel" | "
   return personalArchivePost<Job>(`${ROOT}/jobs/${encodeURIComponent(id)}/control`, { action });
 }
 
+/** R02: preview comes from the target job's frozen scope, not the current form. */
+export function previewReauthorizeJob(id: string) {
+  return personalArchivePost<JobPreview & {
+    job_id: string;
+    revision: number;
+    scope: JobInput;
+  }>(`${ROOT}/jobs/${encodeURIComponent(id)}/reauthorize/preview`, {});
+}
+
 export function reauthorizeJob(
   id: string,
   input: JobInput & { request_key: string; fingerprint: string },
