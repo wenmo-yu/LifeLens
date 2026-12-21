@@ -103,3 +103,11 @@
 | 编号 | 状态 | 新增证据 |
 | --- | --- | --- |
 | M36 | pass（本地自动化） | `tests/test_round28_analysis_recovery.py::test_m36_coverage_receipt_excludes_only_completed_segment`：成功覆盖回执只排除已完成片段，新增片段仍被选中，真实增量对比成立。 |
+
+## 补充专项回归（2026-12-21 第四组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| M30 | pass（本地自动化） | `tests/test_round33_export_delete_inventory.py::test_m30_export_and_delete_cover_all_user_owned_tables`：向全部 87 张含 `user_id`/`owner_id` 的用户表各写入合成行，`export_user_data` 覆盖记录/周历/档案/认知/规划/访谈/复盘/聊天归档等全部区段；`delete_user_account` 后除仅保留墓碑栅栏的 `run_scopes`（input/deletion/deleted_account）与无正文的 `evidence_index_work(deletion)` 外所有表零残留。`test_m30_deleted_account_fences_inflight_work_and_old_tokens`：注销后写入 scope、旧 `AgentRun.input_epoch` 与记录写回均被 `StaleInput` 拦截，旧令牌不可加载。 |
+| M32 | pass（本地兼容回归与增强） | `legacy_adapter.job_page` 合并历史 `ChatAnalysisJob` 与统一 `IntelligenceJob` 按创建时间倒序分页，旧任务经旧只读视图展示且不泄露其他 owner；旧任务仅存在时列表不再为空。`tests/test_round34_legacy_compat.py::test_m32_job_list_keeps_legacy_rows_visible_beside_unified_jobs`、`test_m32_legacy_only_owner_still_lists_historical_jobs` 覆盖混合列表、分页与旧 job 视图。 |
+| M27 | partial（读兼容回归已补） | `legacy_adapter.insight_overview` 在无统一 Finding 时回退旧 `ChatInsight` 汇总并保持 `statuses`/`total` 字段形状；`tests/test_round34_legacy_compat.py::test_m27_legacy_only_insights_keep_read_routes` 验证旧表仅在历史读取时列表/总览/证据/相关仍可访问；写路径继续统一内核，旧深链接可选增强保持原状。 |

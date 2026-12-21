@@ -17,6 +17,7 @@ from app.models.chat_archive import ChatArchiveMessage
 from app.models.intelligence_job import IntelligenceJob, IntelligenceUnit
 from app.services import chat_analysis as legacy
 from app.services import personal_decision_model as gateway
+from app.services.chat_analysis import job_view as legacy_job_view
 from app.services.intelligence import analysis
 from app.services.intelligence import source_refs as refs
 
@@ -249,13 +250,37 @@ async def job_view(db: AsyncSession, owner: str, job_id: str) -> dict:
 
 
 async def job_page(db: AsyncSession, owner: str, offset: int, limit: int) -> list[dict]:
-    rows = await db.scalars(
-        select(IntelligenceJob.id)
-        .where(IntelligenceJob.user_id == owner)
-        .order_by(IntelligenceJob.created_at.desc(), IntelligenceJob.id)
-        .offset(offset).limit(limit)
-    )
-    return [await job_view(db, owner, job_id) for job_id in rows.all()]
+    """Legacy job list keeps historical old jobs visible alongside unified ones.
+
+    Old rows are read-only history: they render via the old reader, while new
+    jobs render through the unified projection. One ordered page keeps the
+    historical deep links and the current task list consistent.
+    """
+    from app.models.chat_archive import ChatAnalysisJob as LegacyJob
+
+    unified = (
+        await db.scalars(
+            select(IntelligenceJob).where(IntelligenceJob.user_id == owner)
+        )
+    ).all()
+    legacy = (
+        await db.scalars(select(LegacyJob).where(LegacyJob.user_id == owner))
+    ).all()
+    merged = [
+        (row.created_at.isoformat() if row.created_at else "", row.id, "unified", row)
+        for row in unified
+    ] + [
+        (row.created_at.isoformat() if row.created_at else "", row.id, "legacy", row)
+        for row in legacy
+    ]
+    merged.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    result: list[dict] = []
+    for _, row_id, kind, row in merged[offset:offset + limit]:
+        if kind == "legacy":
+            result.append(await legacy_job_view(db, row))
+        else:
+            result.append(await job_view(db, owner, row_id))
+    return result
 
 
 async def job_sessions(db: AsyncSession, owner: str, job_id: str) -> list[dict]:
@@ -466,6 +491,13 @@ async def insight_overview(db: AsyncSession, owner: str) -> dict:
 
     from app.models.personal_finding import PersonalFinding
 
+    has_findings = await db.scalar(
+        select(func.count(PersonalFinding.id)).where(PersonalFinding.user_id == owner)
+    )
+    if not has_findings:
+        result = await legacy.insight_overview(db, owner)
+        counts = result.get("insights", {})
+        return {**result, "statuses": dict(counts), "total": sum(counts.values())}
     rows = await db.execute(
         select(PersonalFinding.status, func.count())
         .where(PersonalFinding.user_id == owner)
