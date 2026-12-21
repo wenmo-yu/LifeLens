@@ -94,3 +94,10 @@
 | W17 | pass（本地自动化） | `tests/test_round32_w17_w30_w35.py::test_w17_thousand_message_filters_and_batch_extract_progress`：导入 1001 条合成消息后分页遍历无重复、关键词/日期筛选计数准确、逆序日期被拒；失败提取计 `failed` 且不冒充已处理（仍留在未处理队列供重试），成功批次区分已采用 2 / 已分析 6 / 失败 8 / 未处理 993；`test_w17_pending_task_is_never_counted_as_processed` 验证 admitted 任务计为待确认且不进入已处理。 |
 | W30 | pass（本地自动化） | `tests/test_round32_w17_w30_w35.py::test_w30_new_review_artifact_recovers_after_network_interruption`：复盘模型任务遇网络中断落 `failed`、不产出产物且原复盘保持；重新授权完成任务后回执取回同一结果，伪造/篡改结果被 409 拒绝，正式采纳生成带 AI 观察标记与待核对说明的 `review_report` 产物；失败任务不能冒充完成。 |
 | W35 | pass（本地自动化） | `tests/test_round32_w17_w30_w35.py::test_w35_malicious_markdown_and_prompt_injection_stay_data`：注入文本只出现在 JSON 资料字段且换行转义，系统规则明确不执行资料中的指令；恶意 Markdown/HTML 原样按 `text/markdown` + `nosniff` + `no-store` 纯文本导出；模型输出夹带额外权限字段或超长文本被拒绝且不产出产物。 |
+
+## 补充验证（2026-12-21 第七组：窄屏浏览器与合成全链路，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W36 | partial（本地窄视口自动化已补） | `frontend/e2e/personal-workbench.spec.ts::signed-in personal workbench stays usable on a narrow screen` 在本地生产构建 + 隔离 SQLite API 下用 Chromium 390×844 走查：移动端菜单可进入个人记录、保存记录成功且按钮在视口内，`/home`、`/records`、`/profile`、`/import`、`/week`、`/planning`、`/review`、`/insights`、`/timeline`、`/inbox` 十个页面无横向溢出；物理窄屏设备仍未实测。 |
+| W37 | partial（浏览器链路已本地重跑） | 本地生产构建 + 隔离 SQLite API 重跑 `signed-in personal workbench saves, plans, reviews and exports real data` 通过：合成资料导入→确认 Finding/Claim→周容量→目标/里程碑/行动草稿→激活→记录实际投入/暂停/补记/更正/撤回→时间线→复盘→选择性上下文包→下载 Markdown 导出（确认未导出未选来源）。本地交付资产 SHA256 已全部复验 OK；“从安装到导出”的安装段仍需目标设备。 |

@@ -949,3 +949,56 @@ test("M4 media capabilities are local and screenshot degradation is honest", asy
   });
   expect(rejected.status()).toBe(422);
 });
+
+test("signed-in personal workbench stays usable on a narrow screen", async ({ page }) => {
+  test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stamp = randomUUID().slice(0, 8);
+  const user = `narrow-e2e-${stamp}`;
+  const recordText = `窄屏合成记录 ${stamp}，先完成一个小实验。`;
+
+  await page.goto("/workspace");
+  await page.getByText("创建 Owner Token", { exact: true }).click();
+  await page.locator('input[name="user_id"]').fill(user);
+  await page.getByLabel("注册密钥").fill(registrationSecret!);
+  await page.getByRole("button", { name: "创建并连接" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/home");
+  await expect(page.getByRole("heading", { name: "我的主页" })).toBeVisible();
+  const menu = page.locator("details.site-mobile-menu");
+  await menu.locator("summary").click();
+  await menu.getByRole("link", { name: "个人记录" }).click();
+  await expect(page).toHaveURL(/\/records$/);
+  await expect(page.getByRole("heading", { name: "个人记录" })).toBeVisible();
+
+  await page.getByLabel("记录正文").fill(recordText);
+  const save = page.getByRole("button", { name: "保存记录", exact: true });
+  const box = await save.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(391);
+  await save.click();
+  await expect(page.getByRole("status").filter({ hasText: "记录已保存。" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "记录列表" }).getByText(recordText)).toBeVisible();
+
+  const pages: [string, string][] = [
+    ["/home", "我的主页"],
+    ["/records", "个人记录"],
+    ["/profile", "个人档案与说明书"],
+    ["/import", "资料导入"],
+    ["/week", "每周计划"],
+    ["/planning", "目标与计划"],
+    ["/review", "复盘与产物"],
+    ["/insights", "个人认知中心"],
+    ["/timeline", "人生时间线"],
+    ["/inbox", "待审核"],
+  ];
+  for (const [route, heading] of pages) {
+    await page.goto(route);
+    await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible();
+    await expect.poll(async () => page.evaluate(() =>
+      document.documentElement.scrollWidth - window.innerWidth,
+    ), { message: `${route} should not overflow horizontally at 390px` }).toBeLessThanOrEqual(1);
+  }
+});
