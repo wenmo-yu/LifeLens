@@ -2,7 +2,7 @@
 
 ## 未发布
 
-暂无。
+- 质量债专项回归第一、二组：新增 `test_round25_profile_lifecycle.py`（W09 来源更正→重确认→隐私擦除、M24 独立自述分流、M25 部分/全失效与重核）、`test_round26_execution_matrix.py`（M11 他人主体拒绝进入模型上下文、M12 愿望/否定/条件模态、M16 第二个 worker 不再领取已租约 Unit）、`test_round27_value_chain.py`（W07 事实纠正保留历史并把派生陈述转待复核）。修正 `evidence_registry._record` 以真实 `material_subject` 判定主体，不再一律写死 `self`。两份证据矩阵新增“补充专项回归”段，历史行口径不变；验证后端 949 通过 / 13 跳过、覆盖率 84.28%、Ruff 全绿、单 head `r1a1b2c3d4e5`。W18/W20/W27/W29/W36/W37 与 M36 等仍按原状态如实保留。
 
 ## 0.1.0
 

@@ -46,3 +46,17 @@
 | W38 | 真实模型 A01–A15 与人工语义评测 | blocked | 本地 Ollama qwen2.5:0.5b 基础链路已验证；A01–A15 与商业模型未评测 |
 | W39 | 独立新手任务+跨日/周回访 | blocked | 第三轮任务表已准备；第四轮 5 位未参与开发的新手尚未招募 |
 | W40 | PR CI→main CI→候选资产→文档 | partial | PR #16 已创建；远端 CI 状态因网络 502 未能复核，main CI、候选资产和 Release 尚未执行 |
+
+## 补充专项回归（2026-12-21，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W09 | pass（本地自动化） | `tests/test_round25_profile_lifecycle.py::test_w09_correction_reconfirm_then_privacy_erase`：来源更正生成 proposed 片段并继承全部 active 边、重新确认后成为当前版本、隐私擦除把所有版本的派生正文清为不可逆墓碑。 |
+| 关联 M24 | pass（本地自动化） | 同上 `test_m24_independent_statement_survives_source_erase`：用户独立自述使用 `manual_independent`，来源擦除只清派生片段，自述正文保留。 |
+| 关联 M25 | pass（本地自动化） | 同上 `test_m25_partial_and_full_invalidation_and_reconfirmation`：派生片段的一条/全部输入边失效均拒绝当前使用，失效边不会被重新确认或克隆复活。 |
+
+## 补充专项回归（2026-12-21 第二组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W07 | pass（API 层自动化） | `tests/test_round27_value_chain.py::test_w07_factual_correction_keeps_history_and_flags_derivatives`：勾选事实纠正后旧版本保留、派生陈述转为待复核 proposed 片段；前端 `records-workspace` 的纠正勾选框为既有入口，本轮不重复真机走查。 |
