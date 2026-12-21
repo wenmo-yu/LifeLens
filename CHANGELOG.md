@@ -2,6 +2,10 @@
 
 ## 未发布
 
+暂无。
+
+## 0.1.0
+
 - PR #36 全链路复核收口（R02/R09/R12）：R02 把预览/授权变成不可变会话——前端一次性冻结选材、接收方、预算、指纹、requestKey 与作用域，提交只回放该快照，切换记录/模式或迟到响应即失效，409 要求重新预览；重新授权从目标 Job 的冻结来源与剩余预算在服务端重建预览，范围变化明确拒绝，API 从真实 principal 取 token_id；L3 授权面板同样冻结且在无遮盖正文时不可确认。R09 统一精确来源解析：Finding 引用必须精确 revision 且全部 citation 可解析，Claim 确认/再确认与片段选择校验完整必要输入集，来源修正只克隆仍 active 的边，访谈答案按 revision 精确解析，model_context 与业务用途共用同一证据门禁且要求接收方指纹。R12 对服务端实际采纳的 option 与行动正文做逐字摘要绑定，用户改写标 `user_edited`、无服务端摘要标 `model_task_unproven`，不冒充模型原文。新增 `test_round22_preview_scope.py`、`test_round23_source_resolution.py`、`test_round24_adopted_text_digest.py` 与前端 `authorization-preview.test.mjs`；验证后端 940 通过 / 13 跳过、覆盖率 84.28%、Ruff 全绿、单 head `r1a1b2c3d4e5`，前端 lint / 21 单测 / 生产构建通过。审计清单 R01–R14 的明确缺口均已闭合；规范明确保留的历史来源不明旧行、外部已下载备份、旧 career 兼容域等边界仍如实登记于 `docs/contracts/business-authority-callsite-matrix.md`，不宣称覆盖所有未来数据形态。
 
 - PR #36 全链路复核整改（R12 建议回执证明）：`verify_generation_receipt` 要求服务端任务有可核验选材指纹，缺失即拒绝；服务端未产生建议 revision 时不再接受客户端自报版本，返回 `revision_verified` 明确证明边界。新增 `test_round21_receipt_proof.py` 1 项回归，后端 929 通过 / 13 跳过、覆盖率 84.20%、Ruff 全绿、单 head `r1a1b2c3d4e5`。R02（不可变预览会话）与 R09（完整来源解析统一）仍按审计清单未完成；R12 的最终行动文本逐字绑定亦保留为后续验收边界，不宣称全部闭合。
