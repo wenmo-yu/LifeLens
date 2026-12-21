@@ -81,3 +81,19 @@
 4. 未开 PR、未合并 main、未发 Release；阶段分支 `stage/product-intelligence` 已同步并读回同一提交 SHA。
 
 依据 M1 规范 §13.1 与本轮实际结果，内部可验证项状态为 **code_complete**，外部项为 **external_unverified**；不宣称完整质量验收通过。
+
+## 补充专项回归（2026-12-21，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| M07 | pass（本地重跑） | `tests/test_intelligence_identity.py::test_binding_revision_increments_and_aba_is_idempotent` 重跑通过：绑定 revision 单调递增，A→B→A 回到相同输入时幂等，不产生重复身份。 |
+| M24 | pass（本地自动化） | `tests/test_round25_profile_lifecycle.py::test_m24_independent_statement_survives_source_erase`：独立自述分流为 `manual_independent`，不随来源删除擦除正文。 |
+| M25 | pass（本地自动化） | `tests/test_round25_profile_lifecycle.py::test_m25_partial_and_full_invalidation_and_reconfirmation`：部分失效、全失效与重核均按完整精确输入集合判定。 |
+
+## 补充专项回归（2026-12-21 第二组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| M11 | pass（本地自动化） | `tests/test_round26_execution_matrix.py::test_m11_third_party_text_never_enters_model_context`：他人主体资料在 `model_context` 中被 `subject_other` 拒绝且不返回正文；同时修正 `evidence_registry._record` 以真实 `material_subject` 判定主体，不再一律写死 `self`。 |
+| M12 | pass（本地自动化） | `tests/test_round26_execution_matrix.py::test_m12_modality_and_category_survive_validation` 参数化覆盖愿望、否定、条件三类模态及类别/精确引文校验。 |
+| M16 | pass（本地自动化） | `tests/test_round26_execution_matrix.py::test_m16_two_workers_cannot_claim_the_same_unit`：两个 worker 并发领取同一 Unit 只有一个成功，产出一条 held 计费回执，Unit 状态 leased。 |
