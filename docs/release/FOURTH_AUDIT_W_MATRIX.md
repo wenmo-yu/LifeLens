@@ -86,3 +86,11 @@
 | --- | --- | --- |
 | W37 | partial（资产完整性已复验） | 对 `本地交付/S1`、`S5` 及各 rc.2/审计目录逐个规范化换行后执行 `sha256sum -c`，安装包、源码包、`BUILD_INFO.txt`、`THIRD-PARTY.json` 全部 OK；从安装到导出的完整本机仍需在目标设备重跑，未冒称通过。 |
 | W36 | partial（环境受限） | 前端 lint / 单测 / 生产构建通过；窄屏真机走查需目标设备，本轮未执行。 |
+
+## 补充专项回归（2026-12-21 第六组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W17 | pass（本地自动化） | `tests/test_round32_w17_w30_w35.py::test_w17_thousand_message_filters_and_batch_extract_progress`：导入 1001 条合成消息后分页遍历无重复、关键词/日期筛选计数准确、逆序日期被拒；失败提取计 `failed` 且不冒充已处理（仍留在未处理队列供重试），成功批次区分已采用 2 / 已分析 6 / 失败 8 / 未处理 993；`test_w17_pending_task_is_never_counted_as_processed` 验证 admitted 任务计为待确认且不进入已处理。 |
+| W30 | pass（本地自动化） | `tests/test_round32_w17_w30_w35.py::test_w30_new_review_artifact_recovers_after_network_interruption`：复盘模型任务遇网络中断落 `failed`、不产出产物且原复盘保持；重新授权完成任务后回执取回同一结果，伪造/篡改结果被 409 拒绝，正式采纳生成带 AI 观察标记与待核对说明的 `review_report` 产物；失败任务不能冒充完成。 |
+| W35 | pass（本地自动化） | `tests/test_round32_w17_w30_w35.py::test_w35_malicious_markdown_and_prompt_injection_stay_data`：注入文本只出现在 JSON 资料字段且换行转义，系统规则明确不执行资料中的指令；恶意 Markdown/HTML 原样按 `text/markdown` + `nosniff` + `no-store` 纯文本导出；模型输出夹带额外权限字段或超长文本被拒绝且不产出产物。 |
