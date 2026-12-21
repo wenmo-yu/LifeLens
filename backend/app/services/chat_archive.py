@@ -955,6 +955,9 @@ def job_view(row: ImportJob, warnings: list[dict] | None = None) -> dict:
         "expires_at": utc(row.expires_at),
         "created_at": utc(row.created_at),
         "warnings": warnings or [],
+        # W20: batch review must expose every conflicting staged item, not just
+        # a warning count, so the user can decide each duplicate explicitly.
+        "conflict_report": list(getattr(row, "conflict_report", None) or []),
     }
 
 
