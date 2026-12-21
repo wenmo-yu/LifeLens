@@ -60,3 +60,29 @@
 | 编号 | 状态 | 新增证据 |
 | --- | --- | --- |
 | W07 | pass（API 层自动化） | `tests/test_round27_value_chain.py::test_w07_factual_correction_keeps_history_and_flags_derivatives`：勾选事实纠正后旧版本保留、派生陈述转为待复核 proposed 片段；前端 `records-workspace` 的纠正勾选框为既有入口，本轮不重复真机走查。 |
+
+## 补充专项回归（2026-12-21 第三组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W18 | pass（本地自动化） | `tests/test_round28_analysis_recovery.py::test_w18_retry_only_recovers_failed_batch`：多批提取中只有 failed 片段被重试并回到 queued，成功批次保持 covered 且重试明确拒绝；授权 revision 不推进。 |
+| W27 | pass（本地自动化） | `tests/test_round29_plan_lifecycle.py::test_w27_route_change_with_actual_log_can_pause_and_resume`：已实际投入后暂停并用同一认知/账本依据恢复，投入分钟与业务骨架保留。 |
+
+## 补充专项回归（2026-12-21 第四组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W20 | pass（本地自动化） | `tests/test_round30_import_conflicts.py::test_w20_conflicting_batch_reports_every_item`：同批次多文件的重复消息生成逐项 `conflict_report`，报告含 session/source/reason 且暂存不被静默丢弃；同时修正 `chat_archive.job_view` 暴露该报告，审核端可见。 |
+
+## 补充专项回归（2026-12-21 第五组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W29 | pass（本地自动化） | `tests/test_round31_review_handoff.py::test_w29_review_suggestion_reaches_next_week_as_ledger_fact`：复盘建议落成用户自写计划草稿、显式激活并记录实际投入，次周复盘通过周期边界读取该账本事实，用户建议仍保留 `requires_confirmation` 且不与事实混用。 |
+
+## 补充验证（2026-12-21，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W37 | partial（资产完整性已复验） | 对 `本地交付/S1`、`S5` 及各 rc.2/审计目录逐个规范化换行后执行 `sha256sum -c`，安装包、源码包、`BUILD_INFO.txt`、`THIRD-PARTY.json` 全部 OK；从安装到导出的完整本机仍需在目标设备重跑，未冒称通过。 |
+| W36 | partial（环境受限） | 前端 lint / 单测 / 生产构建通过；窄屏真机走查需目标设备，本轮未执行。 |
