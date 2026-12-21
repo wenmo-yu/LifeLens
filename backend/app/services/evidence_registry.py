@@ -297,14 +297,17 @@ async def _record(db, owner: str, identifier: str) -> dict:
     item = await db.get(PersonalRecordVersion, (row.id, wanted))
     if item is None:
         raise LookupError("记录版本不可用")
+    subject = getattr(item, "material_subject", "self") or "self"
+    allowed_subject = subject == "self"
     return {
         "kind": "record",
         "source_id": row.id,
         "source_version": str(item.revision),
         "owner": owner,
-        "subject": "self",
-        "evidence_allowed": True,
-        "subject_allowed": True,
+        # M11: the material's own subject, not a blanket "self" assumption.
+        "subject": subject,
+        "evidence_allowed": allowed_subject,
+        "subject_allowed": allowed_subject,
         "observed_at": item.event_date,
         "known_at": row.recorded_at,
         "purpose": "self",
