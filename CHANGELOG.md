@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 质量债补强（PR #48）：补齐 W36 本地窄视口浏览器走查与 W37 浏览器全链路重跑、M30 新旧全副本导出/删除清单与在途栅栏、M32 新旧 job 列表兼容、M27 旧洞察只读回退。新增 `tests/test_round33_export_delete_inventory.py`（向全部 87 张 owner 表写入合成行后导出覆盖全部分区；注销后除墓碑栅栏与无正文删除索引工作外零残留；注销后写入 scope、旧 `AgentRun.input_epoch` 与记录写回均被 `StaleInput` 拦截且旧令牌不可加载）与 `tests/test_round34_legacy_compat.py`（新旧 job 合并排序分页、旧任务视图、旧洞察列表/总览/证据/相关只读回退）。`legacy_adapter.job_page` 合并历史 `ChatAnalysisJob` 与统一 `IntelligenceJob` 并按创建时间分页，`insight_overview` 在无统一 Finding 时回退旧表并保持 `statuses`/`total` 字段形状。前端新增 E2E `signed-in personal workbench stays usable on a narrow screen`（Chromium 390×844：移动菜单进入个人记录、保存记录、十个已登录页面无横向溢出），本地重跑合成全链路浏览器用例通过。验证：后端 963 通过 / 13 跳过、覆盖率 84.53%、Ruff 全绿、单 head `r1a1b2c3d4e5`；前端 tsc/lint/21 单测通过，本地 Chromium 窄屏与全链路 E2E 通过。W36/W37 的物理设备/安装段与外部条件项仍如实保留 `partial`。
+
 - 质量债专项回归（PR #45–#47）：补齐证据矩阵中本地可验证的组合缺口，历史行口径不变。新增 `test_round25_profile_lifecycle.py`（W09 来源更正→重确认→隐私擦除、M24 独立自述分流、M25 部分/全失效与重核）、`test_round26_execution_matrix.py`（M11 他人主体拒绝进入模型上下文、M12 愿望/否定/条件模态、M16 第二个 worker 不再领取已租约 Unit）、`test_round27_value_chain.py`（W07 事实纠正保留历史并把派生陈述转待复核）、`test_round28_analysis_recovery.py`（W18 多批重试边界、M36 增量覆盖）、`test_round29_plan_lifecycle.py`（W27 已投入后暂停/恢复）、`test_round30_import_conflicts.py`（W20 批量导入冲突逐项报告）、`test_round31_review_handoff.py`（W29 复盘建议→草稿→激活→次周账本事实）、`test_round32_w17_w30_w35.py`（W17 1001 条合成消息分页/筛选/分批进度、W30 复盘模型任务断网恢复与结果防伪、W35 恶意 Markdown/提示注入仅作数据且按纯文本导出）。代码修正：`evidence_registry._record` 以真实 `material_subject` 判定主体；`chat_archive.job_view` 暴露此前只写库的 `conflict_report`。两份矩阵新增“补充专项回归”段；本地交付资产 SHA256 全部复验 OK，W36 窄屏真机走查与 W37 从安装到导出的完整本机走查仍需目标设备，未冒称通过。验证后端 958 通过 / 13 跳过、覆盖率 84.45%、Ruff 全绿、单 head `r1a1b2c3d4e5`。
 
 ## 0.1.0
