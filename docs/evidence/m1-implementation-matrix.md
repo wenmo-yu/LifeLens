@@ -97,3 +97,9 @@
 | M11 | pass（本地自动化） | `tests/test_round26_execution_matrix.py::test_m11_third_party_text_never_enters_model_context`：他人主体资料在 `model_context` 中被 `subject_other` 拒绝且不返回正文；同时修正 `evidence_registry._record` 以真实 `material_subject` 判定主体，不再一律写死 `self`。 |
 | M12 | pass（本地自动化） | `tests/test_round26_execution_matrix.py::test_m12_modality_and_category_survive_validation` 参数化覆盖愿望、否定、条件三类模态及类别/精确引文校验。 |
 | M16 | pass（本地自动化） | `tests/test_round26_execution_matrix.py::test_m16_two_workers_cannot_claim_the_same_unit`：两个 worker 并发领取同一 Unit 只有一个成功，产出一条 held 计费回执，Unit 状态 leased。 |
+
+## 补充专项回归（2026-12-21 第三组，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| M36 | pass（本地自动化） | `tests/test_round28_analysis_recovery.py::test_m36_coverage_receipt_excludes_only_completed_segment`：成功覆盖回执只排除已完成片段，新增片段仍被选中，真实增量对比成立。 |

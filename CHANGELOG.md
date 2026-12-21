@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 质量债专项回归第一、二组：新增 `test_round25_profile_lifecycle.py`（W09 来源更正→重确认→隐私擦除、M24 独立自述分流、M25 部分/全失效与重核）、`test_round26_execution_matrix.py`（M11 他人主体拒绝进入模型上下文、M12 愿望/否定/条件模态、M16 第二个 worker 不再领取已租约 Unit）、`test_round27_value_chain.py`（W07 事实纠正保留历史并把派生陈述转待复核）。修正 `evidence_registry._record` 以真实 `material_subject` 判定主体，不再一律写死 `self`。两份证据矩阵新增“补充专项回归”段，历史行口径不变；验证后端 949 通过 / 13 跳过、覆盖率 84.28%、Ruff 全绿、单 head `r1a1b2c3d4e5`。W18/W20/W27/W29/W36/W37 与 M36 等仍按原状态如实保留。
+- 质量债专项回归第一、二组：新增 `test_round25_profile_lifecycle.py`（W09 来源更正→重确认→隐私擦除、M24 独立自述分流、M25 部分/全失效与重核）、`test_round26_execution_matrix.py`（M11 他人主体拒绝进入模型上下文、M12 愿望/否定/条件模态、M16 第二个 worker 不再领取已租约 Unit）、`test_round27_value_chain.py`（W07 事实纠正保留历史并把派生陈述转待复核）。修正 `evidence_registry._record` 以真实 `material_subject` 判定主体，不再一律写死 `self`。两份证据矩阵新增“补充专项回归”段，历史行口径不变；验证后端 954 通过 / 13 跳过、覆盖率 84.31%、Ruff 全绿、单 head `r1a1b2c3d4e5`（含第五组补入后）。第三组补入 `test_round28_analysis_recovery.py`（W18 多批重试边界、M36 增量覆盖）与 `test_round29_plan_lifecycle.py`（W27 已投入后暂停/恢复），历史行仍保留原口径。第四组补入 `test_round30_import_conflicts.py`（W20 批量导入冲突逐项报告）并修正 `chat_archive.job_view` 暴露 `conflict_report`；历史行仍保留原口径。第五组补入 `test_round31_review_handoff.py`（W29 复盘建议→草稿→激活→次周账本事实），历史行仍保留原口径。W36/W37 仍按原状态如实保留；本轮另行复验所有本地交付资产 SHA256 全部 OK，但不冒称完成安装到导出的真机走查。
 
 ## 0.1.0
 
