@@ -184,9 +184,11 @@ test("marketing pages reach the workbench", async ({ page }) => {
 
 test("Web navigation exposes the personal workbench", async ({ page }) => {
   await page.goto("/workspace");
-  await expect(page.getByRole("complementary", { name: "站点导航" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "侧边栏" })).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "站点导航" });
+  await expect(nav).toBeVisible();
   for (const href of ["/records", "/week", "/import", "/profile", "/planning", "/review", "/interview"]) {
-    await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
+    await expect(nav.locator(`a[href="${href}"]`)).toBeVisible();
   }
 
   const headings: Array<[string, string]> = [

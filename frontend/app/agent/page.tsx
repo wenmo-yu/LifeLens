@@ -166,7 +166,6 @@ export default function AgentPage() {
   return <main className="site-page workspace-page">
     <SiteHeader active="agent" />
     <section className="workspace agent-workspace" aria-label="Agent 工作台">
-      {identity && <PersonalBriefing userId={identity} />}
       <div className="section-heading light">
         <div><h2>Agent 对话</h2></div>
         <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>
@@ -179,6 +178,7 @@ export default function AgentPage() {
       {error && <p role="alert">{error} <Link href="/workspace">打开工作台</Link></p>}
       {!userId && !error && !demo && <p role="status">正在确认工作区身份…</p>}
       {userId && <Workbench key={revision + ":" + userId} userId={userId} signedIn={Boolean(identity)} />}
+      {identity && <PersonalBriefing userId={identity} />}
     </section>
     <SiteFooter />
   </main>;

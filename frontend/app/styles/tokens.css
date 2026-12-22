@@ -1,89 +1,102 @@
 /* ============================================================
-   CareerLens · design tokens
-   One system: warm paper, ink, terracotta. Print-like, not SaaS.
-   Single source of truth. No second :root anywhere else.
+   LifeLens · design tokens v2 ("Warm Lumen")
+   Warm ivory canvas, ink depth, terracotta lumen.
+   Single source of truth; Tailwind theme maps onto these vars.
    ============================================================ */
 :root {
-  /* paper */
-  --bg: #f1ede1;
-  --bg-subtle: #f8f4e9;
-  --surface: #fffdf7;
-  --surface-2: #f7f2e5;
-  --surface-3: #ebe5d4;
+  /* paper / canvas */
+  --bg: #f4f0e6;
+  --bg-subtle: #faf7f0;
+  --surface: #ffffff;
+  --surface-2: #f8f5ee;
+  --surface-3: #efeae0;
 
   /* ink */
-  --ink: #1b1912;
-  --ink-2: #3c382e;
-  --muted: #6c6659;
-  --faint: #9a9384;
-  --on-brand: #fffdf7;
+  --ink: #191611;
+  --ink-2: #3a342a;
+  --muted: #6b6457;
+  --faint: #98907f;
+  --on-brand: #fffaf4;
 
   /* lines */
-  --line: #ddd5c2;
-  --line-strong: #c4baa2;
+  --line: #e8e2d5;
+  --line-strong: #d5cbb9;
 
-  /* brand: terracotta */
-  --brand: #a3441d;
-  --brand-hover: #873516;
-  --brand-soft: #f8e7dc;
-  --brand-line: #e2bda9;
+  /* brand: terracotta lumen */
+  --brand: #c0491f;
+  --brand-hover: #a53c16;
+  --brand-soft: #fbeae1;
+  --brand-line: #edc5b1;
+  --brand-ink: #5b1f0c;
 
   /* secondary: deep pine, used for data and confirmed evidence */
-  --pine: #1d4f45;
-  --pine-soft: #e3ece8;
+  --pine: #1f5c4e;
+  --pine-soft: #e2efea;
 
   /* semantic */
-  --success: #1d4f45;
-  --success-soft: #e3ece8;
-  --warn: #8a5a13;
-  --warn-soft: #f8eed5;
-  --danger: #97281f;
-  --danger-soft: #f8e5e1;
-  --info: #2b4a6f;
-  --info-soft: #e7edf4;
+  --success: #1c6653;
+  --success-soft: #e2f2ec;
+  --warn: #8f5b12;
+  --warn-soft: #fbf0d7;
+  --danger: #a12b22;
+  --danger-soft: #fbe7e3;
+  --info: #2b4f7d;
+  --info-soft: #e8eff8;
 
-  /* radius — editorial, not bubbly */
-  --r-xs: 3px;
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 9px;
-  --r-xl: 13px;
+  /* dark surfaces (hero, sidebar, CTA) */
+  --ink-900: #100d09;
+  --ink-800: #17130e;
+  --ink-700: #211b13;
+  --ink-600: #2c2419;
+  --cream: #f6efe2;
+  --cream-muted: #b7ab97;
+
+  /* radius */
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 22px;
+  --r-2xl: 28px;
   --r-pill: 999px;
 
-  /* elevation — warm tint, low contrast */
-  --shadow-xs: 0 1px 1px rgba(56, 46, 28, .05);
-  --shadow-sm: 0 1px 2px rgba(56, 46, 28, .05), 0 2px 6px rgba(56, 46, 28, .04);
-  --shadow-md: 0 2px 4px rgba(56, 46, 28, .05), 0 10px 24px rgba(56, 46, 28, .07);
-  --shadow-lg: 0 10px 28px rgba(56, 46, 28, .09), 0 30px 64px rgba(56, 46, 28, .10);
-  --ring: 0 0 0 3px rgba(163, 68, 29, .16);
+  /* elevation — warm ambient, soft and layered */
+  --shadow-xs: 0 1px 2px rgba(25, 20, 12, .05);
+  --shadow-sm: 0 1px 2px rgba(25, 20, 12, .04), 0 6px 16px -6px rgba(25, 20, 12, .08);
+  --shadow-md: 0 2px 4px rgba(25, 20, 12, .04), 0 14px 32px -12px rgba(25, 20, 12, .14);
+  --shadow-lg: 0 4px 10px rgba(25, 20, 12, .05), 0 32px 72px -28px rgba(25, 20, 12, .28);
+  --ring: 0 0 0 3px rgba(192, 73, 31, .2);
 
   /* layout */
   --shell: 1200px;
   --gutter: 32px;
-  --rail: 248px;
+  --rail: 264px;
+  --rail-collapsed: 78px;
+  --topbar: 64px;
 
   /* type scale */
-  --t-2xs: 10px;
-  --t-xs: 11px;
-  --t-sm: 12px;
+  --t-2xs: 11px;
+  --t-xs: 12px;
+  --t-sm: 13px;
   --t-base: 14px;
   --t-md: 15px;
-  --t-lg: 17px;
-  --t-xl: 20px;
-  --t-2xl: 24px;
-  --t-3xl: 30px;
-  --t-4xl: 38px;
-  --t-5xl: 52px;
+  --t-lg: 18px;
+  --t-xl: 22px;
+  --t-2xl: 26px;
+  --t-3xl: 32px;
+  --t-4xl: 40px;
+  --t-5xl: 56px;
 
-  /* families (fallbacks only; base.css re-declares them on body for the local stack) */
-  --serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
-  --sans: "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+  /* families — local stacks keep offline builds deterministic */
+  --serif: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", serif;
+  --sans: "Inter", "SF Pro Text", "Noto Sans SC", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
 
   /* motion */
   --ease: cubic-bezier(.22, .61, .36, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
   --fast: .16s;
-  --normal: .26s;
+  --normal: .28s;
 
   /* legacy aliases kept so older class names keep working */
   --paper: var(--bg);

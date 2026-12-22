@@ -28,7 +28,12 @@ export function WeekWorkspace() {
   return <main className="site-page">
     <SiteHeader active="week" />
     <div className={styles.workspace}>
-      <header className={styles.title}><h1>每周计划</h1></header>
+      <header className={styles.title}>
+        <div>
+          <h1>每周计划</h1>
+          <p>按可用时间安排本周行动，记录真实投入，并在周末回看与调整。</p>
+        </div>
+      </header>
       <Suspense fallback={<p role="status">正在读取每周计划…</p>}><WeekRoute key={session} /></Suspense>
     </div>
   </main>;
@@ -45,17 +50,18 @@ function WeekNavigation({ initialDay, actionId }: { initialDay: string; actionId
   const result = usePersonalCalendar(day || undefined);
   const window = result?.data?.window;
   return <>
-    <label>选择一周 <input type="date" value={day || window?.week_start || ""} onChange={(event) => {
-      setDay(event.target.value);
-    }} /></label>
+    <div className="mb-5 flex flex-wrap items-end gap-x-5 gap-y-3 rounded-2xl border border-border bg-card px-5 py-4 shadow-sm">
+      <label className="w-[190px] shrink-0 gap-1.5 text-[12px]">选择一周 <input type="date" value={day || window?.week_start || ""} className="mt-0"
+        onChange={(event) => { setDay(event.target.value); }} /></label>
+      {window && <div className="min-w-0 flex-1">
+        <p className="text-[12.5px] font-medium text-ink-2">从 {window.week_start} 至 {shiftCalendarDay(window.week_end, -1)} · {window.time_zone}</p>
+        <Link href="/settings#personal-calendar" className="mt-1 inline-flex text-[12px] font-semibold text-primary hover:underline">时区与周起始设置</Link>
+      </div>}
+    </div>
     {result?.error && <p role="alert" className={styles.error}>{result.error}</p>}
     {!result && <p role="status">正在读取周历…</p>}
-    {window && <>
-      <p>从 {window.week_start} 至 {shiftCalendarDay(window.week_end, -1)} · {window.time_zone}</p>
-      <Link href="/settings#personal-calendar">时区与周起始设置</Link>
-      <WeekPageContent key={window.week_start} weekStart={window.week_start}
-        timeZone={window.time_zone} actionId={day === initialDay ? actionId : null} onOpenNext={() => setDay(window.week_end)} />
-    </>}
+    {window && <WeekPageContent key={window.week_start} weekStart={window.week_start}
+      timeZone={window.time_zone} actionId={day === initialDay ? actionId : null} onOpenNext={() => setDay(window.week_end)} />}
   </>;
 }
 

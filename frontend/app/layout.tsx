@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
-import { SiteSidebar } from "@/components/site-sidebar";
+import type { Metadata, Viewport } from "next";
+import { AppShell } from "@/components/shell/app-shell";
 import "./globals.css";
 
 // Fonts are resolved by the local CSS stacks in styles/tokens.css and
@@ -10,12 +10,23 @@ export const metadata: Metadata = {
   description: "记录经历和个人档案，按可用时间安排目标与行动，并根据实际投入复盘。",
 };
 
+export const viewport: Viewport = {
+  themeColor: "#17130e",
+  width: "device-width",
+  initialScale: 1,
+};
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="zh-CN">
       <body>
-        <SiteSidebar />
-        <div className="site-main">{children}</div>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-ink focus:px-4 focus:py-2 focus:text-sm focus:text-cream"
+        >
+          跳到主要内容
+        </a>
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

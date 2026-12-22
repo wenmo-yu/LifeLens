@@ -1,6 +1,6 @@
 .choices {
   display: grid;
-  gap: .85rem;
+  gap: 10px;
   min-inline-size: 0;
 }
 
@@ -11,12 +11,15 @@
   padding: 0;
 }
 
-.choices legend { font-weight: 600; }
+.choices legend { font-weight: 650; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
 .choices .choice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  column-gap: .5rem;
-  padding-block: .35rem;
+  column-gap: 9px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
 }
 .choice span { overflow-wrap: anywhere; }
