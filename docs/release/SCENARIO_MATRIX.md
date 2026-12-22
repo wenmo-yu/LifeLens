@@ -110,7 +110,7 @@
 | A07 | 已验证（本地自动化） | `tests/test_round5_d_contracts.py::test_unit_without_frozen_contract_is_not_dispatched` 与 `test_intelligence_resilience.py::test_settle_rejects_result_when_source_deleted_in_flight`、`test_round26_execution_matrix.py::test_m16_second_worker_cannot_claim_a_leased_unit`：同一冻结 manifest/租约/快照契约下，缺契约不派发、来源变化不发布、第二个 worker 不重复领取。 |
 | C08 | 外部条件受限 | 本机无 PostgreSQL/Qdrant 服务；向量索引同步未取得真实例证，不把 `retrieval_backend=local` 冒称为真实向量库。 |
 | D09 | 已验证（本地自动化） | `tests/test_round35_budget_exhaustion.py::test_d09_insufficient_budget_closes_unit_without_dispatch`：前序预留 450/500 tokens 后 worker 不再领取，Unit 置 `insufficient_budget`，父任务计费状态 `exhausted`，不新增 held 计费回执、不发起模型调用。 |
-| D10 | 部分验证（本地恢复已覆盖） | `tests/test_remediation_privacy.py::test_personal_assistant_recovers_plan_approval_without_duplicate_draft`：完成后的服务端结果可回执恢复，重复审批只生成一份草稿，改选被 409 拒绝；真实服务进程崩溃后的恢复未实测。 |
+| D10 | 部分验证（本地恢复已覆盖） | `tests/test_remediation_privacy.py::test_personal_assistant_recovers_plan_approval_without_duplicate_draft`：完成后的服务端结果可回执恢复，重复审批只生成一份草稿，改选被 409 拒绝；`tests/test_round36_crash_and_restore_failures.py` 进一步验证租约过期后已派发→`unknown`/`unknown_result`（不再免费重试）、未派发→`cancelled`/`expired` 并回到队列重新领取且 attempt_no 递增；真实服务进程崩溃仍未实测。 |
 | E04 | 已验证（本地自动化） | `tests/test_agent_wake.py` 的 `test_reconcile_applies_skip_and_run_once`、`test_reconcile_is_idempotent_for_same_window`、`test_scheduler_startup_reconciles_the_downtime_gap`：休眠/重启造成的 due 间隙按 skip/run_once 补偿且同窗口幂等。 |
 | F06 | 部分验证（Web 本地端到端已重跑） | 本地生产构建 + 隔离 SQLite API + Chromium 重跑 `signed-in personal workbench saves, plans, reviews and exports real data` 通过；当前源码未在 Windows WebView 安装包重跑完整链路。 |
 | G09 | 外部条件受限 | 本机无 PostgreSQL 服务；SQLite 并发账本回归已通过，但不替代 PostgreSQL 并发激活真实验证。 |
@@ -120,7 +120,7 @@
 | G16 | 部分验证（多来源撤回已覆盖主要路径） | `tests/test_round7_erasure_copies.py`、`test_remediation_privacy.py::test_decision_deletion_revokes_inflight_task_and_dependent_output`、`test_round33_export_delete_inventory.py`：跨 Finding/Claim/复盘/产物/账本导出与账号删除的撤回清理已验证；所有资料类型组合未穷尽。 |
 | G25 | 外部/授权受限 | 独立新手 30 天试用由负责人决定取消，不以合成 E2E 冒充真实新手证据。 |
 | H12 | 部分验证（本地合成竞态已覆盖） | `tests/test_remediation_privacy.py::test_q22_competing_schedulers_fence_model_switch_and_abandoned_send`、Z04–Z05 合成慢流与持久化测试：撤权/调度竞态在本地可观测；真实远程服务未实测。 |
-| H13 | 部分验证（默认拒绝已覆盖） | `tests/test_round10_backup_tombstones.py`、`test_backup_restore_guard`：默认拒绝与显式确认已验证；旧备份超保留期策略仍待定义与实测。 |
+| H13 | 部分验证（默认拒绝与恢复失败已覆盖） | `tests/test_round10_backup_tombstones.py`、`test_backup_restore_guard`：默认拒绝与显式确认已验证；`tests/test_round36_crash_and_restore_failures.py` 验证损坏快照 `--verify` 返回 1、schema 版本不匹配与损坏快照 `--restore` 均返回 2 且不覆盖现有空间；旧备份超保留期策略仍待定义与实测。 |
 | H15 | 发布授权受限 | 未发布、未创建正式 tag/资产，SHA 门禁无法在真实 Release 上触发；不伪造发布证据。 |
 
 ## 汇总

@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 崩溃恢复与备份失败保护（PR #51）：新增 `backend/tests/test_round36_crash_and_restore_failures.py` 验证 D10 租约过期后已派发调用落 `unknown`/`unknown_result` 不免费重试、未派发调用落 `cancelled`/`expired` 并回到队列重新领取，以及 H13 损坏快照与 schema 不匹配恢复均拒绝且不覆盖现有空间；SCENARIO_MATRIX 对应补充证据。同时将误入仓库的本地演练脚本 `backend/.staging/m1rev/drill.py` 移出并忽略 `.staging/`，确保 GitHub 仓库只保留项目相关内容。真人、真机、真实外部服务与正式发布资产等验收统一推迟至项目最后阶段，清单仅写本地文档。验证：后端 968 通过 / 13 跳过、覆盖率 84.60%、Ruff 全绿、单 head `r1a1b2c3d4e5`。
+
 - 剩余 16 项场景逐项核对（PR #50）：新增 `backend/tests/test_round35_budget_exhaustion.py` 验证 D09 预算不足时 Unit 终止为 `insufficient_budget`、父任务计费 `exhausted` 且不新增 held 回执或不发起调用；SCENARIO_MATRIX 对 A04/A07/D09/E04/G14 补本地已验证证据，对 D10/F06/G15/G16/H12/H13 补本地部分证据，C08/G09/G13/G25/H15 仍受外部条件或发布授权限制，历史行口径不变。后端全量 964 通过 / 13 跳过、覆盖率 84.55%、Ruff 全绿、单 head `r1a1b2c3d4e5`；前端与 E2E 沿用 PR #49 结果。
 
 - 工作区请求栅栏与多宽度走查（PR #49）：把 `resetWorkspaceRequests`/`workspaceRequestSignal` 抽到 `lib/workspace-scope.ts`，新增 `lib/workspace-scope.test.mjs` 验证切换工作区时旧 scope 的 in-flight 请求被中止、迟到响应被 `AbortError` 拒绝、新 scope 可用（G21）；窄屏 E2E 从 390px 扩展到 320/390/768 三档宽度，十个核心页面均无横向溢出。前端 22 项单测、tsc/lint、生产构建通过；后端无改动，沿用 963 通过 / 13 跳过、覆盖率 84.53%、单 head `r1a1b2c3d4e5`。W36 物理窄屏设备与 W37 安装段仍如实保留 `partial`。
