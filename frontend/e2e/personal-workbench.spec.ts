@@ -966,9 +966,8 @@ test("signed-in personal workbench stays usable on a narrow screen", async ({ pa
 
   await page.goto("/home");
   await expect(page.getByRole("heading", { name: "我的主页" })).toBeVisible();
-  const menu = page.locator("details.site-mobile-menu");
-  await menu.locator("summary").click();
-  await menu.getByRole("link", { name: "个人记录" }).click();
+  await page.getByRole("button", { name: "打开导航菜单" }).click();
+  await page.getByRole("link", { name: "个人记录", exact: true }).click();
   await expect(page).toHaveURL(/\/records$/);
   await expect(page.getByRole("heading", { name: "个人记录" })).toBeVisible();
 

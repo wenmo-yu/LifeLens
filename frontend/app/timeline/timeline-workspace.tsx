@@ -2,21 +2,25 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { SiteHeader } from "@/components/site-chrome";
+import { CalendarRange, Milestone, SlidersHorizontal } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { InlineAlert, PageContainer, PageHeader } from "@/components/page";
 import { listPersonalTimeline, type PersonalTimelineItem } from "@/lib/api";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
-import styles from "../records/records.module.css";
 
 const sources = {
-  record: { name: "个人记录", href: "/records" },
-  claim: { name: "档案生效", href: "/profile" },
-  target: { name: "目标日期", href: "/planning" },
-  decision: { name: "已确认决策", href: "/planning" },
-  progress: { name: "实际投入", href: "/planning" },
-  week_progress: { name: "每周行动投入", href: "/week" },
-  review: { name: "周期复盘", href: "/review" },
-  career: { name: "职业经历", href: "/workspace" },
-};
+  record: { name: "个人记录", href: "/records", tone: "bg-[#fbeae1] text-[#b9451d]" },
+  claim: { name: "档案生效", href: "/profile", tone: "bg-[#e2efea] text-[#1f5c4e]" },
+  target: { name: "目标日期", href: "/planning", tone: "bg-[#fbf0d7] text-[#8f5b12]" },
+  decision: { name: "已确认决策", href: "/planning", tone: "bg-[#e8eff8] text-[#2b4f7d]" },
+  progress: { name: "实际投入", href: "/planning", tone: "bg-[#e2efea] text-[#1f5c4e]" },
+  week_progress: { name: "每周行动投入", href: "/week", tone: "bg-[#e2efea] text-[#1f5c4e]" },
+  review: { name: "周期复盘", href: "/review", tone: "bg-[#fbeae1] text-[#b9451d]" },
+  career: { name: "职业经历", href: "/workspace", tone: "bg-secondary text-ink-2" },
+} as const;
 
 function sourceHref(item: PersonalTimelineItem) {
   const id = encodeURIComponent(item.source_id);
@@ -32,19 +36,51 @@ function sourceHref(item: PersonalTimelineItem) {
   }
 }
 
-function TimelineEntry({ item }: { item: PersonalTimelineItem }) {
+function TimelineEntry({ item, last }: { item: PersonalTimelineItem; last?: boolean }) {
   const source = sources[item.kind];
-  return <li className={styles.extra}>
-    <strong>{item.day && <time dateTime={item.day}>{item.day} · </time>}{source.name}
-      {item.time_basis === "planned" && " · 计划"}</strong>
-    <p className={styles.content}>{item.text || source.name}</p>
-    {item.period_label && item.period_label !== item.day && <p>{item.period_label}</p>}
-    {!!item.source_refs?.length && <details>
-      <summary>{item.source_refs.length} 条支持来源</summary>
-      <ul>{item.source_refs.map((reference) => <li key={reference}>{reference}</li>)}</ul>
-    </details>}
-    <Link href={sourceHref(item)}>打开{source.name}来源</Link>
-  </li>;
+  return (
+    <li className="relative flex gap-4 pb-5 last:pb-0">
+      <div className="relative flex w-5 shrink-0 justify-center">
+        {!last ? <span aria-hidden="true" className="absolute top-5 bottom-[-20px] w-px bg-border" /> : null}
+        <span className={`relative mt-0.5 grid size-5 place-items-center rounded-full ring-4 ring-[#f7f3ea] ${source.tone}`}>
+          <Milestone className="size-2.5" strokeWidth={2.4} />
+        </span>
+      </div>
+      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card px-4 py-3.5 shadow-xs transition-colors hover:border-[#d8b9a5]">
+        <div className="flex flex-wrap items-center gap-2">
+          {item.day ? (
+            <time dateTime={item.day} className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink">
+              {item.day}
+            </time>
+          ) : null}
+          <Badge variant="secondary" className="text-[10px]">{source.name}</Badge>
+          {item.time_basis === "planned" ? <Badge variant="warn" className="text-[10px]">计划</Badge> : null}
+        </div>
+        <p className="mt-2 text-[13.5px] leading-[1.75] break-words whitespace-pre-wrap text-ink-2">
+          {item.text || source.name}
+        </p>
+        {item.period_label && item.period_label !== item.day ? (
+          <p className="mt-1.5 text-[12px] text-muted-foreground">{item.period_label}</p>
+        ) : null}
+        {!!item.source_refs?.length && (
+          <details className="mt-2.5 rounded-xl border border-border bg-secondary/50 px-3 py-2">
+            <summary className="cursor-pointer text-[12px] font-semibold text-muted-foreground select-none">
+              {item.source_refs.length} 条支持来源
+            </summary>
+            <ul className="mt-2 grid list-disc gap-1 pl-4 text-[12px] text-muted-foreground">
+              {item.source_refs.map((reference) => <li key={reference} className="break-words">{reference}</li>)}
+            </ul>
+          </details>
+        )}
+        <Link
+          href={sourceHref(item)}
+          className="mt-3 inline-flex items-center gap-1 text-[12.5px] font-semibold text-primary hover:underline hover:underline-offset-2"
+        >
+          打开{source.name}来源 →
+        </Link>
+      </div>
+    </li>
+  );
 }
 
 export function TimelineWorkspace() {
@@ -93,39 +129,99 @@ function TimelineBody() {
     setFilters(query);
   }
 
-  return <main className="site-page">
-    <SiteHeader active="timeline" />
-    <div className={styles.workspace}>
-      <h1>人生时间线</h1>
-      <section className={styles.panel}>
-        <form className={styles.form} onSubmit={search}>
-          <label>事件类型<select name="kind">
-            <option value="">全部</option>
-            {Object.entries(sources).map(([key, source]) =>
-              <option key={key} value={key}>{source.name}</option>)}
-          </select></label>
-          <label>从<input type="date" name="start" /></label>
-          <label>到<input type="date" name="end" /></label>
-          <button type="submit">筛选时间线</button>
-        </form>
-        {error && <p role="alert">{error}</p>}
-        {busy && <p role="status">读取时间线…</p>}
-        {!busy && !error && items.length === 0 && <p>这个范围还没有事件。</p>}
-        {items.some((item) => item.day) && <ul className={styles.list}>{items
-          .filter((item) => item.day).map((item) =>
-            <TimelineEntry key={`${item.kind}:${item.id}`} item={item} />)}</ul>}
-        {items.some((item) => !item.day) && <section aria-labelledby="unknown-timeline-dates">
-          <h2 id="unknown-timeline-dates">日期未填写</h2>
-          <ul className={styles.list}>{items.filter((item) => !item.day).map((item) =>
-            <TimelineEntry key={`${item.kind}:${item.id}`} item={item} />)}</ul>
-        </section>}
-        {cursor && <button type="button" className="secondary" disabled={busy} onClick={() => {
-          setError("");
-          setBusy(true);
-          setAfter(cursor);
-          setAttempt((value) => value + 1);
-        }}>加载更多</button>}
-      </section>
-    </div>
-  </main>;
+  const dated = items.filter((item) => item.day);
+  const undated = items.filter((item) => !item.day);
+
+  return (
+    <PageContainer>
+      <PageHeader
+        eyebrow="Life Timeline"
+        title="人生时间线"
+        description="把个人记录、档案生效、目标与投入、周期复盘和职业经历串成一条可回溯的时间线。"
+      />
+
+      <Card className="mt-7">
+        <CardHeader className="pb-4">
+          <CardTitle className="flex items-center gap-2 text-[14px] font-bold">
+            <span className="grid size-8 place-items-center rounded-lg bg-secondary text-ink-2">
+              <SlidersHorizontal className="size-4" strokeWidth={1.9} />
+            </span>
+            筛选时间线
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form className="grid gap-3.5 md:grid-cols-[1.2fr_1fr_1fr_auto] md:items-end" onSubmit={search}>
+            <label className="grid gap-1.5 text-[12.5px] font-semibold text-ink-2">
+              事件类型
+              <select name="kind" className="mt-0">
+                <option value="">全部</option>
+                {Object.entries(sources).map(([key, source]) =>
+                  <option key={key} value={key}>{source.name}</option>)}
+              </select>
+            </label>
+            <label className="grid gap-1.5 text-[12.5px] font-semibold text-ink-2">
+              从
+              <input type="date" name="start" className="mt-0" />
+            </label>
+            <label className="grid gap-1.5 text-[12.5px] font-semibold text-ink-2">
+              到
+              <input type="date" name="end" className="mt-0" />
+            </label>
+            <Button type="submit" className="h-10">
+              <CalendarRange className="size-4" /> 筛选时间线
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      <div className="mt-6">
+        {error && <InlineAlert>{error}</InlineAlert>}
+        {busy && <p role="status" className="py-8 text-center text-[13px] text-muted-foreground">读取时间线…</p>}
+        {!busy && !error && items.length === 0 && (
+          <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-[#d5cbb9] bg-card/60 px-6 py-14 text-center">
+            <span className="grid size-11 place-items-center rounded-2xl bg-secondary text-faint">
+              <Milestone className="size-5" strokeWidth={1.8} />
+            </span>
+            <p className="text-[13.5px] font-medium text-ink-2">这个范围还没有事件。</p>
+            <p className="max-w-sm text-[12.5px] text-muted-foreground">先记录一段经历或设定一个目标，时间线会自动把它们串起来。</p>
+          </div>
+        )}
+        {dated.length > 0 && (
+          <ol className="rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-6 sm:py-6">
+            {dated.map((item, index) => (
+              <TimelineEntry key={`${item.kind}:${item.id}`} item={item} last={index === dated.length - 1 && undated.length === 0} />
+            ))}
+          </ol>
+        )}
+        {undated.length > 0 && (
+          <section aria-labelledby="unknown-timeline-dates" className="mt-7">
+            <h2 id="unknown-timeline-dates" className="text-[17px] font-bold tracking-[-0.02em]">日期未填写</h2>
+            <p className="mt-1 text-[12.5px] text-muted-foreground">这些记录还没有确定日期，可以回到来源补充。</p>
+            <ol className="mt-4 rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-6">
+              {undated.map((item, index) => (
+                <TimelineEntry key={`${item.kind}:${item.id}`} item={item} last={index === undated.length - 1} />
+              ))}
+            </ol>
+          </section>
+        )}
+        {cursor && (
+          <div className="mt-6 flex justify-center">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                setError("");
+                setBusy(true);
+                setAfter(cursor);
+                setAttempt((value) => value + 1);
+              }}
+            >
+              加载更多
+            </Button>
+          </div>
+        )}
+      </div>
+    </PageContainer>
+  );
 }

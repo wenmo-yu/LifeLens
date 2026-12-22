@@ -4,7 +4,6 @@
 .site-page { overflow-x: clip; }
 
 /* ---------- fixed left navigation rail ---------- */
-body { padding-left: var(--rail); }
 .site-sidebar {
   position: fixed;
   inset: 0 auto 0 0;
@@ -320,8 +319,7 @@ body { padding-left: var(--rail); }
 .workspace-steps small { color: var(--faint); font-size: var(--t-2xs); }
 
 @media (max-width: 1080px) {
-  body { padding-left: 0; }
-  .site-sidebar, .site-crumb, .site-header .site-nav { display: none; }
+    .site-sidebar, .site-crumb, .site-header .site-nav { display: none; }
   .site-header { gap: 12px; height: 58px; padding: 0 18px; }
   .site-mobile-menu { display: block; margin-left: auto; }
   .site-nav-action { padding: 7px 11px; font-size: 12px; }
