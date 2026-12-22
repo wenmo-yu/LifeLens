@@ -96,9 +96,15 @@
 | H15 | 安装包构建 SHA 与正式 tag/资产不一致 | 发布门禁拒绝；安装验收、校验值、来源记录对应同一目标快照 | 待验证 | 当前候选未构建正式资产，SHA 门禁未触发 |
 | H16 | GitHub 必需任务被跳过或 base/head 改变 | 同一合并候选重新验证；文档任务可 N/A 但关键检查不能假绿 | 已验证 | PR #8 在 main 保护下重新运行 quality 工作流，8 个 job 全部成功（含 docker-smoke 与 LifeLens required checks），无跳过关键检查；运行 46851252672 |
 
+## 补充验证（2026-12-22，历史行状态不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| G21 | 已验证（本地前端栅栏） | `lib/workspace-scope.ts` 抽出工作区请求栅栏，`lib/workspace-scope.test.mjs` 验证 `resetWorkspaceRequests()` 会中断旧 scope 的 in-flight 请求、迟到响应被 `AbortError` 拒绝、新 workspace 获得独立未中止 scope；`setAccessToken`、`clearAccessToken`、`connectDesktopServer`、`selectLocalDesktopServer` 均调用同一栅栏。 |
+
 ## 汇总
 
 - 场景总数：91
-- 已验证 69 项；已验证（合成样例） 4 项；已验证（文档核对） 1 项；待验证 17 项
+- 已验证 70 项（含 2026-12-22 补充验证的 G21）；已验证（合成样例） 4 项；已验证（文档核对） 1 项；待验证 16 项（历史行口径不变）
 
 正式发布门禁要求适用的必需项全部通过。当前候选仍有上表所列待验证项目，因此不宣称完整首发定义已达成。
