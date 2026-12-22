@@ -101,3 +101,9 @@
 | --- | --- | --- |
 | W36 | partial（本地窄视口自动化已补） | `frontend/e2e/personal-workbench.spec.ts::signed-in personal workbench stays usable on a narrow screen` 在本地生产构建 + 隔离 SQLite API 下用 Chromium 390×844 走查：移动端菜单可进入个人记录、保存记录成功且按钮在视口内，`/home`、`/records`、`/profile`、`/import`、`/week`、`/planning`、`/review`、`/insights`、`/timeline`、`/inbox` 十个页面无横向溢出；物理窄屏设备仍未实测。 |
 | W37 | partial（浏览器链路已本地重跑） | 本地生产构建 + 隔离 SQLite API 重跑 `signed-in personal workbench saves, plans, reviews and exports real data` 通过：合成资料导入→确认 Finding/Claim→周容量→目标/里程碑/行动草稿→激活→记录实际投入/暂停/补记/更正/撤回→时间线→复盘→选择性上下文包→下载 Markdown 导出（确认未导出未选来源）。本地交付资产 SHA256 已全部复验 OK；“从安装到导出”的安装段仍需目标设备。 |
+
+## 补充验证（2026-12-22 多宽度，历史行口径不变）
+
+| 编号 | 状态 | 新增证据 |
+| --- | --- | --- |
+| W36 | partial（本地多宽度自动化已补） | 上一组窄屏 E2E 扩展为 320 / 390 / 768 三档宽度，对 `/home`、`/records`、`/profile`、`/import`、`/week`、`/planning`、`/review`、`/insights`、`/timeline`、`/inbox` 十个登录态页面逐一断言无横向溢出；本地生产构建 + 隔离 SQLite API + Chromium 实测通过。物理窄屏设备仍未实测。 |
