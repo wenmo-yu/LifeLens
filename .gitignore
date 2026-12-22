@@ -59,4 +59,4 @@ frontend/.desktop-export/
 desktop/.bundle/
 
 # local migration drill artifacts
-.staging/**/*.db
+.staging/
