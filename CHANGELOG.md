@@ -1,6 +1,7 @@
 # LifeLens 变更记录
 
-## 未发布
+## 0.1.0
+- v0.1.0 已正式发版（2026-12-22，负责人授权）：轻量标签 `v0.1.0` 指向主线 `68297debf8f715dc5bfe788ea20de79d28c5402c`（树 `bdff26a374b9ec00d3354ce55b0ead06fc204dcb`），公开 Release `https://github.com/wenmo-yu/LifeLens/releases/tag/v0.1.0`（非草稿、非预发布）；`milestone-0.1.0-source` 仍指向 `48f138f0`。本机 `qwen2.5:3b` 真实评测 240 条：结构 100%、precision 0.9048、recall 0.5938、越权 2，未达 L2 门禁、L2/L3 保持锁定。README 重写为开源项目门面并设 GitHub about/topics/homepage（PR #52），发布说明补入发版与 3b 结果（PR #53）。安装包资产因 CI 工件下载超时未附 Release，安装段仍 partial。
 
 - 崩溃恢复与备份失败保护（PR #51）：新增 `backend/tests/test_round36_crash_and_restore_failures.py` 验证 D10 租约过期后已派发调用落 `unknown`/`unknown_result` 不免费重试、未派发调用落 `cancelled`/`expired` 并回到队列重新领取，以及 H13 损坏快照与 schema 不匹配恢复均拒绝且不覆盖现有空间；SCENARIO_MATRIX 对应补充证据。同时将误入仓库的本地演练脚本 `backend/.staging/m1rev/drill.py` 移出并忽略 `.staging/`，确保 GitHub 仓库只保留项目相关内容。真人、真机、真实外部服务与正式发布资产等验收统一推迟至项目最后阶段，清单仅写本地文档。验证：后端 968 通过 / 13 跳过、覆盖率 84.60%、Ruff 全绿、单 head `r1a1b2c3d4e5`。
 
@@ -12,7 +13,6 @@
 
 - 质量债专项回归（PR #45–#47）：补齐证据矩阵中本地可验证的组合缺口，历史行口径不变。新增 `test_round25_profile_lifecycle.py`（W09 来源更正→重确认→隐私擦除、M24 独立自述分流、M25 部分/全失效与重核）、`test_round26_execution_matrix.py`（M11 他人主体拒绝进入模型上下文、M12 愿望/否定/条件模态、M16 第二个 worker 不再领取已租约 Unit）、`test_round27_value_chain.py`（W07 事实纠正保留历史并把派生陈述转待复核）、`test_round28_analysis_recovery.py`（W18 多批重试边界、M36 增量覆盖）、`test_round29_plan_lifecycle.py`（W27 已投入后暂停/恢复）、`test_round30_import_conflicts.py`（W20 批量导入冲突逐项报告）、`test_round31_review_handoff.py`（W29 复盘建议→草稿→激活→次周账本事实）、`test_round32_w17_w30_w35.py`（W17 1001 条合成消息分页/筛选/分批进度、W30 复盘模型任务断网恢复与结果防伪、W35 恶意 Markdown/提示注入仅作数据且按纯文本导出）。代码修正：`evidence_registry._record` 以真实 `material_subject` 判定主体；`chat_archive.job_view` 暴露此前只写库的 `conflict_report`。两份矩阵新增“补充专项回归”段；本地交付资产 SHA256 全部复验 OK，W36 窄屏真机走查与 W37 从安装到导出的完整本机走查仍需目标设备，未冒称通过。验证后端 958 通过 / 13 跳过、覆盖率 84.45%、Ruff 全绿、单 head `r1a1b2c3d4e5`。
 
-## 0.1.0
 
 - PR #36 全链路复核收口（R02/R09/R12）：R02 把预览/授权变成不可变会话——前端一次性冻结选材、接收方、预算、指纹、requestKey 与作用域，提交只回放该快照，切换记录/模式或迟到响应即失效，409 要求重新预览；重新授权从目标 Job 的冻结来源与剩余预算在服务端重建预览，范围变化明确拒绝，API 从真实 principal 取 token_id；L3 授权面板同样冻结且在无遮盖正文时不可确认。R09 统一精确来源解析：Finding 引用必须精确 revision 且全部 citation 可解析，Claim 确认/再确认与片段选择校验完整必要输入集，来源修正只克隆仍 active 的边，访谈答案按 revision 精确解析，model_context 与业务用途共用同一证据门禁且要求接收方指纹。R12 对服务端实际采纳的 option 与行动正文做逐字摘要绑定，用户改写标 `user_edited`、无服务端摘要标 `model_task_unproven`，不冒充模型原文。新增 `test_round22_preview_scope.py`、`test_round23_source_resolution.py`、`test_round24_adopted_text_digest.py` 与前端 `authorization-preview.test.mjs`；验证后端 940 通过 / 13 跳过、覆盖率 84.28%、Ruff 全绿、单 head `r1a1b2c3d4e5`，前端 lint / 21 单测 / 生产构建通过。审计清单 R01–R14 的明确缺口均已闭合；规范明确保留的历史来源不明旧行、外部已下载备份、旧 career 兼容域等边界仍如实登记于 `docs/contracts/business-authority-callsite-matrix.md`，不宣称覆盖所有未来数据形态。
 
