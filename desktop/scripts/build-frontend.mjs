@@ -28,7 +28,7 @@ const workDir = mkdtempSync(join(buildDir, "build-"));
 for (const name of ["app", "components", "lib", "public"]) {
   cpSync(join(frontendDir, name), join(workDir, name), { recursive: true });
 }
-for (const name of ["tsconfig.json", "next-env.d.ts"]) {
+for (const name of ["tsconfig.json", "next-env.d.ts", "postcss.config.mjs"]) {
   const source = join(frontendDir, name);
   if (existsSync(source)) copyFileSync(source, join(workDir, name));
 }

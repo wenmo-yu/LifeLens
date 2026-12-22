@@ -93,6 +93,17 @@ export default function Home() {
   const userId = session?.user_id ?? (demo ? demoUser : "");
   return <main className="site-page workspace-page">
     <SiteHeader active="workspace" />
+    {!(session && userId.trim()) && (
+      <section className="workspace" aria-label="账号入口">
+        <div className="pt-2">
+          <p className="eyebrow">Account & Career Workspace</p>
+          <h1 className="mt-2 text-[30px] font-extrabold tracking-[-0.035em] sm:text-[34px]">职业档案与账号</h1>
+          <p className="mt-2.5 max-w-[640px] text-[13.5px] leading-[1.75] text-muted-foreground">
+            连接个人工作区后，导入资料、构建职业画像与岗位匹配，并管理导出与删除。还没有账号？展开「创建 Owner Token」用注册密钥创建本地账号。
+          </p>
+        </div>
+      </section>
+    )}
     <section className="workspace workspace-identity" aria-label="工作台身份">
       {demo && <label>用户标识<input value={demoUser} required onChange={(event) => {
         resetWorkspaceRequests();

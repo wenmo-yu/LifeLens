@@ -1,56 +1,66 @@
+/* Planning workspace (v2) */
+
 .budget {
-  margin-block: 1rem 1.5rem;
-  padding: clamp(.9rem, 2vw, 1.35rem);
-  border: 1px solid var(--line, #c8c1b2);
-  border-radius: .6rem;
-  background: var(--paper, #fffdf8);
+  margin-block: 18px 22px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background:
+    radial-gradient(420px 200px at 100% 0%, rgba(224, 146, 86, .12), transparent 70%),
+    var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .budgetTop, .planTitle, .commands {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: .6rem 1rem;
+  gap: 10px 16px;
 }
 
 .budgetTop, .planTitle { justify-content: space-between; }
-.budgetTop p { margin: .35rem 0 0; }
+.budgetTop p { margin: 4px 0 0; }
 
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: .5rem;
-  margin: 1rem 0 0;
+  gap: 10px;
+  margin: 16px 0 0;
 }
 
 .metrics > div {
-  padding: .65rem;
-  border: 1px solid var(--line, #c8c1b2);
-  border-radius: .45rem;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .72);
 }
 
-.metrics dd { margin: .25rem 0 0; font-size: 1.05rem; font-weight: 700; }
-.overbooked { color: #8c2b24; margin: .8rem 0 0; }
+.metrics dt { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.metrics dd { margin: 4px 0 0; font-size: 19px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.overbooked { color: #8a241c; margin: 10px 0 0; font-size: 13px; }
 .columns > section { min-width: 0; }
 .mainPanel { grid-column: 1 / -1; }
 .plans .plan {
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--line, #c8c1b2);
-  border-radius: .45rem;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
   overflow-wrap: anywhere;
   scroll-margin-top: 1rem;
 }
-.planTitle span { font-size: .9rem; }
-.commands { margin-block: .9rem; }
-.plans .commands button { display: inline-block; width: auto; }
+.planTitle span { font-size: 12px; color: var(--muted); }
+.commands { margin-block: 14px; }
+.plans .commands button { display: inline-flex; width: auto; }
 .columns label.choice {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  column-gap: .55rem;
+  column-gap: 9px;
 }
 .choice span { overflow-wrap: anywhere; }
 
 @media (max-width: 560px) {
+  .budget { padding: 16px; border-radius: 18px; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

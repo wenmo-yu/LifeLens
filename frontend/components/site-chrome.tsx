@@ -1,89 +1,61 @@
 import Link from "next/link";
+import { Code2 } from "lucide-react";
+
+import { Logo } from "@/components/shell/logo";
 
 type Page = "home" | "today" | "demo" | "architecture" | "start" | "workspace" | "agent" | "settings" | "records" | "week" | "profile" | "import" | "planning" | "review" | "interview" | "timeline";
 
-const links: { href: string; label: string; page: Page }[] = [
-  { href: "/", label: "首页", page: "home" },
-  { href: "/demo", label: "案例体验", page: "demo" },
-  { href: "/architecture", label: "系统设计", page: "architecture" },
-  { href: "/start", label: "快速开始", page: "start" },
-  { href: "/agent", label: "个人助手", page: "agent" },
-  { href: "/settings", label: "设置", page: "settings" },
-];
-
-const crumbs: Record<Page, string> = {
-  home: "首页",
-  today: "我的主页",
-  demo: "虚构案例",
-  architecture: "系统设计",
-  start: "快速开始",
-  workspace: "工作台",
-  agent: "个人助手",
-  settings: "设置",
-  records: "个人记录",
-  week: "每周计划",
-  profile: "个人档案",
-  import: "资料导入",
-  planning: "目标与计划",
-  review: "复盘与产物",
-  interview: "可恢复访谈",
-  timeline: "人生时间线",
-};
-const productLinks = [
-  { href: "/home", label: "我的主页", page: "today" },
-  { href: "/records", label: "个人记录", page: "records" },
-  { href: "/timeline", label: "人生时间线", page: "timeline" },
-  { href: "/week", label: "每周计划", page: "week" },
-  { href: "/import", label: "资料导入", page: "import" },
-  { href: "/profile", label: "个人档案", page: "profile" },
-  { href: "/planning", label: "目标与计划", page: "planning" },
-  { href: "/review", label: "复盘与产物", page: "review" },
-  { href: "/interview", label: "可恢复访谈", page: "interview" },
-  { href: "/agent", label: "个人助手", page: "agent" },
-  { href: "/workspace", label: "资料与结果", page: "workspace" },
-  { href: "/settings", label: "设置", page: "settings" },
-] as const;
-
-export function SiteHeader({ active }: { active: Page }) {
-  const inProduct = productLinks.some((link) => link.page === active);
-  const navigation = inProduct ? productLinks : links;
-  const entries = navigation.map((link) => (
-    <Link key={link.href} href={link.href} aria-current={active === link.page ? "page" : undefined}>
-      {link.label}
-    </Link>
-  ));
-  return (
-    <header className="site-header">
-      <span className="site-crumb">LifeLens <b>/ {crumbs[active]}</b></span>
-      <Link className="site-brand" href="/" aria-label="LifeLens 首页">
-        <span className="site-brand-mark">L<span>·</span></span>
-        <span className="site-brand-word">LifeLens</span>
-      </Link>
-      <nav className="site-nav" aria-label="主导航">
-        {entries}
-      </nav>
-      <details className="site-mobile-menu">
-        <summary>菜单</summary>
-        <div>{entries}</div>
-      </details>
-      {!inProduct && <Link className="site-nav-action" href="/home">
-        进入工作台 <span>↗</span>
-      </Link>}
-    </header>
-  );
+/**
+ * Navigation now lives in the global AppShell (sidebar + topbar).
+ * `SiteHeader` is kept as a no-op so existing pages keep compiling while
+ * they are migrated page by page.
+ */
+export function SiteHeader(props: { active: Page }) {
+  void props;
+  return null;
 }
 
 export function SiteFooter() {
   return (
-    <footer className="site-footer">
-      <div><strong>LifeLens<span>·</span></strong><p>个人记录、目标规划与周期复盘。</p></div>
-      <div className="site-footer-links">
-        <Link href="/demo">案例体验</Link>
-        <Link href="/architecture">系统设计</Link>
-        <Link href="/start">快速开始</Link>
-        <a href="https://github.com/wenmo-yu/careerlens" target="_blank" rel="noreferrer">CareerLens 源项目 ↗</a>
+    <footer className="mt-16 border-t border-black/[0.06] bg-[#faf7f0]/80">
+      <div className="mx-auto grid max-w-[1200px] gap-10 px-6 py-14 md:grid-cols-[1.2fr_1fr_1fr] md:px-10">
+        <div>
+          <Logo className="text-ink" subtitle="Local-first growth OS" />
+          <p className="mt-4 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
+            记录经历、认识自己、安排下一步，并根据真实投入持续复盘。开源、本地优先、可随时导出与删除。
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-8 md:contents">
+          <div>
+            <h4 className="font-mono text-[10px] font-semibold tracking-[0.16em] text-faint uppercase">产品</h4>
+            <ul className="mt-4 grid gap-2.5 text-[13px] text-ink-2">
+              <li><Link className="transition-colors hover:text-primary" href="/home">我的主页</Link></li>
+              <li><Link className="transition-colors hover:text-primary" href="/agent">个人助手</Link></li>
+              <li><Link className="transition-colors hover:text-primary" href="/records">个人记录</Link></li>
+              <li><Link className="transition-colors hover:text-primary" href="/review">复盘与产物</Link></li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="font-mono text-[10px] font-semibold tracking-[0.16em] text-faint uppercase">了解更多</h4>
+            <ul className="mt-4 grid gap-2.5 text-[13px] text-ink-2">
+              <li><Link className="transition-colors hover:text-primary" href="/demo">案例体验</Link></li>
+              <li><Link className="transition-colors hover:text-primary" href="/architecture">系统设计</Link></li>
+              <li><Link className="transition-colors hover:text-primary" href="/start">快速开始</Link></li>
+              <li>
+                <a className="inline-flex items-center gap-1.5 transition-colors hover:text-primary" href="https://github.com/wenmo-yu/LifeLens" target="_blank" rel="noreferrer">
+                  <Code2 className="size-3.5" /> GitHub 仓库 ↗
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
-      <span className="site-footer-bottom">© 2026 LifeLens · 开源项目 · 示例内容均为虚构</span>
+      <div className="border-t border-black/[0.05]">
+        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-6 py-5 text-[11.5px] text-faint md:px-10">
+          <span>© 2026 LifeLens · 开源项目（MIT）</span>
+          <span>示例内容均为虚构 · 你的数据保存在本地</span>
+        </div>
+      </div>
     </footer>
   );
 }
