@@ -102,9 +102,30 @@
 | --- | --- | --- |
 | G21 | 已验证（本地前端栅栏） | `lib/workspace-scope.ts` 抽出工作区请求栅栏，`lib/workspace-scope.test.mjs` 验证 `resetWorkspaceRequests()` 会中断旧 scope 的 in-flight 请求、迟到响应被 `AbortError` 拒绝、新 workspace 获得独立未中止 scope；`setAccessToken`、`clearAccessToken`、`connectDesktopServer`、`selectLocalDesktopServer` 均调用同一栅栏。 |
 
+## 补充验证（2026-12-22 剩余 16 项逐项核对，历史行口径不变）
+
+| 编号 | 状态 | 新增证据或边界 |
+| --- | --- | --- |
+| A04 | 已验证（本地自动化） | `tests/test_personal_reflection_s4.py::test_migration_preview_commit_and_idempotency`：同一旧档案重复预览/提交映射到相同记录 ID，重复提交不新增记录，重放预览结果一致。 |
+| A07 | 已验证（本地自动化） | `tests/test_round5_d_contracts.py::test_unit_without_frozen_contract_is_not_dispatched` 与 `test_intelligence_resilience.py::test_settle_rejects_result_when_source_deleted_in_flight`、`test_round26_execution_matrix.py::test_m16_second_worker_cannot_claim_a_leased_unit`：同一冻结 manifest/租约/快照契约下，缺契约不派发、来源变化不发布、第二个 worker 不重复领取。 |
+| C08 | 外部条件受限 | 本机无 PostgreSQL/Qdrant 服务；向量索引同步未取得真实例证，不把 `retrieval_backend=local` 冒称为真实向量库。 |
+| D09 | 已验证（本地自动化） | `tests/test_round35_budget_exhaustion.py::test_d09_insufficient_budget_closes_unit_without_dispatch`：前序预留 450/500 tokens 后 worker 不再领取，Unit 置 `insufficient_budget`，父任务计费状态 `exhausted`，不新增 held 计费回执、不发起模型调用。 |
+| D10 | 部分验证（本地恢复已覆盖） | `tests/test_remediation_privacy.py::test_personal_assistant_recovers_plan_approval_without_duplicate_draft`：完成后的服务端结果可回执恢复，重复审批只生成一份草稿，改选被 409 拒绝；真实服务进程崩溃后的恢复未实测。 |
+| E04 | 已验证（本地自动化） | `tests/test_agent_wake.py` 的 `test_reconcile_applies_skip_and_run_once`、`test_reconcile_is_idempotent_for_same_window`、`test_scheduler_startup_reconciles_the_downtime_gap`：休眠/重启造成的 due 间隙按 skip/run_once 补偿且同窗口幂等。 |
+| F06 | 部分验证（Web 本地端到端已重跑） | 本地生产构建 + 隔离 SQLite API + Chromium 重跑 `signed-in personal workbench saves, plans, reviews and exports real data` 通过；当前源码未在 Windows WebView 安装包重跑完整链路。 |
+| G09 | 外部条件受限 | 本机无 PostgreSQL 服务；SQLite 并发账本回归已通过，但不替代 PostgreSQL 并发激活真实验证。 |
+| G13 | 外部条件受限 | 合成 HTTP 已验证单独授权、正文范围、在途撤权与来源删除；无真实远程 embedding/rerank 提供者凭证。 |
+| G14 | 已验证（本地自动化） | `tests/test_remediation_privacy.py::test_provider_changes_and_expiry_reject_before_dispatch` 与 `test_q22_competing_schedulers_fence_model_switch_and_abandoned_send`：模型/接收方/授权变化在派发前被拒，旧授权不继承到新提供者。 |
+| G15 | 部分验证（本地拦截已覆盖） | `tests/test_remediation_privacy.py::test_inflight_revocation_discards_response_and_prevents_replays`、`test_revocation_during_dispatch_preparation_stops_actual_transport`：本地 stub 在途撤权后响应被丢弃且不可重放；真实外部模型在途删除竞态未实测。 |
+| G16 | 部分验证（多来源撤回已覆盖主要路径） | `tests/test_round7_erasure_copies.py`、`test_remediation_privacy.py::test_decision_deletion_revokes_inflight_task_and_dependent_output`、`test_round33_export_delete_inventory.py`：跨 Finding/Claim/复盘/产物/账本导出与账号删除的撤回清理已验证；所有资料类型组合未穷尽。 |
+| G25 | 外部/授权受限 | 独立新手 30 天试用由负责人决定取消，不以合成 E2E 冒充真实新手证据。 |
+| H12 | 部分验证（本地合成竞态已覆盖） | `tests/test_remediation_privacy.py::test_q22_competing_schedulers_fence_model_switch_and_abandoned_send`、Z04–Z05 合成慢流与持久化测试：撤权/调度竞态在本地可观测；真实远程服务未实测。 |
+| H13 | 部分验证（默认拒绝已覆盖） | `tests/test_round10_backup_tombstones.py`、`test_backup_restore_guard`：默认拒绝与显式确认已验证；旧备份超保留期策略仍待定义与实测。 |
+| H15 | 发布授权受限 | 未发布、未创建正式 tag/资产，SHA 门禁无法在真实 Release 上触发；不伪造发布证据。 |
+
 ## 汇总
 
 - 场景总数：91
-- 已验证 70 项（含 2026-12-22 补充验证的 G21）；已验证（合成样例） 4 项；已验证（文档核对） 1 项；待验证 16 项（历史行口径不变）
+- 已验证 70 项（含 2026-12-22 补充验证的 G21）；已验证（合成样例） 4 项；已验证（文档核对） 1 项；待验证 16 项（历史行口径不变）。2026-12-22 逐项核对：A04/A07/D09/E04/G14 已由本地自动化补验，D10/F06/G15/G16/H12/H13 已补本地部分证据，C08/G09/G13/G25/H15 仍受外部条件或发布授权限制；详见上方补充表。
 
 正式发布门禁要求适用的必需项全部通过。当前候选仍有上表所列待验证项目，因此不宣称完整首发定义已达成。
