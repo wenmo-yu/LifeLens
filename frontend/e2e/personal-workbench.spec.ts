@@ -994,11 +994,15 @@ test("signed-in personal workbench stays usable on a narrow screen", async ({ pa
     ["/timeline", "人生时间线"],
     ["/inbox", "待审核"],
   ];
-  for (const [route, heading] of pages) {
-    await page.goto(route);
-    await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible();
-    await expect.poll(async () => page.evaluate(() =>
-      document.documentElement.scrollWidth - window.innerWidth,
-    ), { message: `${route} should not overflow horizontally at 390px` }).toBeLessThanOrEqual(1);
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [route, heading] of pages) {
+      await page.goto(route);
+      await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible();
+      await expect.poll(async () => page.evaluate(() =>
+        document.documentElement.scrollWidth - window.innerWidth,
+      ), { message: `${route} should not overflow horizontally at ${width}px` })
+        .toBeLessThanOrEqual(1);
+    }
   }
 });

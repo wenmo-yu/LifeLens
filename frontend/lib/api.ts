@@ -4,8 +4,11 @@ import {
   selectDesktopServer,
 } from "./desktop";
 
+import { resetWorkspaceRequests, workspaceRequestSignal } from "./workspace-scope";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100/api/v1";
 export const SESSION_CHANGE = "lifelens-session-change";
+export { resetWorkspaceRequests, workspaceRequestSignal } from "./workspace-scope";
 
 export function personalApiTarget(): { remote: boolean; label: string } {
   if (typeof window === "undefined") return { remote: false, label: "本地工作区" };
@@ -14,15 +17,15 @@ export function personalApiTarget(): { remote: boolean; label: string } {
   return { remote, label: server || "本地工作区" };
 }
 const SESSION_STORAGE_KEY = "lifelens_access_token";
-let requestScope = new AbortController();
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly submissionRejected = false,
-  ) {
+  status: number;
+  submissionRejected: boolean;
+
+  constructor(status: number, message: string, submissionRejected = false) {
     super(message);
+    this.status = status;
+    this.submissionRejected = submissionRejected;
   }
 }
 
@@ -338,15 +341,6 @@ export function selectLocalDesktopServer() {
   resetWorkspaceRequests();
 }
 
-export function resetWorkspaceRequests() {
-  requestScope.abort();
-  requestScope = new AbortController();
-}
-
-export function workspaceRequestSignal() {
-  return requestScope.signal;
-}
-
 export type WorkspaceSession = {
   mode: "disabled" | "optional" | "required";
   user_id: string | null;
@@ -523,7 +517,7 @@ export function clearPersonalSourceCache() {
 }
 
 async function scopedFetch(path: string, init: RequestInit = {}) {
-  const scope = requestScope.signal;
+  const scope = workspaceRequestSignal();
   const server = desktopServer();
   const base = server ?? API_URL;
   const key = accessTokenKey(server);
@@ -568,7 +562,7 @@ function localPersonalFetch(path: string, init: RequestInit = {}) {
 }
 
 async function personalWorkspaceFetch(path: string, init: RequestInit): Promise<Response> {
-  const scope = requestScope.signal;
+  const scope = workspaceRequestSignal();
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
