@@ -87,7 +87,7 @@ function HomeSession() {
         <Card className="relative mt-8 max-w-2xl overflow-hidden p-8">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full bg-[radial-gradient(circle,rgba(224,113,63,.18),transparent_65%)]"
+            className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full bg-[radial-gradient(circle,rgba(255,106,61,.14),transparent_65%)]"
           />
           <span className="grid size-12 place-items-center rounded-2xl border border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f] shadow-xs">
             <Sparkles className="size-5" strokeWidth={1.9} />

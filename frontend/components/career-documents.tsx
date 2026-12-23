@@ -377,7 +377,7 @@ export function CareerDocuments({ userId, evidence, analysisId, onDossierSaved }
             const url = URL.createObjectURL(blob);
             const anchor = document.createElement("a");
             anchor.href = url;
-            anchor.download = `CareerLens-${version.kind}-v${version.version}.${format}`;
+            anchor.download = `LifeLens-${version.kind}-v${version.version}.${format}`;
             anchor.click();
             window.setTimeout(() => URL.revokeObjectURL(url), 1000);
           })}>下载 {format.toUpperCase()}</button>)}

@@ -102,7 +102,7 @@ export default function DemoPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(760px 420px at 84% -12%, rgba(224,106,52,0.34), transparent 62%), radial-gradient(540px 320px at 0% 100%, rgba(31,92,78,0.26), transparent 60%)",
+              "radial-gradient(760px 420px at 84% -12%, rgba(255,106,61,0.22), transparent 62%), radial-gradient(540px 320px at 0% 100%, rgba(201,242,122,0.08), transparent 60%)",
           }}
         />
         <div className="relative mx-auto grid max-w-[1160px] gap-10 px-6 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:px-10 md:py-20">
