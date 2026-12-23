@@ -147,7 +147,7 @@
 }
 .section-heading.light h2 { color: inherit; }
 .section-heading.light > p { color: var(--muted); }
-.dark-section .section-heading.light > p { color: rgba(246, 239, 226, 0.62); }
+.dark-section .section-heading.light > p { color: rgba(246, 239, 226, 0.72); }
 .dark-section .section-heading.light span {
   border-color: rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
@@ -494,6 +494,31 @@
   background: var(--surface);
   box-shadow: var(--shadow-sm);
 }
+/* nested light cards inside the dark band must keep dark ink */
+.dark-section .role-grid article,
+.dark-section .course-grid article,
+.dark-section .source-grid article,
+.dark-section .score-card {
+  color: var(--ink);
+}
+.dark-section .role-grid article p,
+.dark-section .course-grid article p,
+.dark-section .source-grid article p,
+.dark-section .role-grid article small,
+.dark-section .course-grid article small,
+.dark-section .source-grid article small,
+.dark-section .course-grid article > small,
+.dark-section .role-grid article > span,
+.dark-section .course-grid article > div > span {
+  color: var(--muted);
+}
+.dark-section .role-grid article > span,
+.dark-section .course-grid article > div > span {
+  color: var(--faint);
+}
+.dark-section .course-grid h4 a { color: var(--ink); }
+.dark-section .course-grid h4 a:hover { color: var(--brand); }
+
 .dark-section .jd-form {
   border-color: rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.04);
@@ -584,7 +609,7 @@
 .dark-section .table-row { border-color: rgba(255, 255, 255, 0.08); }
 .dark-section .table-row.head { background: rgba(255, 255, 255, 0.05); color: rgba(246, 239, 226, 0.55); }
 .dark-section .table-row:hover { background: rgba(255, 255, 255, 0.05); }
-.dark-section .table-row small { color: rgba(246, 239, 226, 0.42); }
+.dark-section .table-row small { color: rgba(246, 239, 226, 0.58); }
 .dark-section .pill { border-color: rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.06); color: var(--cream); }
 .dark-section .pill.confirmed, .dark-section .pill.strong { border-color: rgba(105, 200, 165, 0.32); background: rgba(31, 102, 83, 0.35); color: #a7e9d4; }
 .dark-section .pill.supported { border-color: rgba(255, 170, 120, 0.34); background: rgba(192, 73, 31, 0.26); color: #ffd0b8; }
@@ -611,8 +636,8 @@
 .path-card article strong { font-size: var(--t-sm); font-weight: 650; }
 .path-card article p { margin: 4px 0; color: var(--muted); font-size: var(--t-xs); line-height: 1.6; }
 .path-card article small { color: var(--faint); font-size: var(--t-2xs); }
-.dark-section .path-card article p { color: rgba(246, 239, 226, 0.62); }
-.dark-section .path-card article small { color: rgba(246, 239, 226, 0.42); }
+.dark-section .path-card article p { color: rgba(246, 239, 226, 0.72); }
+.dark-section .path-card article small { color: rgba(246, 239, 226, 0.58); }
 
 /* ---------- report ---------- */
 .report-section { padding-top: 34px; }
@@ -898,7 +923,7 @@
 .telemetry-card dt { color: rgba(246, 239, 226, 0.6); font-size: var(--t-xs); }
 .telemetry-card dd { margin: 0; font-size: var(--t-base); font-weight: 650; font-variant-numeric: tabular-nums; }
 .telemetry-card dd small { font-size: var(--t-2xs); font-weight: 400; color: rgba(246, 239, 226, 0.55); }
-.telemetry-card p { margin: 0; color: rgba(246, 239, 226, 0.5); font-size: var(--t-2xs); line-height: 1.7; }
+.telemetry-card p { margin: 0; color: rgba(246, 239, 226, 0.64); font-size: var(--t-2xs); line-height: 1.7; }
 .gate-strip {
   display: flex;
   align-items: center;
