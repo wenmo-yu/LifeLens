@@ -133,7 +133,7 @@ button.ghost:hover:not(:disabled) {
 button:disabled {
   background-color: var(--surface-3);
   border-color: var(--line);
-  color: var(--faint);
+  color: var(--muted);
   opacity: 1;
   box-shadow: none;
 }
