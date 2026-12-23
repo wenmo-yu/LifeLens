@@ -124,7 +124,7 @@ export default function ArchitecturePage() {
                   layer.tone === "dark"
                     ? "relative flex min-h-[210px] flex-col rounded-2xl border border-[#2a2219] bg-[#17130e] p-5 text-[#f6efe2] shadow-[var(--shadow-md)]"
                     : layer.tone === "primary"
-                      ? "relative flex min-h-[210px] flex-col rounded-2xl border border-brand-line bg-gradient-to-br from-[#fdf0e7] to-[#fbe4d7] p-5"
+                      ? "relative flex min-h-[210px] flex-col rounded-2xl border border-brand-line bg-gradient-to-br from-[#ff6a3d]/18 to-[#161310] p-5"
                       : "relative flex min-h-[210px] flex-col rounded-2xl border border-border bg-card p-5"
                 }
               >

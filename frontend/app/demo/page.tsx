@@ -252,14 +252,14 @@ export default function DemoPage() {
             note="这里展示的是规则匹配结果，不是录用概率或真实用户准确率。"
           />
           <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-            <div className="flex flex-col justify-center rounded-2xl border border-brand-line bg-gradient-to-br from-[#fdf0e7] to-[#fae4d7] p-6 shadow-[0_18px_40px_-28px_rgba(192,73,31,0.55)]">
-              <span className="font-mono text-[10.5px] font-semibold tracking-[0.16em] text-brand-hover uppercase">
+            <div className="flex flex-col justify-center rounded-2xl border border-brand-line bg-gradient-to-br from-[#ff6a3d]/18 to-[#161310] p-6 shadow-[0_18px_40px_-28px_rgba(255,106,61,0.35)]">
+              <span className="font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#ff835f] uppercase">
                 VERIFIABLE MATCH
               </span>
-              <strong className="mt-2 text-[56px] leading-none font-extrabold tracking-[-0.055em] text-brand-hover tabular-nums">
+              <strong className="mt-2 text-[56px] leading-none font-extrabold tracking-[-0.055em] text-[#ff6a3d] tabular-nums">
                 {demoStory.score}
               </strong>
-              <p className="mt-3 text-[12.5px] leading-[1.7] text-brand-ink">
+              <p className="mt-3 text-[12.5px] leading-[1.7] text-cream-muted">
                 基于此虚构示例与当前规则的匹配分数。证据不足时保留“部分匹配”，不直接写成完全胜任。
               </p>
             </div>
