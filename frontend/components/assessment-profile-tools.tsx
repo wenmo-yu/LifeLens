@@ -70,9 +70,9 @@ export function AssessmentProfileTools({ userId, onNotice }: {
       <div className="assessment-dimensions">
         <h4>自定义画像维度（开关只影响展示）</h4>
         <div className="dimension-form">
-          <input value={dimensionKey} placeholder="key，如 values_growth"
+          <input value={dimensionKey} aria-label="维度 Key" placeholder="key，如 values_growth"
             onChange={(event) => setDimensionKey(event.target.value)} />
-          <input value={dimensionLabel} placeholder="显示名称"
+          <input value={dimensionLabel} aria-label="维度显示名称" placeholder="显示名称"
             onChange={(event) => setDimensionLabel(event.target.value)} />
           <button type="button" disabled={!dimensionKey.trim() || !dimensionLabel.trim()}
             onClick={() => void putDimension(userId, {

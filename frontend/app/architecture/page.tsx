@@ -61,7 +61,7 @@ export default function ArchitecturePage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(720px 400px at 88% -10%, rgba(31,92,78,0.4), transparent 62%), radial-gradient(560px 340px at 0% 100%, rgba(192,73,31,0.28), transparent 62%)",
+              "radial-gradient(720px 400px at 88% -10%, rgba(31,92,78,0.4), transparent 62%), radial-gradient(560px 340px at 0% 100%, rgba(201,242,122,0.08), transparent 62%)",
           }}
         />
         <div className="relative mx-auto grid max-w-[1160px] gap-10 px-6 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:px-10 md:py-20">
@@ -75,7 +75,7 @@ export default function ArchitecturePage() {
               </span>
             </h1>
             <p className="mt-5 max-w-[560px] text-[14px] leading-[1.8] text-[#f6efe2]/70">
-              当前工作台沿用 CareerLens 的证据模型。页面、服务、检索与模型可以各司其职，结论始终能回到原始资料。
+              当前工作台以可核对的证据链为核心。页面、服务、检索与模型可以各司其职，结论始终能回到原始资料。
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <a
@@ -84,7 +84,7 @@ export default function ArchitecturePage() {
                 target="_blank"
                 rel="noreferrer"
               >
-                阅读 CareerLens 技术参考 <ArrowUpRight className="size-4" />
+                阅读继承来源技术参考 <ArrowUpRight className="size-4" />
               </a>
               <Link className="text-[13px] font-semibold text-[#ffc39e] underline-offset-4 hover:underline" href="/demo">
                 从案例理解系统 →

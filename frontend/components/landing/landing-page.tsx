@@ -462,7 +462,7 @@ export function LandingPage() {
       <section id="principles" className="scroll-mt-10 relative overflow-hidden bg-[#14100b] px-5 py-20 text-[#f6efe2] sm:px-8 sm:py-28">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(700px_400px_at_15%_0%,rgba(192,73,31,.24),transparent_65%),radial-gradient(640px_420px_at_92%_100%,rgba(31,92,78,.32),transparent_65%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(700px_400px_at_15%_0%,rgba(255,106,61,.16),transparent_65%),radial-gradient(640px_420px_at_92%_100%,rgba(201,242,122,.08),transparent_65%)]"
         />
         <div
           aria-hidden="true"
@@ -587,7 +587,7 @@ export function LandingPage() {
           <div className="relative overflow-hidden rounded-[28px] border border-white/[0.08] bg-[#14100b] px-6 py-16 text-center text-[#f6efe2] shadow-lg sm:px-12 sm:py-20">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(600px_320px_at_50%_0%,rgba(224,113,63,.32),transparent_65%),radial-gradient(500px_300px_at_85%_100%,rgba(31,92,78,.3),transparent_65%)]"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(600px_320px_at_50%_0%,rgba(255,106,61,.2),transparent_65%),radial-gradient(500px_300px_at_85%_100%,rgba(201,242,122,.08),transparent_65%)]"
             />
             <div
               aria-hidden="true"
