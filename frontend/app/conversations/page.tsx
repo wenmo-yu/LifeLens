@@ -19,12 +19,17 @@ export default function ConversationsPage() {
   return <main className="site-page">
     <SiteHeader active="import" />
     <div className={styles.workspace}>
-      <h1>会话与聊天来源</h1>
-      <div className={styles.actions}>
-        <Link href="/import/wechat">导入微信聊天</Link>
-        <Link href="/insights/analysis">分析任务</Link>
-        <Link href="/insights">个人认知</Link>
-      </div>
+      <header className={styles.title}>
+        <div>
+          <h1>会话与聊天来源</h1>
+          <p>按来源与会话查看已归档记录，选择消息生成本地分析，或核对历史导入影响。</p>
+        </div>
+        <div className={styles.actions}>
+          <Link href="/import/wechat">导入微信聊天</Link>
+          <Link href="/insights/analysis">分析任务</Link>
+          <Link href="/insights">个人认知</Link>
+        </div>
+      </header>
       <Suspense fallback={<p role="status">正在读取会话…</p>}><ConversationRoute key={revision} /></Suspense>
     </div>
   </main>;

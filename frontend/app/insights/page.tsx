@@ -33,8 +33,14 @@ export default function InsightsPage() {
   const session = usePersonalSessionRevision();
   return <main className="site-page">
     <SiteHeader active="profile" />
-    <div className={styles.workspace}><h1>个人认知中心</h1>
-      <Suspense fallback={<p>正在读取定位参数…</p>}>
+    <div className={styles.workspace}>
+      <header className={styles.title}>
+        <div>
+          <h1>个人认知中心</h1>
+          <p>汇总聊天分析、统一发现与个人认知主题，每条洞察都可以回到原始记录。</p>
+        </div>
+      </header>
+      <Suspense fallback={<p role="status">正在读取定位参数…</p>}>
         <InsightsWorkspace session={session} />
       </Suspense>
     </div>

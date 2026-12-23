@@ -1,6 +1,9 @@
 /* Shared workspace layout for records, capture, inbox, timeline and week pages (v2). */
 
 .workspace {
+  display: grid;
+  gap: 18px;
+  align-content: start;
   width: 100%;
   max-width: 1240px;
   margin-inline: auto;
@@ -18,7 +21,7 @@
 
 .title {
   align-items: flex-end;
-  margin-block-end: 26px;
+  margin-block-end: 6px;
   gap: 16px;
 }
 .title > div { min-width: 0; }
@@ -266,3 +269,41 @@ details.extra[open] > summary { margin-bottom: 10px; }
   .columns { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .panel { padding: 18px; border-radius: 18px; }
 }
+
+/* header action links rendered as quiet pill buttons */
+.title .actions > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.title .actions > a:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+}
+
+/* action links rendered as quiet pill buttons */
+.actions > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.actions > a:hover { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-hover); }

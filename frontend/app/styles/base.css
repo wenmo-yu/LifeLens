@@ -1,7 +1,7 @@
 /* ============================================================
-   Base layer: reset, typography, form controls, primitives (v2)
-   Loaded in the `legacy` cascade layer so Tailwind utilities on
-   migrated components always win while old pages stay usable.
+   Base layer: reset, typography, form controls, primitives (v3)
+   Loaded after Tailwind preflight and before utilities, so
+   utility classes on migrated components always win.
    ============================================================ */
 *, *::before, *::after { box-sizing: border-box; }
 
@@ -14,10 +14,7 @@ body {
   margin: 0;
   min-height: 100dvh;
   background-color: var(--bg);
-  background-image:
-    radial-gradient(1100px 520px at 88% -8%, rgba(224, 146, 86, .16), transparent 62%),
-    radial-gradient(900px 520px at -8% 12%, rgba(31, 92, 78, .07), transparent 58%),
-    linear-gradient(180deg, #f7f3ea 0%, var(--bg) 46%, #f1ede2 100%);
+  background-image: linear-gradient(180deg, #faf9f6 0%, var(--bg) 32%, #f3f0ea 100%);
   background-attachment: fixed;
   color: var(--ink);
   font-family: var(--sans);
@@ -40,12 +37,12 @@ h1, h2, h3, h4, h5, h6 {
   color: inherit;
   font-family: var(--sans);
   font-weight: 700;
-  letter-spacing: -.022em;
+  letter-spacing: -0.024em;
   line-height: 1.24;
   text-wrap: balance;
 }
 
-h1 { font-size: 34px; font-weight: 760; letter-spacing: -.03em; }
+h1 { font-size: 34px; font-weight: 780; letter-spacing: -0.032em; }
 h2 { font-size: 23px; }
 h3 { font-size: var(--t-lg); }
 h4 { font-size: var(--t-md); }
@@ -56,7 +53,7 @@ strong, b { font-weight: 640; }
 small { font-size: var(--t-sm); }
 code, pre, kbd { font-family: var(--mono); }
 
-::selection { background: rgba(192, 73, 31, .18); color: var(--brand-ink); }
+::selection { background: rgba(192, 73, 31, 0.16); color: var(--brand-ink); }
 
 :focus-visible {
   outline: 2px solid var(--brand);
@@ -66,7 +63,7 @@ code, pre, kbd { font-family: var(--mono); }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(120, 105, 82, .28) transparent;
+  scrollbar-color: rgba(120, 105, 82, 0.28) transparent;
 }
 
 /* ---------- buttons ---------- */
@@ -75,8 +72,9 @@ button {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 9px 15px;
-  border: 1px solid #a83c16;
+  min-height: 36px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
   border-radius: 10px;
   background-color: var(--brand);
   color: var(--on-brand);
@@ -84,21 +82,20 @@ button {
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
-  letter-spacing: .005em;
+  letter-spacing: 0.003em;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(90, 32, 10, .18), 0 6px 14px -6px rgba(192, 73, 31, .55), inset 0 1px 0 rgba(255, 255, 255, .18);
-  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease);
+  box-shadow: var(--shadow-xs);
+  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease),
+    color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 
 button:hover:not(:disabled) {
   background-color: var(--brand-hover);
-  border-color: #92320f;
-  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
 }
-button:active:not(:disabled) { transform: translateY(0); }
-button:disabled { cursor: not-allowed; opacity: .48; box-shadow: none; }
+button:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+button:disabled { cursor: not-allowed; opacity: 0.45; box-shadow: none; }
 
 button.secondary {
   background-color: var(--surface);
@@ -107,19 +104,18 @@ button.secondary {
   box-shadow: var(--shadow-xs);
 }
 button.secondary:hover:not(:disabled) {
-  background-color: var(--surface-2);
+  background-color: var(--surface);
   color: var(--ink);
-  border-color: #c4b8a2;
-  transform: translateY(-1px);
+  border-color: #c6bcab;
+  box-shadow: var(--shadow-sm);
 }
 
 button.danger {
-  background-color: #a52d24;
-  border-color: #8a211a;
+  background-color: #b3332a;
+  border-color: #9c2a22;
 }
 button.danger:hover:not(:disabled) {
-  background-color: #8a241c;
-  border-color: #7d211a;
+  background-color: #992a22;
 }
 
 button.ghost {
@@ -128,7 +124,25 @@ button.ghost {
   border-color: transparent;
   box-shadow: none;
 }
-button.ghost:hover:not(:disabled) { background-color: var(--surface-3); color: var(--ink); border-color: transparent; }
+button.ghost:hover:not(:disabled) {
+  background-color: var(--surface-3);
+  color: var(--ink);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+button.linklike {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  box-shadow: none;
+  white-space: normal;
+}
+button.linklike:hover:not(:disabled) { background: transparent; box-shadow: none; color: var(--brand); }
 
 /* ---------- forms ---------- */
 label {
@@ -138,30 +152,47 @@ label {
   color: var(--ink-2);
   font-size: var(--t-sm);
   font-weight: 600;
-  letter-spacing: .005em;
+  letter-spacing: 0.003em;
   text-transform: none;
+}
+
+/* checkbox / radio labels read as a row: control first, then its caption */
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+label > input[type="checkbox"],
+label > input[type="radio"] {
+  flex: none;
+  margin-top: 3px;
 }
 
 input, textarea, select {
   width: 100%;
   padding: 9px 12px;
-  border: 1px solid #dad1c1;
+  border: 1px solid #ddd6c9;
   border-radius: 10px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-size: var(--t-base);
+  font-weight: 400;
   line-height: 1.5;
   outline: none;
   resize: vertical;
-  box-shadow: 0 1px 2px rgba(25, 20, 12, .03);
+  box-shadow: var(--shadow-xs);
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 input::placeholder, textarea::placeholder { color: var(--faint); }
 
 input:hover:not(:disabled), textarea:hover:not(:disabled), select:hover:not(:disabled) {
-  border-color: #c6bba7;
+  border-color: #c9c0b0;
 }
 
 input:focus, textarea:focus, select:focus {
@@ -237,7 +268,7 @@ fieldset { border: 1px solid var(--line); border-radius: var(--r-md); padding: 1
   color: var(--muted);
   font-size: var(--t-2xs);
   font-weight: 650;
-  letter-spacing: .02em;
+  letter-spacing: 0.02em;
   text-transform: none;
   white-space: nowrap;
 }
@@ -269,9 +300,7 @@ fieldset { border: 1px solid var(--line); border-radius: var(--r-md); padding: 1
   padding: 36px 28px;
   border: 1.5px dashed var(--line-strong);
   border-radius: var(--r-xl);
-  background:
-    radial-gradient(340px 140px at 50% 0%, rgba(192, 73, 31, .05), transparent 70%),
-    var(--surface-2);
+  background: var(--surface-2);
   color: var(--muted);
   text-align: center;
 }
@@ -327,8 +356,8 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
-    animation-duration: .01ms !important;
+    animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

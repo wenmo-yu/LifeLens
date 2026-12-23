@@ -20,7 +20,15 @@ export default function AnalysisPage() {
   const session = usePersonalSessionRevision();
   return <main className="site-page">
     <SiteHeader active="profile" />
-    <div className={styles.workspace}><h1>聊天分析任务</h1><Tasks key={session} /></div>
+    <div className={styles.workspace}>
+      <header className={styles.title}>
+        <div>
+          <h1>聊天分析任务</h1>
+          <p>查看聊天分析的进度、模型诊断与结果；任务只读取你已勾选并确认的消息。</p>
+        </div>
+      </header>
+      <Tasks key={session} />
+    </div>
   </main>;
 }
 
@@ -48,9 +56,10 @@ function Tasks() {
       <Link href="/insights">审核认知候选</Link></div>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <ParentJobs onError={setError} />
-    <h2>历史单会话任务</h2>
-    {!items.length && <p>此页暂无任务。</p>}
-    <ul className={styles.list}>{items.map((run) => {
+    <section className={styles.panel} aria-label="历史单会话任务">
+      <h2>历史单会话任务</h2>
+      {!items.length && <p>此页暂无任务。</p>}
+      <ul className={styles.list}>{items.map((run) => {
       const active = ["queued", "running"].includes(run.status);
       const resumable = ["paused", "partial_failed", "failed"].includes(run.status);
       const actions = [
@@ -78,11 +87,12 @@ function Tasks() {
           {run.status === "waiting_review" && <Link href="/insights">查看候选</Link>}
         </div>
       </li>;
-    })}</ul>
-    <div className={styles.actions}>
-      <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(offset - 20)}>上一页</button>
-      <button type="button" className="secondary" disabled={items.length < 20} onClick={() => setOffset(offset + 20)}>下一页</button>
-    </div>
+      })}</ul>
+      <div className={styles.actions}>
+        <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(offset - 20)}>上一页</button>
+        <button type="button" className="secondary" disabled={items.length < 20} onClick={() => setOffset(offset + 20)}>下一页</button>
+      </div>
+    </section>
   </>;
 }
 
