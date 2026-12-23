@@ -1,32 +1,33 @@
 /* ============================================================
-   LifeLens · design tokens v2 ("Warm Lumen")
-   Warm ivory canvas, ink depth, terracotta lumen.
+   LifeLens · design tokens v3 ("Warm Lumen")
+   Clean ivory canvas, ink depth, terracotta lumen.
    Single source of truth; Tailwind theme maps onto these vars.
    ============================================================ */
 :root {
   /* paper / canvas */
-  --bg: #f4f0e6;
-  --bg-subtle: #faf7f0;
+  --bg: #f6f4ef;
+  --bg-subtle: #fbfaf7;
   --surface: #ffffff;
-  --surface-2: #f8f5ee;
-  --surface-3: #efeae0;
+  --surface-2: #faf8f4;
+  --surface-3: #f1ede4;
+  --overlay: rgba(23, 19, 13, 0.38);
 
   /* ink */
-  --ink: #191611;
-  --ink-2: #3a342a;
-  --muted: #6b6457;
-  --faint: #98907f;
+  --ink: #17140f;
+  --ink-2: #3b352c;
+  --muted: #6c6559;
+  --faint: #9b9486;
   --on-brand: #fffaf4;
 
   /* lines */
-  --line: #e8e2d5;
-  --line-strong: #d5cbb9;
+  --line: #eae5da;
+  --line-strong: #d9d2c4;
 
   /* brand: terracotta lumen */
   --brand: #c0491f;
-  --brand-hover: #a53c16;
-  --brand-soft: #fbeae1;
-  --brand-line: #edc5b1;
+  --brand-hover: #a63d17;
+  --brand-soft: #fceee6;
+  --brand-line: #f0cbb9;
   --brand-ink: #5b1f0c;
 
   /* secondary: deep pine, used for data and confirmed evidence */
@@ -43,7 +44,7 @@
   --info: #2b4f7d;
   --info-soft: #e8eff8;
 
-  /* dark surfaces (hero, sidebar, CTA) */
+  /* dark surfaces (hero, sidebar, feature bands) */
   --ink-900: #100d09;
   --ink-800: #17130e;
   --ink-700: #211b13;
@@ -60,16 +61,16 @@
   --r-2xl: 28px;
   --r-pill: 999px;
 
-  /* elevation — warm ambient, soft and layered */
-  --shadow-xs: 0 1px 2px rgba(25, 20, 12, .05);
-  --shadow-sm: 0 1px 2px rgba(25, 20, 12, .04), 0 6px 16px -6px rgba(25, 20, 12, .08);
-  --shadow-md: 0 2px 4px rgba(25, 20, 12, .04), 0 14px 32px -12px rgba(25, 20, 12, .14);
-  --shadow-lg: 0 4px 10px rgba(25, 20, 12, .05), 0 32px 72px -28px rgba(25, 20, 12, .28);
-  --ring: 0 0 0 3px rgba(192, 73, 31, .2);
+  /* elevation — quiet, layered, warm */
+  --shadow-xs: 0 1px 2px rgba(25, 20, 12, 0.05);
+  --shadow-sm: 0 1px 2px rgba(25, 20, 12, 0.04), 0 8px 22px -12px rgba(25, 20, 12, 0.14);
+  --shadow-md: 0 2px 4px rgba(25, 20, 12, 0.04), 0 16px 36px -16px rgba(25, 20, 12, 0.2);
+  --shadow-lg: 0 4px 10px rgba(25, 20, 12, 0.05), 0 32px 72px -28px rgba(25, 20, 12, 0.3);
+  --ring: 0 0 0 3px rgba(192, 73, 31, 0.16);
 
   /* layout */
-  --shell: 1200px;
-  --gutter: 32px;
+  --shell: 1240px;
+  --gutter: 28px;
   --rail: 264px;
   --rail-collapsed: 78px;
   --topbar: 64px;
@@ -93,10 +94,10 @@
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
 
   /* motion */
-  --ease: cubic-bezier(.22, .61, .36, 1);
-  --ease-out: cubic-bezier(.16, 1, .3, 1);
-  --fast: .16s;
-  --normal: .28s;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --fast: 0.16s;
+  --normal: 0.28s;
 
   /* legacy aliases kept so older class names keep working */
   --paper: var(--bg);

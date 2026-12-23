@@ -110,7 +110,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid #a83c16;
+  border: 1px solid transparent;
   border-radius: 10px;
   padding: 9px 15px;
   background-color: var(--brand);
@@ -119,13 +119,13 @@
   font: inherit;
   font-size: 13.5px;
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(90, 32, 10, .18), 0 6px 14px -6px rgba(192, 73, 31, .55);
-  transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
+  box-shadow: var(--shadow-xs);
+  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
 
 .button:hover:not(:disabled) {
   background-color: var(--brand-hover);
-  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
 }
 
 .button:disabled {

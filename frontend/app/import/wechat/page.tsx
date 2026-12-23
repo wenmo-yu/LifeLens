@@ -20,7 +20,15 @@ export default function WechatPage() {
   const revision = usePersonalSessionRevision();
   return <main className="site-page">
     <SiteHeader active="import" />
-    <div className={styles.workspace}><h1>导入微信聊天</h1><Wizard key={revision} /></div>
+    <div className={styles.workspace}>
+      <header className={styles.title}>
+        <div>
+          <h1>导入微信聊天</h1>
+          <p>在本地解析你选择的聊天导出文件，先预览与确认，再写入会话归档。</p>
+        </div>
+      </header>
+      <Wizard key={revision} />
+    </div>
   </main>;
 }
 
