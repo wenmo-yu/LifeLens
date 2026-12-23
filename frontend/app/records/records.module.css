@@ -48,62 +48,6 @@
   align-items: start;
   gap: 20px;
 }
-.columns:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
-.panel > .list > li.panel {
-  padding: 16px;
-  border-color: var(--line);
-  background: var(--surface-2);
-  box-shadow: none;
-}
-.panel > .list > li.panel h2 { font-size: var(--t-base); }
-.emptyNote {
-  display: grid;
-  place-items: center;
-  min-height: 92px;
-  padding: 18px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 14px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 13px;
-  text-align: center;
-}
-.steps {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 16px 20px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
-  counter-reset: step;
-  list-style: none;
-}
-.steps li {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  align-items: start;
-  gap: 10px;
-  color: var(--ink-2);
-  font-size: 13px;
-  line-height: 1.7;
-}
-.steps li::before {
-  counter-increment: step;
-  content: counter(step, decimal-leading-zero);
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 24px;
-  border: 1px solid var(--brand-line);
-  border-radius: 7px;
-  background: var(--brand-soft);
-  color: var(--brand-hover);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 700;
-}
 
 .panel {
   display: grid;
@@ -202,13 +146,13 @@
 }
 .list button:hover:not(:disabled) {
   border-color: var(--brand-line);
-  background: var(--surface-2);
+  background: #fffaf6;
   box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
 .list button[aria-pressed="true"] {
   border-color: var(--brand);
-  background: var(--brand-soft);
+  background: #fff7f1;
   box-shadow: var(--ring);
 }
 .list strong {
@@ -274,10 +218,10 @@ details.extra[open] > summary { margin-bottom: 10px; }
 .error {
   margin: 0;
   padding: 10px 13px;
-  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border: 1px solid #efc0b8;
   border-radius: 12px;
   background: var(--danger-soft);
-  color: var(--danger);
+  color: #8a241c;
   font-size: 13px;
   line-height: 1.65;
 }
@@ -286,7 +230,7 @@ details.extra[open] > summary { margin-bottom: 10px; }
 
 .highlighted {
   border-radius: 16px;
-  background: var(--brand-soft);
+  background: #fff7f1;
   outline: 2px solid var(--brand);
   outline-offset: 4px;
 }

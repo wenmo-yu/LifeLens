@@ -61,7 +61,7 @@ export default function ArchitecturePage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(720px 400px at 88% -10%, rgba(31,92,78,0.4), transparent 62%), radial-gradient(560px 340px at 0% 100%, rgba(201,242,122,0.08), transparent 62%)",
+              "radial-gradient(720px 400px at 88% -10%, rgba(31,92,78,0.4), transparent 62%), radial-gradient(560px 340px at 0% 100%, rgba(192,73,31,0.28), transparent 62%)",
           }}
         />
         <div className="relative mx-auto grid max-w-[1160px] gap-10 px-6 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:px-10 md:py-20">
@@ -70,21 +70,21 @@ export default function ArchitecturePage() {
             <h1 className="mt-5 text-[42px] leading-[1.06] font-extrabold tracking-[-0.045em] sm:text-[52px]">
               一个清晰的系统，
               <br />
-              <span className="bg-gradient-to-r from-[#c9f27a] via-[#f2ecdf] to-[#ff835f] bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-[#a7e9d4] via-[#f6efe2] to-[#ffb28a] bg-clip-text text-transparent">
                 胜过一个黑箱。
               </span>
             </h1>
             <p className="mt-5 max-w-[560px] text-[14px] leading-[1.8] text-[#f6efe2]/70">
-              当前工作台以可核对的证据链为核心。页面、服务、检索与模型可以各司其职，结论始终能回到原始资料。
+              当前工作台沿用 CareerLens 的证据模型。页面、服务、检索与模型可以各司其职，结论始终能回到原始资料。
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <a
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#efe6d3] px-5 text-[13.5px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#f6efe2] px-5 text-[13.5px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
                 href="https://github.com/wenmo-yu/careerlens/tree/main/docs"
                 target="_blank"
                 rel="noreferrer"
               >
-                阅读继承来源技术参考 <ArrowUpRight className="size-4" />
+                阅读 CareerLens 技术参考 <ArrowUpRight className="size-4" />
               </a>
               <Link className="text-[13px] font-semibold text-[#ffc39e] underline-offset-4 hover:underline" href="/demo">
                 从案例理解系统 →
@@ -124,7 +124,7 @@ export default function ArchitecturePage() {
                   layer.tone === "dark"
                     ? "relative flex min-h-[210px] flex-col rounded-2xl border border-[#2a2219] bg-[#17130e] p-5 text-[#f6efe2] shadow-[var(--shadow-md)]"
                     : layer.tone === "primary"
-                      ? "relative flex min-h-[210px] flex-col rounded-2xl border border-brand-line bg-gradient-to-br from-[#ff6a3d]/18 to-[#161310] p-5"
+                      ? "relative flex min-h-[210px] flex-col rounded-2xl border border-brand-line bg-gradient-to-br from-[#fdf0e7] to-[#fbe4d7] p-5"
                       : "relative flex min-h-[210px] flex-col rounded-2xl border border-border bg-card p-5"
                 }
               >
@@ -255,7 +255,7 @@ export default function ArchitecturePage() {
             </div>
             <Link
               href="/workspace"
-              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#efe6d3] px-6 text-[14px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
+              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#f6efe2] px-6 text-[14px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
             >
               打开工作台 <ArrowUpRight className="size-4" />
             </Link>

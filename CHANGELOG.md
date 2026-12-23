@@ -1,15 +1,5 @@
 # LifeLens 变更记录
 
-## 未发布
-
-- 无关问题意图与范围边界（PR #65）：`app/graph/career.py` 的 `ReadOnlyIntent` 新增 `unrelated`，规则与结构化意图分类共同识别明显越界提问并路由到 `unrelated_guidance`（`scope_guard`）；明确说明不在 LifeLens 服务范围、不检索个人证据、不臆造通用/医疗/投资/法律答案；回答提示词增加纵深防御；记忆更新线索仍优先于越界线索。新增 4 项回归测试。后端 `974 passed / 13 skipped`，Ruff 全绿。
-- 无关问题边界修正与产品标识收尾：`_rule_intent` 增加 `PROFILE_CONTEXT_CUES` 保护，含证据/项目/技能/岗位等上下文时领域词不会误判为无关；`unrelated_guidance` 补齐到 `END` 的显式边；旧工作台聊天面板 `CAREERLENS` 标识改为 `LIFELENS` 并显示中文意图名。
-- 深色控件与反馈色收尾（PR #68）：浏览器实测 `/workspace` 聊天时发现 `.chat-input` 与 `.agent-conversation > .agent-form` 仍是 `rgba(255,255,255,.92/.94)` 浅色底，导致占位符几乎不可见；同步修正 `.agent-feedback` 与 `.error` / `.overbooked` 的深色背景上暗红/暗绿文字为语义色，替换残留浅色边框与悬停白渐变。UI 审计脚本新增 `LIGHT_CONTROL` 检测（按暗色画布合成透明色后判断亮度）。
-- 深色控件与反馈色收尾（PR #68）：浏览器实测 `/workspace` 聊天时发现 `.chat-input` 与 `.agent-conversation > .agent-form` 仍是 `rgba(255,255,255,.92/.94)` 浅色底，导致占位符几乎不可见；同步修正 `.agent-feedback` 与 `.error` / `.overbooked` 的深色背景上暗红/暗绿文字为语义色，替换残留浅色边框与悬停白渐变。UI 审计脚本新增 `LIGHT_CONTROL` 检测（按暗色画布合成透明色后判断亮度）。
-- 全量复查收尾（PR #69）：修复 `components/ui/skeleton.tsx` 浅色骨架屏（加载态会闪白块）、`switch.tsx` 浅米色未选轨道、`checkbox.tsx` / `button.tsx` 旧米色边框、`progress.tsx` 旧陶土渐变；对齐 `/architecture` / `/demo` / `/start` 旧薄荷/桃色渐变标题、产品模拟图深色卡片上的暗色任务文字与旧松绿状态边框。有数据态 22 路由 × 5 宽度 + 全 `<details>` 展开 + hover/focus 扫描 0 问题，命令面板与移动抽屉深色计算样式正确。
-- 全量复查收尾（PR #69）：修复 `components/ui/skeleton.tsx` 浅色骨架屏（加载态会闪白块）、`switch.tsx` 浅米色未选轨道、`checkbox.tsx` / `button.tsx` 旧米色边框、`progress.tsx` 旧陶土渐变；对齐 `/architecture` / `/demo` / `/start` 旧薄荷/桃色渐变标题、产品模拟图深色卡片上的暗色任务文字与旧松绿状态边框。有数据态 22 路由 × 5 宽度 + 全 `<details>` 展开 + hover/focus 扫描 0 问题，命令面板与移动抽屉深色计算样式正确。
-- 项目级 WorkBuddy skills（本地 `.workbuddy/skills/`，不入库）：`lifelens-agent-orchestration`（主/子 Agent、资源与意图边界）、`lifelens-ui-audit`（Warm Obsidian 审计 + 可复用脚本）、`lifelens-delivery-gate`（门禁与 GitHub 同步 + 代理安全推送脚本）。
-
 ## 0.1.0
 - v0.1.0 已正式发版（2026-12-22，负责人授权）：轻量标签 `v0.1.0` 指向主线 `68297debf8f715dc5bfe788ea20de79d28c5402c`（树 `bdff26a374b9ec00d3354ce55b0ead06fc204dcb`），公开 Release `https://github.com/wenmo-yu/LifeLens/releases/tag/v0.1.0`（非草稿、非预发布）；`milestone-0.1.0-source` 仍指向 `48f138f0`。本机 `qwen2.5:3b` 真实评测 240 条：结构 100%、precision 0.9048、recall 0.5938、越权 2，未达 L2 门禁、L2/L3 保持锁定。README 重写为开源项目门面并设 GitHub about/topics/homepage（PR #52），发布说明补入发版与 3b 结果（PR #53）。安装包资产因 CI 工件下载超时未附 Release，安装段仍 partial。
 

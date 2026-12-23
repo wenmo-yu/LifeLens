@@ -1,99 +1,76 @@
 /* ============================================================
-   LifeLens · design tokens v4 ("Warm Obsidian")
-   Warm-black canvas, paper-white ink, Ember signal brand,
-   lime evidence accent. Single source of truth for web and
-   desktop; Tailwind @theme inline maps onto these vars.
-   Aligned with CareerLens Warm Obsidian design language.
+   LifeLens · design tokens v3 ("Warm Lumen")
+   Clean ivory canvas, ink depth, terracotta lumen.
+   Single source of truth; Tailwind theme maps onto these vars.
    ============================================================ */
 :root {
-  color-scheme: dark;
+  /* paper / canvas */
+  --bg: #f6f4ef;
+  --bg-subtle: #fbfaf7;
+  --surface: #ffffff;
+  --surface-2: #faf8f4;
+  --surface-3: #f1ede4;
+  --overlay: rgba(23, 19, 13, 0.38);
 
-  /* surfaces — warm black, never blue-black */
-  --bg: #0b0a08;
-  --bg-subtle: #100e0b;
-  --surface: #161310;
-  --surface-2: #1d1915;
-  --surface-3: #26211b;
-  --overlay: rgba(5, 4, 3, 0.62);
+  /* ink */
+  --ink: #17140f;
+  --ink-2: #3b352c;
+  --muted: #6c6559;
+  --faint: #9b9486;
+  --on-brand: #fffaf4;
 
-  /* ink — warm paper white */
-  --ink: #f2ecdf;
-  --ink-2: #d3cbba;
-  --muted: #a79e8e;
-  --faint: #948b7c;
-  --on-brand: #1a0d08;
+  /* lines */
+  --line: #eae5da;
+  --line-strong: #d9d2c4;
 
-  /* hairlines */
-  --line: rgba(242, 236, 223, 0.09);
-  --line-strong: rgba(242, 236, 223, 0.18);
+  /* brand: terracotta lumen */
+  --brand: #c0491f;
+  --brand-hover: #a63d17;
+  --brand-soft: #fceee6;
+  --brand-line: #f0cbb9;
+  --brand-ink: #5b1f0c;
 
-  /* brand: Ember signal */
-  --brand: #ff6a3d;
-  --brand-hover: #ff835f;
-  --brand-soft: rgba(255, 106, 61, 0.13);
-  --brand-line: rgba(255, 106, 61, 0.4);
-  --brand-ink: #ffb199;
-
-  /* secondary: lime evidence / confirmed data */
-  --pine: #c9f27a;
-  --pine-soft: rgba(201, 242, 122, 0.12);
-  --lime: var(--pine);
-  --lime-soft: var(--pine-soft);
-
-  /* rare paper tag — editorial accent */
-  --tag-bg: #efe6d3;
-  --tag-ink: #1a1611;
-
-  /* chart series — distinct on warm black, never neon */
-  --series-1: #ff6a3d;
-  --series-2: #c9f27a;
-  --series-3: #8fb0ff;
-  --series-4: #f0b25c;
-  --series-5: #d994c8;
-  --series-6: #7fd4c1;
-  --series-7: #b7a6f2;
-  --series-8: #e8c07a;
-  --series-9: #9aa3b2;
+  /* secondary: deep pine, used for data and confirmed evidence */
+  --pine: #1f5c4e;
+  --pine-soft: #e2efea;
 
   /* semantic */
-  --success: #c9f27a;
-  --success-soft: rgba(201, 242, 122, 0.12);
-  --warn: #f0b25c;
-  --warn-soft: rgba(240, 178, 92, 0.13);
-  --danger: #ff6b5e;
-  --danger-soft: rgba(255, 107, 94, 0.13);
-  --info: #8fb0ff;
-  --info-soft: rgba(143, 176, 255, 0.13);
-  --unknown: #9aa3b2;
-  --unknown-soft: rgba(154, 163, 178, 0.12);
+  --success: #1c6653;
+  --success-soft: #e2f2ec;
+  --warn: #8f5b12;
+  --warn-soft: #fbf0d7;
+  --danger: #a12b22;
+  --danger-soft: #fbe7e3;
+  --info: #2b4f7d;
+  --info-soft: #e8eff8;
 
-  /* dark band / elevated features (now part of the same dark system) */
-  --ink-900: #0b0a08;
-  --ink-800: #161310;
-  --ink-700: #1d1915;
-  --ink-600: #26211b;
-  --cream: #f2ecdf;
-  --cream-muted: #a79e8e;
+  /* dark surfaces (hero, sidebar, feature bands) */
+  --ink-900: #100d09;
+  --ink-800: #17130e;
+  --ink-700: #211b13;
+  --ink-600: #2c2419;
+  --cream: #f6efe2;
+  --cream-muted: #b7ab97;
 
   /* radius */
   --r-xs: 6px;
   --r-sm: 9px;
   --r-md: 12px;
   --r-lg: 16px;
-  --r-xl: 20px;
-  --r-2xl: 26px;
+  --r-xl: 22px;
+  --r-2xl: 28px;
   --r-pill: 999px;
 
-  /* elevation — dark shadows with a top hairline highlight */
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36), 0 6px 20px rgba(0, 0, 0, 0.24);
-  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.4), 0 18px 42px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.45), 0 32px 72px rgba(0, 0, 0, 0.35);
-  --ring: 0 0 0 3px rgba(255, 106, 61, 0.32);
+  /* elevation — quiet, layered, warm */
+  --shadow-xs: 0 1px 2px rgba(25, 20, 12, 0.05);
+  --shadow-sm: 0 1px 2px rgba(25, 20, 12, 0.04), 0 8px 22px -12px rgba(25, 20, 12, 0.14);
+  --shadow-md: 0 2px 4px rgba(25, 20, 12, 0.04), 0 16px 36px -16px rgba(25, 20, 12, 0.2);
+  --shadow-lg: 0 4px 10px rgba(25, 20, 12, 0.05), 0 32px 72px -28px rgba(25, 20, 12, 0.3);
+  --ring: 0 0 0 3px rgba(192, 73, 31, 0.16);
 
   /* layout */
-  --shell: 1280px;
-  --gutter: 32px;
+  --shell: 1240px;
+  --gutter: 28px;
   --rail: 264px;
   --rail-collapsed: 78px;
   --topbar: 64px;
@@ -117,14 +94,15 @@
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
 
   /* motion */
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --fast: 0.18s;
-  --normal: 0.3s;
+  --fast: 0.16s;
+  --normal: 0.28s;
 
   /* legacy aliases kept so older class names keep working */
   --paper: var(--bg);
   --panel: var(--surface);
+  --lime: var(--pine);
   --accent: var(--brand);
   --accent-soft: var(--brand-soft);
   --brass: var(--brand);

@@ -2,7 +2,7 @@
 
 import { PersonalCalendarSettings } from "./personal-calendar-settings";
 
-import { SiteHeader } from "@/components/site-chrome";
+import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import {
   connectDesktopServer,
   getDesktopModel,
@@ -268,6 +268,7 @@ export default function SettingsPage() {
           <PersonalCalendarSettings />
         </div>
       </section>
+      <SiteFooter />
     </main>
   );
 }

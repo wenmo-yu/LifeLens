@@ -119,7 +119,7 @@ function ImportBody() {
           <h2>选择资料</h2>
           <p className={styles.muted}>支持 ChatGPT 官方导出（conversations.json / ZIP）、Codex rollout、Claude Code、WorkBuddy 的 .jsonl 会话，以及通用消息 JSON / Markdown。请只导入你有权整理的本人的资料。</p>
           <div className={styles.form}>
-            <input type="file" aria-label="选择导入文件" disabled={busy} accept=".json,.jsonl,.md,.markdown,.zip,text/plain"
+            <input type="file" disabled={busy} accept=".json,.jsonl,.md,.markdown,.zip,text/plain"
               onChange={(event) => void chooseFile(event.target.files?.[0])} />
             <label>
               文件名

@@ -35,7 +35,7 @@ export function Topbar({
   const crumb = crumbFor(pathname);
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-white/[0.08] bg-[#0b0a08]/85 px-4 backdrop-blur-xl saturate-150 md:px-7">
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-black/[0.055] bg-[#f7f3ea]/80 px-4 backdrop-blur-xl saturate-150 md:px-7">
       <button
         type="button"
         onClick={onOpenMobileNav}
@@ -60,7 +60,7 @@ export function Topbar({
         <button
           type="button"
           onClick={onOpenCommand}
-          className="group hidden h-9 w-[220px] items-center gap-2 rounded-[10px] border border-border bg-card/80 px-3 text-[13px] text-muted-foreground shadow-xs transition-all hover:translate-y-0 hover:border-white/20 hover:bg-card md:flex xl:w-[260px]"
+          className="group hidden h-9 w-[220px] items-center gap-2 rounded-[10px] border border-border bg-card/80 px-3 text-[13px] text-muted-foreground shadow-xs transition-all hover:translate-y-0 hover:border-[#cfc4b1] hover:bg-card md:flex xl:w-[260px]"
           aria-label="打开命令面板"
         >
           <Search className="size-4 text-faint transition-colors group-hover:text-ink-2" />
@@ -88,7 +88,7 @@ export function Topbar({
             <button
               type="button"
               aria-label="账户菜单"
-              className="grid size-9 place-items-center rounded-full border-0 bg-gradient-to-br from-[#ff835f] to-[#a83c16] p-0 text-[13px] font-bold text-[#1a0d08] shadow-sm ring-2 ring-white/15 transition-transform hover:translate-y-0 hover:scale-[1.04] hover:shadow-sm"
+              className="grid size-9 place-items-center rounded-full border-0 bg-gradient-to-br from-[#e7c9a8] to-[#c98a5e] p-0 text-[13px] font-bold text-[#3d1d0c] shadow-sm ring-2 ring-white transition-transform hover:translate-y-0 hover:scale-[1.04] hover:shadow-sm"
             >
               我
             </button>

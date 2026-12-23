@@ -102,7 +102,7 @@ export default function DemoPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(760px 420px at 84% -12%, rgba(255,106,61,0.22), transparent 62%), radial-gradient(540px 320px at 0% 100%, rgba(201,242,122,0.08), transparent 60%)",
+              "radial-gradient(760px 420px at 84% -12%, rgba(224,106,52,0.34), transparent 62%), radial-gradient(540px 320px at 0% 100%, rgba(31,92,78,0.26), transparent 60%)",
           }}
         />
         <div className="relative mx-auto grid max-w-[1160px] gap-10 px-6 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:px-10 md:py-20">
@@ -111,7 +111,7 @@ export default function DemoPage() {
             <h1 className="mt-5 text-[42px] leading-[1.06] font-extrabold tracking-[-0.045em] sm:text-[52px]">
               先看一个人
               <br />
-              <span className="bg-gradient-to-r from-[#ff835f] via-[#f2ecdf] to-[#c9f27a] bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-[#ffc39e] via-[#f08b5b] to-[#e9c58f] bg-clip-text text-transparent">
                 如何成长。
               </span>
             </h1>
@@ -121,7 +121,7 @@ export default function DemoPage() {
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <Link
                 href="/home"
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#efe6d3] px-5 text-[13.5px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#f6efe2] px-5 text-[13.5px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
               >
                 自己动手体验 <ArrowUpRight className="size-4" />
               </Link>
@@ -158,7 +158,7 @@ export default function DemoPage() {
                 className="group rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-xs)] transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[var(--shadow-md)]"
               >
                 <div className="flex items-center justify-between">
-                  <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-[#ff6a3d] group-hover:text-[#1a0d08]">
+                  <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-white">
                     <item.icon className="size-[18px]" />
                   </span>
                   <span className="font-mono text-[11px] font-semibold tracking-[0.12em] text-faint">STEP {item.step}</span>
@@ -252,14 +252,14 @@ export default function DemoPage() {
             note="这里展示的是规则匹配结果，不是录用概率或真实用户准确率。"
           />
           <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-            <div className="flex flex-col justify-center rounded-2xl border border-brand-line bg-gradient-to-br from-[#ff6a3d]/18 to-[#161310] p-6 shadow-[0_18px_40px_-28px_rgba(255,106,61,0.35)]">
-              <span className="font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#ff835f] uppercase">
+            <div className="flex flex-col justify-center rounded-2xl border border-brand-line bg-gradient-to-br from-[#fdf0e7] to-[#fae4d7] p-6 shadow-[0_18px_40px_-28px_rgba(192,73,31,0.55)]">
+              <span className="font-mono text-[10.5px] font-semibold tracking-[0.16em] text-brand-hover uppercase">
                 VERIFIABLE MATCH
               </span>
-              <strong className="mt-2 text-[56px] leading-none font-extrabold tracking-[-0.055em] text-[#ff6a3d] tabular-nums">
+              <strong className="mt-2 text-[56px] leading-none font-extrabold tracking-[-0.055em] text-brand-hover tabular-nums">
                 {demoStory.score}
               </strong>
-              <p className="mt-3 text-[12.5px] leading-[1.7] text-cream-muted">
+              <p className="mt-3 text-[12.5px] leading-[1.7] text-brand-ink">
                 基于此虚构示例与当前规则的匹配分数。证据不足时保留“部分匹配”，不直接写成完全胜任。
               </p>
             </div>
@@ -281,8 +281,8 @@ export default function DemoPage() {
                     <b
                       className={
                         item.tone === "gap"
-                          ? "inline-flex rounded-full border border-[#ff6b5e]/35 bg-[#ff6b5e]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#ff6b5e]"
-                          : "inline-flex rounded-full border border-[#f0b25c]/35 bg-[#f0b25c]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#f0b25c]"
+                          ? "inline-flex rounded-full border border-[#efc0b8] bg-[#fbe7e3] px-2.5 py-0.5 text-[11px] font-semibold text-[#a12b22]"
+                          : "inline-flex rounded-full border border-[#ecd7a6] bg-[#fbf0d7] px-2.5 py-0.5 text-[11px] font-semibold text-[#8f5b12]"
                       }
                     >
                       {item.status}
@@ -352,7 +352,7 @@ export default function DemoPage() {
             </div>
             <Link
               href="/home"
-              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#efe6d3] px-6 text-[14px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
+              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#f6efe2] px-6 text-[14px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
             >
               进入个人主页 <ArrowUpRight className="size-4" />
             </Link>

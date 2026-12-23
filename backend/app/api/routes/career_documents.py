@@ -130,7 +130,7 @@ async def download_document(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         if is_docx else "text/markdown; charset=utf-8"
     )
-    filename = f"LifeLens-{row.kind}-v{row.version}.{format}"
+    filename = f"careerlens-{row.kind}-v{row.version}.{format}"
     return Response(
         render_document(row.content, docx=is_docx), media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"',

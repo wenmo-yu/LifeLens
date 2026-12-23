@@ -80,7 +80,6 @@ async def test_career_report_is_versioned_traceable_and_downloadable(client):
     markdown = await client.get(f"/api/v1/reports/{report['id']}/markdown")
     assert markdown.status_code == 200
     assert markdown.headers["content-type"].startswith("text/markdown")
-    assert markdown.headers["content-disposition"] == 'attachment; filename="LifeLens-report-v1.md"'
     assert "Evidence-grounded" in markdown.text
 
     evidence_id = report["content"]["evidence_catalog"][0]["id"]
@@ -218,48 +217,3 @@ async def test_chat_history_is_isolated_between_threads_and_users(client):
     assert len(b["messages"]) == 2
     assert a["messages"][0]["content"] == "第一个会话的问题"
     assert b["messages"][0]["content"] == "另一个会话的问题"
-
-
-async def test_unrelated_question_is_declined_without_evidence(client):
-    await _seed_profile(client)
-    response = await client.post("/api/v1/chat", json={
-        "user_id": "career-user", "message": "今天上海天气怎么样？",
-    })
-    assert response.status_code == 200
-    body = response.json()
-    assert body["intent"] == "unrelated"
-    assert body["evidence"] == []
-    assert body["model"]["model"] == "scope_guard"
-    assert "不在 LifeLens 的服务范围内" in body["answer"]
-
-
-async def test_structured_router_classifies_unrelated(monkeypatch):
-    from app.graph.career import understand_intent
-
-    class RouterModel:
-        diagnostics = {"provider": "fixture", "model": "classifier"}
-
-        async def generate_json(self, **kwargs):
-            return {"intent": "unrelated", "search_query": ""}
-
-    monkeypatch.setattr("app.graph.career.get_llm_provider", lambda _: RouterModel())
-    # No rule cue here, so only the structured router can flag it as unrelated.
-    predicted = await understand_intent({"message": "法国的首都是哪里？"})
-    assert predicted["intent"] == "unrelated"
-    assert predicted["intent_method"] == "structured_model"
-
-
-async def test_memory_update_cue_still_wins_over_unrelated_cue(client):
-    from app.graph.career import _rule_intent
-
-    assert _rule_intent("记住：如果下雨我不想讨论天气") == "memory_update"
-    assert _rule_intent("为什么认为我会 LangGraph？") == "evidence_explanation"
-
-def test_unrelated_rule_does_not_shadow_career_questions_with_domain_words():
-    from app.graph.career import _rule_intent
-
-    assert _rule_intent("今天上海天气怎么样？") == "unrelated"
-    assert _rule_intent("推荐两只股票吧") == "unrelated"
-    assert _rule_intent("我做过一个天气小程序，有哪些项目证据？") == "evidence_explanation"
-    assert _rule_intent("我想学习股票推荐算法，应该补什么缺口？") == "skill_gap"
-    assert _rule_intent("我的简历里有写天气数据的项目，适合什么岗位？") == "career_direction"

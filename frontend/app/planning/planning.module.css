@@ -5,7 +5,7 @@
   padding: 20px 22px;
   border: 1px solid var(--line);
   border-radius: 20px;
-  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  background: linear-gradient(180deg, #fff, #fdfbf7);
   box-shadow: var(--shadow-sm);
 }
 
@@ -30,12 +30,12 @@
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--surface-2);
+  background: rgba(255, 255, 255, .72);
 }
 
 .metrics dt { color: var(--muted); font-size: 11.5px; font-weight: 600; }
 .metrics dd { margin: 4px 0 0; font-size: 19px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.overbooked { color: var(--danger); margin: 10px 0 0; font-size: 13px; }
+.overbooked { color: #8a241c; margin: 10px 0 0; font-size: 13px; }
 .columns > section { min-width: 0; }
 .mainPanel { grid-column: 1 / -1; }
 .plans .plan {

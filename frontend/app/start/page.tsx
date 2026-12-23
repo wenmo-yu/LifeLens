@@ -61,7 +61,7 @@ export default function StartPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(720px 420px at 86% -10%, rgba(255,106,61,0.2), transparent 62%), radial-gradient(520px 320px at 0% 100%, rgba(201,242,122,0.08), transparent 60%)",
+              "radial-gradient(720px 420px at 86% -10%, rgba(192,73,31,0.36), transparent 62%), radial-gradient(520px 320px at 0% 100%, rgba(31,92,78,0.28), transparent 60%)",
           }}
         />
         <div className="relative mx-auto grid max-w-[1160px] gap-10 px-6 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:px-10 md:py-20">
@@ -70,7 +70,7 @@ export default function StartPage() {
             <h1 className="mt-5 text-[42px] leading-[1.06] font-extrabold tracking-[-0.045em] sm:text-[52px]">
               拉起项目，
               <br />
-              <span className="bg-gradient-to-r from-[#ff835f] via-[#f2ecdf] to-[#c9f27a] bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-[#ffc39e] via-[#f08b5b] to-[#e9c58f] bg-clip-text text-transparent">
                 开始认识自己。
               </span>
             </h1>
@@ -79,7 +79,7 @@ export default function StartPage() {
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <a
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#efe6d3] px-5 text-[13.5px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#f6efe2] px-5 text-[13.5px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
                 href="#run"
               >
                 查看启动命令 <Terminal className="size-4" />
@@ -209,7 +209,7 @@ export default function StartPage() {
               target="_blank"
               rel="noreferrer"
             >
-              继承来源（CareerLens）启动参考 ↗
+              CareerLens 源项目参考 ↗
             </a>
             。
           </p>
@@ -230,7 +230,7 @@ export default function StartPage() {
             </div>
             <Link
               href="/home"
-              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#efe6d3] px-6 text-[14px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
+              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#f6efe2] px-6 text-[14px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
             >
               进入个人主页 <ArrowUpRight className="size-4" />
             </Link>

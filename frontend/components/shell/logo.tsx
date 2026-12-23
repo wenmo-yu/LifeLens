@@ -7,12 +7,12 @@ export function LogoMark({ className }: { className?: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        "relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-[11px] bg-gradient-to-br from-[#ff835f] via-[#ff6a3d] to-[#a83c16] text-[15px] font-extrabold text-[#1a0d08] shadow-[0_4px_14px_-3px_rgba(255,106,61,.45),inset_0_1px_0_rgba(255,255,255,.3)]",
+        "relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-[11px] bg-gradient-to-br from-[#e0612f] via-[#c0491f] to-[#7f2c0e] text-[15px] font-extrabold text-[#fff7ee] shadow-[0_4px_12px_-3px_rgba(192,73,31,.55),inset_0_1px_0_rgba(255,255,255,.35)]",
         className
       )}
     >
       <span className="relative z-10 leading-none">L</span>
-      <span className="absolute -top-2 -right-2 size-4 rounded-full bg-[#1a0d08]/25 blur-[6px]" />
+      <span className="absolute -top-2 -right-2 size-4 rounded-full bg-[#ffd9a8]/40 blur-[6px]" />
       <span className="absolute inset-x-[7px] bottom-[6px] h-[1.5px] rounded-full bg-white/40" />
     </span>
   );

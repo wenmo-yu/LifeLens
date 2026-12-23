@@ -13,7 +13,7 @@ export default function ErrorBoundary({
   return (
     <main className="grid min-h-[calc(100dvh-var(--topbar))] place-items-center px-5 py-16">
       <div className="w-full max-w-[520px] rounded-[28px] border border-border bg-card p-8 text-center shadow-[var(--shadow-lg)] sm:p-10">
-        <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#ff6b5e]/12 text-[#ff6b5e]">
+        <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#fbe7e3] text-[#a12b22]">
           <AlertTriangle className="size-6" />
         </span>
         <span className="mt-6 inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold tracking-[0.18em] text-[#a12b22] uppercase">

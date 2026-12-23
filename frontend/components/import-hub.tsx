@@ -101,9 +101,9 @@ export function ImportHub({ userId, onNotice, onImported }: {
         <h4>公开链接证据卡（代码平台 / 技术文章）</h4>
         <p>粘贴你自己的公开内容和链接，确认后才入库。系统只保存你填的文字，不访问链接、不证明账号归属。</p>
         <div>
-          <input value={draft.url} aria-label="项目链接" placeholder="https://github.com/你/项目/pull/1" onChange={(event) => setDraft({ ...draft, url: event.target.value })} />
-          <input value={draft.title} aria-label="项目标题" placeholder="标题，例如：我提交的 RAG 检索 PR" onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
-          <input value={draft.note} aria-label="补充说明（可选）" placeholder="补充说明（可选）" onChange={(event) => setDraft({ ...draft, note: event.target.value })} />
+          <input value={draft.url} placeholder="https://github.com/你/项目/pull/1" onChange={(event) => setDraft({ ...draft, url: event.target.value })} />
+          <input value={draft.title} placeholder="标题，例如：我提交的 RAG 检索 PR" onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+          <input value={draft.note} placeholder="补充说明（可选）" onChange={(event) => setDraft({ ...draft, note: event.target.value })} />
         </div>
         <label className="link-consent">
           <input type="checkbox" checked={draft.confirmed} onChange={(event) => setDraft({ ...draft, confirmed: event.target.checked })} />

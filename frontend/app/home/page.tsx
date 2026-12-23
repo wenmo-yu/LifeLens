@@ -87,9 +87,9 @@ function HomeSession() {
         <Card className="relative mt-8 max-w-2xl overflow-hidden p-8">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full bg-[radial-gradient(circle,rgba(255,106,61,.14),transparent_65%)]"
+            className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full bg-[radial-gradient(circle,rgba(224,113,63,.18),transparent_65%)]"
           />
-          <span className="grid size-12 place-items-center rounded-2xl border border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f] shadow-xs">
+          <span className="grid size-12 place-items-center rounded-2xl border border-[#edc5b1] bg-gradient-to-br from-[#fbeae1] to-[#fff7f1] text-[#b9451d] shadow-xs">
             <Sparkles className="size-5" strokeWidth={1.9} />
           </span>
           <h2 className="mt-5 text-[22px] font-bold tracking-[-0.025em]">
@@ -254,7 +254,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-4">
               <div className="flex items-start gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f]">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-[#edc5b1] bg-gradient-to-br from-[#fbeae1] to-[#fff7f1] text-[#b9451d]">
                   <CalendarCheck className="size-4.5" strokeWidth={1.9} />
                 </span>
                 <div>
@@ -348,7 +348,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="grid size-8 place-items-center rounded-lg bg-[#c9f27a]/12 text-[#c9f27a]">
+                  <span className="grid size-8 place-items-center rounded-lg bg-[#e2efea] text-[#1f5c4e]">
                     <Clock3 className="size-4" strokeWidth={1.9} />
                   </span>
                   <CardTitle>
@@ -409,7 +409,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
 
                 <Link
                   href="/review"
-                  className="mt-4 flex items-center justify-between rounded-xl border border-border bg-secondary/50 px-3.5 py-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-[#ff6a3d]/40 hover:bg-[#ff6a3d]/10 hover:text-ink"
+                  className="mt-4 flex items-center justify-between rounded-xl border border-border bg-secondary/50 px-3.5 py-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-[#d8b9a5] hover:bg-[#fbeae1]/50 hover:text-ink"
                 >
                   回顾实际成果 <ArrowRight className="size-3.5 text-primary" />
                 </Link>
@@ -489,7 +489,7 @@ function ActionList({ items, empty }: { items: {
       {items.map((item) => (
         <li
           key={item.href}
-          className="group flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-3 shadow-xs transition-colors hover:border-[#ff6a3d]/40"
+          className="group flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-3 shadow-xs transition-colors hover:border-[#d8b9a5]"
         >
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <span
@@ -497,7 +497,7 @@ function ActionList({ items, empty }: { items: {
                 "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border",
                 item.blocked
                   ? "border-border bg-secondary text-faint"
-                  : "border-[#ff6a3d]/35 bg-[#ff6a3d]/15 text-[#ff835f]"
+                  : "border-[#edc5b1] bg-[#fbeae1] text-primary"
               )}
             >
               {item.blocked ? <Lock className="size-2.5" /> : <span className="size-2 rounded-full bg-primary" />}
@@ -552,7 +552,7 @@ function QuickRecord({ today }: { today: string }) {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center gap-2.5 pb-3">
-        <span className="grid size-8 place-items-center rounded-lg bg-[#ff6a3d]/12 text-[#ff835f]">
+        <span className="grid size-8 place-items-center rounded-lg bg-[#fbeae1] text-[#b9451d]">
           <Feather className="size-4" strokeWidth={1.9} />
         </span>
         <div>
@@ -585,7 +585,7 @@ function QuickRecord({ today }: { today: string }) {
           <InlineAlert className="mt-3">{error}</InlineAlert>
         )}
         {saved && (
-          <p role="status" className="mt-3 rounded-xl border border-[#c9f27a]/30 bg-[#c9f27a]/12 px-3.5 py-2.5 text-[12.5px] font-medium text-[#c9f27a]">
+          <p role="status" className="mt-3 rounded-xl border border-[#b9dccf] bg-[#e2f2ec] px-3.5 py-2.5 text-[12.5px] font-medium text-[#1c6653]">
             记录已保存。{" "}
             <Link href={`/records?record=${saved}`} className="font-semibold underline underline-offset-2">
               查看原记录
