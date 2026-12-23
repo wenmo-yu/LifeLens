@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](backend/pyproject.toml)
-[![Backend Tests](https://img.shields.io/badge/backend-968%20passed-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
+[![Backend Tests](https://img.shields.io/badge/backend-969%20passed-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
 [![Coverage](https://img.shields.io/badge/coverage-84.60%25-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
 
 [快速开始](#快速开始) · [功能](docs/product-capabilities.md) · [架构](docs/architecture.md) · [用户指南](docs/user-guide.md) · [发布说明](docs/release/RELEASE_NOTES_0.1.0.md)
