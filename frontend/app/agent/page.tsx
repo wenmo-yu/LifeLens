@@ -4,7 +4,7 @@ import Link from "next/link";
 import { AgentMessageBody } from "@/components/agent-message-body";
 import { briefingLimits, claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
-import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { SiteHeader } from "@/components/site-chrome";
 import { PersonalBriefing } from "./personal-briefing";
 import {
   ApiError,
@@ -180,7 +180,6 @@ export default function AgentPage() {
       {userId && <Workbench key={revision + ":" + userId} userId={userId} signedIn={Boolean(identity)} />}
       {identity && <PersonalBriefing userId={identity} />}
     </section>
-    <SiteFooter />
   </main>;
 }
 

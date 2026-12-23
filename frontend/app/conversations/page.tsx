@@ -71,7 +71,7 @@ function Browser({ initialId, initialMessage }: { initialId: string | null; init
             <small>{conversationLabels[item.kind]} · {item.account}</small>
           </button>
         </li>)}</ul>
-        {!sessions.length && !error && <p>这一页没有会话。</p>}
+        {!sessions.length && !error && <p className={styles.emptyNote}>这一页没有会话，可先导入聊天来源。</p>}
         <div className={styles.actions}>
           <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(offset - 25)}>上一页</button>
           <button type="button" className="secondary" disabled={sessions.length < 25}
