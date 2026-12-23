@@ -80,7 +80,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetContent side="left" className="w-[86%] max-w-[300px] border-0 bg-[#17130e] p-0 [&>button]:text-white/60 [&>button:hover]:bg-white/10 [&>button:hover]:text-white">
+          <SheetContent side="left" className="w-[86%] max-w-[300px] border-0 bg-[#100e0b] p-0 [&>button]:text-white/60 [&>button:hover]:bg-white/10 [&>button:hover]:text-white">
             <SheetTitle className="sr-only">站点导航</SheetTitle>
             <SheetDescription className="sr-only">在 LifeLens 各功能页面间切换</SheetDescription>
             <SidebarNav mobile onNavigate={() => setMobileOpen(false)} />

@@ -79,7 +79,7 @@ export default function ArchitecturePage() {
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <a
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#f6efe2] px-5 text-[13.5px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#efe6d3] px-5 text-[13.5px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
                 href="https://github.com/wenmo-yu/careerlens/tree/main/docs"
                 target="_blank"
                 rel="noreferrer"
@@ -255,7 +255,7 @@ export default function ArchitecturePage() {
             </div>
             <Link
               href="/workspace"
-              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#f6efe2] px-6 text-[14px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
+              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#efe6d3] px-6 text-[14px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
             >
               打开工作台 <ArrowUpRight className="size-4" />
             </Link>

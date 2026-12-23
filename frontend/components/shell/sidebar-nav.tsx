@@ -26,7 +26,7 @@ export function SidebarNav({
   const showLabels = mobile || !collapsed;
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#17130e] text-[#efe7d8]">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#100e0b] text-[#f2ecdf]">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(420px_260px_at_18%_0%,rgba(224,113,63,.22),transparent_70%),radial-gradient(340px_280px_at_100%_100%,rgba(31,92,78,.26),transparent_72%)]"
@@ -108,13 +108,13 @@ export function SidebarNav({
                     {isActive ? (
                       <span
                         aria-hidden="true"
-                        className="absolute top-1/2 left-0 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#e0713f]"
+                        className="absolute top-1/2 left-0 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#ff6a3d]"
                       />
                     ) : null}
                     <Icon
                       className={cn(
                         "relative z-10 size-[18px] shrink-0 transition-colors",
-                        isActive ? "text-[#f39464]" : "text-white/38 group-hover:text-white/70"
+                        isActive ? "text-[#ff835f]" : "text-white/38 group-hover:text-white/70"
                       )}
                       strokeWidth={1.8}
                     />
@@ -140,7 +140,7 @@ export function SidebarNav({
         {showLabels ? (
           <div className="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-3.5">
             <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#f0e7d7]">
-              <ShieldCheck className="size-4 text-[#8fd0bd]" strokeWidth={1.9} />
+              <ShieldCheck className="size-4 text-[#c9f27a]" strokeWidth={1.9} />
               本地优先 · 你掌控数据
             </div>
             <p className="mt-1.5 text-[11.5px] leading-relaxed text-white/40">
@@ -150,7 +150,7 @@ export function SidebarNav({
         ) : (
           <Tooltip>
             <TooltipTrigger asChild>
-              <div className="mx-auto grid size-9 place-items-center rounded-xl border border-white/[0.07] bg-white/[0.04] text-[#8fd0bd]">
+              <div className="mx-auto grid size-9 place-items-center rounded-xl border border-white/[0.07] bg-white/[0.04] text-[#c9f27a]">
                 <ShieldCheck className="size-4" />
               </div>
             </TooltipTrigger>

@@ -167,3 +167,25 @@ async def test_vector_generation_and_live_tenant_authority(
         if vector_client.collection_exists(name):
             vector_client.delete_collection(name)
 
+
+
+def test_hybrid_search_strategy_ablation_is_owner_consistent():
+    """Synced from CareerLens: controlled signal ablation without a second implementation."""
+    import pytest
+
+    records = [
+        _evidence("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "LangGraph 工作流编排与状态机实践"),
+        _evidence("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "React 数据看板与图表可视化"),
+    ]
+    full = hybrid_search("LangGraph Agent 工作流", records, limit=2)
+    dense = hybrid_search("LangGraph Agent 工作流", records, limit=2, strategies=("dense",))
+    exact_miss = hybrid_search("LangGraph Agent 工作流", records, limit=2, strategies=("exact",))
+    assert full and dense
+    assert full[0]["evidence_id"] == dense[0]["evidence_id"] == records[0].id
+    assert exact_miss == []
+    exact_hits = hybrid_search("工作流编排", records, limit=2, strategies=("exact",))
+    assert exact_hits[0]["evidence_id"] == records[0].id
+    with pytest.raises(ValueError, match="Unknown retrieval strategies"):
+        hybrid_search("LangGraph", records, strategies=("unknown",))
+    with pytest.raises(ValueError, match="At least one"):
+        hybrid_search("LangGraph", records, strategies=())

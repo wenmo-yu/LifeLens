@@ -18,7 +18,7 @@ const buttonVariants = cva(
         ghost: "text-ink-2 hover:bg-secondary hover:text-ink",
         link: "text-primary underline-offset-4 hover:underline",
         destructive:
-          "border border-[#8a211a] bg-[#b3332a] text-white shadow-xs hover:bg-[#992a22]",
+          "border border-[#ff6b5e]/40 bg-[#c94135] text-white shadow-xs hover:bg-[#b0362b]",
         dark: "border border-white/10 bg-ink text-cream shadow-[0_8px_20px_-10px_rgba(0,0,0,.6)] hover:bg-ink-700",
       },
       size: {

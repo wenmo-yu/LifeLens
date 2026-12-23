@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](backend/pyproject.toml)
-[![Backend Tests](https://img.shields.io/badge/backend-969%20passed-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
+[![Backend Tests](https://img.shields.io/badge/backend-970%20passed-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
 [![Coverage](https://img.shields.io/badge/coverage-84.60%25-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
 
 [快速开始](#快速开始) · [功能](docs/product-capabilities.md) · [架构](docs/architecture.md) · [用户指南](docs/user-guide.md) · [发布说明](docs/release/RELEASE_NOTES_0.1.0.md)
@@ -79,7 +79,7 @@ Web 使用 `localhost:3100`，API 使用 `localhost:8100`；通过账号授权�
 
 ## 验证与边界
 
-**已自动化验证**：后端 969 通过 / 13 跳过、覆盖率门禁通过、Ruff 全绿、Alembic 单 head；前端 tsc / lint / 22 项单测 / 生产构建 / 桌面端静态导出；浏览器端公开与登录态全链路、320/390/768 多宽度窄屏、Docker Compose 冒烟、Windows 与 Tauri NSIS 构建；主线必需检查全部通过。UI 已升级为 Tailwind v4 + shadcn/ui 风格原语 + Motion 的 v3 设计系统，变更见[变更记录](CHANGELOG.md)。证据见[发布说明](docs/release/RELEASE_NOTES_0.1.0.md)、[场景矩阵](docs/release/SCENARIO_MATRIX.md)与各[质量矩阵](docs/evidence/)。
+**已自动化验证**：后端 970 通过 / 13 跳过、覆盖率门禁通过、Ruff 全绿、Alembic 单 head；前端 tsc / lint / 22 项单测 / 生产构建 / 桌面端静态导出；浏览器端公开与登录态全链路、320/390/768 多宽度窄屏、Docker Compose 冒烟、Windows 与 Tauri NSIS 构建；主线必需检查全部通过。UI 已升级为 Tailwind v4 + shadcn/ui 风格原语 + Motion 的 Warm Obsidian 全深色设计系统，变更见[变更记录](CHANGELOG.md)。证据见[发布说明](docs/release/RELEASE_NOTES_0.1.0.md)、[场景矩阵](docs/release/SCENARIO_MATRIX.md)与各[质量矩阵](docs/evidence/)。
 
 **明确未通过 / 受限**：本机 `qwen2.5:3b` 真实评测结构解析 100%，但召回 0.59（门禁 0.80）、2 次越权，L2/L3 保持锁定；真机安装到导出、物理窄屏设备、真人试用、真实授权样本、中文 OCR、全局快捷键、正式 Release 资产等按证据登记，不以合成测试冒充通过。逐项清单见[支持矩阵](docs/release/SUPPORT_MATRIX.md)与[发布说明未完成项](docs/release/RELEASE_NOTES_0.1.0.md)。
 
