@@ -121,7 +121,7 @@ export default function DemoPage() {
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <Link
                 href="/home"
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#f6efe2] px-5 text-[13.5px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#efe6d3] px-5 text-[13.5px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
               >
                 自己动手体验 <ArrowUpRight className="size-4" />
               </Link>
@@ -158,7 +158,7 @@ export default function DemoPage() {
                 className="group rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-xs)] transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[var(--shadow-md)]"
               >
                 <div className="flex items-center justify-between">
-                  <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-white">
+                  <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-[#ff6a3d] group-hover:text-[#1a0d08]">
                     <item.icon className="size-[18px]" />
                   </span>
                   <span className="font-mono text-[11px] font-semibold tracking-[0.12em] text-faint">STEP {item.step}</span>
@@ -281,8 +281,8 @@ export default function DemoPage() {
                     <b
                       className={
                         item.tone === "gap"
-                          ? "inline-flex rounded-full border border-[#efc0b8] bg-[#fbe7e3] px-2.5 py-0.5 text-[11px] font-semibold text-[#a12b22]"
-                          : "inline-flex rounded-full border border-[#ecd7a6] bg-[#fbf0d7] px-2.5 py-0.5 text-[11px] font-semibold text-[#8f5b12]"
+                          ? "inline-flex rounded-full border border-[#ff6b5e]/35 bg-[#ff6b5e]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#ff6b5e]"
+                          : "inline-flex rounded-full border border-[#f0b25c]/35 bg-[#f0b25c]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#f0b25c]"
                       }
                     >
                       {item.status}
@@ -352,7 +352,7 @@ export default function DemoPage() {
             </div>
             <Link
               href="/home"
-              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#f6efe2] px-6 text-[14px] font-bold text-[#17130e] transition-transform hover:-translate-y-0.5"
+              className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#efe6d3] px-6 text-[14px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
             >
               进入个人主页 <ArrowUpRight className="size-4" />
             </Link>

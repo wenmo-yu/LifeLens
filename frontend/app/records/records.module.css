@@ -202,13 +202,13 @@
 }
 .list button:hover:not(:disabled) {
   border-color: var(--brand-line);
-  background: #fffaf6;
+  background: var(--surface-2);
   box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
 .list button[aria-pressed="true"] {
   border-color: var(--brand);
-  background: #fff7f1;
+  background: var(--brand-soft);
   box-shadow: var(--ring);
 }
 .list strong {
@@ -286,7 +286,7 @@ details.extra[open] > summary { margin-bottom: 10px; }
 
 .highlighted {
   border-radius: 16px;
-  background: #fff7f1;
+  background: var(--brand-soft);
   outline: 2px solid var(--brand);
   outline-offset: 4px;
 }

@@ -198,7 +198,7 @@ export function SpotlightCard({
       onMouseMove={handleMove}
       style={style}
       className={cn(
-        "group relative overflow-hidden rounded-2xl border border-border bg-card transition-[transform,box-shadow,border-color] duration-300 ease-out hover:-translate-y-1 hover:border-[#d8b9a5] hover:shadow-md",
+        "group relative overflow-hidden rounded-2xl border border-border bg-card transition-[transform,box-shadow,border-color] duration-300 ease-out hover:-translate-y-1 hover:border-[#ff6a3d]/40 hover:shadow-md",
         className
       )}
     >
@@ -243,19 +243,19 @@ export function HeroBackdrop() {
 
   return (
     <div ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0e0b08]">
-      <div className="absolute inset-0 bg-[radial-gradient(120%_85%_at_50%_-10%,rgba(192,73,31,.34),transparent_58%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(120%_85%_at_50%_-10%,rgba(255,106,61,.24),transparent_58%)]" />
       <motion.div
-        className="absolute -top-40 -left-32 size-[520px] rounded-full bg-[radial-gradient(circle,rgba(224,113,63,.34),transparent_65%)] blur-3xl"
+        className="absolute -top-40 -left-32 size-[520px] rounded-full bg-[radial-gradient(circle,rgba(255,131,95,.28),transparent_65%)] blur-3xl"
         animate={reduce ? undefined : { x: [0, 50, -20, 0], y: [0, 30, 10, 0] }}
         transition={{ duration: 20, repeat: Infinity, ease: "easeInOut" }}
       />
       <motion.div
-        className="absolute top-1/4 -right-28 size-[560px] rounded-full bg-[radial-gradient(circle,rgba(31,92,78,.42),transparent_65%)] blur-3xl"
+        className="absolute top-1/4 -right-28 size-[560px] rounded-full bg-[radial-gradient(circle,rgba(201,242,122,.12),transparent_65%)] blur-3xl"
         animate={reduce ? undefined : { x: [0, -60, 20, 0], y: [0, 40, -20, 0] }}
         transition={{ duration: 24, repeat: Infinity, ease: "easeInOut" }}
       />
       <motion.div
-        className="absolute bottom-[-220px] left-1/3 size-[460px] rounded-full bg-[radial-gradient(circle,rgba(232,180,90,.22),transparent_65%)] blur-3xl"
+        className="absolute bottom-[-220px] left-1/3 size-[460px] rounded-full bg-[radial-gradient(circle,rgba(240,178,92,.14),transparent_65%)] blur-3xl"
         animate={reduce ? undefined : { x: [0, 40, -30, 0], y: [0, -30, 10, 0] }}
         transition={{ duration: 26, repeat: Infinity, ease: "easeInOut" }}
       />
@@ -267,7 +267,7 @@ export function HeroBackdrop() {
             "radial-gradient(620px circle at var(--spot-x, 68%) var(--spot-y, 28%), rgba(255, 190, 140, 0.12), transparent 62%)",
         }}
       />
-      <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-[#f4f0e6]" />
+      <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-[#0b0a08]" />
     </div>
   );
 }

@@ -26,9 +26,19 @@ def _field(record: Evidence | dict[str, Any], name: str) -> Any:
     return record[name] if isinstance(record, dict) else getattr(record, name)
 
 
+STRATEGIES = ("dense", "sparse", "exact")
+
+
 def hybrid_search(
-    query: str, evidence: list[Evidence | dict[str, Any]], limit: int = 5
+    query: str, evidence: list[Evidence | dict[str, Any]], limit: int = 5,
+    *, strategies: tuple[str, ...] = STRATEGIES,
 ) -> list[dict]:
+    """Rank evidence with a chosen subset of the three local signals.
+
+    The default keeps production behaviour. `strategies` allows controlled
+    ablations without a second implementation (synced from CareerLens W05);
+    it is not exposed as a request parameter.
+    """
     query_tokens = Counter(tokenize(query))
     if not query_tokens:
         return []
@@ -52,10 +62,17 @@ def hybrid_search(
         if dense_score or sparse_score:
             scored[_field(record, "id")] = (dense_score, sparse_score, exact, content, record)
 
+    unknown = set(strategies) - set(STRATEGIES)
+    if unknown:
+        raise ValueError(f"Unknown retrieval strategies: {sorted(unknown)}")
+    if not strategies:
+        raise ValueError("At least one retrieval strategy is required")
     # Fuse rank positions so unbounded corpus-dependent IDF values do not
     # overwhelm cosine. Literal phrase hits also have a separate rank list.
     fused: Counter[str] = Counter()
-    for method in range(3):
+    for method, name in enumerate(STRATEGIES):
+        if name not in strategies:
+            continue
         ranked = sorted(
             (record_id for record_id, row in scored.items() if row[method]),
             key=lambda record_id: (-scored[record_id][method], record_id),
