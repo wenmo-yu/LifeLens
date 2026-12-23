@@ -135,3 +135,51 @@ async def test_j1_http_forged_span_denied(client):
         },
     )
     assert finding.status_code == 409, finding.text
+
+
+async def test_get_jobs_list_is_owner_scoped_and_openapi_is_valid(client):
+    """GET /personal/intelligence/jobs backs the insights task panel without leaking owners."""
+    spec = await client.get("/openapi.json")
+    assert spec.status_code == 200, spec.text
+    assert "get" in spec.json()["paths"][ROOT + "/jobs"]
+
+    owner_a = await owner(client, "jobs-list-owner-a")
+    owner_b = await owner(client, "jobs-list-owner-b")
+    text = "我喜欢把上午留给需要专注的工作。"
+    created = await client.post(
+        "/api/v1/personal/records",
+        headers={**owner_a, "Idempotency-Key": str(uuid4())},
+        json={"body": text, "source_note": "self_note"},
+    )
+    assert created.status_code == 201, created.text
+    record = created.json()
+    ref = {
+        "kind": "record", "source_id": record["id"], "source_version": "1",
+        "span_start": 0, "span_end": len(text),
+        "span_hash": hashlib.sha256(text.encode()).hexdigest(),
+        "subject": "self", "role": "support",
+    }
+    preview = await client.post(
+        ROOT + "/jobs/preview", headers=owner_a,
+        json={"refs": [ref], "level": "L1", "purpose": "self", "mode": "quick", "budget": 4000},
+    )
+    assert preview.status_code == 200, preview.text
+    authorized = await client.post(
+        ROOT + "/jobs", headers=owner_a,
+        json={
+            "request_key": str(uuid4()), "fingerprint": preview.json()["fingerprint"],
+            "refs": [ref], "level": "L1", "purpose": "self", "mode": "quick", "budget": 4000,
+        },
+    )
+    assert authorized.status_code == 201, authorized.text
+    job_id = authorized.json()["id"]
+
+    first = await client.get(ROOT + "/jobs", headers=owner_a)
+    assert first.status_code == 200, first.text
+    assert "no-store" in first.headers.get("cache-control", "")
+    assert [item["id"] for item in first.json()] == [job_id]
+    assert first.json()[0]["budget"] == 4000
+
+    second = await client.get(ROOT + "/jobs", headers=owner_b)
+    assert second.status_code == 200, second.text
+    assert second.json() == []

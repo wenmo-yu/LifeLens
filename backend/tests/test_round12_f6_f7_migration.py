@@ -436,6 +436,7 @@ async def test_f7_retires_unfrozen_authority_and_preserves_fee_history(
 async def test_f7_dispatch_order_claim_guards_full_contract_and_legacy_selection(
     session_factory,
 ):
+    now = datetime.now(UTC)
     async with session_factory.begin() as db:
         job = IntelligenceJob(
             id=str(uuid4()), user_id=OWNER, request_key=str(uuid4()),
@@ -445,9 +446,9 @@ async def test_f7_dispatch_order_claim_guards_full_contract_and_legacy_selection
             target_snapshot={"target_refs": [], "unit_digests": ["u" * 64]},
             policy="p", prompt_version="p1", schema_version="s1",
             pipeline_version="pipeline", manifest_hash="m" * 64,
-            authorization_expiry=NOW + timedelta(minutes=5),
+            authorization_expiry=now + timedelta(minutes=5),
             execution_state="queued", review_state="none",
-            billing_state="available", revision=1, budget=4000, created_at=NOW,
+            billing_state="available", revision=1, budget=4000, created_at=now,
         )
         db.add(job)
         await db.flush()
@@ -457,7 +458,7 @@ async def test_f7_dispatch_order_claim_guards_full_contract_and_legacy_selection
             context_refs=[], context_hash="c" * 64, coverage_key="k" * 64,
             evidence_digest="e" * 64, outbound_digest="o" * 64,
             # Missing input/output ceilings: still an incomplete contract.
-            reserve_upper_bound=100, status="queued", fence="", created_at=NOW,
+            reserve_upper_bound=100, status="queued", fence="", created_at=now,
         )
         db.add(unit)
         await db.flush()
