@@ -1,5 +1,11 @@
 # LifeLens 变更记录
 
+## 未发布
+
+- 前端 UI 全面改造 v3（PR #55 / #56 / #59 / #60）：引入 Tailwind CSS v4 + shadcn/ui 风格组件原语（Radix + CVA）+ Motion + lucide-react，重做深色侧栏、玻璃顶栏、⌘K 命令面板、落地页、首页仪表盘、时间线、待审核与快速采集；将全部工作台页统一到 token 驱动的 v3 组件样式表，岗位匹配改为深色特性带，公开页与错误/加载/404 页重写，删除 `landing.css` 与 `theme-v2.css` 覆盖补丁。后续逐页复查补齐禁用按钮与悬停令牌映射、深色区嵌套白卡对比度、移除页脚后的底部留白、微信导入步骤面板、空状态与窄屏代码换行。
+- 全量审计修复（PR #57 / #58）：补齐 `GET /api/v1/personal/intelligence/jobs`（修复洞察页「分析任务」405 与空列表，含 owner 隔离回归测试）；修复 `PrivateJSONResponse` 缺少 `status_code` 导致 `/openapi.json` 生成失败；修复长测试套件下模块级 `NOW` 过期引起的偶发失败；同步 README 测试徽章至 969 passed。
+- 验证：后端 969 通过 / 13 跳过，Ruff 全绿，Alembic 单 head `r1a1b2c3d4e5`，CI 覆盖率门禁通过；前端 tsc / eslint / 22 项单测 / 生产构建 / 桌面端静态导出通过；Playwright 个人工作台 15/15、传统工作台 8/8；23 路由 × 4 宽度死链 0、横向溢出 0、交互控件重叠 0；主线必需检查全部 success（含 Tauri NSIS）。
+
 ## 0.1.0
 - v0.1.0 已正式发版（2026-12-22，负责人授权）：轻量标签 `v0.1.0` 指向主线 `68297debf8f715dc5bfe788ea20de79d28c5402c`（树 `bdff26a374b9ec00d3354ce55b0ead06fc204dcb`），公开 Release `https://github.com/wenmo-yu/LifeLens/releases/tag/v0.1.0`（非草稿、非预发布）；`milestone-0.1.0-source` 仍指向 `48f138f0`。本机 `qwen2.5:3b` 真实评测 240 条：结构 100%、precision 0.9048、recall 0.5938、越权 2，未达 L2 门禁、L2/L3 保持锁定。README 重写为开源项目门面并设 GitHub about/topics/homepage（PR #52），发布说明补入发版与 3b 结果（PR #53）。安装包资产因 CI 工件下载超时未附 Release，安装段仍 partial。
 
