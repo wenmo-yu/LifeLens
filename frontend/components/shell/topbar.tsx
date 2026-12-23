@@ -35,7 +35,7 @@ export function Topbar({
   const crumb = crumbFor(pathname);
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-black/[0.055] bg-[#f7f3ea]/80 px-4 backdrop-blur-xl saturate-150 md:px-7">
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-black/[0.055] bg-[#faf9f6]/85 px-4 backdrop-blur-xl saturate-150 md:px-7">
       <button
         type="button"
         onClick={onOpenMobileNav}

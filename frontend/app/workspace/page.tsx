@@ -9,7 +9,7 @@ import { CourseCatalog, LearningBoard, RoleSuggestions } from "@/components/lear
 import { CoverageCard, EvidenceTimeline, ProfileRadar, SkillMatrix } from "@/components/profile-insights";
 import { EvidenceReference, matchStatus, ReportOverview, ScoreBreakdown } from "@/components/score-breakdown";
 import { RunCenter } from "@/components/run-center";
-import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { SiteHeader } from "@/components/site-chrome";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
@@ -135,7 +135,6 @@ export default function Home() {
       }}
     />}
     {session?.can_operate && !demo && !userId && <OperationsOnly key={revision} />}
-    <SiteFooter />
   </main>;
 }
 

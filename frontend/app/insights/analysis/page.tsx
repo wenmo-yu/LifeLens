@@ -58,7 +58,7 @@ function Tasks() {
     <ParentJobs onError={setError} />
     <section className={styles.panel} aria-label="历史单会话任务">
       <h2>历史单会话任务</h2>
-      {!items.length && <p>此页暂无任务。</p>}
+      {!items.length && <p className={styles.emptyNote}>此页暂无任务，可在上方预览并授权一条个人记录。</p>}
       <ul className={styles.list}>{items.map((run) => {
       const active = ["queued", "running"].includes(run.status);
       const resumable = ["paused", "partial_failed", "failed"].includes(run.status);
@@ -88,10 +88,10 @@ function Tasks() {
         </div>
       </li>;
       })}</ul>
-      <div className={styles.actions}>
+      {items.length > 0 && <div className={styles.actions}>
         <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(offset - 20)}>上一页</button>
         <button type="button" className="secondary" disabled={items.length < 20} onClick={() => setOffset(offset + 20)}>下一页</button>
-      </div>
+      </div>}
     </section>
   </>;
 }
