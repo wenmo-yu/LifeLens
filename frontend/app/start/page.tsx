@@ -61,7 +61,7 @@ export default function StartPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(720px 420px at 86% -10%, rgba(192,73,31,0.36), transparent 62%), radial-gradient(520px 320px at 0% 100%, rgba(31,92,78,0.28), transparent 60%)",
+              "radial-gradient(720px 420px at 86% -10%, rgba(255,106,61,0.2), transparent 62%), radial-gradient(520px 320px at 0% 100%, rgba(201,242,122,0.08), transparent 60%)",
           }}
         />
         <div className="relative mx-auto grid max-w-[1160px] gap-10 px-6 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:px-10 md:py-20">
@@ -209,7 +209,7 @@ export default function StartPage() {
               target="_blank"
               rel="noreferrer"
             >
-              CareerLens 源项目参考 ↗
+              继承来源（CareerLens）启动参考 ↗
             </a>
             。
           </p>

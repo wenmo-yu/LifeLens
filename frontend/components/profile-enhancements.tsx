@@ -132,9 +132,9 @@ export function ProfileModes({ userId, onNotice }: {
         <h4>面试故事库</h4>
         <p>每条故事记录一个可复述的经历；填 Evidence ID 才能算「证据支持」，否则标为待补。</p>
         <div className="story-form">
-          <input value={storyTitle} placeholder="故事标题" onChange={(event) => setStoryTitle(event.target.value)} />
-          <input value={storyAction} placeholder="我做了什么" onChange={(event) => setStoryAction(event.target.value)} />
-          <input value={storyEvidence} placeholder="Evidence ID（可选）" onChange={(event) => setStoryEvidence(event.target.value)} />
+          <input value={storyTitle} aria-label="故事标题" placeholder="故事标题" onChange={(event) => setStoryTitle(event.target.value)} />
+          <input value={storyAction} aria-label="我做了什么" placeholder="我做了什么" onChange={(event) => setStoryAction(event.target.value)} />
+          <input value={storyEvidence} aria-label="Evidence ID（可选）" placeholder="Evidence ID（可选）" onChange={(event) => setStoryEvidence(event.target.value)} />
           <button type="button" disabled={!storyTitle.trim()} onClick={addStory}>添加故事</button>
         </div>
         <ul>

@@ -29,7 +29,7 @@ export function SidebarNav({
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#100e0b] text-[#f2ecdf]">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(420px_260px_at_18%_0%,rgba(224,113,63,.22),transparent_70%),radial-gradient(340px_280px_at_100%_100%,rgba(31,92,78,.26),transparent_72%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(420px_260px_at_18%_0%,rgba(255,106,61,.16),transparent_70%),radial-gradient(340px_280px_at_100%_100%,rgba(201,242,122,.08),transparent_72%)]"
       />
       <div
         aria-hidden="true"
