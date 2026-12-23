@@ -63,7 +63,7 @@ function CaptureForm() {
       <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <Card>
           <CardHeader className="flex flex-row items-center gap-2.5 pb-4">
-            <span className="grid size-9 place-items-center rounded-xl border border-[#edc5b1] bg-gradient-to-br from-[#fbeae1] to-[#fff7f1] text-[#b9451d]">
+            <span className="grid size-9 place-items-center rounded-xl border border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f]">
               <Zap className="size-4.5" strokeWidth={1.9} />
             </span>
             <div>
@@ -112,7 +112,7 @@ function CaptureForm() {
               </div>
             </form>
             {saved && (
-              <p role="status" className="mt-4 rounded-xl border border-[#b9dccf] bg-[#e2f2ec] px-3.5 py-2.5 text-[12.5px] font-medium text-[#1c6653]">
+              <p role="status" className="mt-4 rounded-xl border border-[#b9dccf] bg-[#c9f27a]/12 px-3.5 py-2.5 text-[12.5px] font-medium text-[#c9f27a]">
                 已保存为个人记录。可在{" "}
                 <Link href="/records" className="font-semibold underline underline-offset-2">记录时间线</Link> 查看。
               </p>
@@ -124,7 +124,7 @@ function CaptureForm() {
         <div className="grid content-start gap-4">
           <Card className="bg-gradient-to-br from-[#fbf6ee] to-card">
             <CardContent className="px-5 py-5">
-              <span className="grid size-9 place-items-center rounded-xl bg-[#e2efea] text-[#1f5c4e]">
+              <span className="grid size-9 place-items-center rounded-xl bg-[#c9f27a]/12 text-[#c9f27a]">
                 <Sparkles className="size-4.5" strokeWidth={1.9} />
               </span>
               <h3 className="mt-4 text-[14.5px] font-bold tracking-[-0.015em]">采集小提示</h3>

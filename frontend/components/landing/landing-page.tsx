@@ -56,7 +56,7 @@ const features = [
     copy: "随手记录日常经历，或导入支持的聊天记录与文档，保留原文、时间和来源。",
     href: "/records",
     span: "lg:col-span-4",
-    tone: "from-[#fbeae1] to-[#fff6ef] text-[#b9451d]",
+    tone: "from-[#ff6a3d]/16 to-[#ff6a3d]/6 text-[#ff835f]",
     visual: "record" as const,
   },
   {
@@ -65,7 +65,7 @@ const features = [
     copy: "批量核对候选陈述，沉淀当前有效的偏好、约束、能力与时间线。",
     href: "/profile",
     span: "lg:col-span-2",
-    tone: "from-[#e6f0ec] to-[#f6faf8] text-[#1f5c4e]",
+    tone: "from-[#c9f27a]/14 to-[#c9f27a]/6 text-[#c9f27a]",
     visual: "profile" as const,
   },
   {
@@ -74,7 +74,7 @@ const features = [
     copy: "生成个人说明书与认知洞察，也可以向个人助手提问并回看每条来源。",
     href: "/agent",
     span: "lg:col-span-2",
-    tone: "from-[#fbf0d7] to-[#fffaf0] text-[#8f5b12]",
+    tone: "from-[#f0b25c]/16 to-[#f0b25c]/6 text-[#f0b25c]",
     visual: "insight" as const,
   },
   {
@@ -83,7 +83,7 @@ const features = [
     copy: "结合目标期限与可用时间，把下一步拆成确认后占用预算的具体行动。",
     href: "/planning",
     span: "lg:col-span-2",
-    tone: "from-[#fbeae1] to-[#fff7f2] text-[#b9451d]",
+    tone: "from-[#ff6a3d]/16 to-[#ff6a3d]/6 text-[#ff835f]",
     visual: "plan" as const,
   },
   {
@@ -92,7 +92,7 @@ const features = [
     copy: "记录真实投入，按周、月、年回看统计，把复盘结论变成下一次调整。",
     href: "/review",
     span: "lg:col-span-2",
-    tone: "from-[#e6f0ec] to-[#f7fbf9] text-[#1f5c4e]",
+    tone: "from-[#c9f27a]/14 to-[#c9f27a]/6 text-[#c9f27a]",
     visual: "review" as const,
   },
   {
@@ -101,7 +101,7 @@ const features = [
     copy: "按需生成个人说明书、人生规划、决策备忘或受控上下文；随时撤回与删除。",
     href: "/review",
     span: "lg:col-span-6",
-    tone: "from-[#efeae0] to-[#fbf8f2] text-[#3a342a]",
+    tone: "from-[#f0b25c]/14 to-[#f0b25c]/6 text-[#f0b25c]",
     visual: "export" as const,
   },
 ];
@@ -155,7 +155,7 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
   if (kind === "record") {
     return (
       <div className="mt-6 grid gap-2 sm:grid-cols-[1.2fr_1fr]">
-        <div className="rounded-xl border border-border bg-white p-3.5 shadow-xs">
+        <div className="rounded-xl border border-white/10 bg-[#161310] p-3.5 shadow-xs">
           <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
             <span className="size-2 rounded-full bg-primary" /> 今天 · 工作记录
           </div>
@@ -167,13 +167,13 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
             <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">来源可回看</span>
           </div>
         </div>
-        <div className="flex flex-col justify-center gap-2 rounded-xl border border-dashed border-border bg-white/60 p-3.5">
+        <div className="flex flex-col justify-center gap-2 rounded-xl border border-dashed border-border bg-[#161310]/70 p-3.5">
           {[
             { label: "手工记录", icon: Feather },
             { label: "聊天记录", icon: FolderInput },
             { label: "简历 / 文档", icon: Zap },
           ].map((item) => (
-            <div key={item.label} className="flex items-center gap-2 rounded-lg bg-white px-2.5 py-2 text-[12px] font-medium text-ink-2 shadow-xs">
+            <div key={item.label} className="flex items-center gap-2 rounded-lg bg-[#1d1915] px-2.5 py-2 text-[12px] font-medium text-ink-2 shadow-xs">
               <item.icon className="size-3.5 text-primary" />
               {item.label}
             </div>
@@ -191,12 +191,12 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
           { text: "约束：每周可投入 6 小时", tag: "待核对" },
           { text: "能力：用户研究 · 写作", tag: "已确认" },
         ].map((row, index) => (
-          <div key={row.text} className="flex items-center justify-between gap-2 rounded-xl border border-border bg-white px-3 py-2.5 text-[12px] shadow-xs">
+          <div key={row.text} className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#161310] px-3 py-2.5 text-[12px] shadow-xs">
             <span className="flex min-w-0 items-center gap-2 text-ink-2">
               <span
                 className={
                   index === 1
-                    ? "size-1.5 shrink-0 rounded-full bg-[#e3b56f]"
+                    ? "size-1.5 shrink-0 rounded-full bg-[#f0b25c]"
                     : "size-1.5 shrink-0 rounded-full bg-[#6fbf9f]"
                 }
               />
@@ -215,7 +215,7 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
         <div className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-ink px-3.5 py-2.5 text-[12px] leading-relaxed text-cream shadow-sm">
           我最近的工作节奏有什么变化？
         </div>
-        <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-border bg-white px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-2 shadow-xs">
+        <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-white/10 bg-[#161310] px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-2 shadow-xs">
           最近两周，你把深度工作集中到了上午，并减少了 2 次临时加塞。
           <span className="mt-1.5 block text-[10.5px] text-faint">来源：4 条记录 · 1 条复盘</span>
         </div>
@@ -225,11 +225,11 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
 
   if (kind === "plan") {
     return (
-      <div className="mt-5 grid gap-2.5 rounded-xl border border-border bg-white p-3.5 shadow-xs">
+      <div className="mt-5 grid gap-2.5 rounded-xl border border-white/10 bg-[#161310] p-3.5 shadow-xs">
         {[
-          { label: "整理访谈结论", value: 80, tone: "bg-[#c0491f]" },
-          { label: "完成课程作业", value: 45, tone: "bg-[#1f5c4e]" },
-          { label: "准备周复盘", value: 15, tone: "bg-[#e3b56f]" },
+          { label: "整理访谈结论", value: 80, tone: "bg-[#ff6a3d]" },
+          { label: "完成课程作业", value: 45, tone: "bg-[#c9f27a]" },
+          { label: "准备周复盘", value: 15, tone: "bg-[#f0b25c]" },
         ].map((row) => (
           <div key={row.label}>
             <div className="flex items-center justify-between text-[11.5px] text-ink-2">
@@ -248,7 +248,7 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
   if (kind === "review") {
     const bars = [38, 52, 30, 64, 48, 72, 58];
     return (
-      <div className="mt-5 rounded-xl border border-border bg-white p-3.5 shadow-xs">
+      <div className="mt-5 rounded-xl border border-white/10 bg-[#161310] p-3.5 shadow-xs">
         <div className="flex items-end justify-between text-[10px] text-faint">
           <span>本周实际投入</span>
           <span className="font-mono">5h 20m</span>
@@ -259,7 +259,7 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
               key={index}
               className={
                 index === 5
-                  ? "flex-1 rounded-t-md bg-gradient-to-t from-[#c0491f] to-[#e78a5e]"
+                  ? "flex-1 rounded-t-md bg-gradient-to-t from-[#ff6a3d] to-[#ffb199]"
                   : "flex-1 rounded-t-md bg-secondary"
               }
               style={{ height: `${height}%` }}
@@ -276,8 +276,8 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
   return (
     <div className="mt-5 flex flex-wrap gap-2">
       {["个人说明书", "人生规划", "决策备忘", "受控上下文", "按范围导出", "随时撤回"].map((item) => (
-        <span key={item} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3 py-1.5 text-[11.5px] font-medium text-ink-2 shadow-xs">
-          <Check className="size-3 text-[#1f5c4e]" strokeWidth={2.6} />
+        <span key={item} className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#161310] px-3 py-1.5 text-[11.5px] font-medium text-ink-2 shadow-xs">
+          <Check className="size-3 text-[#c9f27a]" strokeWidth={2.6} />
           {item}
         </span>
       ))}
@@ -327,8 +327,8 @@ export function LandingPage() {
             <div className="min-w-0">
               <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.12] bg-white/[0.05] px-3.5 py-1.5 text-[11.5px] font-semibold tracking-[0.02em] backdrop-blur">
                 <span className="relative flex size-1.5">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#e0713f] opacity-70" />
-                  <span className="relative inline-flex size-1.5 rounded-full bg-[#f39464]" />
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#ff6a3d] opacity-70" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-[#ff835f]" />
                 </span>
                 <ShinyText>LifeLens v0.1.0 · 开源本地优先的个人成长工作台</ShinyText>
               </div>
@@ -380,7 +380,7 @@ export function LandingPage() {
                   "不绑定模型",
                 ].map((item) => (
                   <span key={item} className="inline-flex items-center gap-1.5">
-                    <Check className="size-3.5 text-[#8fd0bd]" strokeWidth={2.4} />
+                    <Check className="size-3.5 text-[#c9f27a]" strokeWidth={2.4} />
                     {item}
                   </span>
                 ))}
@@ -434,13 +434,13 @@ export function LandingPage() {
                 <Reveal key={feature.title} delay={index * 0.06} className={feature.span}>
                   <SpotlightCard className="flex h-full flex-col p-6">
                     <div className="flex items-start justify-between gap-4">
-                      <span className={`grid size-11 place-items-center rounded-xl bg-gradient-to-br ${feature.tone} border border-black/[0.04] shadow-xs`}>
+                      <span className={`grid size-11 place-items-center rounded-xl bg-gradient-to-br ${feature.tone} border border-white/[0.08] shadow-xs`}>
                         <Icon className="size-5" strokeWidth={1.9} />
                       </span>
                       <Link
                         href={feature.href}
                         aria-label={`前往${feature.title}`}
-                        className="grid size-8 place-items-center rounded-full border border-border bg-card text-muted-foreground transition-all group-hover:border-[#d8b9a5] group-hover:bg-primary group-hover:text-white"
+                        className="grid size-8 place-items-center rounded-full border border-border bg-card text-muted-foreground transition-all group-hover:border-[#ff6a3d]/40 group-hover:bg-[#ff6a3d] group-hover:text-[#1a0d08]"
                       >
                         <ArrowUpRight className="size-4" />
                       </Link>
@@ -470,7 +470,7 @@ export function LandingPage() {
         />
         <div className="relative z-10 mx-auto max-w-[1200px]">
           <Reveal className="mx-auto max-w-[640px] text-center">
-            <span className="font-mono text-[11px] font-semibold tracking-[0.16em] text-[#f39464] uppercase">
+            <span className="font-mono text-[11px] font-semibold tracking-[0.16em] text-[#ff835f] uppercase">
               Why LifeLens
             </span>
             <h2 className="mt-4 text-[32px] leading-[1.16] font-extrabold tracking-[-0.035em] sm:text-[42px]">
@@ -487,7 +487,7 @@ export function LandingPage() {
               return (
                 <Reveal key={item.title} delay={index * 0.08}>
                   <div className="group relative h-full overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.035] p-6 backdrop-blur transition-all duration-300 hover:-translate-y-1 hover:border-white/[0.16] hover:bg-white/[0.055]">
-                    <span className="grid size-11 place-items-center rounded-xl border border-white/10 bg-gradient-to-br from-white/[0.12] to-white/[0.02] text-[#f39464]">
+                    <span className="grid size-11 place-items-center rounded-xl border border-white/10 bg-gradient-to-br from-white/[0.12] to-white/[0.02] text-[#ff835f]">
                       <Icon className="size-5" strokeWidth={1.8} />
                     </span>
                     <h3 className="mt-5 text-[17px] font-bold tracking-[-0.015em]">{item.title}</h3>
@@ -536,7 +536,7 @@ export function LandingPage() {
           <div className="relative mt-12 grid gap-4 md:grid-cols-3">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-[52px] right-[16%] left-[16%] hidden h-px bg-gradient-to-r from-transparent via-[#d8b9a5] to-transparent md:block"
+              className="pointer-events-none absolute top-[52px] right-[16%] left-[16%] hidden h-px bg-gradient-to-r from-transparent via-[#ff6a3d]/40 to-transparent md:block"
             />
             {steps.map((step, index) => {
               const Icon = step.icon;
@@ -544,7 +544,7 @@ export function LandingPage() {
                 <Reveal key={step.no} delay={index * 0.1}>
                   <div className="relative flex h-full flex-col rounded-2xl border border-border bg-card p-6 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md">
                     <div className="flex items-center justify-between">
-                      <span className="grid size-12 place-items-center rounded-2xl border border-[#edc5b1] bg-gradient-to-br from-[#fbeae1] to-[#fff7f1] text-[#b9451d] shadow-xs">
+                      <span className="grid size-12 place-items-center rounded-2xl border border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f] shadow-xs">
                         <Icon className="size-5" strokeWidth={1.9} />
                       </span>
                       <span className="font-mono text-[28px] font-bold tracking-[-0.04em] text-border">
@@ -571,10 +571,10 @@ export function LandingPage() {
                 <Sparkles className="size-3.5 text-primary" /> 个人助手可回看来源
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 shadow-xs">
-                <CalendarCheck className="size-3.5 text-[#1f5c4e]" /> 按可用时间安排
+                <CalendarCheck className="size-3.5 text-[#c9f27a]" /> 按可用时间安排
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 shadow-xs">
-                <ShieldCheck className="size-3.5 text-[#1f5c4e]" /> 所有导出可撤回
+                <ShieldCheck className="size-3.5 text-[#c9f27a]" /> 所有导出可撤回
               </span>
             </div>
           </Reveal>
@@ -594,7 +594,7 @@ export function LandingPage() {
               className="pointer-events-none absolute inset-0 opacity-50 [background-image:linear-gradient(rgba(255,255,255,.045)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.045)_1px,transparent_1px)] [background-size:48px_48px] [mask-image:radial-gradient(70%_80%_at_50%_50%,black,transparent)]"
             />
             <div className="relative z-10">
-              <span className="font-mono text-[11px] font-semibold tracking-[0.16em] text-[#f39464] uppercase">
+              <span className="font-mono text-[11px] font-semibold tracking-[0.16em] text-[#ff835f] uppercase">
                 Start today
               </span>
               <h2 className="mx-auto mt-4 max-w-[620px] text-[32px] leading-[1.16] font-extrabold tracking-[-0.035em] sm:text-[44px]">

@@ -78,7 +78,7 @@ export default function InboxPage() {
           <ul className="grid gap-3">
             {items.map((item) => (
               <li key={`${item.type}:${item.id}`}>
-                <Card className="transition-all duration-200 hover:-translate-y-0.5 hover:border-[#d8b9a5] hover:shadow-md">
+                <Card className="transition-all duration-200 hover:-translate-y-0.5 hover:border-[#ff6a3d]/40 hover:shadow-md">
                   <CardContent className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">

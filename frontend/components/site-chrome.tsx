@@ -17,7 +17,7 @@ export function SiteHeader(props: { active: Page }) {
 
 export function SiteFooter() {
   return (
-    <footer className="mt-16 border-t border-black/[0.06] bg-[#faf7f0]/80">
+    <footer className="mt-16 border-t border-white/[0.08] bg-[#0b0a08]/85">
       <div className="mx-auto grid max-w-[1200px] gap-10 px-6 py-14 md:grid-cols-[1.2fr_1fr_1fr] md:px-10">
         <div>
           <Logo className="text-ink" subtitle="Local-first growth OS" />

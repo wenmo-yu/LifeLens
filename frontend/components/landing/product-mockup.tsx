@@ -47,13 +47,13 @@ export function ProductMockup() {
         style={{ transformPerspective: 1200 }}
         className="relative rounded-[24px] border border-white/[0.12] bg-[#1c1711]/80 p-2 shadow-[0_50px_120px_-40px_rgba(0,0,0,.9),inset_0_1px_0_rgba(255,255,255,.08)] backdrop-blur-xl"
       >
-        <div className="overflow-hidden rounded-[16px] bg-[#f7f3ea]">
+        <div className="overflow-hidden rounded-[16px] bg-[#0b0a08]">
           {/* browser chrome */}
-          <div className="flex h-9 items-center gap-1.5 border-b border-black/[0.06] bg-[#efe9db] px-3">
+          <div className="flex h-9 items-center gap-1.5 border-b border-white/[0.08] bg-[#161310] px-3">
             <span className="size-2.5 rounded-full bg-[#e07a5f]" />
-            <span className="size-2.5 rounded-full bg-[#e3b56f]" />
+            <span className="size-2.5 rounded-full bg-[#f0b25c]" />
             <span className="size-2.5 rounded-full bg-[#8bbf9f]" />
-            <div className="mx-auto flex h-5 items-center gap-1.5 rounded-[6px] bg-white/75 px-3 text-[9.5px] font-medium text-[#8a8172]">
+            <div className="mx-auto flex h-5 items-center gap-1.5 rounded-[6px] bg-[#1d1915] px-3 text-[9.5px] font-medium text-[#a79e8e]">
               <span className="size-1.5 rounded-full bg-[#6fbf9f]" />
               lifelens.local/home
             </div>
@@ -63,7 +63,7 @@ export function ProductMockup() {
           <div className="flex">
             {/* mini sidebar */}
             <div className="flex w-11 shrink-0 flex-col items-center gap-3 border-r border-black/[0.05] bg-[#17130e] py-3">
-              <span className="grid size-6 place-items-center rounded-[7px] bg-gradient-to-br from-[#e0612f] to-[#8b3110] text-[10px] font-extrabold text-white">
+              <span className="grid size-6 place-items-center rounded-[7px] bg-gradient-to-br from-[#ff835f] via-[#ff6a3d] to-[#a83c16] text-[10px] font-extrabold text-[#1a0d08]">
                 L
               </span>
               <div className="mt-2 flex flex-col gap-2.5">
@@ -89,20 +89,20 @@ export function ProductMockup() {
                   <p className="font-mono text-[9px] font-semibold tracking-[0.14em] text-[#a59b88] uppercase">
                     12 月 22 日 · 周一
                   </p>
-                  <h3 className="mt-1.5 text-[17px] font-bold leading-tight tracking-[-0.02em] text-[#191611]">
+                  <h3 className="mt-1.5 text-[17px] font-bold leading-tight tracking-[-0.02em] text-[#f2ecdf]">
                     今天，先做这三件事。
                   </h3>
                 </div>
-                <span className="grid size-7 place-items-center rounded-full bg-gradient-to-br from-[#e7c9a8] to-[#c98a5e] text-[10px] font-bold text-[#3d1d0c]">
+                <span className="grid size-7 place-items-center rounded-full bg-gradient-to-br from-[#ff835f] to-[#a83c16] text-[10px] font-bold text-[#1a0d08]">
                   我
                 </span>
               </div>
 
               <div className="mt-4 grid grid-cols-[1.6fr_1fr] gap-2.5">
-                <div className="rounded-xl border border-black/[0.05] bg-white p-3 shadow-[0_6px_18px_-12px_rgba(25,20,12,.25)]">
+                <div className="rounded-xl border border-white/[0.08] bg-[#161310] p-3 shadow-[0_6px_18px_-12px_rgba(0,0,0,.4)]">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10.5px] font-bold text-[#3a342a]">本周行动</span>
-                    <span className="rounded-full bg-[#fbeae1] px-1.5 py-0.5 text-[8.5px] font-bold text-[#b9451d]">
+                    <span className="text-[10.5px] font-bold text-[#d3cbba]">本周行动</span>
+                    <span className="rounded-full bg-[#ff6a3d]/15 px-1.5 py-0.5 text-[8.5px] font-bold text-[#ff835f]">
                       3 项
                     </span>
                   </div>
@@ -112,8 +112,8 @@ export function ProductMockup() {
                         <span
                           className={
                             task.done
-                              ? "mt-px grid size-3.5 shrink-0 place-items-center rounded-[4px] bg-[#1f5c4e] text-white"
-                              : "mt-px size-3.5 shrink-0 rounded-[4px] border border-[#d5cbb9] bg-white"
+                              ? "mt-px grid size-3.5 shrink-0 place-items-center rounded-[4px] bg-[#c9f27a] text-[#1a0d08]"
+                              : "mt-px size-3.5 shrink-0 rounded-[4px] border border-white/15 bg-white"
                           }
                         >
                           {task.done ? <Check className="size-2.5" strokeWidth={3} /> : null}
@@ -134,8 +134,8 @@ export function ProductMockup() {
                           <span
                             className={
                               task.done
-                                ? "shrink-0 rounded-full bg-[#e2f2ec] px-1.5 py-0.5 text-[8px] font-bold text-[#1c6653]"
-                                : "shrink-0 rounded-full bg-[#fbf0d7] px-1.5 py-0.5 text-[8px] font-bold text-[#8f5b12]"
+                                ? "shrink-0 rounded-full bg-[#c9f27a]/12 px-1.5 py-0.5 text-[8px] font-bold text-[#c9f27a]"
+                                : "shrink-0 rounded-full bg-[#f0b25c]/12 px-1.5 py-0.5 text-[8px] font-bold text-[#f0b25c]"
                             }
                           >
                             {task.tag}
@@ -147,8 +147,8 @@ export function ProductMockup() {
                 </div>
 
                 <div className="flex flex-col gap-2.5">
-                  <div className="rounded-xl border border-black/[0.05] bg-white p-3 shadow-[0_6px_18px_-12px_rgba(25,20,12,.25)]">
-                    <span className="text-[10.5px] font-bold text-[#3a342a]">时间预算</span>
+                  <div className="rounded-xl border border-white/[0.08] bg-[#161310] p-3 shadow-[0_6px_18px_-12px_rgba(0,0,0,.4)]">
+                    <span className="text-[10.5px] font-bold text-[#d3cbba]">时间预算</span>
                     <div className="mt-2 flex items-center gap-2.5">
                       <div className="relative size-12 shrink-0">
                         <svg viewBox="0 0 48 48" className="size-12 -rotate-90">
@@ -167,13 +167,13 @@ export function ProductMockup() {
                             transition={{ duration: 1.4, delay: 0.6, ease: [0.16, 1, 0.3, 1] }}
                           />
                         </svg>
-                        <span className="absolute inset-0 grid place-items-center text-[10px] font-bold text-[#191611]">
+                        <span className="absolute inset-0 grid place-items-center text-[10px] font-bold text-[#f2ecdf]">
                           62%
                         </span>
                       </div>
                       <div className="min-w-0">
                         <p className="text-[9px] leading-snug text-[#8a8172]">本周剩余</p>
-                        <p className="text-[11px] font-bold text-[#191611]">228 分钟</p>
+                        <p className="text-[11px] font-bold text-[#f2ecdf]">228 分钟</p>
                       </div>
                     </div>
                   </div>
@@ -188,10 +188,10 @@ export function ProductMockup() {
                 </div>
               </div>
 
-              <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-black/[0.05] bg-white p-2.5 shadow-[0_6px_18px_-12px_rgba(25,20,12,.25)]">
+              <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#161310] p-2.5 shadow-[0_6px_18px_-12px_rgba(0,0,0,.4)]">
                 <Zap className="size-3.5 shrink-0 text-[#c0491f]" />
                 <span className="flex-1 truncate text-[10px] text-[#a59b88]">写下今天发生的一件事…</span>
-                <span className="grid size-5 place-items-center rounded-md bg-[#c0491f] text-white">
+                <span className="grid size-5 place-items-center rounded-md bg-[#ff6a3d] text-[#1a0d08]">
                   <Plus className="size-3" strokeWidth={2.5} />
                 </span>
               </div>

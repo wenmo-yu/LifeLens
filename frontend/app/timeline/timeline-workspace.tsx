@@ -12,13 +12,13 @@ import { listPersonalTimeline, type PersonalTimelineItem } from "@/lib/api";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 
 const sources = {
-  record: { name: "个人记录", href: "/records", tone: "bg-[#fbeae1] text-[#b9451d]" },
-  claim: { name: "档案生效", href: "/profile", tone: "bg-[#e2efea] text-[#1f5c4e]" },
-  target: { name: "目标日期", href: "/planning", tone: "bg-[#fbf0d7] text-[#8f5b12]" },
-  decision: { name: "已确认决策", href: "/planning", tone: "bg-[#e8eff8] text-[#2b4f7d]" },
-  progress: { name: "实际投入", href: "/planning", tone: "bg-[#e2efea] text-[#1f5c4e]" },
-  week_progress: { name: "每周行动投入", href: "/week", tone: "bg-[#e2efea] text-[#1f5c4e]" },
-  review: { name: "周期复盘", href: "/review", tone: "bg-[#fbeae1] text-[#b9451d]" },
+  record: { name: "个人记录", href: "/records", tone: "bg-[#ff6a3d]/12 text-[#ff835f]" },
+  claim: { name: "档案生效", href: "/profile", tone: "bg-[#c9f27a]/12 text-[#c9f27a]" },
+  target: { name: "目标日期", href: "/planning", tone: "bg-[#f0b25c]/12 text-[#f0b25c]" },
+  decision: { name: "已确认决策", href: "/planning", tone: "bg-[#8fb0ff]/12 text-[#8fb0ff]" },
+  progress: { name: "实际投入", href: "/planning", tone: "bg-[#c9f27a]/12 text-[#c9f27a]" },
+  week_progress: { name: "每周行动投入", href: "/week", tone: "bg-[#c9f27a]/12 text-[#c9f27a]" },
+  review: { name: "周期复盘", href: "/review", tone: "bg-[#ff6a3d]/12 text-[#ff835f]" },
   career: { name: "职业经历", href: "/workspace", tone: "bg-secondary text-ink-2" },
 } as const;
 
@@ -46,7 +46,7 @@ function TimelineEntry({ item, last }: { item: PersonalTimelineItem; last?: bool
           <Milestone className="size-2.5" strokeWidth={2.4} />
         </span>
       </div>
-      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card px-4 py-3.5 shadow-xs transition-colors hover:border-[#d8b9a5]">
+      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card px-4 py-3.5 shadow-xs transition-colors hover:border-[#ff6a3d]/40">
         <div className="flex flex-wrap items-center gap-2">
           {item.day ? (
             <time dateTime={item.day} className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink">
@@ -178,7 +178,7 @@ function TimelineBody() {
         {error && <InlineAlert>{error}</InlineAlert>}
         {busy && <p role="status" className="py-8 text-center text-[13px] text-muted-foreground">读取时间线…</p>}
         {!busy && !error && items.length === 0 && (
-          <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-[#d5cbb9] bg-card/60 px-6 py-14 text-center">
+          <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-white/15 bg-card/60 px-6 py-14 text-center">
             <span className="grid size-11 place-items-center rounded-2xl bg-secondary text-faint">
               <Milestone className="size-5" strokeWidth={1.8} />
             </span>

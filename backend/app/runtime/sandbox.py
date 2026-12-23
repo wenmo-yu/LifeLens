@@ -327,7 +327,7 @@ DACL_SECURITY_INFORMATION = 0x00000004
 def add_traverse_ace(path: Path, sid: str) -> bool:
     """Add a non-inheriting traverse ACE via the ACL API.
 
-    ``icacls /grant`` on a directory with a huge tree (``D:/work``,
+    ``icacls /grant`` on a directory with a huge tree (a workspace root,
     ``node_modules``) can sit for minutes because it also walks inherited ACEs.
     ``SetNamedSecurityInfoW`` with a single ``NO_INHERITANCE`` ACE does exactly
     one object and returns immediately, which is what a traverse grant needs.
