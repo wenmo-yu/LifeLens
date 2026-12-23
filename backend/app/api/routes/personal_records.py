@@ -16,9 +16,9 @@ from app.services import personal_record as records
 
 
 class PrivateJSONResponse(JSONResponse):
-    def __init__(self, content, **kwargs):
+    def __init__(self, content, status_code: int = 200, **kwargs):
         headers = {**(kwargs.pop("headers", None) or {}), "Cache-Control": "no-store"}
-        super().__init__(content, headers=headers, **kwargs)
+        super().__init__(content, status_code=status_code, headers=headers, **kwargs)
 
 
 router = APIRouter(prefix="/personal/records", default_response_class=PrivateJSONResponse)

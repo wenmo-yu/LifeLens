@@ -757,6 +757,18 @@ def _job_view(job: IntelligenceJob) -> dict:
     }
 
 
+async def list_jobs(db: AsyncSession, owner: str, limit: int = 100, offset: int = 0) -> list[dict]:
+    """Owner-scoped M1 analysis job history, newest first."""
+    rows = await db.scalars(
+        select(IntelligenceJob)
+        .where(IntelligenceJob.user_id == owner)
+        .order_by(IntelligenceJob.created_at.desc(), IntelligenceJob.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return [_job_view(job) for job in rows]
+
+
 async def job_view(db: AsyncSession, owner: str, job_id: str) -> dict:
     job = await db.scalar(
         select(IntelligenceJob).where(

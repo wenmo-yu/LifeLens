@@ -435,6 +435,17 @@ async def authorize_job(
     return JobRead(**result)
 
 
+@router.get("/jobs", response_model=list[JobRead])
+async def list_jobs(
+    db: Session,
+    authorization: Auth = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[JobRead]:
+    owner = await personal_owner(db, authorization, "read")
+    return [JobRead(**row) for row in await analysis.list_jobs(db, owner, limit, offset)]
+
+
 @router.get("/jobs/{job_id}", response_model=JobRead)
 async def get_job(
     job_id: str,
