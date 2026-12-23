@@ -212,7 +212,7 @@ export function ProductMockup() {
           transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
           className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#1c1711]/85 px-3 py-2 text-[11px] font-semibold text-[#f6efe2] shadow-[0_16px_36px_-16px_rgba(0,0,0,.8)] backdrop-blur-md"
         >
-          <span className="grid size-6 place-items-center rounded-lg bg-[#1f5c4e]/60 text-[#9ad9c8]">
+          <span className="grid size-6 place-items-center rounded-lg bg-[#c9f27a]/15 text-[#c9f27a]">
             <ShieldCheck className="size-3.5" />
           </span>
           已保存到本地
@@ -230,7 +230,7 @@ export function ProductMockup() {
           transition={{ duration: 7, repeat: Infinity, ease: "easeInOut", delay: 0.6 }}
           className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#1c1711]/85 px-3 py-2.5 text-[11px] text-[#f6efe2] shadow-[0_16px_36px_-16px_rgba(0,0,0,.8)] backdrop-blur-md"
         >
-          <span className="grid size-7 place-items-center rounded-lg bg-[#c0491f]/25 text-[#f39464]">
+          <span className="grid size-7 place-items-center rounded-lg bg-[#ff6a3d]/15 text-[#ff835f]">
             <TrendingUp className="size-4" />
           </span>
           <span className="grid leading-tight">

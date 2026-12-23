@@ -42,7 +42,7 @@ function TimelineEntry({ item, last }: { item: PersonalTimelineItem; last?: bool
     <li className="relative flex gap-4 pb-5 last:pb-0">
       <div className="relative flex w-5 shrink-0 justify-center">
         {!last ? <span aria-hidden="true" className="absolute top-5 bottom-[-20px] w-px bg-border" /> : null}
-        <span className={`relative mt-0.5 grid size-5 place-items-center rounded-full ring-4 ring-[#f7f3ea] ${source.tone}`}>
+        <span className={`relative mt-0.5 grid size-5 place-items-center rounded-full ring-4 ring-[var(--bg)] ${source.tone}`}>
           <Milestone className="size-2.5" strokeWidth={2.4} />
         </span>
       </div>

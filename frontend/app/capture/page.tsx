@@ -122,7 +122,7 @@ function CaptureForm() {
         </Card>
 
         <div className="grid content-start gap-4">
-          <Card className="bg-gradient-to-br from-[#fbf6ee] to-card">
+          <Card className="bg-gradient-to-br from-[#c9f27a]/8 to-card">
             <CardContent className="px-5 py-5">
               <span className="grid size-9 place-items-center rounded-xl bg-[#c9f27a]/12 text-[#c9f27a]">
                 <Sparkles className="size-4.5" strokeWidth={1.9} />
