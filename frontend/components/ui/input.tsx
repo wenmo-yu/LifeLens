@@ -10,7 +10,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
       className={cn(
         "flex h-10 w-full min-w-0 rounded-[10px] border border-[#ddd6c9] bg-card px-3 py-2 text-sm text-ink shadow-xs transition-[border-color,box-shadow,background] outline-none",
         "placeholder:text-faint hover:border-[#c9c0b0] focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-primary/18",
-        "disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground",
+        "disabled:cursor-not-allowed disabled:bg-surface-3 disabled:text-muted-foreground",
         "file:border-0 file:bg-transparent file:text-sm file:font-medium",
         className
       )}

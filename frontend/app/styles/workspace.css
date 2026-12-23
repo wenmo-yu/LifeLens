@@ -17,6 +17,7 @@
   padding: 32px 28px 6px;
 }
 .workspace + .workspace { padding-top: 28px; }
+.workspace:last-child { padding-bottom: 72px; }
 
 .workspace.agent-workspace {
   max-width: 1440px;
@@ -1763,6 +1764,7 @@
 @media (max-width: 760px) {
   .workspace { padding: 26px 16px 6px; }
   .workspace + .workspace { padding-top: 22px; }
+  .workspace:last-child { padding-bottom: 56px; }
   .workspace-page .hero { grid-template-columns: 1fr; gap: 14px; padding: 24px 16px 4px; }
   .hero-metric { max-width: none; }
   .section-heading { flex-direction: column; align-items: flex-start; gap: 6px; }
