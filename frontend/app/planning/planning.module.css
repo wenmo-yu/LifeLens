@@ -5,9 +5,7 @@
   padding: 20px 22px;
   border: 1px solid var(--line);
   border-radius: 20px;
-  background:
-    radial-gradient(420px 200px at 100% 0%, rgba(224, 146, 86, .12), transparent 70%),
-    var(--surface);
+  background: linear-gradient(180deg, #fff, #fdfbf7);
   box-shadow: var(--shadow-sm);
 }
 
