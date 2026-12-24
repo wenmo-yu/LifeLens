@@ -340,7 +340,7 @@
 .capture-review-note {
   margin: 12px 0;
   padding: 10px 12px;
-  border: 1px solid #efdcb4;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
   border-radius: var(--r-sm);
   background: var(--warn-soft);
   color: var(--warn) !important;
@@ -668,7 +668,7 @@
   font-size: var(--t-2xs);
   font-weight: 600;
 }
-.report-meta .stale { border-color: #efc0b8; background: var(--danger-soft); color: var(--danger); }
+.report-meta .stale { border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: var(--danger-soft); color: var(--danger); }
 .report-preview { padding: 10px 24px 18px; }
 .report-preview article {
   display: grid;
@@ -792,7 +792,7 @@
   color: var(--muted);
   font-size: var(--t-2xs);
 }
-.retrieval-badges .fallback { border-color: #e4cf9d; background: var(--warn-soft); color: var(--warn); }
+.retrieval-badges .fallback { border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: var(--warn-soft); color: var(--warn); }
 .evidence-stack { display: grid; gap: 6px; max-width: 78%; }
 .evidence-stack > b {
   margin: 6px 0 2px;
@@ -823,7 +823,7 @@
   padding: 7px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(22, 19, 16, 0.92);
   backdrop-filter: blur(12px);
   box-shadow: var(--shadow-sm);
 }
@@ -1006,7 +1006,7 @@
 .import-result-warning {
   margin: 10px 0 0;
   padding: 10px 12px;
-  border: 1px solid #efdcb4;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
   border-radius: var(--r-sm);
   background: var(--warn-soft);
   color: var(--warn);
@@ -1082,9 +1082,9 @@
 .radar-legend span { display: inline-flex; align-items: baseline; gap: 4px; color: var(--muted); font-size: var(--t-2xs); }
 .radar-legend b { color: var(--ink); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
 
-.pill.confirmed { background: var(--success-soft); border-color: #b6cfc7; color: var(--success); }
+.pill.confirmed { background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 35%, transparent); color: var(--success); }
 .pill.supported { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand-hover); }
-.pill.weak { background: var(--warn-soft); border-color: #e4cf9d; color: var(--warn); }
+.pill.weak { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 35%, transparent); color: var(--warn); }
 .pill.pending { background: var(--surface-3); border-color: var(--line); color: var(--muted); }
 
 .matrix-grid {
@@ -1368,7 +1368,7 @@
 .likert button b { font-size: var(--t-xs); font-weight: 650; }
 .likert button small { color: var(--muted); font-size: var(--t-2xs); line-height: 1.3; text-align: center; }
 .likert button.active { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
-.likert button.active small { color: rgba(255, 255, 255, 0.82); }
+.likert button.active small { color: rgba(26, 13, 8, 0.82); }
 .instrument-pager {
   display: flex;
   flex-wrap: wrap;
@@ -1628,7 +1628,7 @@
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(22, 19, 16, 0.94);
   backdrop-filter: blur(12px);
   box-shadow: var(--shadow-md);
 }
@@ -1690,8 +1690,8 @@
   background: var(--surface);
   font-size: var(--t-sm);
 }
-.agent-feedback[role="alert"] { border-color: #efc0b8; background: var(--danger-soft); color: #8a241c; }
-.agent-feedback[role="status"] { border-color: #b9dccf; background: var(--success-soft); color: #1c6653; }
+.agent-feedback[role="alert"] { border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: var(--danger-soft); color: var(--danger); }
+.agent-feedback[role="status"] { border-color: color-mix(in srgb, var(--success) 35%, transparent); background: var(--success-soft); color: var(--success); }
 #personal-assistant.panel { margin-top: 22px; padding: 18px 20px; }
 #personal-assistant > summary {
   display: flex;
@@ -1807,7 +1807,7 @@
 }
 .workspace-steps a:hover {
   border-color: var(--brand-line);
-  background: linear-gradient(180deg, #fff, var(--brand-soft));
+  background: linear-gradient(180deg, var(--surface-3), var(--brand-soft));
   box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
