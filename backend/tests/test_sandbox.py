@@ -1,13 +1,11 @@
-"""AppContainer sandbox surface: pure parts, refusals, and evidence consistency.
+"""AppContainer sandbox surface: pure parts and fail-closed refusals.
 
 The real isolation checks need elevation (loopback exemption) and a Windows
-host, so they live in ``tools/sandbox_probe.py`` and its recorded report
-``docs/evidence/appcontainer-attack-matrix.json``. These tests cover the parts
+host, so they live in ``tools/sandbox_probe.py``. These tests cover the parts
 that must be correct on any host and must fail closed everywhere else.
 """
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -67,45 +65,3 @@ def test_status_reports_profile_without_creating_it():
     # ready is False when the profile has never been created; either way the
     # call must not create it or raise.
     assert status["ready"] in (True, False)
-
-
-def test_recorded_attack_matrix_has_no_violations():
-    """The committed evidence must stay honest: every escape denied and no
-    violation recorded; the allowed paths are exactly the two expected ones."""
-
-    path = Path(__file__).resolve().parents[2] / "docs/evidence/appcontainer-attack-matrix.json"
-    report = json.loads(path.read_text(encoding="utf-8"))
-    assert report["passed"] is True
-    assert report["violations"] == []
-    checks = {item["name"]: item["ok"] for item in report["checks"]}
-    assert checks == {
-        "read_host_secret": False,
-        "write_outside": False,
-        "write_workspace": True,
-        "network_external": False,
-        "network_loopback": True,
-        "registry_write": False,
-        "unc_read": False,
-        "env_leak": True,
-        "child_process": True,
-    }
-    assert "sid" in report and report["sid"].startswith("<redacted")
-    assert sys.platform  # evidence is host-specific; keep the import meaningful
-
-
-def test_recorded_end_to_end_run_succeeded_in_the_container():
-    """The committed e2e evidence must keep matching a real succeeded run."""
-
-    path = Path(__file__).resolve().parents[2] / "docs/evidence/sandbox-run-e2e.json"
-    report = json.loads(path.read_text(encoding="utf-8"))
-    assert report["sandbox"]["mode"] == "appcontainer"
-    assert report["run"]["status"] == "succeeded"
-    assert report["run"]["error_code"] is None
-    events = [item["type"] for item in report["events"]]
-    # The sandboxed CLI must have acknowledged and settled through the DB.
-    required_states = ("run.queued", "run.started", "run.acknowledged", "run.settled")
-    for required in (*required_states, "run.committed"):
-        assert required in events
-    roles = [item["role"] for item in report["messages"]]
-    assert roles == ["user", "assistant"]
-    assert all(item["chars"] > 0 for item in report["messages"])

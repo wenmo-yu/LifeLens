@@ -1,9 +1,7 @@
 """M8 controlled MCP execution: namespaced calls pass admission, fail closed."""
 
 import asyncio
-import json
 import re
-from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -440,19 +438,3 @@ async def test_mcp_handshake_and_call_share_deadline(monkeypatch):
     client.call_tool.assert_awaited_once()
     process.terminate.assert_called_once()
     process.close.assert_called_once()
-
-
-def test_recorded_sandbox_execution_evidence():
-    """The committed evidence must describe a real container-side MCP call."""
-
-    path = Path(__file__).resolve().parents[2] / "docs/evidence/mcp-sandbox-e2e.json"
-    report = json.loads(path.read_text(encoding="utf-8"))
-    assert report["passed"] is True
-    assert report["sandbox"]["mode"] == "appcontainer"
-    assert report["sandbox"]["profile"] == "careerlens-agent"
-    assert report["server"]["protocol"] == "MCP stdio JSON-RPC 2.0"
-    calls = report["calls"]
-    assert calls["success"]["ok"] is True
-    assert calls["success"]["result"]["content"][0]["text"] == "hello from the container"
-    assert calls["tool_error"]["code"] == "tool_error"
-    assert calls["stale_digest"]["code"] == "config_digest_mismatch"

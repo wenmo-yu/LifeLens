@@ -28,7 +28,7 @@ sys.path.insert(0, str(BACKEND))
 from app.runtime import sandbox  # noqa: E402
 
 FIXTURE_SOURCE = BACKEND / "tests" / "fixtures" / "mcp_stdio_server.py"
-EVIDENCE = REPO / "docs" / "evidence" / "mcp-sandbox-e2e.json"
+EVIDENCE = REPO / "backend" / ".artifacts" / "mcp-sandbox-e2e.json"
 
 
 def _runtime_root() -> Path:

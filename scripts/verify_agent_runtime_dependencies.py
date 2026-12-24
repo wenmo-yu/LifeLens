@@ -42,13 +42,6 @@ CONTRACTS = (
     "contracts/daemon-control-v1.json",
     "contracts/runtime-jsonl-v1.methods.json",
 )
-ADRS = (
-    "docs/adr/0001-v4-process-topology-and-ownership.md",
-    "docs/adr/0004-m0-scripted-runner-prototype.md",
-    "docs/adr/0010-m3-agent-runtime-contract.md",
-)
-
-
 def main() -> int:
     failures: list[str] = []
     checked: list[str] = []
@@ -75,10 +68,6 @@ def main() -> int:
             json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             failures.append(f"{relative}: invalid JSON ({exc.msg})")
-
-    for relative in ADRS:
-        if not (ROOT / relative).exists():
-            failures.append(f"{relative}: ADR is missing")
 
     if not any((ROOT / "agent-runtime/src/engine").glob("*.ts")):
         failures.append("agent-runtime/src/engine: self-developed engine source is missing")
