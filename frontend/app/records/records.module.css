@@ -274,10 +274,10 @@ details.extra[open] > summary { margin-bottom: 10px; }
 .error {
   margin: 0;
   padding: 10px 13px;
-  border: 1px solid #efc0b8;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   border-radius: 12px;
   background: var(--danger-soft);
-  color: #8a241c;
+  color: var(--danger);
   font-size: 13px;
   line-height: 1.65;
 }
