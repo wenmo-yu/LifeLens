@@ -80,6 +80,7 @@ async def test_career_report_is_versioned_traceable_and_downloadable(client):
     markdown = await client.get(f"/api/v1/reports/{report['id']}/markdown")
     assert markdown.status_code == 200
     assert markdown.headers["content-type"].startswith("text/markdown")
+    assert markdown.headers["content-disposition"] == 'attachment; filename="LifeLens-report-v1.md"'
     assert "Evidence-grounded" in markdown.text
 
     evidence_id = report["content"]["evidence_catalog"][0]["id"]

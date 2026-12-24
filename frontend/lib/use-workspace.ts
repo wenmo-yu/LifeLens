@@ -514,7 +514,7 @@ export function useWorkspace(
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `careerlens-report-v${report.version}.md`;
+      anchor.download = `LifeLens-report-v${report.version}.md`;
       anchor.click();
       URL.revokeObjectURL(url);
       setNotice({ kind: "ok", text: "Markdown 职业报告已下载。" });
@@ -602,7 +602,7 @@ export function useWorkspace(
         ...browserDraft.capture,
         items: browserDraft.capture.items.filter((_, index) => selectedCaptureItems.includes(index)),
       };
-      const file = new File([JSON.stringify(capture)], "careerlens-reviewed-capture.json", { type: "application/json" });
+      const file = new File([JSON.stringify(capture)], "lifelens-reviewed-capture.json", { type: "application/json" });
       const result = await importBrowserCapture(browserDraft.userId, file);
       setBrowserDraft(null);
       setSelectedCaptureItems([]);
@@ -660,7 +660,7 @@ export function useWorkspace(
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `careerlens-${userId}-export.json`;
+      anchor.download = `lifelens-${userId}-export.json`;
       anchor.click();
       URL.revokeObjectURL(url);
       setAuditEvents(await getAuditLog(userId));

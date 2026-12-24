@@ -68,6 +68,9 @@ async def test_dossier_resume_and_intro_versions_share_owned_confirmed_input(cli
     md = await client.get(endpoint)
     word = await client.get(endpoint, params={"format": "docx"})
     assert word.is_success and md.is_success
+    name = f'LifeLens-{version["kind"]}-v{version["version"]}'
+    assert md.headers["content-disposition"] == f'attachment; filename="{name}.md"'
+    assert word.headers["content-disposition"] == f'attachment; filename="{name}.docx"'
     assert "可以在 Word 中继续编辑。" in md.text
     paragraphs = [item.text for item in Document(io.BytesIO(word.content)).paragraphs]
     assert "可以在 Word 中继续编辑。" in paragraphs and "林澈 · 简历" in paragraphs
