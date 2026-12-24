@@ -2,7 +2,8 @@
 
 ## 未发布
 
-- 无关问题意图与范围边界（PR #65）：`app/graph/career.py` 的 `ReadOnlyIntent` 新增 `unrelated`，规则与结构化意图分类共同识别明显越界提问并路由到 `unrelated_guidance`（`scope_guard`）；明确说明不在 LifeLens 服务范围、不检索个人证据、不臆造通用/医疗/投资/法律答案；回答提示词增加纵深防御；记忆更新线索仍优先于越界线索。新增 3 项回归测试。后端 `973 passed / 13 skipped`，Ruff 全绿。
+- 无关问题意图与范围边界（PR #65）：`app/graph/career.py` 的 `ReadOnlyIntent` 新增 `unrelated`，规则与结构化意图分类共同识别明显越界提问并路由到 `unrelated_guidance`（`scope_guard`）；明确说明不在 LifeLens 服务范围、不检索个人证据、不臆造通用/医疗/投资/法律答案；回答提示词增加纵深防御；记忆更新线索仍优先于越界线索。新增 4 项回归测试。后端 `974 passed / 13 skipped`，Ruff 全绿。
+- 无关问题边界修正与产品标识收尾：`_rule_intent` 增加 `PROFILE_CONTEXT_CUES` 保护，含证据/项目/技能/岗位等上下文时领域词不会误判为无关；`unrelated_guidance` 补齐到 `END` 的显式边；旧工作台聊天面板 `CAREERLENS` 标识改为 `LIFELENS` 并显示中文意图名。
 - 项目级 WorkBuddy skills（本地 `.workbuddy/skills/`，不入库）：`lifelens-agent-orchestration`（主/子 Agent、资源与意图边界）、`lifelens-ui-audit`（Warm Obsidian 审计 + 可复用脚本）、`lifelens-delivery-gate`（门禁与 GitHub 同步 + 代理安全推送脚本）。
 
 ## 0.1.0
