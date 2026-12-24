@@ -217,3 +217,38 @@ async def test_chat_history_is_isolated_between_threads_and_users(client):
     assert len(b["messages"]) == 2
     assert a["messages"][0]["content"] == "第一个会话的问题"
     assert b["messages"][0]["content"] == "另一个会话的问题"
+
+
+async def test_unrelated_question_is_declined_without_evidence(client):
+    await _seed_profile(client)
+    response = await client.post("/api/v1/chat", json={
+        "user_id": "career-user", "message": "今天上海天气怎么样？",
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "unrelated"
+    assert body["evidence"] == []
+    assert body["model"]["model"] == "scope_guard"
+    assert "不在 LifeLens 的服务范围内" in body["answer"]
+
+
+async def test_structured_router_classifies_unrelated(monkeypatch):
+    from app.graph.career import understand_intent
+
+    class RouterModel:
+        diagnostics = {"provider": "fixture", "model": "classifier"}
+
+        async def generate_json(self, **kwargs):
+            return {"intent": "unrelated", "search_query": ""}
+
+    monkeypatch.setattr("app.graph.career.get_llm_provider", lambda _: RouterModel())
+    predicted = await understand_intent({"message": "帮我推荐两只股票"})
+    assert predicted["intent"] == "unrelated"
+    assert predicted["intent_method"] == "structured_model"
+
+
+async def test_memory_update_cue_still_wins_over_unrelated_cue(client):
+    from app.graph.career import _rule_intent
+
+    assert _rule_intent("记住：如果下雨我不想讨论天气") == "memory_update"
+    assert _rule_intent("为什么认为我会 LangGraph？") == "evidence_explanation"
