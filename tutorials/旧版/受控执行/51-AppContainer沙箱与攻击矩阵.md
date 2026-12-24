@@ -303,14 +303,6 @@ python tools/sandbox_e2e.py --confirm
 
 </details>
 
-## 能证明什么 / 不能证明什么
-
-**机器验证**：`tests/test_sandbox.py` `6 passed`、`tests/test_scheduler_sandbox.py` `4 passed`；本机检查到暂存运行时存在；`docs/evidence/appcontainer-attack-matrix.json` 记录 `violations=[]`、`passed=true`，九项检查含环境密钥未泄漏与子进程观察项；`docs/evidence/sandbox-run-e2e.json` 记录 Run `succeeded`、消息落库。两个 e2e 脚本的 `--confirm` 行为（不给就拒绝执行）来自源码与本机 `--help` 核对。
-
-**源码规则推算**：拒绝来自 OS 的 `UnauthorizedAccessException` 而不是应用层 `if`；环境从白名单构造，密钥变量不继承；`_SECURITY_CAPABILITIES(sid_ptr, None, 0, 0)` 表示零能力；三块暂存目录用 `(OI)(CI)(RX)` 一次性授权。这些结论由读 `sandbox.py`/`sandbox_stage.py` 与 ADR 0029/0031 得出。
-
-**明确未验证**：攻击矩阵与完整 Run 都是**本机实测**，换机器必须重建暂存运行时与 loopback 豁免；真实供应商账号、真实第三方 MCP server 未验，也没有逐 server 出站白名单。签名、自动更新、真实安装与真人试学按用户决定不做。一次成功的 Run 不等于"任意环境安全"，更不等于"可以开放高风险工具"。
-
 ## 下一步
 
 最后一课 [52 桌面宿主 daemon 与托盘](52-桌面宿主daemon与托盘.md) 讲 Tauri Host 与 daemon 的进程边界：谁管窗口、谁管监督、关窗为什么后台不中断，以及 daemon 控制协议为什么只管进程不管业务事实。

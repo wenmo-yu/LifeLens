@@ -6,12 +6,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](backend/pyproject.toml)
-[![Backend Tests](https://img.shields.io/badge/backend-974%20passed-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
-[![Coverage](https://img.shields.io/badge/coverage-84.60%25-brightgreen.svg)](docs/release/RELEASE_NOTES_0.1.0.md)
 
-[快速开始](#快速开始) · [功能](docs/product-capabilities.md) · [架构](docs/architecture.md) · [用户指南](docs/user-guide.md) · [发布说明](docs/release/RELEASE_NOTES_0.1.0.md)
+[快速开始](#快速开始) · [功能](docs/product-capabilities.md) · [架构](docs/architecture.md) · [用户指南](docs/user-guide.md)
 
-![LifeLens 目标与计划页：使用合成目标演示周容量与剩余时间](docs/release/assets/weekly-planning.png)
+![LifeLens 目标与计划页](docs/release/assets/weekly-planning.png)
 
 </div>
 
@@ -24,7 +22,6 @@
 - **本地优先**：数据留在你自己的设备和工作区；桌面端默认用本机身份，不依赖云端账号。
 - **证据可核对**：确认的个人陈述绑定具体来源版本；派生内容可回查原文，来源删除会沿依赖链撤回。
 - **授权才外发**：任何模型调用都先预览选材与接收方、明确授权，可撤回；结果只落成可编辑草稿，不自动写入事实或激活计划。
-- **诚实的能力边界**：模型质量、真实样本、真机验收按证据登记；达不到门禁的能力明确标为不可用，不靠合成测试冒充通过。
 
 ## 它能做什么
 
@@ -38,7 +35,7 @@
 | 复盘与导出 | 周/月/年复盘、周期内历史目标版本、Markdown/JSON 产物与来源回查 |
 | 职业发展 | 履历、岗位分析、学习路径、职业报告，沿用 CareerLens 的只读继承入口 |
 
-从一个日常记录开始：设置本周容量 → 安排目标 → 记一次实际投入 → 从复盘导出结果。完整路径见[合成资料演示](docs/release/SYNTHETIC_DEMO.md)与[用户指南](docs/user-guide.md)。
+从一个日常记录开始：设置本周容量 → 安排目标 → 记一次实际投入 → 从复盘导出结果。完整路径见[用户指南](docs/user-guide.md)。
 
 ## 快速开始
 
@@ -54,7 +51,7 @@ pnpm --dir frontend install --frozen-lockfile
 .\desktop\scripts\start.ps1 -Python .\backend\.venv\Scripts\python.exe
 ~~~
 
-桌面默认启用本机身份，API 使用 `127.0.0.1:8223`，数据保存在当前用户的 LifeLens 桌面目录。合成演示使用 `-Demo` 与独立数据目录。详见[桌面启动说明](desktop/README.md)。
+桌面默认启用本机身份，API 使用 `127.0.0.1:8223`，数据保存在当前用户的 LifeLens 桌面目录。详见[桌面启动说明](desktop/README.md)。
 
 ### 自托管 Web
 
@@ -62,7 +59,7 @@ pnpm --dir frontend install --frozen-lockfile
 docker compose up --build
 ~~~
 
-Web 使用 `localhost:3100`，API 使用 `localhost:8100`；通过账号授权进入个人工作区。正式自托管请使用生产配置、独立凭证与受控网络边界，详见[部署安全](SECURITY.md)与[支持矩阵](docs/release/SUPPORT_MATRIX.md)。
+Web 使用 `localhost:3100`，API 使用 `localhost:8100`；通过账号授权进入个人工作区。自托管请使用独立凭证与受控网络配置，详见[安装与升级](docs/release/INSTALL.md)与[部署安全](SECURITY.md)。
 
 ### 可选：外部检索服务
 
@@ -72,24 +69,18 @@ Web 使用 `localhost:3100`，API 使用 `localhost:8100`；通过账号授权�
 
 - **单一业务服务**：桌面与 Web 共用同一套业务服务与 API，避免双份实现漂移。
 - **统一证据内核**：Finding/Claim/访谈/复盘共享证据资格与精确版本解析；来源变更沿依赖链传播，失效不会复活旧结论。
-- **任务与预算栅栏**：分析任务从预览、授权、租约、计费到回执是一条状态机；预算不足、来源失效、模型或接收方变化都会在派发前 fail-closed。
-- **可选模型层**：L0 归档与人工核对始终可用；L1 受限结构试验在模型可用时开放；L2/L3 只有在目标模型通过质量报告后才解锁。
+- **任务与预算栅栏**：分析任务从预览、授权、租约、计费到回执是一条状态机；预算不足、来源失效、模型或接收方变化都会在派发前停止。
+- **可选模型层**：L0 归档与人工核对始终可用；L1 受限结构处理在模型可用时开放；外部模型按需接入并受授权控制。
 
-细节见[架构文档](docs/architecture.md)、[数据与其证据](docs/data-and-evidence.md)、[智能体与检索](docs/agent-and-retrieval.md)、[统一契约](docs/evidence/convergence-implementation-matrix.md)。
-
-## 验证与边界
-
-**已自动化验证**：后端 974 通过 / 13 跳过、覆盖率门禁通过、Ruff 全绿、Alembic 单 head；前端 tsc / lint / 22 项单测 / 生产构建 / 桌面端静态导出；浏览器端公开与登录态全链路、320/390/768 多宽度窄屏、Docker Compose 冒烟、Windows 与 Tauri NSIS 构建；主线必需检查全部通过。UI 已升级为 Tailwind v4 + shadcn/ui 风格原语 + Motion 的 Warm Obsidian 全深色设计系统，变更见[变更记录](CHANGELOG.md)。证据见[发布说明](docs/release/RELEASE_NOTES_0.1.0.md)、[场景矩阵](docs/release/SCENARIO_MATRIX.md)与各[质量矩阵](docs/evidence/)。
-
-**明确未通过 / 受限**：本机 `qwen2.5:3b` 真实评测结构解析 100%，但召回 0.59（门禁 0.80）、2 次越权，L2/L3 保持锁定；真机安装到导出、物理窄屏设备、真人试用、真实授权样本、中文 OCR、全局快捷键、正式 Release 资产等按证据登记，不以合成测试冒充通过。逐项清单见[支持矩阵](docs/release/SUPPORT_MATRIX.md)与[发布说明未完成项](docs/release/RELEASE_NOTES_0.1.0.md)。
+细节见[架构文档](docs/architecture.md)、[数据与其证据](docs/data-and-evidence.md)、[智能体与检索](docs/agent-and-retrieval.md)。
 
 ## 文档
 
 - [用户指南](docs/user-guide.md) · [产品能力](docs/product-capabilities.md) · [API 与配置](docs/api-and-configuration.md)
-- [架构](docs/architecture.md) · [数据与其证据](docs/data-and-evidence.md) · [评测与运维](docs/evaluation-and-operations.md)
-- [发布说明](docs/release/RELEASE_NOTES_0.1.0.md) · [变更记录](CHANGELOG.md) · [安装与安全](docs/release/INSTALL.md)
-- [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全策略](SECURITY.md) · [路线图](ROADMAP.md)
+- [架构](docs/architecture.md) · [数据与其证据](docs/data-and-evidence.md) · [接入、MCP 与安全](docs/integrations-and-security.md)
+- [安装与升级](docs/release/INSTALL.md) · [界面展示](docs/showcase.md)
+- [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全策略](SECURITY.md)
 
-## 继承与许可
+## 许可
 
-LifeLens 保留 CareerLens 的 MIT 版权，独立记录来源提交与应用边界，继承的知识和教学文档用于维护现有职业能力。详见[继承决策](docs/adr/0034-lifelens-foundation.md)、[MIT 许可证](LICENSE)与[第三方说明](docs/release/THIRD_PARTY_NOTICES.md)。
+LifeLens 保留 CareerLens 的 MIT 版权。详见[MIT 许可证](LICENSE)与[第三方说明](docs/release/THIRD_PARTY_NOTICES.md)。

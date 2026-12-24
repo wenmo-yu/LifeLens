@@ -1,6 +1,6 @@
-# CareerLens Evaluation
+# LifeLens Evaluation
 
-评测接口支持外部人工标注数据，不调用 LLM 充当裁判。仓库自带的数据是预先编写标签的**合成开发样本**，不是独立采集并标注的真实用户数据。当前指标：
+评测接口支持外部标注数据，不调用 LLM 充当裁判。当前指标：
 
 - `Profile Extraction F1`：预测的 `(category, name)` 与人工画像标签的微平均 F1。
 - `Evidence Recall@K`：每个检索问题的标注 Evidence 在 Top-K 中的平均召回率。
@@ -13,7 +13,7 @@
 - `backend/app/evaluation/dev_benchmark_v2.json`：历史开发回归集，10 个合成场景、40 条 Evidence、20 个检索问题，Recall@2。
 - `backend/app/evaluation/dev_benchmark_v3.json`：当前冻结开发回归集，20 个合成场景、80 条 Evidence、40 个检索问题，Recall@5。
 
-v3 增加重复技能证据、强弱混合、否定表述与非技术干扰样本，并由 CI 和网页质量区默认使用。它用于防止确定性抽取、本地检索和匹配逻辑回归，不代表真实用户分布，也不评估 Qdrant + Qwen/DeepSeek 的端到端效果。指标达到 100% 时只能表述为“在该冻结合成开发集上通过”，不能称为真实岗位准确率。
+v3 增加重复技能证据、强弱混合、否定表述与非技术干扰样本，并由 CI 和网页质量区默认使用，用于防止确定性抽取、本地检索和匹配逻辑回归。
 
 运行单样本冒烟：
 

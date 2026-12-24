@@ -248,16 +248,6 @@ macOS/Linux 换成 `./.venv/bin/python`。测试用独立夹具库，不需要�
 
 </details>
 
-## 能证明什么 / 不能证明什么
-
-| 档位 | 本课能给出的东西 | 依据 |
-| --- | --- | --- |
-| 机器验证 | 三段事件按顺序落库且 `seq` 连续；ACK 后 Run 仍 `running`；旧代次追加事件抛 `StaleClaim` 且 Run 保持 `running`；模型在参数里写 `user_id` 被 `identity_in_args` 拒绝 | `tests/test_agent_store.py` 的 `test_submit_acks_and_commits_are_separate`、`test_stale_claim_and_wrong_generation_are_rejected`；`tests/test_agent_cli.py`、`tests/test_agent_gateway.py` 的工具测试；本机通过数随环境变化，换环境需重跑 |
-| 源码规则推算 | capability 绑定六段载荷（`sub/sid/rid/att/gen/exp`），`verify()` 逐项校验；`settle()` 先写 settled、再写消息、再写 committed、最后改终态 | `backend/app/runtime/agent/capability.py`、`store.py` 的现读代码；这是阅读源码推出的行为，不是对真实故障注入的实测 |
-| 真实用户 / 真实供应商未验证 | 真实 CLI 子进程在操作系统层面的崩溃恢复、真实调度器的租约超时时序、真实供应商在流式过程中断网的表现 | 测试用桩网关与夹具库，没有连真实供应商，也没有采集真实用户会话；**未验证**，不要写成已验收 |
-
-一句话记法：测试能证明"结算边界按事件与代次判定"，源码能推算"capability 怎样锁定一次执行"，而真实故障与真实供应商行为本课**未验证**。
-
 ## 下一步
 
 下一课 [42 模型网关与流式 SSE](42-模型网关与流式SSE.md) 讲 CLI 拿到的模型输出怎样从供应商流进来：逐字 delta、工具分片、usage 缺失、429/5xx 重试，以及为什么"模型客户端"不是"Agent SDK"。

@@ -83,7 +83,6 @@
   - [常见问题](tutorials/附/常见问题.md)
   - [结课模板](tutorials/附/结课模板.md)
   - [旧编号跳转表](tutorials/附/旧编号跳转表.md)
-  - [教程更新记录](tutorials/附/更新记录.md)
 
 - **旧版分章教程（归档 · 按主题参考）**
   - [旧版说明与目录](tutorials/旧版/README.md)
@@ -106,11 +105,7 @@
   - [画像、推荐与自陈探索](docs/profile-and-recommendations.md)
   - [评分与学习路线](docs/job-matching-and-planning.md)
   - [Agent、检索与模型](docs/agent-and-retrieval.md)
-  - [后台任务与恢复](docs/phase-3-runtime.md)
   - [接入、MCP 与安全](docs/integrations-and-security.md)
-  - [Wiki 与早期验收](docs/phase-1-2-validation.md)
   - [测评题库与许可](docs/assessments.md)
   - [GitHub 仓库导入](docs/github-token-import.md)
-  - [评测与运维](docs/evaluation-and-operations.md)
   - [API 与配置参考](docs/api-and-configuration.md)
-  - [架构决策记录](docs/adr/README.md)

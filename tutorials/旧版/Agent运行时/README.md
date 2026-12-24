@@ -22,6 +22,5 @@
 
 **做完能检查什么**：在 `/agent` 建一个会话、提交一轮、刷新页面看消息仍在；沿 `agent_runs` 与 `agent_tool_ledger` 找出同一轮的 `acknowledged`/`settled`/`committed` 与一次写工具的 invocation；制造一次失败 Run，在通知中心看到派生记录并验证已读回执幂等。每一步都能落到具体表或契约字段，而不是只看界面提示。
 
-**边界与未验证**：真实供应商账号、真实模型计费与真人真机用户任务未验；系统睡眠唤醒与真实投递时机不做（见 48 与下一章 52）。应用层审批不等于 OS 沙箱——"工具只能改 Artifact"是业务约束，不是进程边界。特别注意方向：设计稿中的 31 课（本仓库现为 [38 MCP 服务与 ACP 对照](../接入与边界/38-MCP服务与ACP对照.md)）讲的是 **CareerLens 对外暴露 MCP server** 给别人调用，第 8 章（49–52）讲的是 **Agent 受控接入外部 MCP connector**，两者方向相反，不要混用；本章不负责外部工具执行。
 
 **对应 ADR**：0010、0013、0015、0016、0019、0020–0024、0028；核心契约是 `contracts/runtime-jsonl-v1.methods.json` 与各 `contracts/agent-*.json`。

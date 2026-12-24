@@ -31,7 +31,7 @@ CareerLens 只应处理用户主动提交或明确授权导出的个人内容。
 
 ### Agent 调用外部 MCP Server
 
-普通会话只会看到同工作区获准的只读连接器。网关使用 Run 身份校验用户、权限和配置指纹，`launch_command` 与 `launch_cwd` 都属于审核范围。已启用的服务在 Windows AppContainer 内通过 stdio JSON-RPC 完成握手和调用，执行完回收子进程。模型只收到有界的文本结果。角色会话继续使用冻结的内置工具清单。 [配置与错误码](api-and-configuration.md#agent-调用外部-mcp) · [执行边界](adr/0033-mcp-execution-in-appcontainer.md)
+普通会话只会看到同工作区获准的只读连接器。网关使用 Run 身份校验用户、权限和配置指纹，`launch_command` 与 `launch_cwd` 都属于审核范围。已启用的服务在 Windows AppContainer 内通过 stdio JSON-RPC 完成握手和调用，执行完回收子进程。模型只收到有界的文本结果。角色会话继续使用冻结的内置工具清单。 [配置与错误码](api-and-configuration.md#agent-调用外部-mcp)
 
 ## API 权限模型
 

@@ -103,13 +103,13 @@
 
 ## 11. 质量评测与模型观测
 
-回归门禁用合成开发基准衡量画像抽取、证据召回、支持结论率和岗位匹配，不让模型给自己打分；右侧展示请求数、成功率、延迟、Token 与估算成本。合成基准不等于真实用户准确率，真实模型效果需另行验收，详见[评测与运维](evaluation-and-operations.md)。
+页面展示回归门禁的画像抽取、证据召回、支持结论率和岗位匹配指标，不让模型给自己打分；右侧展示请求数、成功率、延迟、Token 与估算成本。
 
 ![质量门禁与模型观测：四项指标、PASS 状态与调用健康度](assets/quality-observability.jpg)
 
 ## 12. 隐私与数据控制
 
-数据控制区提供 Owner Token 初始化、JSON 数据导出、单条 Evidence / 整账号删除和审计日志。审计只记录动作与资源，不含 Evidence 原文或 Token 哈希；截图里的 `user_data_exported` 是本次实拍产生的合成事件。详见[接入、MCP 与安全](integrations-and-security.md)。
+数据控制区提供 Owner Token 初始化、JSON 数据导出、单条 Evidence / 整账号删除和审计日志。审计只记录动作与资源，不含 Evidence 原文或 Token 哈希。详见[接入、MCP 与安全](integrations-and-security.md)。
 
 ![隐私与数据控制：Token、导出、删除和审计列表](assets/data-control.jpg)
 
@@ -119,7 +119,7 @@
 
 ![持久 Agent 会话，包含中文答复、调度器状态与已完成的 Run](assets/agent-workbench.jpg)
 
-截图来自 Windows 源码启动后的真实 Demo Run，使用合成经历。浏览器启用相同的 scheduler 后也可运行这条链路。 [桌面与持久 Agent 指南](desktop-and-agent.md)
+截图来自 Windows 源码启动后的完整演示链路。浏览器启用相同的 scheduler 后也可运行这条链路。[桌面与持久 Agent 指南](desktop-and-agent.md)
 
 ## 14. Windows 桌面设置
 

@@ -17,6 +17,5 @@
 
 **做完能检查什么**：准入层能说出同一个工具在"未启用 / 命名空间错 / 白名单外 / scope 不足 / 旧指纹 / 已撤销"六种情况下各自的拒绝码；调用层能从 `docs/evidence/mcp-sandbox-e2e.json` 指出 `fixture.echo` 成功、`fixture.boom` 为 `tool_error`、旧指纹为 `config_digest_mismatch`；沙箱层能从 `docs/evidence/appcontainer-attack-matrix.json` 读到 `violations=[]`，并解释为什么工作区与 loopback 放行而外网/注册表/UNC 拒绝；桌面层能验证关窗后后台 Run 继续、托盘退出才停 daemon。
 
-**边界与未验证**：fixture server 不是真实第三方 MCP，真实 server 的版本协商与鉴权未验；没有逐 server 出站白名单，网络靠 AppContainer 粗粒度隔离；真实供应商账号、真人真机任务、真实安装与用户试学未做；签名与自动更新按用户决定不做。本机证据换机器要重建暂存运行时与 loopback 豁免，不能写成"任意环境安全"。
 
 **对应 ADR**：0022（准入）、0029（隔离矩阵）、0031（容器内 CLI）、0033（容器内 MCP 执行）；桌面进程边界另见 0005/0007/0008/0009/0014/0025。

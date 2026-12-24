@@ -4,7 +4,7 @@
 
 | 契约 | 当前版本 | 用途 |
 | --- | --- | --- |
-| [personal-record-v1.schema.json](personal-record-v1.schema.json) | Personal Record v1 | S1 手工记录的输出契约，见[实施规则](../docs/contracts/personal-record-v1.md) |
+| [personal-record-v1.schema.json](personal-record-v1.schema.json) | Personal Record v1 | S1 手工记录的输出契约 |
 | [`openapi-v0.4.0.json`](openapi-v0.4.0.json) | OpenAPI 3.1.0 / API 0.4.0 | 从当前 FastAPI 应用直接导出的完整 API 快照 |
 | [`api-baseline-v0.4.0.json`](api-baseline-v0.4.0.json) | baseline schema 1 | 路径、方法、operationId、标签和兼容规则清单 |
 | [`runtime-jsonl-v1.schema.json`](runtime-jsonl-v1.schema.json) | Runtime JSONL v1 | Scheduler ↔ CLI 的双向 RPC 帧契约 |

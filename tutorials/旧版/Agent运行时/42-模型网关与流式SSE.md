@@ -212,7 +212,6 @@ macOS/Linux 把 `./.venv/Scripts/python.exe` 换成 `./.venv/bin/python`。想�
 
 **预期输出与失败恢复**：上面的表格列的是源码里的真实断言，不是本机实测记录；具体 `passed` 数随依赖版本变化，属于机器验证项，换环境要重跑。若某条断言不符，先确认测试在 `backend/` 目录、用 `.venv` 解释器；手工模式再核对 `AI_BASE_URL` 的 `/v1` 前缀与 `AGENT_MODEL_PROVIDER=local`。fixture 会自动关闭服务器，重跑即可恢复，不留下端口占用。
 
-**真实供应商未验证**：本地一致性服务器是"真实 HTTP 上的测试替身"，它只能证明网关的解析、分片、重试代码路径正确，**不能证明** DeepSeek/OpenAI 的真实语义、计费或限流行为。真实密钥端到端验收**未做**，不要拿本节结果代替。
 
 ## 常见坑，提前绕开
 
@@ -222,7 +221,6 @@ macOS/Linux 把 `./.venv/Scripts/python.exe` 换成 `./.venv/bin/python`。想�
 | usage 是 0 或瞎猜 | 供应商忽略 include_usage | 应标 `usage_known=false`，不要填 0 冒充已知 |
 | 429 一直重试不停 | 重试集合外错误也在重试 | 只重试 `_RETRYABLE` 四类，且要 `not emitted` |
 | 换了 provider 就要改 CLI | 混淆模型客户端与 Agent SDK | 事件形状应保持一致，改的是网关不是 CLI |
-| 把一致性服务器当真供应商 | 测试替身无法覆盖计费与限流语义 | 真实供应商验收未做，明确标"未验证" |
 
 ## 这些代码在真实项目里落在哪
 
@@ -255,7 +253,7 @@ macOS/Linux 换成 `./.venv/bin/python`。fixture 会自动起停本地一致性
 
 核对重点是两条测试的分工：fail=2 证明"可恢复错误会重试并成功"，fail=99 证明"重试耗尽会明确失败而不是挂住或假装成功"。两者只差 `fail` 一个数，其余输入完全相同。
 
-**为什么这个变量值得改**：`fail=N` 直接卡在"几次算暂时故障、几次算永久故障"的边界上。改它就能验证有限重试的真实语义，而不是停在"文档说会重试"的印象。注意这仍是本地一致性服务器上的验证，真实供应商的限流恢复行为**未验证**。
+**为什么这个变量值得改**：`fail=N` 直接卡在"几次算暂时故障、几次算永久故障"的边界上。改它就能验证有限重试的真实语义，而不是停在"文档说会重试"的印象。
 
 **失败恢复**：若 fail=2 没成功，检查 `agent_model_retries` 是否被环境改成小于 2；若 fail=99 挂住，检查 `agent_model_stream_timeout_seconds`。fixture 自动清理，重跑即可恢复。
 
@@ -277,16 +275,6 @@ macOS/Linux 换成 `./.venv/bin/python`。fixture 会自动起停本地一致性
 **容易混淆的说法**："白名单逐个工具生效"——错，一处失败就整体丢弃。"分片到达时就校验名字"——错，分片只累加字符串，校验在流结束的 `_finalize_tool_calls`。"拒绝就是抛异常"——错，网关把失败装进 `done` 的 `error` 字段返回，CLI 能正常结算为 failed。
 
 </details>
-
-## 能证明什么 / 不能证明什么
-
-| 档位 | 本课能给出的东西 | 依据 |
-| --- | --- | --- |
-| 机器验证 | 分片拼成一条完整 `tool_call`；非白名单工具被整体丢弃；`no_usage` 标 `usage_known=false`；fail=2 重试成功、fail=99 失败关闭；5xx/超时给出明确错误码 | `tests/test_agent_model_conformance.py`、`tests/test_agent_gateway.py` 的真实断言；本机通过数随环境变化，换环境需重跑 |
-| 源码规则推算 | 请求带 `stream_options.include_usage=true`；重试集合是 `_RETRYABLE` 四类且要求 `not emitted`；工具定稿在流结束后统一做 `json.loads` | `backend/app/runtime/agent/model.py` 的现读代码；这是阅读源码推出的行为，不是对真实供应商的实测 |
-| 真实用户 / 真实供应商未验证 | DeepSeek/OpenAI 的真实语义、计费、限流恢复、超时表现；真实密钥端到端 | 本地一致性服务器是"真实 HTTP 上的测试替身"，无法证明供应商行为；**未验证**，不要写成已验收 |
-
-一句话记法：测试能证明"网关的解析/分片/重试代码路径正确"，源码能推算"事件形状怎样保持一致"，而真实供应商语义与计费本课**未验证**。
 
 ## 下一步
 

@@ -339,14 +339,6 @@ python tools/mcp_sandbox_e2e.py
 
 </details>
 
-## 能证明什么 / 不能证明什么
-
-**机器验证**：`tests/test_mcp_client.py` 整文件 `9 passed`，覆盖握手、工具列表、文本回传、工具错误、慢工具超时、超大结果截断、非法帧与提前关闭；`tests/test_agent_mcp_execution.py` `17 passed`，覆盖 fail closed、无沙箱拒绝、四类失败映射、旧指纹拒绝与网关透传。`tools/mcp_sandbox_e2e.py` 本机只读运行得到 `passed=true`，三次调用的错误码与证据 JSON 一致；证据文件由带 `--confirm` 的落盘运行产生。
-
-**源码规则推算**：50 项/20000 字符/64 KiB 三个上限来自模块常量；`initialize` 与 `tools/call` 共用同一超时预算；`finally` 里 `terminate → wait(10) → close` 的无条件回收。这些结论来自读源码与单元测试，不依赖真实 server 的配合。
-
-**明确未验证**：接的是仓库内 fixture server，**不是真实第三方 MCP server**；真实 server 的协议差异、版本协商与鉴权未测。没有实现 sampling/roots 和服务器主动请求（按设计忽略）。网络是 AppContainer 粗粒度隔离，**没有逐 server 的出站白名单**。没有在真实供应商、真实用户任务里验证工具语义与计费；真人真机、真实安装与用户试学未做；签名与自动更新按用户决定不做。不要把"fixture 跑通"写成"任意 MCP 工具都能安全接入"。
-
 ## 下一步
 
 下一课 [51 AppContainer 沙箱与攻击矩阵](51-AppContainer沙箱与攻击矩阵.md) 讲隔离是谁强制的：AppContainer 的能力边界、T14/T16 攻击矩阵、暂存运行时为什么不用 venv，以及"网络默认 deny"到底意味着什么。

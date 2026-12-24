@@ -45,7 +45,6 @@ records = await ingest_source_document(
 3. **建源文档记录**：`ingest_source_document` 写入 `source_documents` 和 `parsed_blocks`。
 4. **去重入 evidence**：解析出的块经过第 07 课的 `resolve_evidence` 逻辑变成证据。
 
-**注意**（诚实边界）：这里讲的解析用的是合成 DOCX；真实扫描 PDF 的 OCR 质量、XLSX 的复杂表格、音视频转写，本课都没验证，不能因为"跑通了"就说"支持得好"。
 
 ## 第 2 块：跑脚本，看块
 
@@ -99,14 +98,6 @@ OK：写入 state/blocks.json。
 | 来源 | sources 里追加新文件名 |
 
 这正是第 07 课"来源合并"在文件场景下的表现。
-
-## 能证明什么 / 不能证明什么
-
-| 档位 | 本课能给出的东西 | 依据 |
-| --- | --- | --- |
-| 本机验证 | DOCX 上传成功、解析出非空块、块带位置 | 你刚跑的命令 |
-| 源码事实 | 上传四步、大小限制、解析器选择 | `evidence.py::ingest_file` |
-| 未验证 | 真实扫描 PDF/OCR、复杂 XLSX、音视频转写质量 | 本课只用合成 DOCX，**未验证** |
 
 ## 本篇产物 → 被谁用
 

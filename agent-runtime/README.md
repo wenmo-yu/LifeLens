@@ -35,4 +35,4 @@ CLI 只向 stdout 写 JSONL 协议帧；诊断写 stderr。Scheduler → CLI 请
 - 没有 Runtime Manager、预热池、daemon、Tauri Host 或 OS 沙箱。
 - 没有 token 精确计数、上下文压缩、Team/Task 多 Agent 和真实模型评测。
 
-方法注册表与错误码冻结在 [`contracts/runtime-jsonl-v1.methods.json`](../contracts/runtime-jsonl-v1.methods.json)，设计理由见 [`docs/adr/0006-runtime-jsonl-v1-method-registry.md`](../docs/adr/0006-runtime-jsonl-v1-method-registry.md)；原型结论与后续门禁见 [`docs/adr/0004-m0-scripted-runner-prototype.md`](../docs/adr/0004-m0-scripted-runner-prototype.md)。
+方法注册表与错误码冻结在 [`contracts/runtime-jsonl-v1.methods.json`](../contracts/runtime-jsonl-v1.methods.json)。

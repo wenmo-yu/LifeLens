@@ -257,18 +257,6 @@ macOS/Linux 把 `./.venv/Scripts/python.exe` 换成 `./.venv/bin/python`。这�
 
 </details>
 
-## 能证明什么 / 不能证明什么
-
-把本课的结论按证据强度分三档，避免把"看起来对"当成"已验证"。
-
-| 档位 | 本课能给出的东西 | 依据 |
-| --- | --- | --- |
-| 机器验证 | 会话按 `user_id` 隔离（换用户 404）；心跳不健康时新 turn 返回 503 且不新建 Run；幂等重放返回原 Run | `tests/test_agent_api.py` 的 `test_session_turn_and_history`、`test_unavailable_scheduler_rejects_new_turn_without_losing_idempotent_retry`；本机通过数随环境变化，换环境需重跑 |
-| 源码规则推算 | `refresh()` 用 `Promise.all` 并行拉会话/审批/capabilities/status，再拉消息/计划/通知；`streamRun` 带 `Last-Event-ID` 游标；`AbortSignal.any` 合并取消与超时 | `frontend/app/agent/page.tsx`、`frontend/lib/api.ts` 的现读代码；这是阅读源码推出的行为，不是浏览器端的实测记录 |
-| 真实用户 / 真实供应商未验证 | 真实桌面通知能否弹出、多设备同时登录的体验、真实调度器的心跳时序与故障恢复 | 这些依赖桌面宿主、真实账号体系和在线服务，本课没有采集真实用户数据，也没有连真实供应商；**未验证**，不要当作已验收 |
-
-一句话记法：测试能证明"服务端门禁按事实判定"，源码能推算"页面怎样现读现显示"，而真实桌面通知与跨设备体验本课**未验证**。
-
 ## 下一步
 
 下一课 [41 会话 Run 与三阶段结算](41-会话Run与三阶段结算.md) 拆开"消息"与"Run"：为什么 `acknowledged` 不等于成功，为什么还要 `settled` 和 `committed`，以及 capability 怎样把一次执行限定在指定用户、会话、Run 和代次里。

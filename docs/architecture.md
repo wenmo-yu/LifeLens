@@ -130,7 +130,7 @@ sequenceDiagram
   C-->>W: 回答、messages 与检索诊断
 ```
 
-这里有意区分两条证据路径：**JD 分析**将要求与已有 `ProfileItem` 对照，再通过画像上的 `evidence_ids` 追溯来源；**Career Copilot**会为问题实时检索 Evidence。同步 JD 服务没有针对每项要求独立查询 Qdrant，也没有复杂规划器或多个自主 Agent；后台运行时的专业角色、顺序依赖与受控并行见[后台任务与恢复](phase-3-runtime.md)。检索与路由细节见[Agent、检索与模型](agent-and-retrieval.md)。
+这里有意区分两条证据路径：**JD 分析**将要求与已有 `ProfileItem` 对照，再通过画像上的 `evidence_ids` 追溯来源；**Career Copilot**会为问题实时检索 Evidence。同步 JD 服务没有针对每项要求独立查询 Qdrant，也没有复杂规划器或多个自主 Agent。检索与路由细节见[Agent、检索与模型](agent-and-retrieval.md)。
 
 ### 请求 C：持久 Agent、审批与恢复
 
@@ -180,11 +180,4 @@ Evidence 原文、画像、分析、报告、会话、Run 和审计保存在业�
 - **运行时以数据库为队列**：不引入 Redis，用租约、fencing 代次与提交边界保证"提交即终态"，取消与过期都能恢复。少一个中间组件，就要在一致性上把边界写清楚。
 - **隐私默认收敛**：审计不含原文，向量删除有补偿，账号删除返回匿名回执。清理动作本身不成为新的数据泄露面。
 
-这些取舍与 WeKnora、WorkBuddy 的对照见[Agent、检索与模型](agent-and-retrieval.md#与-weknora-和-workbuddy-的实现对照)。
-
-## 实现边界
-
-1. JD Requirement 提取与匹配主要依赖技能别名目录及规则；长尾技能和跨领域语义映射不属于默认规则的保证范围。
-2. 默认 Hash Embedding 与词法 Reranker 重视可复现和易启动，不能替代真实语义检索质量评估。
-3. 生产 Compose 覆盖必要的密钥与鉴权校验；对公网使用还需由部署方提供 HTTPS 反向代理、数据库/向量库网络隔离、备份恢复与告警。
-4. 合成回归集证明的是代码基线稳定性，不代表招聘场景的真实准确率。见[评测与运维](evaluation-and-operations.md)。
+生产 Compose 覆盖必要的密钥与鉴权校验；对公网使用还需由部署方提供 HTTPS 反向代理、数据库/向量库网络隔离、备份恢复与告警。

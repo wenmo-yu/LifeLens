@@ -14,7 +14,7 @@ pnpm --dir frontend install --frozen-lockfile
 .\desktop\scripts\start.ps1 -Python .\backend\.venv\Scripts\python.exe
 ~~~
 
-源码版默认使用独立本机身份。验证时用 -DataDir 指向隔离目录。已完成同一源码的桌面构建后，可用 -SkipBuild。用 -Demo 启动独立的合成资料演示，数据位于本机的 LifeLens\Demo。
+源码版默认使用独立本机身份。验证时用 -DataDir 指向隔离目录。已完成同一源码的桌面构建后，可用 -SkipBuild。用 -Demo 启动独立演示数据，位于本机的 LifeLens\Demo。
 
 ~~~powershell
 Invoke-RestMethod http://127.0.0.1:8223/health/ready
@@ -28,6 +28,6 @@ Invoke-RestMethod http://127.0.0.1:8223/health/ready
 
 应用 ID 为 com.lifelens.desktop，默认命名管道为 \\.\pipe\lifelens-daemon，当前用户的开机启动项名为 LifeLens。可用 LIFELENS_DAEMON_PIPE 指定受控测试管道。应用自身的任意路径覆盖仅用于明确的本地测试环境。模型、凭证和个人资料按实际用途授权。
 
-安装工作流负责暂存运行时、构建 NSIS、校验资产及实际安装。当前的源码基线及本地验证与安装包发行分别记录。[继承与隔离决策](../docs/adr/0034-lifelens-foundation.md)
+安装工作流负责暂存运行时、构建 NSIS、校验资产及实际安装。
 
 暂存运行时使用 uv.lock 中的桌面依赖和哈希。安装包使用 pypdf，源码可以继续使用 PyMuPDF。

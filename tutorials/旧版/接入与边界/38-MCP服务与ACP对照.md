@@ -95,7 +95,7 @@ flowchart TD
 
 ### CareerLens 自己的任务进度在哪
 
-CareerLens 第三期沿用 Web 架构，仓库未实现 ACP 服务。工作台提交任务到 `POST /api/v1/runs`，Worker 处理任务，页面用 SSE 接收进度事件。需要确认的动作通过 Web 界面提交决定。关闭页面以后，可以用同一个 Run ID 找回后台记录。这些就是在本仓库里要沿源码追踪的生命周期。 [第三期架构决定](../../../docs/phase-3-runtime.md) · [Run API](../../../backend/app/api/routes/runs.py)
+CareerLens 第三期沿用 Web 架构，仓库未实现 ACP 服务。工作台提交任务到 `POST /api/v1/runs`，Worker 处理任务，页面用 SSE 接收进度事件。需要确认的动作通过 Web 界面提交决定。关闭页面以后，可以用同一个 Run ID 找回后台记录。这些就是在本仓库里要沿源码追踪的生命周期。 [Run API](../../../backend/app/api/routes/runs.py)
 
 | 你想做的事 | 到哪看 |
 | --- | --- |

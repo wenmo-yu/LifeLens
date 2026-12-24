@@ -295,18 +295,6 @@ python -c "from app.runtime.agent.mcp_connectors import config_digest as d; prin
 
 </details>
 
-## 能证明什么 / 不能证明什么
-
-**机器验证（本课已实跑）**：
-
-- `tests/test_agent_mcp_connector.py` 整文件 `10 passed`；判定矩阵、注册默认禁用、模型身份不采纳、撤销终态、用户隔离、启动配置校验都用断言覆盖。
-- 三组 `config_digest` 值在清偿依赖的解释器上逐字符复现：换工具顺序不变，加启动命令/cwd 改变。
-- 契约文件 `contracts/agent-mcp-connector-v1.json` 的 `error_codes` 与源码返回的 reason 字符串能对上号。
-
-**源码规则推算**：字段正则与上限来自 `_validate()`/`_validate_launch()` 常量，测试覆盖四类非法启动配置但未穷举边界；`manage` 越过门槛只在矩阵里测过一次；"指纹不含 binary 内容哈希"是 ADR 0022 的明示边界——审核者要自己固定版本或路径。
-
-**明确未验证**：这一层不连接 MCP server、不发网络、不加载第三方代码，证明不了外部 server 行为；真实 `initialize`/`tools/call` 只到第 50 课的仓库内 fixture，真实第三方 server 的版本协商与鉴权未验。"scope 来自可信上下文"只在 pytest 测试客户端验证（`test_agent_mcp_execution.py::test_gateway_scopes_come_from_the_run_token`），不是真实 HTTP 服务或真人会话。真实供应商、真人任务、真实安装与用户试学未做；签名与自动更新按用户决定不做。
-
 ## 下一步
 
 下一课 [50 容器内的 MCP 工具调用](50-容器内的MCP工具调用.md) 讲审核过的 connector 怎样在 AppContainer 里以 stdio JSON-RPC 真实执行：initialize + tools/call、单帧上限、错误码判定，以及为什么每次调用都起一个容器进程。

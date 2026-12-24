@@ -93,10 +93,8 @@ python -m pytest tests/test_agent_model_conformance.py -q
 | --- | --- |
 | 学习流程、跑通链路 | Demo 足够，可复现 |
 | 调试协议、失败处理 | 一致性服务器 |
-| 评估真实回答质量 | 需要真实供应商账号 + 真人评估 |
 | 本项目教程 | **只用 Demo + 一致性服务器** |
 
-教程按最后一行执行。所有涉及真实模型质量的说法都标"未验证"。
 
 <details>
 <summary>一张图（三层验证各管什么）</summary>
@@ -114,7 +112,6 @@ flowchart TB
     V3 --> U["未验证（需真实账号+真人）"]
 ```
 
-**文字版**：教程做前两层机器验证，第三层真实模型质量明确未验证——这是诚实的边界划分。
 
 </details>
 
@@ -127,14 +124,6 @@ flowchart TB
 | 正常 | 有 usage 字段 | 基线 |
 | `no_usage` | 缺 usage | 客户端不崩、有降级 |
 | `server_error` | 返回 5xx | 正确报错/重试 |
-
-## 能证明什么 / 不能证明什么
-
-| 档位 | 本课能给出的东西 | 依据 |
-| --- | --- | --- |
-| 本机验证 | 一致性测试可跑、失败模式被处理 | `test_agent_model_conformance.py` |
-| 源码事实 | 三 Provider、fallback 记录、注入模式 | `provider.py`、conformance server |
-| 未验证 | 真实供应商质量、限流、计费 | **未验证**，需真实账号 |
 
 ## 本篇产物 → 被谁用
 

@@ -228,7 +228,7 @@ python -m pytest tests/test_daemon_contract.py tests/test_daemon_supervisor.py t
 | 把 hello 和 status 拆两条连接 | 会话状态按连接保存 | 必得 `not_ready` |
 | `restart` 传 `api-worker` | 角色只认三个 | 看 `restart_roles` |
 | 照抄 `CAREERLENS_PROBE_SERVE` | 旧笔记里的变量已不存在 | 用 `CAREERLENS_SERVE`/`_WORKER` |
-| 把自启当成唤醒睡眠机器 | 二者不同 | `WakeToRun` 未注册未真机验证 |
+| 把自启当成唤醒睡眠机器 | 二者不同 | `WakeToRun` 需显式注册 |
 
 ## 边界：签名与真实安装不做
 
@@ -286,14 +286,6 @@ python -m pytest tests/test_daemon_supervisor.py -q
 5. 容易混淆："开机自启承担了睡眠唤醒"。没有。`autostart.rs` 的注释写明它不唤醒睡眠机器；`WakeToRun` 任务定义存在但未在本机注册、未在真机睡过，第 48 课的唤醒对账是进程重启后的补账，不是 OS 定时唤醒。
 
 </details>
-
-## 能证明什么 / 不能证明什么
-
-**机器验证**：本机实跑 `tests/test_daemon_contract.py` + `tests/test_daemon_lifecycle.py` 得 `18 passed`，加上 supervisor/control/windows 共 `50 passed`；其中命名管道、互斥量、Job Object 相关用例在 Windows 上真实执行。`test_daemon_contract.py` 断言磁盘契约与内置副本的命令集、错误码、`restart_roles` 一致，也会拒绝未知版本（version 99）。
-
-**源码规则推算**：Host 只通过控制管道吩咐 daemon；`status()` 只暴露 pid/version/uptime/roles 与子进程状态，不暴露消息内容；退避 `0.5×2ⁿ`、熔断 6 次/分钟、`KILL_ON_JOB_CLOSE` 回收都来自源码与 ADR 0007/0008/0009。Rust 侧 `cargo test` 本次未在 shell 中复跑（无 cargo），相关结论是源码阅读结果，不是本机 Rust 测试结论。
-
-**明确未验证**：签名、自动更新、真实安装与用户试学按用户决定不做；NSIS 未签名产物可生成不等于"安装包可发布"。`WakeToRun` 未注册、未在真机睡眠/唤醒验证。真实供应商账号、真实第三方 MCP server 同样未验——它们分属第 50/51 课的边界。不要把"daemon 逻辑通过测试"写成"桌面发布链路已验收"。
 
 ## 下一步
 

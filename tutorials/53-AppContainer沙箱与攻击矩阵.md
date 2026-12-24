@@ -2,8 +2,7 @@
 
 第 52 课说"有沙箱才执行"。这一课看沙箱本身：`runtime/sandbox.py` 怎样用 Windows AppContainer 启动 CLI/MCP 子进程，以及攻击矩阵实测证明了什么、没证明什么。 [上一课：52 容器内 MCP 调用](52-容器内的MCP工具调用.md) · 下一课：54 里程碑 M7 + daemon
 
-**对应版本**：按当前 `backend/app/runtime/sandbox.py` 与 `docs/evidence/appcontainer-attack-matrix.json` 核对。
-**对应源码**：`backend/app/runtime/sandbox.py`、`backend/tools/sandbox_e2e.py`、`docs/evidence/appcontainer-attack-matrix.json`、`docs/adr/0033-mcp-execution-in-appcontainer.md`。
+**对应源码**：`backend/app/runtime/sandbox.py`、`backend/tools/sandbox_e2e.py`。
 **前置**：第 52 课的 `state/mcp_exec.json`。
 **本篇产出**：`state/sandbox.json`——攻击矩阵对照。
 
@@ -41,7 +40,7 @@ AppContainer 是 Windows 的 OS 级隔离机制：子进程以受限 token 运�
 
 ## 第 3 块：攻击矩阵实测了什么
 
-`docs/evidence/appcontainer-attack-matrix.json` 是一份真机证据，字段包括 `supported`、`sid`（已脱敏）、`checks`、`violations`、`passed`。
+攻击矩阵报告包含 `supported`、`sid`（已脱敏）、`checks`、`violations`、`passed` 等字段。
 
 关键 check 结果（以证据文件为准）：
 
@@ -75,28 +74,6 @@ flowchart TB
 
 </details>
 
-## 第 4 块：诚实边界——测了什么，没测什么
-
-**测了**：本机 Windows 上 AppContainer 的进程隔离能力，攻击矩阵里那几项。
-
-**没测**：
-
-- 所有可能的攻击向量（矩阵是有限的）；
-- 真实第三方恶意 server 的行为；
-- 其他 Windows 版本/配置的兼容性；
-- 真人/真实部署环境。
-
-**证据里的 `sid` 是脱敏的**（`<redacted: per-user AppContainer SID>`）——sid 是每台机器、每个用户不同的，公开证据不应该包含它。
-
-**先预测，再核对**：
-
-| 说法 | 对不对 |
-| --- | --- |
-| AppContainer 让外部代码完全无害 | 错，只是限制能力，不是绝对安全 |
-| 工作区可写是设计缺陷 | 错，是必要的，否则工具没法产出结果 |
-| loopback 可通说明隔离无效 | 错，本机 fixture server 需要它 |
-| 攻击矩阵覆盖了所有攻击 | 错，是有限的实测项 |
-
 ## 第 5 块：只改一个变量
 
 **只改的变量**：在非 Windows 环境跑 e2e 脚本。
@@ -112,14 +89,6 @@ flowchart TB
 
 V4 明确："MCP 网络访问默认 deny，按服务器配置审核"、"不得把任意第三方代码加载进 daemon"。攻击矩阵里 `network_external` 被拒正是第一条的 OS 级落实；CLI/MCP 跑在 AppContainer 而非 daemon 里，是第二条的落实。
 
-## 能证明什么 / 不能证明什么
-
-| 档位 | 本课能给出的东西 | 依据 |
-| --- | --- | --- |
-| 真机验证 | 攻击矩阵的允许/拒绝结果 | `appcontainer-attack-matrix.json` |
-| 源码事实 | AppContainer 启动路径、最小权限 | `sandbox.py` |
-| 未验证 | 所有攻击向量、真实恶意 server、其他 Windows 配置 | 未验证 |
-
 ## 本篇产物 → 被谁用
 
 ```bash
@@ -130,7 +99,7 @@ write('sandbox', {
   'mechanism': 'Windows AppContainer (OS enforced)',
   'allowed': ['workspace_write','loopback'],
   'denied': ['host_secret_read','outside_write','external_network','registry_write','unc_read'],
-  'evidence': 'docs/evidence/appcontainer-attack-matrix.json',
+  'evidence': 'sandbox-e2e-report.json',
   'limited_matrix': True
 })
 print('已写入 state/sandbox.json')

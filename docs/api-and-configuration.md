@@ -251,8 +251,7 @@ $env:AGENT_SANDBOX_RUNTIME = "$env:LOCALAPPDATA\CareerLens\agent-runtime"
 2. 用返回的 connector ID 调用 `POST /api/v1/agent/mcp/connectors/{id}/state`，把 `state` 设为 `enabled`。用 `/admit` 可先核对 `namespace.tool` 和配置指纹。
 3. 配置支持工具调用的 Agent 模型。在同用户、同工作区打开一个普通会话，按所选工具的文档说明参数。模型网关会提供最多 20 项已启用的只读工具并转发调用。角色会话继续使用已冻结的工具清单。
 
-在 API 进程的环境中可设置 `AGENT_MCP_TIMEOUT_SECONDS`，默认 30 秒，握手与调用共用。`tool_timeout` 表示预算耗尽，`tool_protocol_error` 表示 stdio 协议不匹配，`sandbox_unavailable` 表示执行环境不可用。结果以文本按大小截断。可在 `backend/` 用 `python tools/mcp_sandbox_e2e.py --confirm` 复跑项目样例。 [ADR 0033](adr/0033-mcp-execution-in-appcontainer.md)
-
+在 API 进程的环境中可设置 `AGENT_MCP_TIMEOUT_SECONDS`，默认 30 秒，握手与调用共用。`tool_timeout` 表示预算耗尽，`tool_protocol_error` 表示 stdio 协议不匹配，`sandbox_unavailable` 表示执行环境不可用。结果以文本按大小截断。可在 `backend/` 用 `python tools/mcp_sandbox_e2e.py --confirm` 复跑项目样例。
 ### MCP 服务的令牌与工具
 
 开发环境的 `stdio` 固定在 `MCP_STDIO_USER_ID`，适合独立演示库。可信本地客户端也可以通过进程环境注入 `MCP_STDIO_TOKEN`，主体与权限由这枚 MCP 令牌决定。生产选择鉴权后的 `streamable-http`。
