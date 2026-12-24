@@ -2,9 +2,8 @@
 
 ## 未发布
 
-- 对齐 CareerLens Warm Obsidian 全深色视觉（PR #62）：`tokens.css` 切换为暖墨黑（`#0B0A08`）+ 暖纸白文字（`#F2ECDFE`）+ Ember 橙（`#FF6A3D`）+ 青柠证据色（`#C9F27A`）；`base.css`、工作台样式表、共享模块、外壳（深色顶栏/侧栏/Logo/图标）、组件原语、公开页与工作台页统一到同一设计系统；修复落地页 Hero 底部浅色渐变带、工作台吸顶导航浅色底、深色区嵌套卡片文字与品牌激活态对比度；README 展示图与 `app/icon.svg` 同步为深色品牌。23 路由 × 6 宽度（320–1920）自动化审计：横向溢出 0、控件重叠 0、真实低对比 0（仅渐变文字 `color: transparent` 误报）。
-- 同步 CareerLens 可移植后端改进（PR #62）：`app/retrieval/hybrid.py` 新增 `STRATEGIES` 与 `strategies` 消融参数及校验（与 CareerLens W05 对齐），新增端到端回归；`runtime/sandbox.py` 注释路径清理。CareerLens 其余近期后端修复（需求审查预算抖动、课程产物加载、岗位/目标级计划）属于 CareerLens 专属业务模块，LifeLens 无对应代码，未强行移植。
-- 验证：后端 970 通过 / 13 跳过，Ruff 全绿，Alembic 单 head `r1a1b2c3d4e5`；前端 tsc / eslint / 22 单测 / 生产与桌面构建通过；Playwright 个人工作台 15/15、传统工作台 8/8。
+- 无关问题意图与范围边界（PR #65）：`app/graph/career.py` 的 `ReadOnlyIntent` 新增 `unrelated`，规则与结构化意图分类共同识别明显越界提问并路由到 `unrelated_guidance`（`scope_guard`）；明确说明不在 LifeLens 服务范围、不检索个人证据、不臆造通用/医疗/投资/法律答案；回答提示词增加纵深防御；记忆更新线索仍优先于越界线索。新增 3 项回归测试。后端 `973 passed / 13 skipped`，Ruff 全绿。
+- 项目级 WorkBuddy skills（本地 `.workbuddy/skills/`，不入库）：`lifelens-agent-orchestration`（主/子 Agent、资源与意图边界）、`lifelens-ui-audit`（Warm Obsidian 审计 + 可复用脚本）、`lifelens-delivery-gate`（门禁与 GitHub 同步 + 代理安全推送脚本）。
 
 ## 0.1.0
 - v0.1.0 已正式发版（2026-12-22，负责人授权）：轻量标签 `v0.1.0` 指向主线 `68297debf8f715dc5bfe788ea20de79d28c5402c`（树 `bdff26a374b9ec00d3354ce55b0ead06fc204dcb`），公开 Release `https://github.com/wenmo-yu/LifeLens/releases/tag/v0.1.0`（非草稿、非预发布）；`milestone-0.1.0-source` 仍指向 `48f138f0`。本机 `qwen2.5:3b` 真实评测 240 条：结构 100%、precision 0.9048、recall 0.5938、越权 2，未达 L2 门禁、L2/L3 保持锁定。README 重写为开源项目门面并设 GitHub about/topics/homepage（PR #52），发布说明补入发版与 3b 结果（PR #53）。安装包资产因 CI 工件下载超时未附 Release，安装段仍 partial。
