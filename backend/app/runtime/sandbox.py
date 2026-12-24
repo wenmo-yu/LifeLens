@@ -13,9 +13,8 @@ with no capabilities:
 Scope: this is the *execution* boundary. Admission policy (which tools may run)
 lives in ``mcp_connectors``; approval/idempotency lives in ``tool_ledger``.
 
-Only one-shot execution is implemented (blocking, output to temp files). The
-scheduler's persistent JSONL CLI needs pipe inheritance and is not wired here
-yet; see ``docs/adr/0029-appcontainer-sandbox.md`` for the exact gap.
+Only one-shot execution is implemented (blocking, output to temp files); the
+scheduler's persistent JSONL CLI requires pipe inheritance and is not wired here.
 """
 
 from __future__ import annotations

@@ -140,7 +140,9 @@ def main() -> None:
     parser.add_argument("--batch", type=int, default=10_000)
     parser.add_argument("--db-messages", type=int, default=10_000)
     parser.add_argument("--samples", type=int, default=30)
-    parser.add_argument("--output", type=Path, default=Path("docs/evidence/q08-performance.json"))
+    parser.add_argument(
+        "--output", type=Path, default=Path("backend/.artifacts/q08-performance.json")
+    )
     args = parser.parse_args()
     if args.batch < 1 or args.messages < args.batch or args.db_messages < 20:
         raise SystemExit("参数无效：messages >= batch >= 1 且 db-messages >= 20")
