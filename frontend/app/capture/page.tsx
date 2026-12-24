@@ -112,7 +112,7 @@ function CaptureForm() {
               </div>
             </form>
             {saved && (
-              <p role="status" className="mt-4 rounded-xl border border-[#b9dccf] bg-[#c9f27a]/12 px-3.5 py-2.5 text-[12.5px] font-medium text-[#c9f27a]">
+              <p role="status" className="mt-4 rounded-xl border border-[#c9f27a]/30 bg-[#c9f27a]/12 px-3.5 py-2.5 text-[12.5px] font-medium text-[#c9f27a]">
                 已保存为个人记录。可在{" "}
                 <Link href="/records" className="font-semibold underline underline-offset-2">记录时间线</Link> 查看。
               </p>
