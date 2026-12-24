@@ -82,7 +82,7 @@ async def download_markdown(
         content=report.markdown,
         media_type="text/markdown; charset=utf-8",
         headers={
-            "Content-Disposition": f'attachment; filename="careerlens-report-v{report.version}.md"'
+            "Content-Disposition": f'attachment; filename="LifeLens-report-v{report.version}.md"'
         },
     )
 
