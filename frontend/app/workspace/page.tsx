@@ -24,6 +24,15 @@ import { useWorkspace } from "@/lib/use-workspace";
 import { setLocalWorkspaceUser, useLocalWorkspaceUser } from "@/lib/local-workspace";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 
+const INTENT_LABELS: Record<string, string> = {
+  evidence_explanation: "证据解释",
+  skill_gap: "能力缺口",
+  career_direction: "职业方向",
+  profile_question: "画像问答",
+  memory_update: "画像纠正",
+  unrelated: "范围外提问",
+};
+
 export default function Home() {
   const demoUser = useLocalWorkspaceUser();
   const [session, setSession] = useState<WorkspaceSession | null>(null);
@@ -610,7 +619,7 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
             {chat ? <>
               {chat.messages.map((message, index) => (
                 <div key={`${message.created_at ?? "msg"}-${index}`} className={`bubble ${message.role === "user" ? "user" : "agent"}`}>
-                  {message.role === "assistant" && <small>CAREERLENS · {message.intent ?? chat.intent}</small>}
+                  {message.role === "assistant" && <small>LIFELENS · {INTENT_LABELS[message.intent ?? chat.intent] ?? (message.intent ?? chat.intent)}</small>}
                   <p>{message.content}</p>
                   {message.role === "assistant" && index === chat.messages.length - 1 && <div className="retrieval-badges"><span>{chat.model.provider} / {chat.model.model}</span><span>{chat.retrieval.backend}</span><span>{chat.retrieval.fusion}</span><span>{chat.retrieval.reranker}</span>{chat.model.fallback && <span className="fallback">model fallback</span>}{chat.retrieval.fallback && <span className="fallback">retrieval fallback</span>}</div>}
                 </div>

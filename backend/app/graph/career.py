@@ -43,9 +43,24 @@ class ReadOnlyIntent(BaseModel):
 
 UNRELATED_CUES = (
     "天气", "气温", "下雨", "菜谱", "怎么做饭", "讲个笑话", "写一首诗", "写首诗",
-    "彩票", "股票推荐", "买哪只", "球赛", "比分", "世界杯", "看医生", "吃药",
+    "彩票", "股票", "基金推荐", "买哪只", "球赛", "比分", "世界杯", "看医生", "吃药",
     "weather", "forecast", "recipe", "tell a joke", "write a poem", "lottery",
 )
+# A cue word alone must not shadow a real career question. Messages that talk
+# about the user's own evidence, projects, skills or career stay in scope even
+# when they mention a domain word such as "天气" or "股票".
+PROFILE_CONTEXT_CUES = (
+    "证据", "经历", "项目", "作品", "简历", "岗位", "职业", "画像", "技能", "能力",
+    "学习", "缺口", "实习", "面试", "求职", "转行", "规划", "我做过", "我的",
+    "evidence", "project", "resume", "career", "skill", "job", "profile", "github",
+)
+
+
+def _is_unrelated_cue(text: str) -> bool:
+    return (
+        any(word in text for word in UNRELATED_CUES)
+        and not any(word in text for word in PROFILE_CONTEXT_CUES)
+    )
 
 
 def _rule_intent(message: str) -> str:
@@ -53,7 +68,7 @@ def _rule_intent(message: str) -> str:
     memory_cues = ("不再考虑", "更希望", "修改偏好", "更新画像", "记住", "remember that")
     if any(word in text for word in memory_cues):
         return "memory_update"
-    if any(word in text for word in UNRELATED_CUES):
+    if _is_unrelated_cue(text):
         return "unrelated"
     if any(word in text for word in ("为什么", "证据", "依据", "why", "evidence")):
         return "evidence_explanation"
@@ -335,6 +350,7 @@ builder.add_conditional_edges("retrieve_evidence", route_answer)
 builder.add_edge("compose_answer", END)
 builder.add_edge("compose_gap_answer", END)
 builder.add_edge("memory_guidance", END)
+builder.add_edge("unrelated_guidance", END)
 builder.add_edge("clarify", END)
 
 

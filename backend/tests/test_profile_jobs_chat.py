@@ -242,7 +242,8 @@ async def test_structured_router_classifies_unrelated(monkeypatch):
             return {"intent": "unrelated", "search_query": ""}
 
     monkeypatch.setattr("app.graph.career.get_llm_provider", lambda _: RouterModel())
-    predicted = await understand_intent({"message": "帮我推荐两只股票"})
+    # No rule cue here, so only the structured router can flag it as unrelated.
+    predicted = await understand_intent({"message": "法国的首都是哪里？"})
     assert predicted["intent"] == "unrelated"
     assert predicted["intent_method"] == "structured_model"
 
@@ -252,3 +253,12 @@ async def test_memory_update_cue_still_wins_over_unrelated_cue(client):
 
     assert _rule_intent("记住：如果下雨我不想讨论天气") == "memory_update"
     assert _rule_intent("为什么认为我会 LangGraph？") == "evidence_explanation"
+
+def test_unrelated_rule_does_not_shadow_career_questions_with_domain_words():
+    from app.graph.career import _rule_intent
+
+    assert _rule_intent("今天上海天气怎么样？") == "unrelated"
+    assert _rule_intent("推荐两只股票吧") == "unrelated"
+    assert _rule_intent("我做过一个天气小程序，有哪些项目证据？") == "evidence_explanation"
+    assert _rule_intent("我想学习股票推荐算法，应该补什么缺口？") == "skill_gap"
+    assert _rule_intent("我的简历里有写天气数据的项目，适合什么岗位？") == "career_direction"
