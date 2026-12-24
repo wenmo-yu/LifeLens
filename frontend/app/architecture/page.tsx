@@ -70,7 +70,7 @@ export default function ArchitecturePage() {
             <h1 className="mt-5 text-[42px] leading-[1.06] font-extrabold tracking-[-0.045em] sm:text-[52px]">
               一个清晰的系统，
               <br />
-              <span className="bg-gradient-to-r from-[#a7e9d4] via-[#f6efe2] to-[#ffb28a] bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-[#c9f27a] via-[#f2ecdf] to-[#ff835f] bg-clip-text text-transparent">
                 胜过一个黑箱。
               </span>
             </h1>

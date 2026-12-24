@@ -111,7 +111,7 @@ export default function DemoPage() {
             <h1 className="mt-5 text-[42px] leading-[1.06] font-extrabold tracking-[-0.045em] sm:text-[52px]">
               先看一个人
               <br />
-              <span className="bg-gradient-to-r from-[#ffc39e] via-[#f08b5b] to-[#e9c58f] bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-[#ff835f] via-[#f2ecdf] to-[#c9f27a] bg-clip-text text-transparent">
                 如何成长。
               </span>
             </h1>
