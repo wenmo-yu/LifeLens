@@ -123,7 +123,7 @@ export function ProductMockup() {
                             className={
                               task.done
                                 ? "truncate text-[10.5px] font-medium text-[#a59b88] line-through"
-                                : "truncate text-[10.5px] font-semibold text-[#2b251c]"
+                                : "truncate text-[10.5px] font-semibold text-[#f2ecdf]"
                             }
                           >
                             {task.title}

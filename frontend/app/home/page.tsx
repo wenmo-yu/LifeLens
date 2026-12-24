@@ -585,7 +585,7 @@ function QuickRecord({ today }: { today: string }) {
           <InlineAlert className="mt-3">{error}</InlineAlert>
         )}
         {saved && (
-          <p role="status" className="mt-3 rounded-xl border border-[#b9dccf] bg-[#c9f27a]/12 px-3.5 py-2.5 text-[12.5px] font-medium text-[#c9f27a]">
+          <p role="status" className="mt-3 rounded-xl border border-[#c9f27a]/30 bg-[#c9f27a]/12 px-3.5 py-2.5 text-[12.5px] font-medium text-[#c9f27a]">
             记录已保存。{" "}
             <Link href={`/records?record=${saved}`} className="font-semibold underline underline-offset-2">
               查看原记录
