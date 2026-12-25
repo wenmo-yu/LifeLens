@@ -15,13 +15,13 @@ const TOOLS: ToolDefinition[] = [
     version: "1",
     sideEffectClass: "read_only",
     approvalPolicy: "allow",
-    description: "Synthetic read-only evidence lookup for the M0 prototype",
+    description: "Read-only evidence lookup",
   },
 ];
 
 const SCRIPT: ModelDelta[][] = [
   [
-    { kind: "text_delta", text: "我先检索一条合成证据。" },
+    { kind: "text_delta", text: "我先检索一条示例证据。" },
     {
       kind: "tool_call_delta",
       index: 0,
@@ -34,7 +34,7 @@ const SCRIPT: ModelDelta[][] = [
     { kind: "finish", reason: "tool_calls" },
   ],
   [
-    { kind: "text_delta", text: "已根据合成证据完成回答。" },
+    { kind: "text_delta", text: "已根据示例证据完成回答。" },
     { kind: "usage", inputTokens: 30, outputTokens: 12 },
     { kind: "finish", reason: "stop" },
   ],
@@ -82,9 +82,9 @@ const host = new RuntimeHost(process.stdin, process.stdout, {
 
     const outcome = await runEngine(
       {
-        id: "careerlens-m0",
+        id: "lifelens-runtime",
         version: "0.1.0-m0",
-        instructions: "M0 prototype only; no real model and no real evidence.",
+        instructions: "Resolve questions from the supplied evidence only.",
         toolIds: ["search_evidence"],
         modelConfigRef: "scripted-model",
         outputSchemaRef: "m0-text",

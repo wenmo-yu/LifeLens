@@ -1,2 +1,2 @@
-"""CareerLens backend package."""
+"""LifeLens backend package."""
 

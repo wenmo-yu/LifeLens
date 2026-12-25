@@ -46,7 +46,7 @@ DENY_PARTS = {".git", "node_modules", "__pycache__", ".venv", ".cache"}
 
 
 def github_url(rel_path: str, sha: str) -> str:
-    return f"https://github.com/wenmo-yu/careerlens/blob/{sha}/{rel_path}"
+    return f"https://github.com/wenmo-yu/LifeLens/blob/{sha}/{rel_path}"
 
 
 def sha_or_head(explicit: str | None) -> str:

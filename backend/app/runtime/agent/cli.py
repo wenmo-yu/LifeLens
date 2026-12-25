@@ -632,7 +632,7 @@ async def serve(*, warm: bool) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CareerLens agent CLI")
+    parser = argparse.ArgumentParser(description="LifeLens agent CLI")
     parser.add_argument("--warm", action="store_true", help="start empty and wait for bind")
     args = parser.parse_args()
     # Runtime JSONL is UTF-8 even when redirected Windows pipes use a local code page.

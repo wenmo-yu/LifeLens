@@ -171,7 +171,7 @@ if forbidden in args:
 跑法：在 `backend/` 下执行：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 ./.venv/Scripts/python.exe -m pytest tests/test_agent_store.py::test_submit_acks_and_commits_are_separate tests/test_agent_store.py::test_stale_claim_and_wrong_generation_are_rejected tests/test_agent_cli.py -q
 ```
 
@@ -208,7 +208,7 @@ macOS/Linux 把 `./.venv/Scripts/python.exe` 换成 `./.venv/bin/python`。
 上一节跑的是"正常三段 + 旧代拒绝"。这一节只改 `runtime_generation` 一个变量，看结算边界怎样挡住旧代 CLI。固定输入是同一条 Run、同一个 claim、同一段 `final answer`，只把传给 `append_event` 的代次从"ACK 时的代次"改成"代次 + 1"。
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 ./.venv/Scripts/python.exe -m pytest tests/test_agent_store.py::test_stale_claim_and_wrong_generation_are_rejected -q
 ```
 

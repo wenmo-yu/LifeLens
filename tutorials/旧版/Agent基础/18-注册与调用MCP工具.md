@@ -1,12 +1,12 @@
 # 18 · 用 @mcp.tool 注册工具，再用 @tool 调同一条证据
 
-这一关补 CareerLens 真实的 `get_evidence`。你会用 MCP 客户端发现它、给它送参数，再从 SQLite 读回一条原文。最后写一个 LangChain 的 `@tool` 适配器，调用同一个真实工具。练习只用合成数据，在本机进程中执行。 [准备练习副本](14-Agent工作流.md)
+这一关补 LifeLens 真实的 `get_evidence`。你会用 MCP 客户端发现它、给它送参数，再从 SQLite 读回一条原文。最后写一个 LangChain 的 `@tool` 适配器，调用同一个真实工具。练习只用合成数据，在本机进程中执行。 [准备练习副本](14-Agent工作流.md)
 
 阅读约 22–26 分钟，动手约 25 分钟。学完你能说清 MCP 的 Host/Client/Server 分工、工具/资源/提示词三种能力、`list_tools` 与 `call_tool` 的区别，以及为什么同一条读取要包两层装饰器。
 
 ## 先把这一关放在整条链里看
 
-前面几关，聊天图和检索函数都在 CareerLens 后端内部，节点拿着这次请求的数据库会话，直接执行 `search_knowledge(...)`。但如果**另一个应用**也想读 CareerLens 的证据，它没法直接调 Python 函数——它需要先知道：有哪些工具、每个工具叫什么、参数怎么填、失败会收到什么。
+前面几关，聊天图和检索函数都在 LifeLens 后端内部，节点拿着这次请求的数据库会话，直接执行 `search_knowledge(...)`。但如果**另一个应用**也想读 LifeLens 的证据，它没法直接调 Python 函数——它需要先知道：有哪些工具、每个工具叫什么、参数怎么填、失败会收到什么。
 
 MCP 就是为这种「跨应用调用工具」约定的协议。这一关把 `get_evidence` 做成对外可用的工具，再用一个真正的客户端走一遍发现→调用→读原文，最后用 LangChain 的 `@tool` 把它包装成模型也能提议调用的形式。
 
@@ -26,7 +26,7 @@ flowchart LR
 
 ## 第 1 块：MCP 为什么出现在这里
 
-**MCP** 的全称是 **Model Context Protocol（模型上下文协议）**，它为应用之间连接工具约定统一的消息和操作。原文仍由 CareerLens 查询——MCP 不改变数据在哪，只改变「别人怎么调用它」。 [MCP 架构](https://modelcontextprotocol.io/docs/learn/architecture) · [图内检索](../../../backend/app/graph/career.py#L96-L127)
+**MCP** 的全称是 **Model Context Protocol（模型上下文协议）**，它为应用之间连接工具约定统一的消息和操作。原文仍由 LifeLens 查询——MCP 不改变数据在哪，只改变「别人怎么调用它」。 [MCP 架构](https://modelcontextprotocol.io/docs/learn/architecture) · [图内检索](../../../backend/app/graph/career.py#L96-L127)
 
 | 角色 | 在读取证据时做什么 | 本课由谁扮演 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ flowchart LR
 | Client（客户端） | 维持与服务的会话，发出发现工具、调用工具的请求 | `lab/mcp_tool_check.py` 里创建的 `Client` |
 | Server（服务端） | 公布能力、接收调用并执行逻辑 | `backend/app/mcp/server.py` 的 `build_mcp_server` 和 `mcp` |
 
-三个角色是**调用关系**，不是三个进程。本课用 `Client(server.mcp)` 在同一个进程里连真实服务对象，方便教学。真实部署时它们常常分开：客户端通过 stdio（子进程的标准输入输出）或 Streamable HTTP（HTTP 地址）连到服务端。 [CareerLens 的传输入口](../../../backend/app/mcp/server.py#L455-L481) · [后续接入课](../接入与边界/38-MCP服务与ACP对照.md)
+三个角色是**调用关系**，不是三个进程。本课用 `Client(server.mcp)` 在同一个进程里连真实服务对象，方便教学。真实部署时它们常常分开：客户端通过 stdio（子进程的标准输入输出）或 Streamable HTTP（HTTP 地址）连到服务端。 [LifeLens 的传输入口](../../../backend/app/mcp/server.py#L455-L481) · [后续接入课](../接入与边界/38-MCP服务与ACP对照.md)
 
 ### 工具、资源、提示词：三种能力
 
@@ -210,14 +210,14 @@ async with Client(server.mcp) as client:
 ```python
 def build_evidence_tool(client, user_id):
     @tool
-    async def read_careerlens_evidence(evidence_id: str) -> str:
-        """Read the original text of a CareerLens Evidence record by ID."""
+    async def read_lifelens_evidence(evidence_id: str) -> str:
+        """Read the original text of a LifeLens Evidence record by ID."""
         result = await client.call_tool(
             "get_evidence", {"user_id": user_id, "evidence_id": evidence_id}
         )
         return unpack(result)["content"]
 
-    return read_careerlens_evidence
+    return read_lifelens_evidence
 ```
 
 </details>
@@ -230,7 +230,7 @@ assert set(adapter.args) == {"evidence_id"}
 assert await adapter.ainvoke({"evidence_id": item.id}) == CONTENT
 ```
 
-现在可以解释三处名字。`get_evidence` 是 CareerLens 的服务端工具名，`read_careerlens_evidence` 是此处适配器的名字，`ainvoke` 和 `call_tool` 分别执行这两个层次。在会让模型选择工具的应用中，程序也可以把工具说明和参数格式交给模型，收到调用建议后再执行。本课直接指定要执行的工具，因此每次能复跑相同结果。
+现在可以解释三处名字。`get_evidence` 是 LifeLens 的服务端工具名，`read_lifelens_evidence` 是此处适配器的名字，`ainvoke` 和 `call_tool` 分别执行这两个层次。在会让模型选择工具的应用中，程序也可以把工具说明和参数格式交给模型，收到调用建议后再执行。本课直接指定要执行的工具，因此每次能复跑相同结果。
 
 ## 第 6 块：验收工具真的跑到了数据库
 

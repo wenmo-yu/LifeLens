@@ -1,13 +1,13 @@
-# CareerLens 界面展示
+# LifeLens 界面展示
 
-这些页面使用虚构经历和岗位演示 CareerLens。工作台使用确定性 Demo 模型。 [返回 GitHub 项目首页](https://github.com/wenmo-yu/careerlens)
+这些页面使用示例经历和岗位演示 LifeLens。工作台使用确定性 Demo 模型。 [返回 GitHub 项目首页](https://github.com/wenmo-yu/LifeLens)
 
 ## 页面导航
 
 | 页面 | 设计重点 | 本地地址 |
 | --- | --- | --- |
 | 产品首页 | 项目定位、能力亮点、端到端流程 | `http://localhost:3000/` |
-| 虚构案例 | 沿一份自述和 JD 理解完整链路 | `http://localhost:3000/demo` |
+| 案例体验 | 沿一份自述和 JD 理解完整链路 | `http://localhost:3000/demo` |
 | 系统设计 | 分层、证据生命周期、Agent 与安全边界 | `http://localhost:3000/architecture` |
 | 快速开始 | 启动命令、服务入口和模型模式 | `http://localhost:3000/start` |
 | 工作台 · 导入与画像 | 文本/文件导入、Evidence、画像与能力证据卡 | `http://localhost:3000/workspace#profile` |
@@ -21,15 +21,15 @@
 
 ## 1. 产品首页
 
-首页用证据驱动的职业判断作为主线。标题下方内嵌工作台真实渲染截图，数据明确标注为虚构示例；它不是已登录用户的资料，完整交互看下一节。
+首页用证据驱动的职业判断作为主线。标题下方内嵌工作台真实渲染截图，示例数据与个人工作区隔离，完整交互看下一节。
 
-![CareerLens 产品首页](assets/overview.jpg)
+![LifeLens 产品首页](assets/overview.jpg)
 
-## 2. 虚构案例体验
+## 2. 案例体验
 
-案例页是帮助理解流程的静态内容。第一张截图只展示上半部的案例入口与两份虚构输入（自述 + 目标 JD）；逐项要求和缺口见第二张局部图。完整操作请进入工作台。
+案例页是帮助理解流程的静态内容。第一张截图只展示上半部的案例入口与两份示例输入（自述 + 目标 JD）；逐项要求和缺口见第二张局部图。完整操作请进入工作台。
 
-![案例页上半部：入口与两份虚构输入](assets/demo.jpg)
+![案例页上半部：入口与两份示例输入](assets/demo.jpg)
 
 ![案例页岗位要求表：Kubernetes 为 gap，其余多为 partial](assets/demo-requirements.jpg)
 
@@ -41,7 +41,7 @@
 
 ## 4. 快速开始与工作台
 
-快速开始页顶部给出 Docker 启动与验收命令，服务入口与三种生成模型模式在下半页。工作台保留真实业务接口，预填虚构内容，无需 API Key 即可走默认 Demo 模式。
+快速开始页顶部给出 Docker 启动与验收命令，服务入口与三种生成模型模式在下半页。工作台可直接体验完整业务流程，无需 API Key 即可走默认 Demo 模式。
 
 ![快速开始页顶部：Docker 启动与验收命令](assets/start.jpg)
 

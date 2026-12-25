@@ -1,4 +1,4 @@
-"""Use the real CareerLens MCP tool, first by name and then through @tool."""
+"""Use the real LifeLens MCP tool, first by name and then through @tool."""
 
 import json
 
@@ -25,14 +25,14 @@ def unpack(result):
 
 def build_evidence_tool(client, user_id):
     @tool
-    async def read_careerlens_evidence(evidence_id: str) -> str:
-        """Read the original text of a CareerLens Evidence record by ID."""
+    async def read_lifelens_evidence(evidence_id: str) -> str:
+        """Read the original text of a LifeLens Evidence record by ID."""
         result = await client.call_tool(
             "get_evidence", {"user_id": user_id, "evidence_id": evidence_id}
         )
         return unpack(result)["content"]
 
-    return read_careerlens_evidence
+    return read_lifelens_evidence
 
 
 async def test_call_registered_evidence_tool(monkeypatch):

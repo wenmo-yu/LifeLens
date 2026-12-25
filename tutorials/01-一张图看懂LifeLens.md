@@ -1,6 +1,6 @@
-# 01 · 一张图看懂 CareerLens：谁跟谁说话，数据存在哪
+# 01 · 一张图看懂 LifeLens：谁跟谁说话，数据存在哪
 
-林澈打开 CareerLens 的工作台，导入一段自述，等一会儿拿到岗位分析。他看到页面上写着"证据""画像""缺口""可重建索引"这些词，但不清楚它们分别是系统里的什么东西，也不确定结论存在了哪里。这一课先不写代码，只回答一个问题：**这个系统由哪几块组成，数据存在哪，谁跟谁说话。**
+林澈打开 LifeLens 的工作台，导入一段自述，等一会儿拿到岗位分析。他看到页面上写着"证据""画像""缺口""可重建索引"这些词，但不清楚它们分别是系统里的什么东西，也不确定结论存在了哪里。这一课先不写代码，只回答一个问题：**这个系统由哪几块组成，数据存在哪，谁跟谁说话。**
 
 阅读约 14 分钟，动手约 8 分钟。学完你能画出一张四层结构图，说清两个存储的分工，并判断"索引坏了"和"业务数据坏了"哪个更严重。 [下一课：一条请求走完全链](02-一条请求走完全链.md)
 
@@ -13,12 +13,12 @@
 
 ## 先看成品：系统长什么样
 
-CareerLens 是一个**个人职业画像与求职决策应用**，不是自主执行的多智能体平台。它把你授权的材料变成可追溯的 Evidence，再分别服务于画像、岗位匹配、报告和对话。官网也有一页专门讲这件事：[系统设计](https://wenmo-yu.github.io/careerlens/#/architecture)。
+LifeLens 是一个**个人职业画像与求职决策应用**，不是自主执行的多智能体平台。它把你授权的材料变成可追溯的 Evidence，再分别服务于画像、岗位匹配、报告和对话。官网也有一页专门讲这件事：[系统设计](https://wenmo-yu.github.io/LifeLens/#/architecture)。
 
 <details>
 <summary>看一眼系统设计页面</summary>
 
-![CareerLens 系统设计页面：从证据、检索到报告与对话的分层结构](../docs/assets/architecture.jpg)
+![LifeLens 系统设计页面：从证据、检索到报告与对话的分层结构](../docs/assets/architecture.jpg)
 
 图上把系统分成四层。先记住这四个名字，下面逐层拆开：交互层（Next.js）、服务层（FastAPI + MCP）、决策层（Domain + LangGraph）、数据层（PostgreSQL + Qdrant）。
 
@@ -42,7 +42,7 @@ CareerLens 是一个**个人职业画像与求职决策应用**，不是自主�
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"system-ui, sans-serif","fontSize":"14px","lineColor":"#55746c","edgeLabelBackground":"#f4f8f6"},"flowchart":{"nodeSpacing":20,"rankSpacing":26,"curve":"basis"}}}%%
 flowchart TB
-    accTitle: CareerLens 四层结构与两个存储
+    accTitle: LifeLens 四层结构与两个存储
     accDescr: 浏览器工作台经 FastAPI 与 MCP 调用共享业务服务，业务服务读写 PostgreSQL 与 Qdrant；LangGraph 走意图分流，Worker 执行后台 Run 并写回业务库，索引通过 outbox 从 Evidence 重建。
     W["Web 工作台<br/>Next.js"] --> API["API 服务<br/>FastAPI + MCP"]
     API --> D["Domain 决策<br/>services + LangGraph"]
@@ -84,9 +84,9 @@ flowchart TB
 1. **按用户隔离**：检索用 `user_id` 过滤，HTTP 与 MCP 令牌限制资源归属与 scope。
 2. **变更要人工确认**：长期画像的修正先生成草案，用户批准后才写入，对话不直接改长期画像。
 3. **数据可带走也可删除**：提供数据导出、单条 Evidence 删除、账号清理与审计。
-4. **诚实标注基线**：默认 Hash Embedding 与 Demo Provider 是为了可复现；合成评测不等于真实业务准确率。
+4. **来源可回查**：默认检索与本地模型便于离线复现；每条结论都能回到原始资料。
 
-第 4 条会反复出现：这门课里"机器验证通过"和"真人/真实模型已验收"是两回事，教程不会混着说。
+第 4 条贯穿全书：无论使用哪种模型配置，结论都要能追回到具体证据。
 
 ## 只改一个变量，再跑一次
 

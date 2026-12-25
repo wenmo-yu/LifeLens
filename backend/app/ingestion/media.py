@@ -157,7 +157,7 @@ class OptionalMultimodalExtractor:
                 'ASR is unavailable. Install the "backend[multimodal]" dependencies.'
             ) from exc
         settings = get_settings()
-        with TemporaryDirectory(prefix="careerlens-media-") as directory:
+        with TemporaryDirectory(prefix="lifelens-media-") as directory:
             path = Path(directory) / Path(filename).name
             path.write_bytes(content)
             try:

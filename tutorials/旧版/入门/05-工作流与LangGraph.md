@@ -8,11 +8,11 @@
 
 函数里的 `if` 已经能表达分支。流程拉长后，暂停等人、失败重试和跨请求续接还需要各自的状态。LangGraph 用一张图描述这些步骤。你定义状态、节点和边，运行时沿图执行。接入 checkpointer 后，图还可以保存并恢复执行状态。
 
-CareerLens 的对话图是绝佳标本：它不大（五个节点），却把「按意图分支」「检索后按结果再分支」「不偷偷写库」都放进图里。学完这章，你能读懂这张图，也能自己画一张。
+LifeLens 的对话图是绝佳标本：它不大（五个节点），却把「按意图分支」「检索后按结果再分支」「不偷偷写库」都放进图里。学完这章，你能读懂这张图，也能自己画一张。
 
 ## 一张地图：一张图由什么组成
 
-| 零件 | 官方定义 | 课堂里的说法 | CareerLens 里去看什么 |
+| 零件 | 官方定义 | 课堂里的说法 | LifeLens 里去看什么 |
 | --- | --- | --- | --- |
 | State（状态） | 应用状态的共享快照，通常是带类型的 schema | 当前任务带着走的记事本 | `CareerState`，见 `backend/app/graph/career.py` |
 | Node（节点） | 读取状态、做工作、返回更新的函数 | 一个明确的工作步骤 | `understand_intent`、`retrieve_evidence` 等五个节点 |
@@ -42,16 +42,16 @@ flowchart TB
 
 ## 第 1 块：同一句话，为什么会走两条完全不同的路
 
-对 CareerLens 说「为什么认为我会 Python？」，系统会检索证据再组织回答。说「记住我更希望做后端」，它不会偷偷改长期画像，而是提示你去专门的草案确认界面。两句话都进了同一个聊天框，处理路径却不同。
+对 LifeLens 说「为什么认为我会 Python？」，系统会检索证据再组织回答。说「记住我更希望做后端」，它不会偷偷改长期画像，而是提示你去专门的草案确认界面。两句话都进了同一个聊天框，处理路径却不同。
 
 差别不是模型突然更懂事，而是应用在运行前就写好了一个判断：**先看问题意图，再决定去哪儿。** 这类「共享状态 + 节点 + 边」的编排，就是 LangGraph 解决的事。官方文档称它是「用于长时间运行、有状态 Agent 的低层编排框架与运行时」，强调可在同一张图里混用确定性步骤和模型驱动步骤。 [LangGraph 概览](https://docs.langchain.com/oss/python/langgraph/overview)
 
-CareerLens 的对话图长这样：
+LifeLens 的对话图长这样：
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"system-ui, sans-serif","fontSize":"14px","lineColor":"#55746c","edgeLabelBackground":"#f4f8f6"},"flowchart":{"nodeSpacing":22,"rankSpacing":26,"curve":"basis"}}}%%
 flowchart TB
-    accTitle: CareerLens 对话图的有限分支
+    accTitle: LifeLens 对话图的有限分支
     accDescr: 先理解意图；画像修正走确认指引，其余走检索；检索后再按是否有岗位分析分到缺口答复或普通答复。
     S(["START · 一条问题"]) --> I["understand_intent"]
     I -->|memory_update| H["memory_guidance · 提示草案确认"]
@@ -70,19 +70,19 @@ flowchart TB
 
 ## 第 2 块：状态怎么被改写
 
-CareerLens 的 `CareerState` 声明了问题、用户、历史、意图、画像、证据、检索诊断、答复、模型诊断、岗位分析、模式等字段。节点只返回自己改的部分：
+LifeLens 的 `CareerState` 声明了问题、用户、历史、意图、画像、证据、检索诊断、答复、模型诊断、岗位分析、模式等字段。节点只返回自己改的部分：
 
 - `understand_intent` 返回意图，并把检索结果和诊断清空，避免上一轮残留混进这一轮。
 - `retrieve_evidence` 返回 `retrieved_evidence` 和 `retrieval_diagnostics`，不改答复字段。
 - `compose_answer` 返回答复与模型诊断；失败时 `fallback: true` 并记下原因。
 
-沿前后相接的节点执行时，后一次写入会覆盖同一字段。需要累积的字段可以定义 reducer，例如把多次工具结果追加成列表。如果两个并行节点在同一步都写同一个字段，也需要定义怎么合并，否则会报并发更新错误。CareerLens 的这条聊天路径按顺序前进，各节点只交回自己改动的字段。 [状态与 reducer 官方说明](https://docs.langchain.com/oss/python/langgraph/graph-api)
+沿前后相接的节点执行时，后一次写入会覆盖同一字段。需要累积的字段可以定义 reducer，例如把多次工具结果追加成列表。如果两个并行节点在同一步都写同一个字段，也需要定义怎么合并，否则会报并发更新错误。LifeLens 的这条聊天路径按顺序前进，各节点只交回自己改动的字段。 [状态与 reducer 官方说明](https://docs.langchain.com/oss/python/langgraph/graph-api)
 
 ### 为什么「节点只返回部分更新」是个好设计
 
 把状态想成一张共享表格。如果每个节点都返回整张表，两个节点之间的改动很容易互相覆盖——A 节点刚写入的证据，被 B 节点用旧版本的表盖掉。只返回自己改的字段，等于说「我只动这几格」，LangGraph 负责把改动合并进去。
 
-这对调试也友好：看一个节点的返回，就知道它负责哪几格，不用读完整个状态对象。 CareerLens 的 `retrieve_evidence` 只返回候选与诊断两个字段，就是这个文件级别的清晰边界。
+这对调试也友好：看一个节点的返回，就知道它负责哪几格，不用读完整个状态对象。 LifeLens 的 `retrieve_evidence` 只返回候选与诊断两个字段，就是这个文件级别的清晰边界。
 
 ### 节点里的模型步骤也有护栏
 
@@ -94,7 +94,7 @@ CareerLens 的 `CareerState` 声明了问题、用户、历史、意图、画像
 
 官方文档把持久化分两类：**checkpointer** 保存某个 thread 的图状态快照，用于对话连续、人工介入、时间旅行和故障恢复；**store** 保存跨 thread 的应用数据，例如长期偏好。调用图时传 `thread_id`，就知道恢复到哪份状态。 [持久化官方说明](https://docs.langchain.com/oss/python/langgraph/persistence)
 
-上面的 Checkpointer 是框架可选能力。CareerLens 的聊天图在 `build_career_graph()` 中以 `checkpointer=False` 编译，每轮用 SQL 读出的近期消息重新装配上下文。较旧的版本曾把图状态写到 PostgreSQL。当前 Worker 会在用户删除数据时清理对应旧快照。 [聊天图工厂](../../../backend/app/graph/career.py) · [旧快照清理](../../../backend/app/graph/checkpoint.py)
+上面的 Checkpointer 是框架可选能力。LifeLens 的聊天图在 `build_career_graph()` 中以 `checkpointer=False` 编译，每轮用 SQL 读出的近期消息重新装配上下文。较旧的版本曾把图状态写到 PostgreSQL。当前 Worker 会在用户删除数据时清理对应旧快照。 [聊天图工厂](../../../backend/app/graph/career.py) · [旧快照清理](../../../backend/app/graph/checkpoint.py)
 
 ### 容易混淆的三样东西
 
@@ -110,7 +110,7 @@ CareerLens 的 `CareerState` 声明了问题、用户、历史、意图、画像
 
 LangGraph 官方的人类介入机制是在节点里调用 `interrupt()` 暂停，由 checkpointer 保存状态，调用方用同一个 `thread_id` 和 `Command(resume=...)` 恢复；可用于审批、审阅编辑和工具调用确认。 [人类介入官方说明](https://docs.langchain.com/oss/python/langgraph/interrupts)
 
-CareerLens 当前**没有在对话图里用 `interrupt()` 暂停**。它用的是独立 API：先生成画像变更草案，用户在界面上确认或拒绝。效果同样是「机器不替人写入」，但实现在不同层。不要看到「确认」就以为图里一定有 interrupt。
+LifeLens 当前**没有在对话图里用 `interrupt()` 暂停**。它用的是独立 API：先生成画像变更草案，用户在界面上确认或拒绝。效果同样是「机器不替人写入」，但实现在不同层。不要看到「确认」就以为图里一定有 interrupt。
 
 ## 第 4 块：节点到底该切多细
 
@@ -123,7 +123,7 @@ CareerLens 当前**没有在对话图里用 `interrupt()` 暂停**。它用的�
 | 需要在这里暂停等人 | 纯计算、无副作用 |
 | 需要独立观察耗时/结果 | 只是把字段改个名字 |
 
-CareerLens 把「理解意图」单独做节点，因为它产出的意图会改变下一步。检索单独做节点，便于观测候选和诊断。检索后的分支仍由意图与现有岗位分析决定。拼接 JSON 输入这类只给答复节点使用的工作留在 `compose_answer` 内部。
+LifeLens 把「理解意图」单独做节点，因为它产出的意图会改变下一步。检索单独做节点，便于观测候选和诊断。检索后的分支仍由意图与现有岗位分析决定。拼接 JSON 输入这类只给答复节点使用的工作留在 `compose_answer` 内部。
 
 ### 条件边 vs 固定边
 
@@ -147,7 +147,7 @@ CareerLens 把「理解意图」单独做节点，因为它产出的意图会改
 
 第一题走 `understand_intent → retrieve_evidence → compose_answer → END`，意图是 `evidence_explanation`，检索带诊断，回答校验引用。第二题在 `route_answer` 改道到 `compose_gap_answer`，读取已有的 `JobAnalysis`，不重新让模型编岗位结论。第三题在 `route_intent` 改道到 `memory_guidance`，只提示去草案确认界面，不写长期画像。
 
-三题都没出现循环。CareerLens 的对话图是有限状态工作流，不是「想查几轮就查几轮」的自主研究 Agent。
+三题都没出现循环。LifeLens 的对话图是有限状态工作流，不是「想查几轮就查几轮」的自主研究 Agent。
 
 </details>
 
@@ -170,7 +170,7 @@ CareerLens 把「理解意图」单独做节点，因为它产出的意图会改
 - **以为用了图就自动可核对。** 证据校验、权限隔离仍要自己写。
 - **忽略 `thread_id`。** 传错或漏传，续接和隔离都会出问题。
 
-## 这些概念在 CareerLens 里落在哪
+## 这些概念在 LifeLens 里落在哪
 
 | 这节课的词 | 项目里的对应 | 为什么这样选 |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ CareerLens 把「理解意图」单独做节点，因为它产出的意图会改
 | Node | 五个函数节点 | 按「是否改变路径 / 是否需重试」切分 |
 | 条件边 | `route_intent`、`route_answer` | 纯函数判断，路径可复现 |
 | 停止 | 每个答复分支连到 `END` | 无无限循环，成本可控 |
-| Checkpointer | 独立框架示例使用 `InMemorySaver` | CareerLens 当前用 SQL 消息续接 |
+| Checkpointer | 独立框架示例使用 `InMemorySaver` | LifeLens 当前用 SQL 消息续接 |
 | 人工确认 | 独立草案 API，不用 `interrupt()` | 用户在专门界面可见、可拒绝 |
 | 护栏 | 模型输出校验 + 回退 | 图管流程，校验管诚实 |
 

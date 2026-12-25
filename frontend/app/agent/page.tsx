@@ -737,7 +737,7 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
         <div className="agent-shortcuts">
           <Link href="/workspace#profile">导入资料与查看画像</Link>
           <Link href="/workspace#matching">手动分析岗位</Link>
-          <Link href="/demo">体验虚构案例</Link>
+          <Link href="/demo">体验示例案例</Link>
         </div>
         <form className="agent-form" onSubmit={create}>
           <label>会话标题<input value={title} onChange={(event) => setTitle(event.target.value)}

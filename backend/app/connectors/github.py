@@ -65,7 +65,7 @@ def _headers(token: str, accept: str = "application/vnd.github+json") -> dict[st
         "Authorization": f"Bearer {token}",
         "Accept": accept,
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "CareerLens-GitHub-Import",
+        "User-Agent": "LifeLens-GitHub-Import",
     }
 
 

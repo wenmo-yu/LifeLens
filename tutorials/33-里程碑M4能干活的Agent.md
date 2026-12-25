@@ -38,7 +38,7 @@ print('M4 全部产出就位')
 
 找一个人演示这条链：
 
-1. 打开 `my-careerlens/agent/minimal.py`：展示最小回路；
+1. 打开 `my-lifelens/agent/minimal.py`：展示最小回路；
 2. 打开 `state/graph.json`：说明三类问题走三条路；
 3. 打开 `state/tools.json`：指出身份来自服务端不是模型；
 4. 打开 `state/answer_gates.json`：说明三道门与"仍需人读"；

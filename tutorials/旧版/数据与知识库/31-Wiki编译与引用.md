@@ -317,7 +317,7 @@ python tutorials/数据与知识库/lab/kb_practice.py check handles
 | 空引用页面没回退 | `if not content or not chunk_refs` 分支写错 |
 | 表格丢行没转成 WikiCompileError | 没捕获 `DroppedTableRowsError` 并 `raise ... from exc` |
 
-## 这些概念在 CareerLens 里落在哪
+## 这些概念在 LifeLens 里落在哪
 
 | 本课的词 | 源码位置 | 设计意图 |
 | --- | --- | --- |

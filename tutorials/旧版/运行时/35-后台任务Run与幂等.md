@@ -19,7 +19,7 @@
 - 用户取消后，旧的 Worker 回调还能不能覆盖新状态？
 - 刷新页面，进度怎么接上？
 
-CareerLens 不用 Redis 做队列，而是**用数据库当队列**：Run / Step / Event 三张表，加租约、fencing 代次和提交边界来保证正确性。
+LifeLens 不用 Redis 做队列，而是**用数据库当队列**：Run / Step / Event 三张表，加租约、fencing 代次和提交边界来保证正确性。
 
 <details>
 <summary>一张图（文字版在下面）</summary>

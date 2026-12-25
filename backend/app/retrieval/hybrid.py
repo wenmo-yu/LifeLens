@@ -36,7 +36,7 @@ def hybrid_search(
     """Rank evidence with a chosen subset of the three local signals.
 
     The default keeps production behaviour. `strategies` allows controlled
-    ablations without a second implementation (synced from CareerLens W05);
+    ablations without a second implementation:
     it is not exposed as a request parameter.
     """
     query_tokens = Counter(tokenize(query))

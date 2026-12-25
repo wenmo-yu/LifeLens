@@ -262,7 +262,7 @@ def backup(database_url: str, out_dir: Path, *, stamp: datetime | None = None) -
         raise BackupError(f"database file not found: {source}")
     out_dir.mkdir(parents=True, exist_ok=True)
     moment = (stamp or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
-    target = out_dir / f"careerlens-{source.stem}-{moment}.db"
+    target = out_dir / f"lifelens-{source.stem}-{moment}.db"
     if target.exists():
         raise BackupError(f"refusing to overwrite existing backup: {target}")
 

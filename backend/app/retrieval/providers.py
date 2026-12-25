@@ -127,7 +127,7 @@ class QwenReranker:
 
 class CascadingReranker:
     """Two-stage rerank: a cheap coarse pass narrows candidates, a fine pass
-    scores only the shortlist. This is CareerLens's own design (neither
+    scores only the shortlist. This is the project's own design (neither
     WorkBuddy nor WeKnora ships a literal double reranker). Any stage failure
     degrades to a single lexical pass so retrieval never breaks.
     """

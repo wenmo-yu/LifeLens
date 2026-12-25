@@ -6,24 +6,24 @@
 
 ## 为什么要分清这两个协议
 
-「让外部程序用上 CareerLens」和「让编辑器控制一个 Agent 干活」听上去都叫接入，但方向和两端的角色完全不同：
+「让外部程序用上 LifeLens」和「让编辑器控制一个 Agent 干活」听上去都叫接入，但方向和两端的角色完全不同：
 
-- **MCP** 回答的是：一个客户端（桌面助手、别的 Agent）怎么**发现并调用** CareerLens 已经具备的能力？这里 CareerLens 是**能力提供方（Server）**。
-- **ACP** 回答的是：编辑器/IDE 怎么**驱动一个外部编码 Agent**，收发进度、处理权限请求？这里 Agent 是被驱动的那一方，CareerLens 仓库本身并没有实现 ACP。
+- **MCP** 回答的是：一个客户端（桌面助手、别的 Agent）怎么**发现并调用** LifeLens 已经具备的能力？这里 LifeLens 是**能力提供方（Server）**。
+- **ACP** 回答的是：编辑器/IDE 怎么**驱动一个外部编码 Agent**，收发进度、处理权限请求？这里 Agent 是被驱动的那一方，LifeLens 仓库本身并没有实现 ACP。
 
-把两者混成「接入协议」会导致接错端：想让桌面助手读报告，该接 MCP；想在编辑器里开 Agent 会话，那是 ACP 的事，跟 CareerLens 能不能提供报告能力无关。
+把两者混成「接入协议」会导致接错端：想让桌面助手读报告，该接 MCP；想在编辑器里开 Agent 会话，那是 ACP 的事，跟 LifeLens 能不能提供报告能力无关。
 
-## 在 CareerLens 里找到 MCP 服务
+## 在 LifeLens 里找到 MCP 服务
 
-MCP（Model Context Protocol）让有 MCP 客户端的应用发现并使用一个服务器提供的外部能力。CareerLens 的入口在 `backend/app/mcp/server.py`。文件中有三种装饰器，可以顺着这三类去找功能。
+MCP（Model Context Protocol）让有 MCP 客户端的应用发现并使用一个服务器提供的外部能力。LifeLens 的入口在 `backend/app/mcp/server.py`。文件中有三种装饰器，可以顺着这三类去找功能。
 
-| 浏览哪种声明 | CareerLens 里的例子 | 什么时候用 |
+| 浏览哪种声明 | LifeLens 里的例子 | 什么时候用 |
 | --- | --- | --- |
 | `@mcp.tool()` | `get_evidence`、`analyze_job_description`、`generate_career_report` | 运行一个带参数的操作 |
 | `@mcp.resource(...)` | `report://{user_id}/{report_id}` | 用 URI 读取已有报告 |
 | `@mcp.prompt()` | `prepare_interview_pitch` | 取一个可复用的提示模板 |
 
-以读取为例，外部客户端先获取工具列表，找到 `get_career_report`，传 `user_id` 和 `report_id`。开启鉴权时，处理程序检查调用者身份和权限。通过后读取已有报告，并记录工具调用的审计事件。HTTP API 和 MCP 共用数据与服务，所以本次调用可以读到同一份报告。 [MCP 架构](https://modelcontextprotocol.io/docs/learn/architecture) · [CareerLens 服务端](../../../backend/app/mcp/server.py)
+以读取为例，外部客户端先获取工具列表，找到 `get_career_report`，传 `user_id` 和 `report_id`。开启鉴权时，处理程序检查调用者身份和权限。通过后读取已有报告，并记录工具调用的审计事件。HTTP API 和 MCP 共用数据与服务，所以本次调用可以读到同一份报告。 [MCP 架构](https://modelcontextprotocol.io/docs/learn/architecture) · [LifeLens 服务端](../../../backend/app/mcp/server.py)
 
 ### 完整的 MCP 合约：10 个工具、3 个资源、3 个提示
 
@@ -60,7 +60,7 @@ Resource 委托给对应的 tool，所以读 resource 也会产生 `mcp.profile.
 
 鉴权逻辑分三层（`server.py`）：
 
-1. **构建期**：`MCP_AUTH_MODE` 只接受 `disabled` / `required`。`required` 时注入 `CareerLensTokenVerifier`，它复用业务 token 表 `verify_access_token`，命中就更新 `last_used_at`。
+1. **构建期**：`MCP_AUTH_MODE` 只接受 `disabled` / `required`。`required` 时注入 `LifeLensTokenVerifier`，它复用业务 token 表 `verify_access_token`，命中就更新 `last_used_at`。
 2. **调用期身份**：`_authorized_principal(user_id, scope)` 先取 token。本地禁用鉴权时允许按请求的 `user_id` 使用服务，包含可信 `stdio` 与回环 HTTP。开启鉴权的 HTTP 入口先检查 Bearer Token，未认证请求到不了工具。有 token 时强制 `token.subject == user_id`，防止 A 用户的 token 读 B 用户的数据。
 3. **调用期 scope**：要求 `scope in token.scopes`，或者持有 `manage`（manage 覆盖一切）。读类工具要 `read`，写类要 `write`。
 
@@ -79,31 +79,31 @@ Resource 委托给对应的 tool，所以读 resource 也会产生 `mcp.profile.
 ```mermaid
 flowchart TD
     accTitle: ACP 会话和 MCP 能力位于两条连接上
-    accDescr: 编辑器经 ACP 与 Agent 交互。Agent 可用 MCP 客户端连接提供报告能力的 CareerLens 服务。
+    accDescr: 编辑器经 ACP 与 Agent 交互。Agent 可用 MCP 客户端连接提供报告能力的 LifeLens 服务。
     Editor["编辑器或桌面宿主"] -->|ACP 会话、更新、权限| Agent["外部 Agent"]
     Agent --> Client["应用里的 MCP 客户端"]
-    Client -->|MCP 工具或资源| Server["CareerLens MCP 服务"]
-    Server --> Reports["CareerLens 报告与证据服务"]
+    Client -->|MCP 工具或资源| Server["LifeLens MCP 服务"]
+    Server --> Reports["LifeLens 报告与证据服务"]
 ```
 
 图上两段连线传递的内容不同。
 
 - **上一条（ACP）**：编辑器 ↔ 外部 Agent。传的是会话、提示、流式更新、权限请求。
-- **下一条（MCP）**：Agent 里的客户端 ↔ CareerLens 服务。传的是工具调用和资源读取。
+- **下一条（MCP）**：Agent 里的客户端 ↔ LifeLens 服务。传的是工具调用和资源读取。
 
-在下半段，CareerLens 提供查报告和证据的能力。上半段的会话由编辑器和外部 Agent 管理。
+在下半段，LifeLens 提供查报告和证据的能力。上半段的会话由编辑器和外部 Agent 管理。
 
-### CareerLens 自己的任务进度在哪
+### LifeLens 自己的任务进度在哪
 
-CareerLens 第三期沿用 Web 架构，仓库未实现 ACP 服务。工作台提交任务到 `POST /api/v1/runs`，Worker 处理任务，页面用 SSE 接收进度事件。需要确认的动作通过 Web 界面提交决定。关闭页面以后，可以用同一个 Run ID 找回后台记录。这些就是在本仓库里要沿源码追踪的生命周期。 [Run API](../../../backend/app/api/routes/runs.py)
+LifeLens 第三期沿用 Web 架构，仓库未实现 ACP 服务。工作台提交任务到 `POST /api/v1/runs`，Worker 处理任务，页面用 SSE 接收进度事件。需要确认的动作通过 Web 界面提交决定。关闭页面以后，可以用同一个 Run ID 找回后台记录。这些就是在本仓库里要沿源码追踪的生命周期。 [Run API](../../../backend/app/api/routes/runs.py)
 
 | 你想做的事 | 到哪看 |
 | --- | --- |
-| 桌面助手读取已有的林澈报告 | CareerLens 的 MCP Tool 或 Resource |
-| 在 CareerLens 页面刷新并接回后台进度 | Run ID、SSE 和事件序号（见 06） |
+| 桌面助手读取已有的林澈报告 | LifeLens 的 MCP Tool 或 Resource |
+| 在 LifeLens 页面刷新并接回后台进度 | Run ID、SSE 和事件序号（见 06） |
 | 写一个编辑器客户端，和支持 ACP 的编码 Agent 建会话 | ACP 的会话和权限协议（外部实现） |
 
-试着在纸上标三段。编辑器送出的提示从 ACP 会话进入外部 Agent。Agent 读取报告时把 `user_id` 和 `report_id` 交给 CareerLens 的 MCP 工具。用户回到 CareerLens 工作台看运行进度时，使用自己的 Run ID 和事件游标。
+试着在纸上标三段。编辑器送出的提示从 ACP 会话进入外部 Agent。Agent 读取报告时把 `user_id` 和 `report_id` 交给 LifeLens 的 MCP 工具。用户回到 LifeLens 工作台看运行进度时，使用自己的 Run ID 和事件游标。
 
 ## 用 MCP 读取你刚生成的报告
 
@@ -168,15 +168,15 @@ python -m pytest -q tests/test_mcp.py
 | 审计断言失败 | 先检查调用是否成功，再确认读资源时是否委托到相应工具并提交审计 |
 | 非回环 HTTP 启动报错 | 没设 `MCP_AUTH_MODE=required` |
 
-## 这些概念在 CareerLens 里落在哪
+## 这些概念在 LifeLens 里落在哪
 
 | 本课的词 | 源码位置 | 作用 |
 | --- | --- | --- |
 | `build_mcp_server` | `backend/app/mcp/server.py` | 构建服务，按 auth mode 注入 verifier |
 | `_authorized_principal` | `backend/app/mcp/server.py` | 调用期校验用户身份与 scope |
 | `_commit_audit` | `backend/app/mcp/server.py` | 随成功的工具调用提交审计 |
-| `CareerLensTokenVerifier` | `backend/app/mcp/server.py` | 复用业务 token 表 |
-| Run / SSE | `backend/app/api/routes/runs.py` | CareerLens 自己的进度通道，不是 ACP |
+| `LifeLensTokenVerifier` | `backend/app/mcp/server.py` | 复用业务 token 表 |
+| Run / SSE | `backend/app/api/routes/runs.py` | LifeLens 自己的进度通道，不是 ACP |
 
 回到开头的例子。把 `get_career_report` 标在 MCP 那条线上，再标出外部 Agent 若需要操作权限，会向哪一端发请求。自己的后台任务则继续从 Run 记录和 SSE 检查。
 

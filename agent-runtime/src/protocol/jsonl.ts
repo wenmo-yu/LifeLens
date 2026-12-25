@@ -1,5 +1,5 @@
 /**
- * Runtime JSONL v1 codec. CareerLens custom protocol: not ACP, not Pi RPC.
+ * Runtime JSONL v1 codec. LifeLens custom protocol: not ACP, not Pi RPC.
  * stdout carries protocol frames only; diagnostics belong on stderr.
  */
 export const MAX_FRAME_BYTES = 64 * 1024;

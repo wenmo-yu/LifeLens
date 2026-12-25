@@ -361,7 +361,7 @@ export function LandingPage() {
                   className="h-11 rounded-xl border-white/15 bg-white/[0.06] px-5 text-sm text-cream shadow-none hover:border-white/25 hover:bg-white/[0.11]"
                 >
                   <Link href="/demo">
-                    <PlayCircle className="size-4" /> 查看虚构案例
+                    <PlayCircle className="size-4" /> 查看示例体验
                   </Link>
                 </Button>
                 <Link

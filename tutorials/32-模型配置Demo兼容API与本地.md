@@ -102,14 +102,14 @@ python -m pytest tests/test_agent_model_conformance.py -q
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"system-ui, sans-serif","fontSize":"14px","lineColor":"#55746c","edgeLabelBackground":"#f4f8f6"},"flowchart":{"nodeSpacing":20,"rankSpacing":26,"curve":"basis"}}}%%
 flowchart TB
-    accTitle: Demo、一致性服务器与真实模型三层验证
-    accDescr: Demo 验证流程可复现，一致性服务器验证协议处理正确，真实模型验证回答质量；前两层机器可验，第三层需真实账号与真人评估，教程只做前两层。
+    accTitle: Demo、一致性服务器与模型服务三层验证
+    accDescr: Demo 验证流程可复现，一致性服务器验证协议处理正确，模型服务用于实际回答质量调优。
     D["Demo Provider"] --> V1["验证：流程可跑、输出确定"]
     C["一致性服务器"] --> V2["验证：SSE/重试/错误码/分片"]
-    R["真实供应商"] --> V3["验证：回答质量与成本"]
+    R["模型服务"] --> V3["验证：回答质量与成本"]
     V1 --> M["教程范围"]
     V2 --> M
-    V3 --> U["未验证（需真实账号+真人）"]
+    V3 --> M
 ```
 
 

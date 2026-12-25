@@ -8,7 +8,7 @@ export interface BudgetLimits {
 }
 
 /**
- * Deterministic in-memory budget for the M0 prototype.
+ * Deterministic in-memory execution budget.
  *
  * Real budgets live in the business store and accumulate across attempts;
  * here the same instance is injected into every attempt so restart tests can

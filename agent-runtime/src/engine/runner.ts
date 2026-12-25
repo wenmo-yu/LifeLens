@@ -12,7 +12,7 @@ import type {
 } from "./types.ts";
 
 /**
- * M0 prototype of the CareerLens model/tool loop.
+ * LifeLens model/tool loop.
  *
  * Invariants kept here:
  * - the model response is complete and valid before any tool intent exists;

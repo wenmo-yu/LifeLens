@@ -1,12 +1,12 @@
 # 14 · 从真实项目开始，搭一份可以敲的练习副本
 
-**这一段做的是 CareerLens 的 Agent 核心。** 从工作台的「为什么认为我会 Python？」出发，依次写出状态和路由、检索工具、MCP 工具、带引用的答复、会话保存和后台子 Agent。每完成一关，就运行仓库里负责查验那段代码的测试。各关沿用同一份练习副本，已完成的代码会带到下一关。 [课程目录](./README.md)
+**这一段做的是 LifeLens 的 Agent 核心。** 从工作台的「为什么认为我会 Python？」出发，依次写出状态和路由、检索工具、MCP 工具、带引用的答复、会话保存和后台子 Agent。每完成一关，就运行仓库里负责查验那段代码的测试。各关沿用同一份练习副本，已完成的代码会带到下一关。 [课程目录](./README.md)
 
 阅读约 20–24 分钟，准备环境约 15 分钟。学完你能说清一句话怎样从网页到后端、为什么用独立练习副本、以及每一关的 `open` / `check` 到底做了什么。
 
 ## 先把这段课的位置摆正
 
-前面「学概念」讲的是**是什么和为什么**：Agent、状态、检索、LangGraph、LangChain、Wiki。这一段讲的是**代码里怎么兑现**：你会亲手把 CareerLens 最核心的十几个函数重新敲一遍，每敲完一个就用项目自己的测试验收。
+前面「学概念」讲的是**是什么和为什么**：Agent、状态、检索、LangGraph、LangChain、Wiki。这一段讲的是**代码里怎么兑现**：你会亲手把 LifeLens 最核心的十几个函数重新敲一遍，每敲完一个就用项目自己的测试验收。
 
 第一次打开真实源码，可以先追一个能在页面上看到的值。下面就沿着你刚输入的那句话走，看到它在哪一层改了名字、在哪一层变成图的状态。之后每关用同样的读法。
 
@@ -58,7 +58,7 @@ flowchart LR
 
 ## 第 2 块：从发送按钮追到 Python
 
-表里的路径都从 **CareerLens 仓库根目录**算起。按顺序打开文件，每次在当前文件里搜索右边那个名字。用 GitHub 或教程站阅读时，可以点对应的源码链接。
+表里的路径都从 **LifeLens 仓库根目录**算起。按顺序打开文件，每次在当前文件里搜索右边那个名字。用 GitHub 或教程站阅读时，可以点对应的源码链接。
 
 | 打开哪个文件 | 在文件里找什么 | 这一跳发生了什么 |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ const result = await sendChat(userId, chatInput, chat?.thread_id, analysis?.id, 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"system-ui, sans-serif","actorBkg":"#eaf6f1","actorBorder":"#60a28d","actorTextColor":"#143f36","actorLineColor":"#a7c2b9","signalColor":"#355c51","signalTextColor":"#203d34","noteBkgColor":"#fff4d9","noteBorderColor":"#ba893b","noteTextColor":"#644117"},"sequence":{"width":112,"height":44,"actorMargin":34,"messageMargin":23,"mirrorActors":false}}}%%
 sequenceDiagram
-    accTitle: 从工作台问句进入 CareerLens 对话图
+    accTitle: 从工作台问句进入 LifeLens 对话图
     participant UI as 工作台
     participant HTTP as Chat 接口
     participant G as Agent 图
@@ -166,7 +166,7 @@ def read_intent(state):
 
 ## 第 5 块：准备 Python 和练习副本
 
-想从网页读源码时，现在就可以进入下一课。要亲手敲，在电脑上准备 **Python 3.11 或更新版本**。已经下载仓库的读者沿用原目录。第一次下载时，可以在 GitHub 仓库首页点 **Code → Download ZIP**，解压后打开含有 `backend`、`frontend`、`tutorials` 的目录，这就是项目根。在这个目录打开终端。 [Python 安装步骤](../上手/12-Python准备.md) · [CareerLens 仓库](https://github.com/wenmo-yu/careerlens)
+想从网页读源码时，现在就可以进入下一课。要亲手敲，在电脑上准备 **Python 3.11 或更新版本**。已经下载仓库的读者沿用原目录。第一次下载时，可以在 GitHub 仓库首页点 **Code → Download ZIP**，解压后打开含有 `backend`、`frontend`、`tutorials` 的目录，这就是项目根。在这个目录打开终端。 [Python 安装步骤](../上手/12-Python准备.md) · [LifeLens 仓库](https://github.com/wenmo-yu/LifeLens)
 
 有可用的后端开发虚拟环境时，使用其中的 Python。虚拟环境是这个练习独用的一套 Python 包，`pip install -e "./backend[dev]"` 会安装后端和包含 pytest 在内的开发依赖。第一次准备可以按系统在项目根运行下面的命令。
 

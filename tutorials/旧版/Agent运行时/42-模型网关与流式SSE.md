@@ -2,7 +2,7 @@
 
 林澈的配置里写着 `provider=deepseek-compatible`。他问：既然要接模型，为什么不直接装一个 Agent SDK，让框架帮我们处理循环、工具和会话？
 
-这一课回答这个问题，并讲清 CareerLens 的模型网关具体做什么：把 OpenAI-compatible 的 SSE 流转成自己的 `delta`/`tool_call`/`done` 事件，装配工具、处理重试和 usage，同时把 API key 留在网关侧。阅读约 22 分钟，动手约 20 分钟。需要 Python 后端依赖跑一致性服务器；**不需要真实供应商密钥**。 [上一课：会话 Run 与三阶段结算](41-会话Run与三阶段结算.md) · [下一课：写工具审批与幂等账本](43-写工具审批与幂等账本.md)
+这一课回答这个问题，并讲清 LifeLens 的模型网关具体做什么：把 OpenAI-compatible 的 SSE 流转成自己的 `delta`/`tool_call`/`done` 事件，装配工具、处理重试和 usage，同时把 API key 留在网关侧。阅读约 22 分钟，动手约 20 分钟。需要 Python 后端依赖跑一致性服务器；**不需要真实供应商密钥**。 [上一课：会话 Run 与三阶段结算](41-会话Run与三阶段结算.md) · [下一课：写工具审批与幂等账本](43-写工具审批与幂等账本.md)
 
 **对应版本**：接口按 `backend/app/runtime/agent/model.py` 与 ADR 0012/0026 核对。
 
@@ -15,9 +15,9 @@
 这是 V4 最重要的一条设计判断（ADR 0001/0004）：
 
 - **模型客户端**只负责把提示词和工具定义发给一个 HTTP 接口，把返回的流解析成文本片段和工具调用。官方 `openai` 包或任何 OpenAI-compatible HTTP 客户端都属于这一类，可以用。
-- **Agent SDK**还要管 Agent 循环、会话状态、工具调度、审批、事件、宿主管控。这些在 CareerLens 里由自研 Core 和业务库负责。**不引入、不 fork、不 vendor**。
+- **Agent SDK**还要管 Agent 循环、会话状态、工具调度、审批、事件、宿主管控。这些在 LifeLens 里由自研 Core 和业务库负责。**不引入、不 fork、不 vendor**。
 
-为什么不用 SDK 省事？解包研究显示，WorkBuddy 用 SDK 省掉的是循环本体，省不掉权限、审批、压缩、ACP/自定义协议、会话隔离和宿主控制。CareerLens 还要承接业务库唯一权威、fencing 和桌面进程边界，外围工作量不会减少；SDK 的 `RunState` 是引擎内部状态，和 CareerLens 的 Run/事件/审批语义不同，强行映射会产生第二权威。
+为什么不用 SDK 省事？解包研究显示，WorkBuddy 用 SDK 省掉的是循环本体，省不掉权限、审批、压缩、ACP/自定义协议、会话隔离和宿主控制。LifeLens 还要承接业务库唯一权威、fencing 和桌面进程边界，外围工作量不会减少；SDK 的 `RunState` 是引擎内部状态，和 LifeLens 的 Run/事件/审批语义不同，强行映射会产生第二权威。
 
 所以网关这一层只做"模型客户端"该做的事。
 
@@ -180,7 +180,7 @@ CLI 侧收到 `done(model_unavailable)` 会把 Run 结算为 `failed`，并在�
 本地兼容服务器能注入失败模式，覆盖"MockTransport 测不到"的传输层行为。
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 # 命令行 --port 默认是 8123；脚本内部 serve() 的默认 0 才是随机端口
 python tools/openai_conformance_server.py --port 8123
 ```
@@ -192,7 +192,7 @@ python tools/openai_conformance_server.py --port 8123
 **命令**：在 `backend/` 下执行下面这条（pytest 会自己拉起一致性服务器并选随机端口）：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 ./.venv/Scripts/python.exe -m pytest tests/test_agent_model_conformance.py -q
 ```
 
@@ -236,7 +236,7 @@ macOS/Linux 把 `./.venv/Scripts/python.exe` 换成 `./.venv/bin/python`。想�
 测试用 URL 构造器是 `query(base, "rate_limit", fail=2)` 与 `query(base, "rate_limit", fail=99)`，对应两条真实测试：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 ./.venv/Scripts/python.exe -m pytest tests/test_agent_model_conformance.py::test_rate_limit_is_retried_and_then_succeeds tests/test_agent_model_conformance.py::test_persistent_rate_limit_fails_closed -q
 ```
 

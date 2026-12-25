@@ -1,4 +1,4 @@
-"""Rebuild CareerLens ingestion, retrieval, and Wiki in a separate practice copy."""
+"""Rebuild LifeLens ingestion, retrieval, and Wiki in a separate practice copy."""
 
 from pathlib import Path
 from runpy import run_path
