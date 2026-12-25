@@ -131,7 +131,7 @@ def _render_markdown(title: str, version: int, content: dict[str, Any]) -> str:
     lines = [
         f"# {_safe_inline(title)}",
         "",
-        f"> CareerLens Report v{version} · Evidence-grounded",
+        f"> LifeLens Report v{version} · Evidence-grounded",
         "",
         content["executive_summary"],
         "",
@@ -345,7 +345,7 @@ def report_content(content: dict, narrative: dict) -> dict:
 def preview_markdown(title: str, content: dict) -> str:
     """Display the exact report sections before a version is allocated."""
     return _render_markdown(title, 0, content).replace(
-        "CareerLens Report v0 · Evidence-grounded", "CareerLens Report · 待保存", 1,
+        "LifeLens Report v0 · Evidence-grounded", "LifeLens Report · 待保存", 1,
     )
 
 

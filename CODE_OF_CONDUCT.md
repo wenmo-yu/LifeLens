@@ -1,6 +1,6 @@
 # Community Code of Conduct
 
-This applies to discussions, issues, reviews, and other CareerLens project spaces.
+This applies to discussions, issues, reviews, and other LifeLens project spaces.
 
 - Treat people respectfully. Critique ideas or code, not the person who wrote them.
 - Welcome questions and include enough context for contributors with different backgrounds.

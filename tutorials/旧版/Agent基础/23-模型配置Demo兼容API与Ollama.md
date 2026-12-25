@@ -22,8 +22,8 @@ content = body["choices"][0]["message"]["content"].strip()
 | 地址 | 谁访问 | 在哪里配置 |
 | --- | --- | --- |
 | `http://127.0.0.1:8030/docs` | 你的浏览器访问练习 API，选择接口并发请求 | 练习启动器的 `serve` |
-| `http://localhost:8000/api/v1` | 工作台调用第 01 篇的 CareerLens 业务 API | 原仓库的 `frontend/lib/api.ts` 用 `NEXT_PUBLIC_API_URL` |
-| 例如 `http://127.0.0.1:11434/v1` | CareerLens 后端访问模型进程 | `AI_BASE_URL` |
+| `http://localhost:8000/api/v1` | 工作台调用第 01 篇的 LifeLens 业务 API | 原仓库的 `frontend/lib/api.ts` 用 `NEXT_PUBLIC_API_URL` |
+| 例如 `http://127.0.0.1:11434/v1` | LifeLens 后端访问模型进程 | `AI_BASE_URL` |
 
 真正调用模型的路径由代码拼出来。例如配置 `AI_BASE_URL=http://127.0.0.1:11434/v1`，最后发往 `http://127.0.0.1:11434/v1/chat/completions`。在配置里写到 `/v1` 这一段即可。不同供应商若公布了其他基础地址，就按它公布的地址填写。 [地址拼接代码](../../../backend/app/llm/provider.py#L104-L119) · [前端 API 入口](../../../frontend/lib/api.ts#L3)
 
@@ -94,7 +94,7 @@ AI_MODEL=<服务文档或模型列表里的模型 ID>
 
 ### 路线二 · 在电脑上运行模型
 
-**Ollama 是装在你电脑上的模型运行程序。** 它负责下载模型文件、在接到问题时加载模型，并通过本机 HTTP 接口把生成结果交给其他应用。**Qwen2.5 是模型**。这次用 `qwen2.5:3b` 这个完整名称告诉 Ollama 要加载哪一版。浏览器把问题交给 8030 的 CareerLens，CareerLens 查到原文后，再把问题和证据发给 11434 的 Ollama。直接跳到本节的读者，可以先准备对照用的账号和资料。 [本页的 Demo 实验](#先跑一条不花费用的对照) · [Ollama 本机接口](https://docs.ollama.com/api/openai-compatibility)
+**Ollama 是装在你电脑上的模型运行程序。** 它负责下载模型文件、在接到问题时加载模型，并通过本机 HTTP 接口把生成结果交给其他应用。**Qwen2.5 是模型**。这次用 `qwen2.5:3b` 这个完整名称告诉 Ollama 要加载哪一版。浏览器把问题交给 8030 的 LifeLens，LifeLens 查到原文后，再把问题和证据发给 11434 的 Ollama。直接跳到本节的读者，可以先准备对照用的账号和资料。 [本页的 Demo 实验](#先跑一条不花费用的对照) · [Ollama 本机接口](https://docs.ollama.com/api/openai-compatibility)
 
 #### 第一步 安装 Ollama
 
@@ -146,9 +146,9 @@ ollama list
 ollama run qwen2.5:3b
 ```
 
-看到 `>>>` 后，输入「请用一句中文说明 Python 可以用来做什么。」模型应在终端生成一条回复，例如「Python 可以用来处理数据、编写脚本和开发应用。」看到回复后，输入 `/bye` 退出这次命令行对话，保持 Ollama 服务运行。现在已经单独验证了本机模型能回答，可以接入 CareerLens。
+看到 `>>>` 后，输入「请用一句中文说明 Python 可以用来做什么。」模型应在终端生成一条回复，例如「Python 可以用来处理数据、编写脚本和开发应用。」看到回复后，输入 `/bye` 退出这次命令行对话，保持 Ollama 服务运行。现在已经单独验证了本机模型能回答，可以接入 LifeLens。
 
-#### 第四步 把刚才验证过的地址和模型名填进 CareerLens
+#### 第四步 把刚才验证过的地址和模型名填进 LifeLens
 
 回到编辑器，打开 **`.cache/agent-practice/backend/.env.model`**。若 14 使用了自选目录，就打开那个练习副本里的 `backend/.env.model`。例如练习目录为 `.cache/agent-practice-2` 时，文件就在 `.cache/agent-practice-2/backend/.env.model`。保存下面的内容。如果第三步选了别的模型，只替换 `AI_MODEL` 的值。
 
@@ -160,7 +160,7 @@ AI_MODEL=qwen2.5:3b
 AI_TIMEOUT_SECONDS=120
 ```
 
-`AI_PROVIDER=local` 让 CareerLens 走兼容 HTTP 提供器。`AI_BASE_URL` 写到 `/v1`，程序随后拼上 `/chat/completions`。`AI_API_KEY` 留空，本机 Ollama 可以直接接收这次 HTTP 请求。`AI_TIMEOUT_SECONDS=120` 给模型加载和生成预留等待时间。切换后仍沿用当前练习副本里的证据和本地检索。 [Ollama 的兼容接口](https://docs.ollama.com/api/openai-compatibility) · [CareerLens 提供器选择](../../../backend/app/llm/provider.py#L163-L179)
+`AI_PROVIDER=local` 让 LifeLens 走兼容 HTTP 提供器。`AI_BASE_URL` 写到 `/v1`，程序随后拼上 `/chat/completions`。`AI_API_KEY` 留空，本机 Ollama 可以直接接收这次 HTTP 请求。`AI_TIMEOUT_SECONDS=120` 给模型加载和生成预留等待时间。切换后仍沿用当前练习副本里的证据和本地检索。 [Ollama 的兼容接口](https://docs.ollama.com/api/openai-compatibility) · [LifeLens 提供器选择](../../../backend/app/llm/provider.py#L163-L179)
 
 ## 启动并核对模型诊断
 
@@ -194,7 +194,7 @@ python tutorials/Agent基础/lab/practice.py serve --use-model-config
 
 本机 Ollama 排错时可以按层检查。`/v1/models` 读不到就回第二步检查服务。清单里已有模型、`ollama run` 仍无法回复，就先看模型是否成功加载。命令行可以回答而 Swagger 回退时，再核对 `AI_BASE_URL` 的 `/v1`、完整模型名，以及诊断里的 `reason`。首次加载超过 120 秒时，可先用 `ollama run` 让模型成功回答过一次，再重试同一请求，或调高 `AI_TIMEOUT_SECONDS` 后重启练习 API。
 
-可以做一次复现练习。先写下成功时的 `model` 字段，再把 **本地** `AI_MODEL` 改成模型清单里找不到的 ID，重启并发同样的问题。CareerLens 对话仍可能返回 200，因为答复节点会交回模板，请同时记录 `fallback` 和 `reason`。改回原值后再测一次。选云端的读者可以直接读后面源码课的假提供器测试，复现输出格式和引用错误。
+可以做一次复现练习。先写下成功时的 `model` 字段，再把 **本地** `AI_MODEL` 改成模型清单里找不到的 ID，重启并发同样的问题。LifeLens 对话仍可能返回 200，因为答复节点会交回模板，请同时记录 `fallback` 和 `reason`。改回原值后再测一次。选云端的读者可以直接读后面源码课的假提供器测试，复现输出格式和引用错误。
 
 ### 把配置接回第 01 篇的工作台
 

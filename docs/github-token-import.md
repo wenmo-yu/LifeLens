@@ -1,6 +1,6 @@
 # GitHub 仓库导入：用你自己的只读令牌
 
-这条路不需要注册 OAuth 应用、不需要 client secret、不需要回调地址。用户自己在 GitHub 生成一个最小权限的 fine-grained token，粘贴到 CareerLens，系统用它读一次仓库信息，令牌不落库。
+这条路不需要注册 OAuth 应用、不需要 client secret、不需要回调地址。用户自己在 GitHub 生成一个最小权限的 fine-grained token，粘贴到 LifeLens，系统用它读一次仓库信息，令牌不落库。
 
 ## 1. 读什么、不读什么
 

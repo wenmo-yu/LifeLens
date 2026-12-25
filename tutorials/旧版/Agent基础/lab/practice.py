@@ -1,4 +1,4 @@
-"""Rebuild selected CareerLens Agent functions in a separate teaching copy."""
+"""Rebuild selected LifeLens Agent functions in a separate teaching copy."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[2]
 BACKEND = ROOT / "backend"
 DEFAULT_WORKSPACE = ROOT / ".cache" / "agent-practice"
-MANIFEST = ".careerlens-agent-practice.json"
+MANIFEST = ".lifelens-agent-practice.json"
 TOOL_TEST = "tests/test_tutorial_mcp_tool.py"
 MODEL_FILE = ".env.model"
 MODEL_SETTINGS = {

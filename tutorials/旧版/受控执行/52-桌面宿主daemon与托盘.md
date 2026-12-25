@@ -1,6 +1,6 @@
 # 52 · 桌面宿主 daemon 与托盘：谁管窗口，谁管进程
 
-林澈关掉了 CareerLens 的窗口，但那个后台 Run 还在继续，几分钟后通知弹了出来。他有点困惑：应用不是关了吗，谁在跑任务？
+林澈关掉了 LifeLens 的窗口，但那个后台 Run 还在继续，几分钟后通知弹了出来。他有点困惑：应用不是关了吗，谁在跑任务？
 
 这一课讲桌面宿主的进程边界：**Tauri Host 管窗口和原生文件，daemon 管进程监督，业务事实在 FastAPI + 业务库**。关窗只是隐藏到托盘，不是退出；daemon 重启进程，但不生成回答、不碰业务表。阅读约 21 分钟，动手约 18 分钟。需要本机构建产物或按 ADR 0005 打包。 [上一课：AppContainer 沙箱与攻击矩阵](51-AppContainer沙箱与攻击矩阵.md) · 下一课进入第 9 章画像与成长。
 
@@ -60,9 +60,9 @@ flowchart TB
 
 | 常量 | 值 | 约束 |
 | --- | --- | --- |
-| `DEFAULT_PIPE` | `\\.\pipe\careerlens-daemon` | 可用 `CAREERLENS_DAEMON_PIPE` 覆盖 |
+| `DEFAULT_PIPE` | `\\.\pipe\lifelens-daemon` | 可用 `LIFELENS_DAEMON_PIPE` 覆盖 |
 | `PROTOCOL` | `1` | 握手返回不一致即 `protocol mismatch` |
-| `CLIENT` / `CLIENT_VERSION` | `careerlens-desktop` / `0.4.0` | hello 参数 |
+| `CLIENT` / `CLIENT_VERSION` | `lifelens-desktop` / `0.4.0` | hello 参数 |
 | `MAX_FRAME_BYTES` | `65536` | 请求帧 ≥ 该值直接拒绝 |
 | `PIPE_TIMEOUT_MS` | `1500` | `WaitNamedPipeW` 等待上限 |
 | `HANDSHAKE_ATTEMPTS` | `3` | 连不上/握手失败的重试次数 |
@@ -141,7 +141,7 @@ RunEvent::Exit => {
 
 托盘菜单只有两项：`open_main_window`（打开主窗口）与 `quit`（退出）；左键点托盘图标也会 `show_main_window()`。也就是说，只有托盘"退出"或系统会话结束才走到 `shutdown()`。从登录项启动时，`setup()` 还会主动 `window.hide()`，避免抢走用户刚登录时的焦点。
 
-**单 exe 的陷阱**：同一个打包 exe 按环境变量拉起不同角色。当前源码里的角色标志是 `CAREERLENS_SERVE`（api）、`CAREERLENS_WORKER`（worker），源码模式还多一个 `CAREERLENS_SCHEDULER`（见 `backend/app/runtime/daemon/lifecycle.py` 的 `SOURCE_ROLES`）。`test_build_spawner_passes_role_flag_and_base_env` 断言了 `build_spawner()` 会把角色的 `env_flag` 写成 `1`。只跑 API 不跑 Worker，Run 会永远停在 `queued`。早期笔记里写的 `CAREERLENS_PROBE_SERVE`/`CAREERLENS_PROBE_WORKER` 在当前源码里已搜不到，别再照抄。
+**单 exe 的陷阱**：同一个打包 exe 按环境变量拉起不同角色。当前源码里的角色标志是 `LIFELENS_SERVE`（api）、`LIFELENS_WORKER`（worker），源码模式还多一个 `LIFELENS_SCHEDULER`（见 `backend/app/runtime/daemon/lifecycle.py` 的 `SOURCE_ROLES`）。`test_build_spawner_passes_role_flag_and_base_env` 断言了 `build_spawner()` 会把角色的 `env_flag` 写成 `1`。只跑 API 不跑 Worker，Run 会永远停在 `queued`。早期笔记里写的 `LIFELENS_PROBE_SERVE`/`LIFELENS_PROBE_WORKER` 在当前源码里已搜不到，别再照抄。
 
 ## 第 4 块：开机自启与 WakeToRun
 
@@ -157,7 +157,7 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 ```rust
 // desktop/src-tauri/src/autostart.rs
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const VALUE_NAME: &str = "CareerLens";
+const VALUE_NAME: &str = "LifeLens";
 pub const AUTOSTART_FLAG: &str = "--autostart";
 
 pub struct AutostartStatus {
@@ -179,7 +179,7 @@ pub struct AutostartStatus {
 **前置条件与命令**：Python 3.12 + 后端依赖；完整桌面动手还需要 Windows/WebView2/Node 22/pnpm/Rust。逻辑层从 `backend/` 跑：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 python -m pytest tests/test_daemon_contract.py tests/test_daemon_lifecycle.py -q
 # CI 的 daemon-windows job 实际跑这五个文件：
 python -m pytest tests/test_daemon_contract.py tests/test_daemon_supervisor.py tests/test_daemon_control.py tests/test_daemon_lifecycle.py tests/test_daemon_windows.py -q
@@ -227,7 +227,7 @@ python -m pytest tests/test_daemon_contract.py tests/test_daemon_supervisor.py t
 | 把 `ping` 也当成要握手 | 它是契约里的例外 | `test_ping_works_before_ready` |
 | 把 hello 和 status 拆两条连接 | 会话状态按连接保存 | 必得 `not_ready` |
 | `restart` 传 `api-worker` | 角色只认三个 | 看 `restart_roles` |
-| 照抄 `CAREERLENS_PROBE_SERVE` | 旧笔记里的变量已不存在 | 用 `CAREERLENS_SERVE`/`_WORKER` |
+| 照抄 `LIFELENS_PROBE_SERVE` | 旧笔记里的变量已不存在 | 用 `LIFELENS_SERVE`/`_WORKER` |
 | 把自启当成唤醒睡眠机器 | 二者不同 | `WakeToRun` 需显式注册 |
 
 ## 边界：签名与真实安装不做
@@ -274,7 +274,7 @@ python -m pytest tests/test_daemon_supervisor.py -q
 
 **新案例一**：有人把 `hello` 和 `status` 分别写到两条管道连接上，理由是"反正都连同一个管道名"。请预测 `status` 的返回。
 
-**新案例二**：用户把安装目录从 `C:\Program Files\CareerLens` 搬到 D 盘，然后打开 `/settings`，看到开机自启开关仍是"开"。这算正常吗？再问：`--autostart=true` 能不能被识别为自启启动？
+**新案例二**：用户把安装目录从 `C:\Program Files\LifeLens` 搬到 D 盘，然后打开 `/settings`，看到开机自启开关仍是"开"。这算正常吗？再问：`--autostart=true` 能不能被识别为自启启动？
 
 <details>
 <summary>展开参考答案与推理</summary>

@@ -27,8 +27,8 @@ from app.services.profile import read_profile
 from app.services.reports import generate_report, list_reports
 
 
-class CareerLensTokenVerifier(TokenVerifier):
-    """Verify MCP Bearer tokens against the existing CareerLens token table."""
+class LifeLensTokenVerifier(TokenVerifier):
+    """Verify MCP Bearer tokens against the existing LifeLens token table."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -62,7 +62,7 @@ def build_mcp_server(settings: Settings | None = None) -> MCPServer:
     kwargs: dict[str, Any] = {}
     if auth_mode == "required":
         kwargs.update(
-            token_verifier=CareerLensTokenVerifier(settings),
+            token_verifier=LifeLensTokenVerifier(settings),
             auth=AuthSettings(
                 issuer_url=settings.mcp_auth_issuer_url,
                 resource_server_url=settings.mcp_resource_server_url,
@@ -71,10 +71,10 @@ def build_mcp_server(settings: Settings | None = None) -> MCPServer:
             ),
         )
     return MCPServer(
-        "CareerLens",
+        "LifeLens",
         description=(
             "Evidence-grounded career profile, job analysis, and report tools. "
-            "Every claim remains traceable to a CareerLens Evidence ID."
+            "Every claim remains traceable to a LifeLens Evidence ID."
         ),
         instructions=(
             "Use read-scoped tools to inspect a user's evidence and career profile. "
@@ -97,7 +97,7 @@ async def _authorized_principal(user_id: str, required_scope: str) -> Principal:
     if token is None:
         if transport == "stdio" and settings.app_env != "production":
             if settings.mcp_stdio_token:
-                token = await CareerLensTokenVerifier(settings).verify_token(
+                token = await LifeLensTokenVerifier(settings).verify_token(
                     settings.mcp_stdio_token
                 )
             elif settings.auth_mode == settings.mcp_auth_mode == "disabled":
@@ -470,7 +470,7 @@ def prepare_interview_pitch(job_title: str, strengths: str, gaps: str) -> str:
 
 
 def _parser(settings: Settings) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the CareerLens MCP server")
+    parser = argparse.ArgumentParser(description="Run the LifeLens MCP server")
     parser.add_argument(
         "--transport",
         choices=("stdio", "streamable-http"),

@@ -400,8 +400,8 @@ function ReviewBody() {
       </section>
 
       <section className={styles.panel} aria-label="选择性迁移">
-        <h2>选择性迁移（合成样例）</h2>
-        <p>仅接受 CareerLens 用户主动导出的 JSON。原库保持只读；凭证、活动租约、启用中的调度和职业报告不迁移。</p>
+        <h2>选择性迁移</h2>
+        <p>仅接受用户主动导出的 JSON。原库保持只读；凭证、活动租约、启用中的调度和职业报告不迁移。</p>
         <form className={styles.form} onSubmit={(event) => { void submitMigration(event); }}>
           <label>导出文件<input name="file" type="file" accept="application/json,.json" required /></label>
           <button type="submit">生成迁移预览</button>

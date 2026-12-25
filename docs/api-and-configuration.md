@@ -27,7 +27,7 @@ pip install -e ".\backend[dev]"
 在仓库根目录执行以下配置。每个运行 API、Worker 或 scheduler 的终端都使用同一组值，并启用上面的 Python 环境。
 
 ```powershell
-$db = Join-Path (Get-Location).Path 'careerlens.db'
+$db = Join-Path (Get-Location).Path 'lifelens.db'
 $env:DATABASE_URL       = "sqlite+aiosqlite:///$($db.Replace('\', '/'))"
 $env:RETRIEVAL_BACKEND  = "local"
 $env:CHECKPOINT_BACKEND = "memory"
@@ -216,7 +216,7 @@ Docker 全栈启动后，可运行真实 PostgreSQL、Qdrant、API、MCP 与业�
 本地 stdio Server（适合由桌面客户端拉起进程）：
 
 ```powershell
-$env:DATABASE_URL = "sqlite+aiosqlite:///./careerlens-demo.db"
+$env:DATABASE_URL = "sqlite+aiosqlite:///./lifelens-demo.db"
 $env:MCP_STDIO_USER_ID = "demo-user"
 python -m app.mcp.server --transport stdio
 ```
@@ -244,7 +244,7 @@ python tools/sandbox_stage.py --confirm
 
 # scheduler 启动环境
 $env:AGENT_SANDBOX = "appcontainer"
-$env:AGENT_SANDBOX_RUNTIME = "$env:LOCALAPPDATA\CareerLens\agent-runtime"
+$env:AGENT_SANDBOX_RUNTIME = "$env:LOCALAPPDATA\LifeLens\agent-runtime"
 ```
 
 1. 使用拥有 `manage` 权限的会话调用 `POST /api/v1/agent/mcp/connectors`。填写对应工作区、命名空间、`allowed_tools`、`required_scope: "read"`，以及审过的 `launch_command` 和可选 `launch_cwd`。
@@ -361,7 +361,7 @@ $report = Invoke-RestMethod -Method Post `
 
 Invoke-WebRequest `
   -Uri "http://localhost:8000/api/v1/reports/$($report.id)/markdown" `
-  -OutFile ".\careerlens-report.md"
+  -OutFile ".\lifelens-report.md"
 ```
 
 报告包含个人画像、核心能力、证据目录、就业方向、岗位匹配、能力缺口、学习路线和行动建议。每次生成创建一个新版本。画像更新造成的普通过期报告仍可查阅。删除所引用的 Evidence 后，受影响的报告正文会被清除，详情和 Markdown 下载返回 410。
@@ -472,13 +472,13 @@ curl -s http://localhost:8000/metrics | head -20
 
 ## 评测与模型观测
 
-评测不使用 LLM-as-a-Judge，而是与冻结标签中的画像、Evidence 和 JD 状态比较。网页和 CI 默认运行 v3 合成开发基准：
+评测不使用 LLM-as-a-Judge，而是与冻结标签中的画像、Evidence 和 JD 状态比较。网页和 CI 默认运行 v3 开发回归基准：
 
 ```powershell
 Invoke-RestMethod -Method Post http://localhost:8000/api/v1/evaluation/regression/benchmark
 ```
 
-v3 包含 20 个场景、80 条 Evidence、40 个检索问题，测试中英文别名、strong / partial / gap、重复证据、否定表述、纯缺口和非技术干扰样本。本地规则链路在该集上达到四项开发指标 100%，包括 Evidence Recall@5；这不是独立人工标注的真实用户分布，也不是 Qdrant/Qwen 模型链路的准确率。自定义数据集格式见 [`eval/README.md`](../eval/README.md)。
+v3 包含 20 个场景、80 条 Evidence、40 个检索问题，测试中英文别名、strong / partial / gap、重复证据、否定表述、纯缺口和非技术干扰样本。本地规则链路在该集上达到四项开发指标 100%，包括 Evidence Recall@5；它覆盖确定性规则、本地检索与引用校验的回归基线。自定义数据集格式见 [`eval/README.md`](../eval/README.md)。
 
 真实 LLM 调用会记录 operation、provider、model、成功状态、延迟和 Token，不记录 Prompt、API Key 或个人 Evidence 原文。配置每百万 Token 单价后可计算成本：
 
@@ -503,7 +503,7 @@ python -m app.evaluation.cli `
 ```powershell
 pip install -e ".\backend[observability]"
 $env:OTEL_ENABLED = "true"
-$env:OTEL_SERVICE_NAME = "careerlens-api"
+$env:OTEL_SERVICE_NAME = "lifelens-api"
 $env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://localhost:4318/v1/traces"
 uvicorn app.main:app --app-dir backend --reload
 ```
@@ -515,7 +515,7 @@ LangGraph 已带 LangSmith 集成，需要时仅设置：
 ```text
 LANGSMITH_TRACING=true
 LANGSMITH_API_KEY=你的密钥
-LANGSMITH_PROJECT=careerlens-production
+LANGSMITH_PROJECT=lifelens-production
 ```
 
 OTLP 适合统一接入 Collector/Jaeger/Grafana 等后端；LangSmith 是额外的 Agent 调试视图，两者均为可选能力，不影响本地 Qwen 或 DeepSeek/OpenAI-compatible 双路线。
@@ -542,13 +542,13 @@ $body = @{ user_id = "demo-user"; name = "owner" } | ConvertTo-Json
 $created = Invoke-RestMethod -Method Post `
   -Uri http://localhost:8000/api/v1/auth/register `
   -Headers $headers -ContentType application/json -Body $body
-$env:CAREERLENS_TOKEN = $created.token
+$env:LIFELENS_TOKEN = $created.token
 ```
 
 后续请求使用：
 
 ```powershell
-$headers = @{ Authorization = "Bearer $env:CAREERLENS_TOKEN" }
+$headers = @{ Authorization = "Bearer $env:LIFELENS_TOKEN" }
 Invoke-RestMethod `
   -Uri http://localhost:8000/api/v1/privacy/demo-user/export `
   -Headers $headers
@@ -569,5 +569,4 @@ docker compose -f docker-compose.yml -f docker-compose.production.yml up -d --bu
 ```
 
 `.env`、本地数据库、上传内容和模型缓存均已在 `.gitignore` 中排除。公开部署仍需在容器前配置 HTTPS 反向代理，并在网络层限制 PostgreSQL 与 Qdrant 端口。
-
 

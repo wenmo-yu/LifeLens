@@ -93,7 +93,7 @@ jobs:
       - run: pnpm build
 
   agent-runtime-m0:
-    name: Agent Core M0 prototype
+    name: Agent Core
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

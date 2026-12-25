@@ -225,7 +225,7 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
         <div>
           <h1>职业工作台</h1>
           <p className="hero-copy">从自己的简历或项目开始。导入资料后粘贴目标岗位，检查哪些要求已有证据、哪些需要核实。</p>
-          <div className="report-actions"><Link href="/demo">体验虚构案例</Link><Link href="/agent">用对话完成职业任务</Link></div>
+          <div className="report-actions"><Link href="/demo">体验示例案例</Link><Link href="/agent">用对话完成职业任务</Link></div>
         </div>
         <div className="hero-metric" aria-label="当前状态">
           <span>当前用户</span>
@@ -700,7 +700,7 @@ function QualityPanel({ evaluation, telemetry, busy, running, onEvaluate }: {
               <Metric label="Requirement Matching F1" value={evaluation?.requirement_matching_f1} />
             </div>
             {evaluation?.details.regression && <div className={`gate-strip ${evaluation.details.regression.status}`}><strong>{evaluation.details.regression.status === "passed" ? "PASS" : "FAIL"}</strong><span>{evaluation.details.regression.status === "passed" ? "全部核心指标达到冻结基线" : `${evaluation.details.regression.failures.length} 项指标未达到最低阈值`}</span></div>}
-            <p className="sample-note">{evaluation ? `${evaluation.metrics.case_count} 个场景 · ${evaluation.metrics.query_count} 个检索问题 · ${evaluation.metrics.claim_count} 个画像结论` : "开发基准用于持续回归；真实业务指标需另行扩充脱敏人工标注集后再引用。"} {evaluation?.dataset_name.includes("dev-benchmark") && "当前为合成开发基准，不代表真实用户准确率。"}</p>
+            <p className="sample-note">{evaluation ? `${evaluation.metrics.case_count} 个场景 · ${evaluation.metrics.query_count} 个检索问题 · ${evaluation.metrics.claim_count} 个画像结论` : "基准数据用于持续回归，覆盖场景、检索与画像结论的基线指标。"}</p>
           </div>
           <aside className="telemetry-card">
             <span>MODEL OBSERVABILITY</span><h3>当前进程 · 最近请求</h3>

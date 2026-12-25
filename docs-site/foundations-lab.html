@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>学概念 · CareerLens 练习</title>
+  <title>学概念 · LifeLens 练习</title>
   <style>
     :root {
       color-scheme: light;
@@ -177,7 +177,7 @@
     byId(active).hidden = false;
     byId('lesson-link').href = './#/tutorials/00-foundations/' + lessons[active];
     document.querySelector('[data-lesson="' + active + '"]').setAttribute('aria-current', 'page');
-    document.title = byId(active + '-title').textContent + ' · CareerLens 练习';
+    document.title = byId(active + '-title').textContent + ' · LifeLens 练习';
 
     const cards = {
       A: '用 Python 做过课程项目。',

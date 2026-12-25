@@ -1,8 +1,8 @@
 /**
- * CareerLens Agent Core port and DTO definitions.
+ * LifeLens Agent Core port and DTO definitions.
  *
- * M0 prototype only. These types are independent of Pi, ACP, FastAPI, SQLite
- * and every CareerLens business model. They are erasable TypeScript so Node
+ * These types are independent of Pi, ACP, FastAPI, SQLite
+ * and every LifeLens business model. They are erasable TypeScript so Node
  * 22 can execute them directly without a build step.
  */
 

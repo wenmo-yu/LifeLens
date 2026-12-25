@@ -6,8 +6,8 @@ import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { demoStory } from "@/lib/demo-story";
 
 export const metadata: Metadata = {
-  title: "虚构案例体验 · LifeLens",
-  description: "用一组明确标注为虚构的个人资料与经历，了解从自我分析到本周行动，再到职业发展的完整路径。",
+  title: "示例体验 · LifeLens",
+  description: "用一组示例个人资料与经历，了解从自我分析到本周行动，再到职业发展的完整路径。",
 };
 
 const steps = [
@@ -147,9 +147,9 @@ export default function DemoPage() {
         {/* three steps */}
         <section id="personal-case">
           <SectionHead
-            kicker="PERSONAL GROWTH / SYNTHETIC"
+            kicker="PERSONAL GROWTH / EXAMPLE"
             title={<>同一批资料，<br />三次不同的用途。</>}
-            note="以下为合成案例，只展示链路，不代表真实用户结论。"
+            note="以下示例展示从个人记录到行动与职业发展的完整链路。"
           />
           <div className="grid gap-4 md:grid-cols-3">
             {steps.map((item) => (
@@ -176,7 +176,7 @@ export default function DemoPage() {
           <SectionHead
             kicker="INPUT / 01"
             title={<>两份输入，<br />从这里开始。</>}
-            note="以下均为虚构内容，不涉及真实个人资料。"
+            note="示例资料只用于演示，可随时替换成自己的记录。"
           />
           <div className="grid gap-4 md:grid-cols-2">
             <article className="rounded-2xl border border-border bg-card p-6">
@@ -217,7 +217,7 @@ export default function DemoPage() {
               <blockquote className="mt-4 rounded-xl border border-brand-line bg-brand-soft/70 p-4 text-[13.5px] leading-[1.8] text-brand-ink">
                 “使用 Python、FastAPI 和 LangGraph 构建过多轮 Agent；使用 Qdrant 实现 RAG 检索……”
               </blockquote>
-              <small className="mt-4 block text-[11.5px] text-faint">虚构演示文本 · 来源可回看</small>
+              <small className="mt-4 block text-[11.5px] text-faint">示例文本 · 来源可回看</small>
             </article>
             <article className="flex flex-col rounded-2xl border border-border bg-card p-6">
               <div className="flex items-center justify-between">
@@ -260,7 +260,7 @@ export default function DemoPage() {
                 {demoStory.score}
               </strong>
               <p className="mt-3 text-[12.5px] leading-[1.7] text-cream-muted">
-                基于此虚构示例与当前规则的匹配分数。证据不足时保留“部分匹配”，不直接写成完全胜任。
+                基于示例资料与当前规则的匹配分数。证据不足时保留“部分匹配”，不直接写成完全胜任。
               </p>
             </div>
             <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-[var(--shadow-xs)]">

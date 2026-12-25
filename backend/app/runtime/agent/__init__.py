@@ -1,4 +1,4 @@
-"""CareerLens agent plane: durable sessions/runs, pool, scheduler and CLI.
+"""LifeLens agent plane: durable sessions/runs, pool, scheduler and CLI.
 
 The scheduler owns admission and leases; each run executes in its own CLI
 process; FastAPI and the database own facts. Nothing here generates answers.

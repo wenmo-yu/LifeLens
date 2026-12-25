@@ -12,9 +12,9 @@
 
 ## 先把两件 MCP 分清
 
-CareerLens 里有两个方向的 MCP，别混：
+LifeLens 里有两个方向的 MCP，别混：
 
-- **CareerLens 对外提供的 MCP server**（第 38 课）：它暴露职业库工具给别人调用，按 read/write/manage scope 鉴权。
+- **LifeLens 对外提供的 MCP server**（第 38 课）：它暴露职业库工具给别人调用，按 read/write/manage scope 鉴权。
 - **Agent 受控接入外部 MCP connector**（本章）：Agent 想调用外部 server 的工具，必须经过准入。
 
 本章讲的是第二种。V4 明确要求：外部 MCP 默认禁用、命名空间、签名/配置固定、隔离运行，网络默认 deny，且不得把第三方代码加载进 daemon。准入层是这套要求里**不依赖 OS 沙箱、纯服务端可强制**的部分。
@@ -185,13 +185,13 @@ def admit(record, *, qualified_name, caller_scopes, config_digest_supplied=None)
 **前置条件与命令**（在 `backend/` 执行）：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 python -m pytest tests/test_agent_mcp_connector.py -q
 # 只看判定矩阵那一项：
 python -m pytest tests/test_agent_mcp_connector.py::test_admission_default_deny_matrix -q
 ```
 
-本机用 `D:/work/career/.venv-careerlens/Scripts/python.exe` 复跑，整文件 `10 passed in 1.09s`；单节点 `1 passed`。`backend/.venv` 当前缺 `greenlet._greenlet`，会在 `conftest.py` 导入时 `ImportError`；换装齐依赖的解释器即可，无需改代码。
+本机用 `backend/.venv/Scripts/python.exe` 复跑，整文件 `10 passed in 1.09s`；单节点 `1 passed`。`backend/.venv` 当前缺 `greenlet._greenlet`，会在 `conftest.py` 导入时 `ImportError`；换装齐依赖的解释器即可，无需改代码。
 
 **固定输入**（概念矩阵）：注册一个 `fixture` connector，白名单 `["echo"]`，scope `read`。自动化测试的实际输入是 `namespace="docs"`、`allowed_tools=["search"]`、`required_scope="write"`，两者判定规则相同。
 
@@ -252,7 +252,7 @@ python -m pytest tests/test_agent_mcp_connector.py::test_admission_default_deny_
 **第一组：跑判定矩阵**（一次只动一个条件，pytest 内部逐项断言）：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 python -m pytest tests/test_agent_mcp_connector.py::test_admission_default_deny_matrix -q
 ```
 

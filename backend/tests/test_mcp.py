@@ -145,13 +145,13 @@ async def test_mcp_token_verifier_accepts_only_bound_mcp_credentials(monkeypatch
 
     monkeypatch.setattr(mcp_server, "SessionFactory", session_factory)
     settings = Settings()
-    verifier = mcp_server.CareerLensTokenVerifier(settings)
+    verifier = mcp_server.LifeLensTokenVerifier(settings)
     verified = await verifier.verify_token(raw_token)
     assert verified is not None
     assert verified.client_id == record.id
     assert verified.subject == "token-user"
     assert verified.scopes == ["read", "write"]
-    wrong_audience = mcp_server.CareerLensTokenVerifier(
+    wrong_audience = mcp_server.LifeLensTokenVerifier(
         Settings(mcp_resource_server_url="https://other.example/mcp")
     )
     assert await wrong_audience.verify_token(raw_token) is None

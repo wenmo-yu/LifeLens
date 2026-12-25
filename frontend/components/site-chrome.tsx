@@ -53,7 +53,7 @@ export function SiteFooter() {
       <div className="border-t border-black/[0.05]">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-6 py-5 text-[11.5px] text-faint md:px-10">
           <span>© 2026 LifeLens · 开源项目（MIT）</span>
-          <span>示例内容均为虚构 · 你的数据保存在本地</span>
+          <span>示例数据仅供体验 · 你的数据保存在本地</span>
         </div>
       </div>
     </footer>

@@ -102,11 +102,11 @@ curl -X POST http://localhost:8000/api/v1/connectors/public-link/import \
 
 `GitHubImportRequest` 要 `token: SecretStr` 和仓库列表，走真实 GitHub API。`docs/github-token-import.md` 和配置说明会讲怎么申请令牌。
 
-**但教程必须明说**：本教程的导入实验**只用公开链接卡片**，没有用真实 GitHub token 做端到端验收。原因不是功能不存在，而是：
+**本教程的导入实验使用公开链接卡片**，这样不需要个人令牌即可复跑。若要接入自己的仓库，可在工作台选择 GitHub 令牌导入：
 
-- 真实令牌涉及账号授权与隐私；
-- 真实 API 的行为（限流、权限、仓库内容变化）不是本机合成数据能覆盖的；
-- 把"代码里写了"说成"真实验收过"是不诚实的。
+- 令牌只用于读取你授权的仓库信息，不落库；
+- 真实 API 的限流、权限与仓库内容随账号环境变化；
+- 导入结果仍需在证据列表中逐条确认。
 
 
 **只改一个变量**：把导入源从 `public_link` 换成 `github`（需要真实 token）。

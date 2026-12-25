@@ -61,7 +61,7 @@ def parse_browser_capture(content: bytes) -> tuple[list[ConnectorItem], int, Pla
         payload: Any = json.loads(content.decode("utf-8-sig"))
         capture = BrowserCapture.model_validate(payload)
     except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
-        raise ValueError("Invalid CareerLens browser capture JSON") from exc
+        raise ValueError("Invalid LifeLens browser capture JSON") from exc
     if not _allowed_url(capture.source_url, capture.platform):
         raise ValueError("Capture source URL does not match its platform")
     source_url = _canonical_url(capture.source_url)

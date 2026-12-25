@@ -27,7 +27,7 @@ const quickActions = [
   { href: "/agent", label: "问个人助手", icon: Sparkles, hint: "助手" },
   { href: "/import", label: "导入资料", icon: FolderInput, hint: "导入" },
   { href: "/review", label: "查看复盘与产物", icon: RotateCcw, hint: "复盘" },
-  { href: "/demo", label: "打开虚构案例体验", icon: PlayCircle, hint: "案例" },
+  { href: "/demo", label: "打开示例体验", icon: PlayCircle, hint: "案例" },
   { href: "/start", label: "快速开始指南", icon: Rocket, hint: "开始" },
 ];
 

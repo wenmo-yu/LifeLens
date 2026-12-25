@@ -28,7 +28,7 @@ def test_courses_are_valid_and_have_check_dates():
 
 def test_courses_prefer_project_owned_materials():
     courses = load_courses()
-    project = [row for row in courses if row["provider"] == "CareerLens"]
+    project = [row for row in courses if row["provider"] == "LifeLens"]
     assert len(project) >= len(courses) // 2
 
 

@@ -2,7 +2,7 @@
 
 ## 产品许可
 
-LifeLens 保留 CareerLens 的 MIT 许可证，见仓库根目录 `LICENSE`。本页不改写上游许可证条款。
+LifeLens 保留 LifeLens 的 MIT 许可证，见仓库根目录 `LICENSE`。本页不改写上游许可证条款。
 
 ## 依赖来源
 

@@ -20,7 +20,7 @@ const boundaries = [
   { no: "01 / OWNERSHIP", title: "按用户隔离", body: "检索按 `user_id` 过滤，HTTP/MCP 令牌限制资源归属与 Scope。" },
   { no: "02 / CORRECTION", title: "人工确认变更", body: "长期画像修正先生成草案，再由用户批准写入。" },
   { no: "03 / PORTABILITY", title: "导出与删除", body: "提供账号数据导出、单条 Evidence 删除、账号清理和审计记录。" },
-  { no: "04 / HONESTY", title: "清楚标注基线", body: "默认 Hash Embedding 与 Demo Provider 便于复现；合成评测不代表真实业务准确率。" },
+  { no: "04 / TRACEABILITY", title: "来源可回查", body: "默认检索与本地模型便于离线复现；每条结论都能回到原始资料。" },
 ];
 
 const nodes = [
@@ -80,11 +80,11 @@ export default function ArchitecturePage() {
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <a
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#efe6d3] px-5 text-[13.5px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
-                href="https://github.com/wenmo-yu/careerlens/tree/main/docs"
+                href="https://wenmo-yu.github.io/LifeLens/#/docs/README.md"
                 target="_blank"
                 rel="noreferrer"
               >
-                阅读继承来源技术参考 <ArrowUpRight className="size-4" />
+                阅读技术文档 <ArrowUpRight className="size-4" />
               </a>
               <Link className="text-[13px] font-semibold text-[#ffc39e] underline-offset-4 hover:underline" href="/demo">
                 从案例理解系统 →

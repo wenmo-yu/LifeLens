@@ -143,9 +143,9 @@ jobs:
 
           1. 下载 `*-setup.exe` 和 `SHA256SUMS.txt`。`THIRD-PARTY.json` 记录随包依赖。
           2. 在下载目录打开 PowerShell，运行 `Get-ChildItem -Filter '*-setup.exe' | Get-FileHash -Algorithm SHA256`，核对输出与 `SHA256SUMS.txt`。安装包为未签名的预览版。
-          3. 安装后从开始菜单打开 LifeLens。首次体验可以使用工作台里的合成案例。
+          3. 安装后从开始菜单打开 LifeLens。首次体验可以使用工作台里的示例案例。
           EOF
-          printf '\n[安装、数据位置与恢复说明](https://github.com/wenmo-yu/careerlens/blob/%s/desktop/README.md)\n' "$GITHUB_SHA" >> "$notes"
+          printf '\n[安装、数据位置与恢复说明](https://github.com/wenmo-yu/LifeLens/blob/%s/desktop/README.md)\n' "$GITHUB_SHA" >> "$notes"
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
             --verify-tag --prerelease --latest=false \
             --title "LifeLens 桌面预览版 $version（Windows x64）" \

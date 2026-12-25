@@ -47,7 +47,7 @@ query=models.FusionQuery(fusion=models.Fusion.RRF),
 
 </details>
 
-这是教学玩具榜单，不是真实用户数据或固定服务响应。真实 CareerLens 的融合由 Qdrant 服务端完成，源码里**没有显式指定 `k`**（上面片段只传 `FusionQuery(fusion=Fusion.RRF)`）；Qdrant 1.15.4 的实现用零起始位置、内部默认常数。不同排名约定下常数不能直接套，别把这里的 `2/3` 当成服务分数。
+这是教学玩具榜单，不是真实用户数据或固定服务响应。真实 LifeLens 的融合由 Qdrant 服务端完成，源码里**没有显式指定 `k`**（上面片段只传 `FusionQuery(fusion=Fusion.RRF)`）；Qdrant 1.15.4 的实现用零起始位置、内部默认常数。不同排名约定下常数不能直接套，别把这里的 `2/3` 当成服务分数。
 
 ## 环节二 · 做与改：写个小函数，改一个变量看结果
 

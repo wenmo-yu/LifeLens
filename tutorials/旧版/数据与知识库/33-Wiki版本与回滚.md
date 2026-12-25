@@ -313,7 +313,7 @@ async def revert_page(
 
 恢复入口用历史快照填回内容与两组引用，然后仍调用 `update_page`。这次恢复有可见变化，所以生成新的版本。后台编译发现旧版本时，已受理的 Run 会以 `stale_input` 失败，可在任务详情中读原因。 [同步冲突处理](../../../backend/app/api/routes/wiki.py#L74-L78) · [恢复接口](../../../backend/app/api/routes/wiki.py#L117-L142) · [Worker 过期处理](../../../backend/app/runtime/worker.py#L126-L137)
 
-## 这些概念在 CareerLens 里落在哪
+## 这些概念在 LifeLens 里落在哪
 
 | 本课的词 | 源码位置 | 作用 |
 | --- | --- | --- |

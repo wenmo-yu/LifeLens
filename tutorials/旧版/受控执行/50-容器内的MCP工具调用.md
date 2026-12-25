@@ -234,7 +234,7 @@ finally:
 **前置条件**：Windows + 已按 ADR 0031 暂存运行时；后端依赖齐全。暂存脚本的 `--verify-only` 不是独立开关——源码里 `if not args.confirm: refuse`，所以必须写成 `--confirm --verify-only`，否则退出码 2。
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 # 0. 首次：暂存解释器 + site-packages + app，并在容器内验证 import
 python tools/sandbox_stage.py --confirm --verify-only
 # 1. 只读跑一遍：打印报告，不写证据文件

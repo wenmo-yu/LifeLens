@@ -6,7 +6,7 @@ export type ToolHandler = (
 ) => unknown | Promise<unknown>;
 
 /**
- * Prototype tool gateway. The M0 scope only exposes synthetic read-only tools;
+ * Tool gateway exposing read-only evidence tools;
  * there are no coding tools, no credentials and no file/network access here.
  */
 export class ToolGateway implements ToolExecutor {

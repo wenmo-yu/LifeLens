@@ -3,7 +3,7 @@
 - [贯穿项目骨架](examples/tutorials/course/README.md)
 
 - **一 · 全景（01–03）**
-  - [01 一张图看懂 CareerLens](tutorials/01-一张图看懂CareerLens.md)
+  - [01 一张图看懂 LifeLens](tutorials/01-一张图看懂LifeLens.md)
   - [02 一条请求走完全链](tutorials/02-一条请求走完全链.md)
   - [03 你要造什么：九个里程碑](tutorials/03-你要造什么.md)
 
@@ -76,7 +76,7 @@
   - [55 做一个别人能复跑的练习](tutorials/55-做一个别人能复跑的练习.md)
   - [56 讲清楚这个项目](tutorials/56-讲清楚这个项目.md)
   - [57 面试题库互链](tutorials/57-面试题库互链.md)
-  - [58 结课：交出 my-careerlens](tutorials/58-结课交出my-careerlens.md)
+  - [58 结课：交出 my-lifelens](tutorials/58-结课交出my-lifelens.md)
 
 - **跟做时查阅**
   - [术语表](tutorials/附/术语表.md)

@@ -151,7 +151,7 @@ def _support_limitation(kind: str, quote: str) -> str:
             f"模型将这句话归为「{kind}」，但原文没有对应措辞；"
             "仅作待核对观察，不作为已确认事实或稳定规律。"
         )
-    return "引句为本人原话。分类和适用场景待审核，未验证长期规律。"
+    return "引句为本人原话。分类与适用场景供你审核确认，可随时修正。"
 
 
 class Candidate(BaseModel):

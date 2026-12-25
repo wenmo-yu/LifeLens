@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "careerlens-backend"
+name = "lifelens-backend"
 version = "0.4.0"
-description = "Evidence-first backend for the CareerLens career copilot"
+description = "Evidence-first backend for the LifeLens personal growth workspace"
 requires-python = ">=3.11"
 dependencies = [
   "alembic>=1.14,<2",

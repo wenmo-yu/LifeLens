@@ -57,7 +57,7 @@ function portsFor(
 
 function specFor(tools: ToolDefinition[]): EngineSpec {
   return {
-    id: "careerlens-m0",
+    id: "lifelens-runtime",
     version: "0.1.0-m0",
     instructions: "fixture",
     toolIds: tools.map((tool) => tool.name),

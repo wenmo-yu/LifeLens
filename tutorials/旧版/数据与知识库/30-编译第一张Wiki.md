@@ -18,7 +18,7 @@
 | 关键字段 | `content_hash`、`source_metadata` | `slug`、`chunk_refs`、`version` |
 | 会不会过期 | 原文删了就不存在 | 输入证据被删，页也可能被移除 |
 
-**编译（compile）** 指从已存在的证据构建并保存主题页。CareerLens 先按当前用户读取所选证据，给每条材料一个本轮用的短编号，生成草稿，再校核引用和表格，最后保存。Demo 的初始实现把原文整理到同一页；配置模型后可以重写为主题正文，写入前同样经过校验。 [真实编译入口](../../../backend/app/wiki/compiler.py) · [Demo 与模型配置](../Agent基础/23-模型配置Demo兼容API与Ollama.md)
+**编译（compile）** 指从已存在的证据构建并保存主题页。LifeLens 先按当前用户读取所选证据，给每条材料一个本轮用的短编号，生成草稿，再校核引用和表格，最后保存。Demo 的初始实现把原文整理到同一页；配置模型后可以重写为主题正文，写入前同样经过校验。 [真实编译入口](../../../backend/app/wiki/compiler.py) · [Demo 与模型配置](../Agent基础/23-模型配置Demo兼容API与Ollama.md)
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"system-ui, sans-serif","lineColor":"#567b72","edgeLabelBackground":"#f4f8f6"},"flowchart":{"nodeSpacing":26,"rankSpacing":33,"curve":"basis"}}}%%
@@ -157,7 +157,7 @@ class WikiCompileRequest(BaseModel):
 
 **两个入口，一套产物。** 同步 `POST /api/v1/wiki/compile` 当场返回 201 和页面；工作台走 `POST /api/v1/runs` 提交后台任务，等 Run 成功后在任务中心点「打开结果」。两者最终创建的都是 `wiki_pages` 表里的同一类页面，共用 `prepare_page` → `persist_page` 的校验和写入逻辑。后台还会记录子 Agent 的步骤、重新核验所选材料、检查提交资格。两种入口复用同一套候选编译与页面写入代码。这条原则在第 07 课还会再遇到（岗位分析也是同步/后台两个入口、同一种产物）。
 
-## 这些概念在 CareerLens 里落在哪
+## 这些概念在 LifeLens 里落在哪
 
 | 本课的词 | 源码位置 | 作用 |
 | --- | --- | --- |

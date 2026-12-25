@@ -864,7 +864,7 @@ async def test_report_draft_is_previewed_approved_saved_once_and_exported(
         ids.append(response.json()["result"]["report_id"])
     assert ids[0] == ids[1]
     report = await client.get(f"/api/v1/reports/{ids[0]}/markdown")
-    assert report.status_code == 200 and "CareerLens Report v1" in report.text
+    assert report.status_code == 200 and "LifeLens Report v1" in report.text
     if remote:
         assert "生成后应当原样保存的职业报告。" not in preview.json()["content"]
         assert "回顾证据" in preview.json()["content"]

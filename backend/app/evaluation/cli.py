@@ -13,7 +13,7 @@ def _load_json(path: Path) -> dict:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the CareerLens regression gate")
+    parser = argparse.ArgumentParser(description="Run the LifeLens regression gate")
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--output", type=Path)

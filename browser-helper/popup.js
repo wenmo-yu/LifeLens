@@ -87,7 +87,7 @@ download.addEventListener("click", async () => {
   const capture = saved[selectedKey];
   if (!capture) return;
   const encoded = encodeURIComponent(JSON.stringify(capture, null, 2));
-  const filename = `careerlens-${capture.platform}-${capture.kind}-${Date.now()}.json`;
+  const filename = `lifelens-${capture.platform}-${capture.kind}-${Date.now()}.json`;
   try {
     await chrome.downloads.download({
       url: `data:application/json;charset=utf-8,${encoded}`,

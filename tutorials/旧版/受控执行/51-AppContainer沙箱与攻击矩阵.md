@@ -197,7 +197,7 @@ env.update({
 **前置条件**：Windows 11、管理员权限（只为 loopback 豁免做一次）、后端依赖齐全。下面的命令按顺序执行，全部从 `backend/` 目录发起：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 # 1. 暂存解释器/site-packages/app，并在容器内验证 import
 python tools/sandbox_stage.py --confirm --verify-only
 # 2. 同一 SID 的 loopback 豁免（需要管理员；换机器或删 profile 后要重做）
@@ -208,7 +208,7 @@ python tools/sandbox_cli_check.py
 python tools/sandbox_e2e.py --confirm
 ```
 
-第 1 步预期 `{"verify": {"ok": true, ...}}` 且 stdout 含 `staged-ok`；第 3 步预期 `kind: runtime.ready`、`protocol: 1`；第 4 步预期 `status: succeeded`、`messages` 两条。`sandbox_cli_check.py` 顶部把仓库路径写死为 `D:/work/career/careerlens/backend`，换目录运行时要留意这一行。
+第 1 步预期 `{"verify": {"ok": true, ...}}` 且 stdout 含 `staged-ok`；第 3 步预期 `kind: runtime.ready`、`protocol: 1`；第 4 步预期 `status: succeeded`、`messages` 两条。`sandbox_cli_check.py` 顶部把仓库路径写死为 `<项目根>/backend`，换目录运行时要留意这一行。
 
 **先预测，再核对**：
 
@@ -261,7 +261,7 @@ python tools/sandbox_e2e.py --confirm
 
 ## 只改一个变量，再跑一次
 
-固定输入：本机 Windows 11 + 已暂存的运行时（`%LOCALAPPDATA%/CareerLens/agent-runtime`，本机检查到 `python/python.exe` 存在）+ Demo 模型的一次性 SQLite。命令从 `backend/` 执行：
+固定输入：本机 Windows 11 + 已暂存的运行时（`%LOCALAPPDATA%/LifeLens/agent-runtime`，本机检查到 `python/python.exe` 存在）+ Demo 模型的一次性 SQLite。命令从 `backend/` 执行：
 
 ```bash
 python -m pytest tests/test_sandbox.py -q

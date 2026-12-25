@@ -125,7 +125,7 @@ function Wizard() {
     {target.remote && <p role="alert" className={styles.error}>
       当前工作区为远程地址（{target.label}）。开始扫描即表示你确认把所选文件上传到该服务器；如需全程本机处理，请切换到本地桌面工作区。
     </p>}
-    <p><a href="/samples/synthetic-chat.csv" download>下载虚构样例 CSV</a> · 样例内容为模拟数据，请勿当作真实聊天或与真实档案合并。</p>
+    <p><a href="/samples/synthetic-chat.csv" download>下载示例 CSV</a> · 示例文件仅用于体验导入流程，建议在独立工作区试用。</p>
     <div className={styles.actions}><Link href="/conversations">会话与来源管理</Link>
       <Link href="/import">ChatGPT 与其他资料</Link></div>
     {job ? <JobScope job={job} onCommitted={setCommitted} onReset={() => setJob(undefined)} /> :

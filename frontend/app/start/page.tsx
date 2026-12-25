@@ -126,7 +126,7 @@ export default function StartPage() {
               <code>{`docker compose up -d --build\n.\\scripts\\docker-smoke.ps1`}</code>
             </pre>
             <p className="px-5 py-4 text-[12.5px] leading-[1.75] text-muted-foreground">
-              Smoke Test 会用一次性虚构账号验证 Evidence → 画像 → JD → 报告 → 对话、Qdrant 检索与 MCP 鉴权；默认在结束时清理该测试账号。
+              Smoke Test 会用一次性体验账号验证 Evidence → 画像 → JD → 报告 → 对话、Qdrant 检索与 MCP 鉴权；默认在结束时清理该测试账号。
             </p>
           </div>
         </section>
@@ -205,11 +205,11 @@ export default function StartPage() {
             更完整的环境变量、模型接入与生产鉴权说明见{" "}
             <a
               className="font-semibold text-primary underline-offset-4 hover:underline"
-              href="https://github.com/wenmo-yu/careerlens#快速启动"
+              href="https://wenmo-yu.github.io/LifeLens/#/docs/release/INSTALL.md"
               target="_blank"
               rel="noreferrer"
             >
-              继承来源（CareerLens）启动参考 ↗
+              安装与启动参考 ↗
             </a>
             。
           </p>

@@ -217,7 +217,7 @@ SSE 是主路径，轮询是兜底：网络不稳时流断了，`refresh()` 还�
 **固定输入**（合成，测试夹具已备好）：一个会话 `agent-user`，一段文本 `Docker 证据`，一个 `Idempotency-Key`。命令用仓库里现成的 API 测试：
 
 ```bash
-cd D:/work/career/careerlens/backend
+cd backend
 ./.venv/Scripts/python.exe -m pytest tests/test_agent_api.py::test_session_turn_and_history tests/test_agent_api.py::test_unavailable_scheduler_rejects_new_turn_without_losing_idempotent_retry -q
 ```
 

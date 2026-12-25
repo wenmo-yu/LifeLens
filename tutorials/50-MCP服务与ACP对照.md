@@ -1,6 +1,6 @@
 # 50 · MCP 服务与 ACP：两个协议各接哪一段
 
-第八编讲受控执行。先分清两个容易混淆的方向：**CareerLens 作为 MCP Server 对外暴露职业库工具**，和 **Agent 作为客户端接入外部 MCP connector**——它们是两件事。这一课看前者：MCP server 暴露什么工具、怎样鉴权，以及它和 ACP 的对照。 [上一课：49 里程碑 M6](49-里程碑M6完整产品演示.md) · 下一课：51 MCP 连接器准入
+第八编讲受控执行。先分清两个容易混淆的方向：**LifeLens 作为 MCP Server 对外暴露职业库工具**，和 **Agent 作为客户端接入外部 MCP connector**——它们是两件事。这一课看前者：MCP server 暴露什么工具、怎样鉴权，以及它和 ACP 的对照。 [上一课：49 里程碑 M6](49-里程碑M6完整产品演示.md) · 下一课：51 MCP 连接器准入
 
 **对应版本**：按当前 `backend/app/mcp/server.py` 与相关契约核对。
 **对应源码**：`backend/app/mcp/server.py`、`docs/integrations-and-security.md`、`contracts/` MCP 相关。
@@ -25,8 +25,8 @@ print('接上 M6：功能完整，开始讲受控执行')
 
 | 方向 | 谁调用谁 | 代码位置 | 权限边界 |
 | --- | --- | --- | --- |
-| **CareerLens 作 MCP Server** | 外部 MCP 客户端调职业库工具 | `backend/app/mcp/server.py` | read/write/manage scope 鉴权 |
-| **Agent 接入外部 connector** | CareerLens Agent 调外部 MCP server | `runtime/agent/mcp_connectors.py` + `mcp_execution.py` | 默认禁用、命名空间、配置指纹 |
+| **LifeLens 作 MCP Server** | 外部 MCP 客户端调职业库工具 | `backend/app/mcp/server.py` | read/write/manage scope 鉴权 |
+| **Agent 接入外部 connector** | LifeLens Agent 调外部 MCP server | `runtime/agent/mcp_connectors.py` + `mcp_execution.py` | 默认禁用、命名空间、配置指纹 |
 
 第 51-53 课讲的是第二个方向。这一课看第一个。
 
@@ -61,7 +61,7 @@ ACP（Agent Communication Protocol）是另一个协议方向，关注 Agent 之
 
 | 说法 | 对不对 |
 | --- | --- |
-| MCP server 是 Agent 用的 | 看方向，CareerLens 自己也有对外 server |
+| MCP server 是 Agent 用的 | 看方向，LifeLens 自己也有对外 server |
 | 接了 connector 就能管职业库 | 错，权限不自动获得 |
 | ACP 是 MCP 的替代品 | 错，解决不同问题 |
 
@@ -82,7 +82,7 @@ python3 -c "
 import sys; sys.path.insert(0, 'examples/tutorials')
 from course.state import write
 write('protocols', {
-  'two_directions': ['careerlens_as_mcp_server','agent_as_connector_client'],
+  'two_directions': ['lifelens_as_mcp_server','agent_as_connector_client'],
   'no_auto_manage': True,
   'mcp_vs_acp': 'tools vs agent-communication'
 })

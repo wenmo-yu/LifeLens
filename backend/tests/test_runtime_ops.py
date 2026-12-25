@@ -60,7 +60,7 @@ def test_cli_backup_then_verify(tmp_path, capsys):
     make_database(source)
     out = tmp_path / "out"
     assert backup.main(["--database-url", f"sqlite:///{source.as_posix()}", "--out", str(out)]) == 0
-    created = next(out.glob("careerlens-*.db"))
+    created = next(out.glob("lifelens-*.db"))
     assert backup.main(["--verify", str(created)]) == 0
     assert '"ok": true' in capsys.readouterr().out
 

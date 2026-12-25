@@ -11,7 +11,7 @@
 
 **一句话定位**：这一章回答"外部工具和代码凭什么能在 Agent 机器上跑"——准入层判定、容器内调用、OS 沙箱、桌面宿主监督，四层各管一段且互不替代。
 
-**先修课**：先读 [43 写工具审批与幂等账本](../Agent运行时/43-写工具审批与幂等账本.md) 理解应用层审批，再读 [38 MCP 服务与 ACP 对照](../接入与边界/38-MCP服务与ACP对照.md) 认识 MCP 协议。特别注意方向：**设计稿中的 31 课（本仓库现为 38 课）是 CareerLens 对外暴露 MCP server 给别人调用，本章 49 是 Agent 受控接入外部 MCP connector，方向相反，不要混用**。
+**先修课**：先读 [43 写工具审批与幂等账本](../Agent运行时/43-写工具审批与幂等账本.md) 理解应用层审批，再读 [38 MCP 服务与 ACP 对照](../接入与边界/38-MCP服务与ACP对照.md) 认识 MCP 协议。特别注意方向：**设计稿中的 31 课（本仓库现为 38 课）是 LifeLens 对外暴露 MCP server 给别人调用，本章 49 是 Agent 受控接入外部 MCP connector，方向相反，不要混用**。
 
 **环境与前置命令**：49 只需 Python 3.11+ 与后端依赖，可从 `backend/` 跑 `python -m pytest tests/test_agent_mcp_connector.py -q`；50/51 需要 Windows 11 + 暂存运行时（ADR 0031），按顺序执行 `python tools/sandbox_stage.py --confirm --verify-only`、`python tools/sandbox_stage.py --confirm --grant-loopback`（管理员一次）、`python tools/mcp_sandbox_e2e.py --confirm`；52 需要本机构建产物，按 `desktop/README.md` 执行 `.\desktop\scripts\start.ps1`。带 `--confirm` 的脚本不给该参数会拒绝执行，`--verify-only` 也要和 `--confirm` 一起写。
 
