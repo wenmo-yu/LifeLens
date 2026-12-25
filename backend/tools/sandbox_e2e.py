@@ -1,6 +1,6 @@
 """End-to-end check: API + scheduler on the host, agent CLI inside AppContainer.
 
-This is the acceptance script for ADR 0031. It starts real processes against a
+It starts real processes against a
 throwaway SQLite database, submits one turn and asserts the run settles
 ``succeeded``, so the sandboxed CLI must have reached the gateway through the
 scheduler's stdio relay and persisted a message.
@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
-ROOT = Path(os.environ.get("LOCALAPPDATA", "")) / "CareerLens" / "agent-runtime"
+ROOT = Path(os.environ.get("LOCALAPPDATA", "")) / "LifeLens" / "agent-runtime"
 PORT = 8223
 BASE = f"http://127.0.0.1:{PORT}/api/v1"
 
