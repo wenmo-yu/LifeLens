@@ -33,7 +33,7 @@ EVIDENCE = REPO / "backend" / ".artifacts" / "mcp-sandbox-e2e.json"
 
 def _runtime_root() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "CareerLens" / "agent-runtime"
+    return Path(base) / "LifeLens" / "agent-runtime"
 
 
 def _sync_app(root: Path) -> Path:

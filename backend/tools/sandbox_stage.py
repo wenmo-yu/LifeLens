@@ -1,14 +1,13 @@
 """Stage a self-contained, container-readable agent runtime.
 
-Why not a venv: a venv's ``python.exe`` still loads its base interpreter. On this
-machine the base lives behind ``C:/Users/<user>/.workbuddy`` → ``D:/work/workbuddy``
-(a junction), and the AppContainer cannot traverse ``D:/work``. So the stage copies
+Why not a venv: a venv's ``python.exe`` still loads its base interpreter, which
+may live outside the paths an AppContainer can traverse. So the stage copies
 the interpreter itself, plus ``site-packages`` and the app, and runs with
 ``PYTHONPATH`` instead of a virtualenv.
 
 Layout::
 
-    %LOCALAPPDATA%/CareerLens/agent-runtime/
+    %LOCALAPPDATA%/LifeLens/agent-runtime/
         python/          # copy of the base interpreter (python.exe + DLLs + Lib)
         site-packages/   # copy of the dev venv's site-packages
         backend/         # app package + pyproject.toml
@@ -43,7 +42,7 @@ IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache", "tests"
 
 def default_root() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "CareerLens" / "agent-runtime"
+    return Path(base) / "LifeLens" / "agent-runtime"
 
 
 def _replaceable(path: Path) -> None:

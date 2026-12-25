@@ -55,11 +55,19 @@ pnpm --dir frontend install --frozen-lockfile
 
 ### 自托管 Web
 
+本机体验：
+
 ~~~powershell
 docker compose up --build
 ~~~
 
-Web 使用 `localhost:3100`，API 使用 `localhost:8100`；通过账号授权进入个人工作区。自托管请使用独立凭证与受控网络配置，详见[安装与升级](docs/release/INSTALL.md)与[部署安全](SECURITY.md)。
+Web 使用 `localhost:3100`，API 使用 `localhost:8100`；此默认配置面向本机开发。公开部署时叠加生产配置并启用账号鉴权：
+
+~~~powershell
+docker compose -f docker-compose.yml -f docker-compose.production.yml up --build -d
+~~~
+
+生产环境请使用独立凭证与受控网络配置，详见[安装与升级](docs/release/INSTALL.md)与[部署安全](SECURITY.md)。
 
 ### 可选：外部检索服务
 
