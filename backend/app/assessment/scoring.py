@@ -19,7 +19,7 @@ class ScoringError(ValueError):
 
 
 def _mean(values: list[int]) -> float:
-    return sum(values) / len(values)
+    return sum(values) / len(values) if values else 0.0
 
 
 def _position(value: float, low: int, high: int) -> float:

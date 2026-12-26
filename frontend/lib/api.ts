@@ -1849,7 +1849,8 @@ export type AgentApproval = {
 
 export type ApprovalPreview = {
   tool: "save_career_note" | "write_workspace_file" | "save_career_report" |
-    "save_job_analysis" | "save_profile_proposal" | "update_learning_progress" | "save_career_document";
+    "save_job_analysis" | "save_profile_proposal" | "update_learning_progress" |
+    "save_career_document" | "activate_career_learning";
   target: string;
   content: string;
   expected_version: string | null;
