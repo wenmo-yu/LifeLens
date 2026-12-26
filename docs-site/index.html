@@ -3,13 +3,32 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LifeLens 零基础教程</title>
-  <meta name="description" content="LifeLens 证据驱动的职业决策 Agent：从零开始的教程、数据模型、检索、Wiki 与后台运行时。">
+  <title>LifeLens · 本地优先的个人成长工作台</title>
+  <meta name="description" content="LifeLens 把记录经历、确认证据、安排周容量、记录真实投入与周期复盘连成一条可核对的链路。提供免安装交互示例、界面展示、使用说明与实现教程。">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="LifeLens">
+  <meta property="og:title" content="LifeLens · 本地优先的个人成长工作台">
+  <meta property="og:description" content="记录经历，安排下一步。免安装交互示例、界面展示与完整开源文档。">
+  <meta property="og:image" content="https://wenmo-yu.github.io/LifeLens/docs/assets/social-preview.svg">
   <link rel="stylesheet" href="vendor/docsify-theme.css">
   <link rel="stylesheet" href="vendor/prism.min.css">
   <style>
-    :root { --theme-color: #2f6f4f; }
+    :root { --theme-color: #ff6a3d; }
     body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+    .site-hero {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 14px clamp(18px, 4vw, 40px);
+      background: linear-gradient(105deg, #0b0a08, #18130f 60%, #0f0d0a);
+      color: #f2ecdf; border-bottom: 1px solid #332b22;
+    }
+    .site-hero .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; letter-spacing: -.02em; }
+    .site-hero .brand i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #ff6a3d; color: #1a0d08; font-style: normal; font-size: 14px; }
+    .site-hero .brand small { font-size: 11px; font-weight: 500; color: #a79e8e; letter-spacing: 0; }
+    .site-hero nav { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12.5px; }
+    .site-hero nav a { color: #d3cbba; }
+    .site-hero nav a:hover { color: #ff835f; text-decoration: none; }
+    .site-hero nav a.cta { background: #ff6a3d; color: #1a0d08; font-weight: 700; padding: 7px 13px; border-radius: 9px; }
     .mermaid-diagram { margin: 1rem 0; overflow-x: auto; }
     .mermaid-diagram svg { display: block; }
     .mermaid-diagram:focus-visible { outline: 2px solid var(--theme-color); }
@@ -51,15 +70,53 @@
     .sidebar-nav .course-section > summary { cursor: pointer; color: #245948; font-weight: 600; }
     .sidebar-nav .course-section > summary:focus-visible { outline: 2px solid var(--theme-color); outline-offset: 3px; }
     .sidebar-nav .course-section > ul { margin-top: .25rem; }
+    /* Warm Obsidian 文档站配色 */
+    body, .sidebar { background: #0b0a08; color: #f2ecdf; }
+    .sidebar { border-right-color: #332b22; }
+    .sidebar > h1 { color: #f2ecdf; }
+    .sidebar ul li a, .sidebar-nav .course-section > summary { color: #a79e8e; }
+    .sidebar ul li a:hover, .sidebar ul li.active > a, .sidebar-nav .course-section > summary { color: #ff835f; }
+    .markdown-section h1, .markdown-section h2, .markdown-section h3, .markdown-section h4,
+    .markdown-section h5, .markdown-section h6, .markdown-section strong,
+    .markdown-section .anchor span { color: #f2ecdf; }
+    .markdown-section .anchor:hover span { color: #ff835f; }
+    .markdown-section a { color: #ff835f; }
+    .markdown-section hr { border-bottom-color: #332b22; }
+    .markdown-section td, .markdown-section th { border-color: #332b22; }
+    .markdown-section tr { border-top-color: #332b22; }
+    .markdown-section tr:nth-child(2n), .markdown-section p.tip { background: #15120e; }
+    .markdown-section code, .markdown-section pre { background: #1c1813; color: #f2ecdf; }
+    .markdown-section pre > code { color: #e8dfce; }
+    .markdown-section code { color: #ffb28a; }
+    .markdown-section blockquote { border-left-color: #c9f27a; background: #16150f; color: #d3cbba; }
+    .markdown-section summary { color: #ff835f; }
+    .markdown-section details { border-color: #332b22; }
+    .mermaid-diagram { border-color: #332b22; background: #15120e; }
+    .search > input, .search .results { background: #15120e; color: #f2ecdf; border-color: #332b22; }
+    .search .results a { color: #d3cbba; }
+    .search .search-keyword, .search a:hover { color: #ff835f; }
+    .sidebar-toggle { background-color: rgba(11,10,8,.85); }
+    .sidebar-toggle span { background-color: #ff6a3d; }
+    .docsify-copy-code-button { background: #ff6a3d; color: #1a0d08; }
   </style>
 </head>
 <body>
-  <div id="app">正在加载教程…</div>
+  <div class="site-hero">
+    <div class="brand"><i>L</i> LifeLens <small>记录经历，安排下一步</small></div>
+    <nav aria-label="快捷入口">
+      <a href="demo/index.html">免安装示例</a>
+      <a href="#/docs/about.md">关于</a>
+      <a href="#/docs/showcase.md">界面展示</a>
+      <a href="#/docs/user-guide.md">使用说明</a>
+      <a class="cta" href="https://github.com/wenmo-yu/LifeLens">GitHub ↗</a>
+    </nav>
+  </div>
+  <div id="app">正在加载文档…</div>
 
   <noscript>
     <div style="max-width:720px;margin:40px auto;padding:20px;font-family:sans-serif;line-height:1.8">
-      <h1>LifeLens 零基础教程</h1>
-      <p>本站阅读需要启用 JavaScript。若无法启用，可直接在 GitHub 阅读全部教程：</p>
+      <h1>LifeLens 文档</h1>
+      <p>本站阅读需要启用 JavaScript。若无法启用，可直接在 GitHub 阅读文档：</p>
       <ul>
         <li><a href="https://github.com/wenmo-yu/LifeLens/tree/main/tutorials">教程目录（GitHub）</a></li>
         <li><a href="https://github.com/wenmo-yu/LifeLens/blob/main/tutorials/从这里开始.md">从这里开始（GitHub）</a></li>
@@ -100,17 +157,21 @@
         group.append(title, lessons);
         item.replaceChildren(group);
       }
+      // 静态演示页不是 Markdown 路由，避免被 Docsify 当作 #/demo/index.html.md 加载。
+      for (const a of document.querySelectorAll('.sidebar-nav a[href^="#/demo/"]')) {
+        a.href = '/LifeLens' + a.getAttribute('href').slice(1);
+      }
     }
 
     window.$docsify = {
-      name: 'LifeLens 教程',
+      name: 'LifeLens 文档',
       repo: 'wenmo-yu/LifeLens',
       loadSidebar: true,
-      homepage: 'tutorials/从这里开始.md',
+      homepage: 'README.md',
       subMaxLevel: 2,
       maxLevel: 4,
       auto2top: true,
-      basePath: '/lifelens/',
+      basePath: '/LifeLens/',
       // 篇章页正文相对链接按 md 所在目录解析（否则 [术语表](术语表.md) 会被当成站点根路径而 404）。
       // 首页和侧栏的站内导航由 build.py 写成站点根路径。
       relativePath: true,
@@ -118,7 +179,7 @@
       search: {
         depth: 6,
         noData: '没有找到匹配内容',
-        placeholder: '搜索教程（试试「证据」「幂等」）',
+        placeholder: '搜索文档（试试「证据」「周容量」「复盘」）',
         paths: 'auto'
       },
       // 代码复制

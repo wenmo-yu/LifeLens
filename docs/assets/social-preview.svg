@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t d">
+  <title id="t">LifeLens 社交预览</title>
+  <desc id="d">本地优先的个人成长工作台：记录经历、确认证据、安排周容量、记录真实投入并复盘。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B0A08"/><stop offset="0.6" stop-color="#161310"/><stop offset="1" stop-color="#100E0B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#C9F27A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FF6A3D" stop-opacity="0.22"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="56" height="56" patternUnits="userSpaceOnUse">
+      <path d="M56 0H0V56" fill="none" stroke="#241F1A" stroke-width="1" opacity="0.5"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+  <ellipse cx="960" cy="300" rx="360" ry="280" fill="url(#glow)"/>
+  <rect x="0" y="0" width="8" height="640" fill="url(#accent)"/>
+  <text x="84" y="120" font-family="'JetBrains Mono',Consolas,monospace" font-size="17" font-weight="600" fill="#FF6A3D" letter-spacing="3">LOCAL-FIRST  ·  PERSONAL GROWTH WORKSPACE</text>
+  <text x="84" y="258" font-family="'PingFang SC','Microsoft YaHei',system-ui,sans-serif" font-size="112" font-weight="800" fill="#F2ECDF">LifeLens</text>
+  <text x="84" y="332" font-family="'PingFang SC','Microsoft YaHei',system-ui,sans-serif" font-size="38" font-weight="600" fill="#D3CBBA">记录经历，安排下一步。</text>
+  <text x="84" y="402" font-family="'PingFang SC','Microsoft YaHei',system-ui,sans-serif" font-size="22" fill="#A79E8E">证据可核对 · 本地优先 · 授权才外发 · 周容量校验</text>
+  <line x1="84" y1="548" x2="1196" y2="548" stroke="#2D261E"/>
+  <text x="84" y="592" font-family="'JetBrains Mono',Consolas,monospace" font-size="17" fill="#948B7C">github.com/wenmo-yu/LifeLens</text>
+  <text x="1196" y="592" font-family="'JetBrains Mono',Consolas,monospace" font-size="17" fill="#C9F27A" text-anchor="end">MIT LICENSE</text>
+</svg>
