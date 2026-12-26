@@ -130,7 +130,7 @@ function Wizard() {
       <Link href="/import">ChatGPT 与其他资料</Link></div>
     {job ? <JobScope job={job} onCommitted={setCommitted} onReset={() => setJob(undefined)} /> :
       scan ? <SelectScope scan={scan} onSaved={setSaved} onReset={() => {
-      void discardScan(scan.id).catch(() => {});
+      void discardScan(scan.id).catch((failure) => setError(describe(failure)));
       setScan(undefined);
       setDropped([]);
     }} /> : <section className={styles.panel}>

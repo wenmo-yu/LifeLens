@@ -36,7 +36,7 @@ export type Capability = {
 };
 
 export type SourceRef = {
-  kind: "chat_message" | "import_item" | "record" | "interview_answer";
+  kind: "chat_message" | "import_item" | "record" | "interview_answer" | "review_feedback";
   source_id: string;
   source_version: string;
   span_start: number;

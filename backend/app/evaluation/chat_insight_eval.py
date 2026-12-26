@@ -408,7 +408,7 @@ def evaluate_synthesis(generator, target: dict | None = None) -> dict:
             "scope_ok": scope_ok, "question_ok": question_ok,
             "illegal_refs": illegal, "passed": case_passed,
         })
-    total = len(cases)
+    total = max(1, len(cases))
     support_score = sum(item["support_ok"] for item in cases) / total
     counter_scope = sum(
         item["counter_ok"] and item["scope_ok"] for item in cases
