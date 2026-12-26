@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LifeLens 免安装示例 · 五步走完记录到复盘</title>
+<meta name="description" content="无需安装、无需注册，直接在浏览器里体验 LifeLens 的记录、证据确认、周容量安排、真实投入与周期复盘。">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0B0A08;
+    --surface: #15120E;
+    --surface-2: #1C1813;
+    --line: #332B22;
+    --ink: #F2ECDF;
+    --ink-2: #D3CBBA;
+    --muted: #A79E8E;
+    --faint: #857D6F;
+    --brand: #FF6A3D;
+    --brand-soft: rgba(255, 106, 61, .12);
+    --evidence: #C9F27A;
+    --evidence-soft: rgba(201, 242, 122, .12);
+    --danger: #FF8B7A;
+    --danger-soft: rgba(255, 139, 122, .12);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.7 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  a { color: var(--brand); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .mono { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header {
+    border-bottom: 1px solid var(--line);
+    background: rgba(11, 10, 8, .88);
+    backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 62px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; color: var(--ink); letter-spacing: -.02em; }
+  .brand:hover { text-decoration: none; }
+  .brand i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--brand); color: #1a0d08; font-style: normal; font-size: 14px; }
+  .nav-links { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  .nav-links a { color: var(--muted); }
+  .nav-links a:hover { color: var(--ink); text-decoration: none; }
+  .nav-links a.btn-primary, .nav-links a.btn-primary:hover { color: #1a0d08; }
+  .btn:disabled { opacity: .38; cursor: not-allowed; transform: none; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    border-radius: 11px; border: 1px solid var(--line); background: var(--surface-2);
+    color: var(--ink); padding: 9px 15px; font-size: 13px; font-weight: 700; cursor: pointer;
+    transition: border-color .18s, transform .18s, background .18s;
+  }
+  .btn:hover { border-color: rgba(255, 106, 61, .55); transform: translateY(-1px); text-decoration: none; }
+  .btn-primary { background: var(--brand); border-color: var(--brand); color: #1a0d08; }
+  .btn-primary:hover { background: #ff835f; }
+  .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+  .hero {
+    position: relative; overflow: hidden; padding: 76px 0 64px;
+    background: radial-gradient(680px 360px at 85% -15%, rgba(255,106,61,.20), transparent 62%),
+                radial-gradient(520px 300px at 0% 100%, rgba(201,242,122,.07), transparent 60%), #100d09;
+    border-bottom: 1px solid var(--line);
+  }
+  .kicker { display: inline-flex; align-items: center; gap: 9px; font-size: 11px; font-weight: 700; letter-spacing: .16em; color: var(--brand); text-transform: uppercase; }
+  .kicker::before { content: ""; width: 22px; height: 1px; background: rgba(255,106,61,.55); }
+  .hero-grid { display: grid; gap: 36px; grid-template-columns: 1.15fr .85fr; align-items: center; }
+  h1 { margin: 18px 0 0; font-size: clamp(34px, 5vw, 54px); line-height: 1.08; letter-spacing: -.04em; }
+  h1 em { font-style: normal; background: linear-gradient(95deg, #ff835f, #f2ecdf 55%, #c9f27a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero p { max-width: 560px; color: var(--muted); font-size: 14.5px; line-height: 1.85; margin: 18px 0 0; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; align-items: center; }
+  .case-card { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.10); border-radius: 20px; padding: 26px; }
+  .case-card strong { display: block; font-size: 24px; margin-top: 10px; letter-spacing: -.02em; }
+  .case-card .role { color: var(--evidence); font-size: 12.5px; font-weight: 700; margin-top: 4px; }
+  .case-card p { margin: 12px 0 0; font-size: 13px; color: var(--ink-2); line-height: 1.8; }
+  .case-card small { display: block; margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.10); color: var(--faint); font-size: 11px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 40px; padding-top: 28px; border-top: 1px solid var(--line); }
+  .stat b { display: block; font-size: 24px; color: var(--brand); letter-spacing: -.03em; }
+  .stat:nth-child(2) b, .stat:nth-child(4) b { color: var(--evidence); }
+  .stat span { font-size: 12px; color: var(--faint); }
+  section { padding: 60px 0; }
+  .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 26px; }
+  .section-head h2 { margin: 10px 0 0; font-size: clamp(24px, 3.2vw, 32px); line-height: 1.2; letter-spacing: -.03em; }
+  .section-head p { max-width: 380px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.75; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 22px; }
+  .stepbar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 18px; }
+  .step-tab {
+    text-align: left; border-radius: 12px; border: 1px solid var(--line); background: transparent;
+    color: var(--faint); padding: 10px 12px; cursor: pointer; transition: .18s;
+  }
+  .step-tab:hover { border-color: rgba(255,106,61,.4); color: var(--ink); }
+  .step-tab[aria-selected="true"] { border-color: rgba(255,106,61,.7); background: var(--brand-soft); color: var(--ink); }
+  .step-tab .no { display: block; font-size: 10px; font-weight: 700; letter-spacing: .14em; color: var(--brand); }
+  .step-tab .label { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 700; }
+  .stage { background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; padding: 22px; min-height: 330px; }
+  .stage > p.lead { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.8; }
+  .record, .claim, .action {
+    border: 1px solid var(--line); background: var(--surface); border-radius: 12px;
+    padding: 14px 16px; margin-bottom: 10px; text-align: left; color: var(--ink); width: 100%;
+  }
+  button.record { cursor: pointer; transition: border-color .18s, background .18s; }
+  button.record:hover { border-color: rgba(255,106,61,.45); }
+  button.record[aria-pressed="true"] { border-color: rgba(255,106,61,.75); background: var(--brand-soft); }
+  .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--faint); }
+  .meta .accent { color: var(--brand); }
+  .body-text { margin: 8px 0 0; color: var(--ink-2); font-size: 13px; line-height: 1.75; }
+  .claim-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+  .claim-id { font-size: 10.5px; color: var(--evidence); font-weight: 700; }
+  .claim p { margin: 8px 0 6px; font-size: 13.5px; font-weight: 600; }
+  .claim small { color: var(--faint); font-size: 11.5px; }
+  .pill {
+    border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2);
+    color: var(--muted); padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  .pill[aria-pressed="true"] { border-color: rgba(201,242,122,.5); background: var(--evidence-soft); color: var(--evidence); }
+  .two-col { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  input[type="range"] { width: 100%; accent-color: var(--brand); margin: 16px 0 6px; }
+  .numbers { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 14px; }
+  .numbers div { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--surface); }
+  .numbers span { display: block; font-size: 11px; color: var(--faint); }
+  .numbers b { display: block; margin-top: 4px; font-size: 20px; letter-spacing: -.02em; }
+  .ok { color: var(--evidence); }
+  .warn { color: var(--danger); }
+  .alert { margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 12px; border: 1px solid rgba(255,139,122,.4); background: var(--danger-soft); color: var(--danger); }
+  .note-box { margin-top: 12px; border-radius: 10px; border: 1px solid rgba(201,242,122,.3); background: var(--evidence-soft); padding: 12px 14px; font-size: 12.5px; color: var(--ink-2); }
+  .stage-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; font-size: 11.5px; color: var(--faint); }
+  .stage-foot .actions { display: flex; gap: 8px; }
+  pre { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-size: 11.5px; line-height: 1.7; color: var(--ink-2); }
+  .lab-grid { display: grid; gap: 18px; grid-template-columns: 1fr 1fr; }
+  .lab { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+  .lab h3 { margin: 8px 0 6px; font-size: 18px; }
+  .lab > p { margin: 0 0 16px; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+  .choice { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); border-radius: 10px; padding: 11px 13px; margin-bottom: 8px; cursor: pointer; font-size: 12.5px; line-height: 1.65; }
+  .choice:hover { border-color: rgba(255,106,61,.45); }
+  .choice.correct { border-color: rgba(201,242,122,.6); background: var(--evidence-soft); color: var(--ink); }
+  .choice.wrong { border-color: rgba(255,139,122,.6); background: var(--danger-soft); }
+  .feedback { min-height: 44px; margin-top: 10px; font-size: 12px; color: var(--muted); line-height: 1.7; }
+  .cta { margin-top: 16px; background: linear-gradient(120deg, #17120d, #120f0a); border: 1px solid var(--line); border-radius: 22px; padding: 34px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 20px; }
+  .cta h2 { margin: 10px 0 6px; font-size: 26px; letter-spacing: -.03em; }
+  .cta p { margin: 0; color: var(--muted); font-size: 13px; }
+  footer { border-top: 1px solid var(--line); padding: 26px 0; color: var(--faint); font-size: 12px; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  @media (max-width: 860px) {
+    .hero-grid, .two-col, .lab-grid { grid-template-columns: 1fr; }
+    .stepbar { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 520px) {
+    .wrap { padding: 0 16px; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .panel, .stage, .lab, .cta { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="../#/README.md"><i>L</i> LifeLens</a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a href="#walkthrough">五步实操</a>
+      <a href="#lab">两关小实验</a>
+      <a href="../#/docs/about.md">关于 LifeLens</a>
+      <a href="../#/docs/user-guide.md">使用说明</a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/wenmo-yu/LifeLens">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <span class="kicker">ZERO-INSTALL DEMO · 免安装示例</span>
+        <h1>先看一个人<br><em>如何理清楚。</em></h1>
+        <p>不用安装、不用注册、不需要模型密钥。跟着一份示例记录，亲手走完「记录 → 证据确认 → 周容量与计划 → 真实投入 → 周期复盘」，看看每一步如何回查来源。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#walkthrough">开始五步实操 ↓</a>
+          <a class="btn" href="#lab">直接做两关小实验</a>
+        </div>
+      </div>
+      <aside class="case-card">
+        <span class="mono" style="font-size:10.5px;letter-spacing:.16em;color:var(--brand)">CASE FILE 001</span>
+        <strong>林澈</strong>
+        <div class="role">正在建立稳定节奏的个人成长者</div>
+        <p>过去半年收集了很多笔记与项目记录，却总觉得「输入很多、行动很少」。这一次，他把记录、证据、周容量和真实投入放进同一条链路。</p>
+        <small class="mono">EXAMPLE DATA · 不连接后端 · 不写入个人工作区</small>
+      </aside>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>5 步</b><span>记录到复盘闭环</span></div>
+      <div class="stat"><b>0</b><span>安装与账号要求</span></div>
+      <div class="stat"><b>2 关</b><span>交互式语义小实验</span></div>
+      <div class="stat"><b>100%</b><span>开源可审阅（MIT）</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="walkthrough">
+  <div class="wrap">
+    <div class="section-head">
+      <div>
+        <span class="kicker">INTERACTIVE WALKTHROUGH</span>
+        <h2>一条链路，每一步都能回查。</h2>
+      </div>
+      <p>点击步骤或下方按钮推进。所有数据只存在当前页面，退出即消失，不会影响真实工作区。</p>
+    </div>
+
+    <div class="panel">
+      <div class="stepbar" role="tablist" aria-label="示例步骤">
+        <button class="step-tab" type="button" role="tab" data-step="0" aria-selected="true"><span class="no">01</span><span class="label">写下记录</span></button>
+        <button class="step-tab" type="button" role="tab" data-step="1" aria-selected="false"><span class="no">02</span><span class="label">确认证据</span></button>
+        <button class="step-tab" type="button" role="tab" data-step="2" aria-selected="false"><span class="no">03</span><span class="label">安排容量</span></button>
+        <button class="step-tab" type="button" role="tab" data-step="3" aria-selected="false"><span class="no">04</span><span class="label">记录投入</span></button>
+        <button class="step-tab" type="button" role="tab" data-step="4" aria-selected="false"><span class="no">05</span><span class="label">周期复盘</span></button>
+      </div>
+      <div class="stage" id="stage" aria-live="polite"></div>
+      <div class="stage-foot">
+        <span class="mono" id="step-indicator">STEP 01 / 05</span>
+        <div class="actions">
+          <button class="btn btn-sm" type="button" id="btn-prev">上一步</button>
+          <button class="btn btn-primary btn-sm" type="button" id="btn-next">下一步 →</button>
+          <button class="btn btn-sm" type="button" id="btn-reset">重置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <div class="section-head">
+      <div>
+        <span class="kicker">TWO MINI EXPERIMENTS</span>
+        <h2>两关小实验，亲手试边界。</h2>
+      </div>
+      <p>LifeLens 的核心不是「模型说了什么」，而是「哪些内容配成为事实」与「计划是否装得下真实时间」。</p>
+    </div>
+    <div class="lab-grid">
+      <div class="lab">
+        <span class="kicker">实验 01 · 证据判断</span>
+        <h3>哪一条能进个人档案？</h3>
+        <p>只有本人明确表达、且能回到具体来源的内容，才可确认为个人证据。选出最合适的一条。</p>
+        <button class="choice" type="button" data-answer="wrong">A. 群聊里同事说：「他最近应该挺忙的。」</button>
+        <button class="choice" type="button" data-answer="wrong">B. 助手总结：「你大概率适合独立工作。」</button>
+        <button class="choice" type="button" data-answer="right">C. 本人周记：「我决定本周只保留 3 个目标，并把周容量定在 600 分钟。」</button>
+        <div class="feedback" id="lab1-feedback">点击一条，查看判断依据。</div>
+      </div>
+      <div class="lab">
+        <span class="kicker">实验 02 · 容量冲突</span>
+        <h3>300 分钟里怎么选？</h3>
+        <p>本周容量只有 300 分钟。勾选要保留的行动，让总计划不超过容量，观察余额实时变化。</p>
+        <label class="choice"><input type="checkbox" class="cap-choice" value="240"> 完成个人作品原型与说明 · 240′</label>
+        <label class="choice"><input type="checkbox" class="cap-choice" value="180"> 整理并确认 5 条关键经历 · 180′</label>
+        <label class="choice"><input type="checkbox" class="cap-choice" value="90"> 周五完成本周复盘与调整 · 90′</label>
+        <div class="feedback" id="lab2-feedback"></div>
+      </div>
+    </div>
+
+    <div class="cta">
+      <div>
+        <span class="kicker">NEXT STEP</span>
+        <h2>把示例换成你自己的记录。</h2>
+        <p>安装桌面端或自托管 Web，从一条真实记录开始，把经历、目标、投入与复盘连成自己的链路。</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn btn-primary" href="../#/docs/release/INSTALL.md">查看安装说明</a>
+        <a class="btn" href="https://github.com/wenmo-yu/LifeLens">打开项目仓库 ↗</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>LifeLens · 本地优先的个人成长工作台 · MIT</span>
+    <span><a href="../#/README.md">项目首页</a> · <a href="../#/docs/about.md">关于</a> · <a href="https://github.com/wenmo-yu/LifeLens">GitHub</a></span>
+  </div>
+</footer>
+
+<script>
+const records = [
+  { id: "rec-01", date: "2026-12-18", source: "个人周记 · 图书馆", body: "把这段时间做过的决定按「证据 / 感受 / 结果」三栏拆开，发现真正推动我前进的是可验证的小步交付，而不是一次性大计划。" },
+  { id: "rec-02", date: "2026-12-20", source: "周末回顾", body: "第一次看到「输入很多、实际动手很少」的落差。决定从本周开始只保留 3 个目标，并把周容量定在真实可执行的 600 分钟。" },
+  { id: "rec-03", date: "2026-12-22", source: "每日记录", body: "晚上完成一次 45 分钟的原型编码，写下 3 条可被回看的决策依据。比计划少了 15 分钟，但产出比上周更清楚。" },
+];
+const candidates = [
+  { id: "claim-01", evidenceId: "EV-20261220-001", text: "我倾向于保留少量目标，并用可验证的小步交付推进。", source: "rec-02 · 2026-12-20", yes: true, note: "" },
+  { id: "claim-02", evidenceId: "EV-20261218-004", text: "深度工作更容易发生在上午，下午常被碎片打断。", source: "rec-01 · 2026-12-18", yes: true, note: "" },
+  { id: "claim-03", evidenceId: "EV-20261222-002", text: "我已掌握完整的项目管理与团队协作方法。", source: "rec-03 · 2026-12-22", yes: false, note: "记录里只有一次原型编码，证据不足以支持这条泛化陈述。" },
+];
+const actions = [
+  { id: "act-1", title: "完成个人作品原型与说明", planned: 240 },
+  { id: "act-2", title: "整理并确认 5 条关键经历", planned: 180 },
+  { id: "act-3", title: "周五完成本周复盘与调整", planned: 90 },
+];
+const state = {
+  step: 0,
+  selectedRecord: "rec-02",
+  confirmed: Object.fromEntries(candidates.map(c => [c.id, c.yes])),
+  capacity: 600,
+  actual: 45,
+  showExport: false,
+};
+const plannedTotal = actions.reduce((a, b) => a + b.planned, 0);
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function render() {
+  document.querySelectorAll(".step-tab").forEach(btn => {
+    btn.setAttribute("aria-selected", Number(btn.dataset.step) === state.step ? "true" : "false");
+  });
+  $("#step-indicator").textContent = "STEP 0" + (state.step + 1) + " / 05";
+  $("#btn-prev").disabled = state.step === 0;
+  $("#btn-next").style.display = state.step === 4 ? "none" : "";
+  const s = $("#stage");
+  const confirmedCount = Object.values(state.confirmed).filter(Boolean).length;
+  const remaining = state.capacity - plannedTotal - state.actual;
+
+  if (state.step === 0) {
+    s.innerHTML = `<p class="lead">点击一条记录，把它作为本次确认的证据来源。每条记录都保留日期与来源说明，不会被自动改写。</p>` +
+      records.map(r => `<button class="record" type="button" data-record="${r.id}" aria-pressed="${state.selectedRecord === r.id}">
+        <div class="meta"><span class="accent mono">${r.date}</span><span>${esc(r.source)}</span></div>
+        <p class="body-text">${esc(r.body)}</p></button>`).join("") +
+      `<p class="meta" style="margin-top:14px">当前选中：${esc(records.find(r => r.id === state.selectedRecord).source)}</p>`;
+    s.querySelectorAll("[data-record]").forEach(b => b.addEventListener("click", () => { state.selectedRecord = b.dataset.record; render(); }));
+  } else if (state.step === 1) {
+    s.innerHTML = `<p class="lead">候选陈述必须逐条确认或拒绝。拒绝泛化推断不会删除原始记录，只是不让它进入个人档案。</p>` +
+      candidates.map(c => `<div class="claim">
+        <div class="claim-head"><span class="claim-id mono">${c.evidenceId}</span>
+          <button class="pill" type="button" data-claim="${c.id}" aria-pressed="${state.confirmed[c.id]}">${state.confirmed[c.id] ? "✓ 已确认" : "确认"}</button></div>
+        <p>${esc(c.text)}</p><small>来源：${esc(c.source)}${c.note ? " · " + esc(c.note) : ""}</small></div>`).join("") +
+      `<p class="meta" style="margin-top:14px">已确认 <span class="ok">${confirmedCount}</span> 条 · 拒绝 ${candidates.length - confirmedCount} 条</p>`;
+    s.querySelectorAll("[data-claim]").forEach(b => b.addEventListener("click", () => { const id = b.dataset.claim; state.confirmed[id] = !state.confirmed[id]; render(); }));
+  } else if (state.step === 2) {
+    s.innerHTML = `<p class="lead">拖动周容量，观察计划是否超额。保存时服务会重读容量与目标版本，超额会要求重新选择。</p>
+      <div class="two-col"><div>
+        <label for="cap" style="font-size:12.5px;font-weight:700">本周可用容量：<span class="ok mono" id="cap-val">${state.capacity} 分钟</span></label>
+        <input id="cap" type="range" min="300" max="900" step="30" value="${state.capacity}">
+        <div class="meta mono"><span>300</span><span>600</span><span>900</span></div>
+        <div class="numbers"><div><span>计划预留</span><b>${plannedTotal}′</b></div><div><span>真实投入</span><b>${state.actual}′</b></div></div>
+        <div class="note-box">仍可安排 <strong class="${remaining < 0 ? "warn" : "ok"}">${remaining} 分钟</strong></div>
+        ${remaining < 0 ? `<div class="alert">已超出周容量，需要先缩减行动或调整容量才能保存。</div>` : ""}
+      </div><div><span class="kicker">THIS WEEK'S ACTIONS</span>
+        ${actions.map((a, i) => `<div class="action" style="margin-top:12px;display:flex;justify-content:space-between;gap:10px">
+          <span style="font-size:12.5px;font-weight:600"><span class="mono accent">0${i+1}</span> ${esc(a.title)}</span>
+          <span class="mono" style="font-size:11.5px;color:var(--muted)">${a.planned}′</span></div>`).join("")}
+      </div></div>`;
+    $("#cap").addEventListener("input", e => { state.capacity = Number(e.target.value); render(); });
+  } else if (state.step === 3) {
+    s.innerHTML = `<p class="lead">模型不能替你生成「已完成」。实际投入只来自你亲手记录的事件；下面模拟记一笔真实投入。</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        ${[0,45,90,120].map(v => `<button class="pill" type="button" data-actual="${v}" aria-pressed="${state.actual === v}">${v === 0 ? "尚未记录" : "+" + v + " 分钟"}</button>`).join("")}
+      </div>
+      <div class="note-box" style="margin-top:18px"><span class="kicker">LEDGER / 真实账本</span>
+        <p class="body-text">${state.actual === 0 ? "本周还没有真实投入记录。" : `完成个人作品原型与说明 · 实际投入 ${state.actual} 分钟 · 写下 3 条可回看的决策依据`}</p>
+        <p class="meta" style="margin-top:8px">来源：2026-12-22 每日记录 · 与计划分钟分开保存，不会被计划覆盖。</p></div>`;
+    s.querySelectorAll("[data-actual]").forEach(b => b.addEventListener("click", () => { state.actual = Number(b.dataset.actual); render(); }));
+  } else {
+    s.innerHTML = `<p class="lead">复盘汇总已确认证据、计划与实际投入的差距，并生成可编辑、可导出的周期产物。</p>
+      <div class="numbers" style="grid-template-columns:repeat(4,1fr);margin-top:0">
+        <div><span>已确认证据</span><b class="ok">${confirmedCount} 条</b></div>
+        <div><span>周容量</span><b>${state.capacity}′</b></div>
+        <div><span>计划预留</span><b>${plannedTotal}′</b></div>
+        <div><span>真实投入</span><b>${state.actual}′</b></div></div>
+      <div class="claim" style="margin-top:14px"><div class="claim-head"><span class="kicker">REVIEW EXPORT / 预览</span>
+        <button class="pill" type="button" id="toggle-export">${state.showExport ? "收起 Markdown" : "展开 Markdown"}</button></div>
+        ${state.showExport ? `<pre>${esc([
+          "# 本周复盘 · 示例", "",
+          `- 已确认证据：${confirmedCount} / ${candidates.length} 条`,
+          `- 周容量：${state.capacity} 分钟`,
+          `- 计划预留：${plannedTotal} 分钟`,
+          `- 真实投入：${state.actual} 分钟`,
+          `- 仍可安排：${Math.max(0, remaining)} 分钟${remaining < 0 ? "（当前已超额，需先调整计划）" : ""}`,
+          "", "观察与调整均来自本人记录，可回溯到具体来源版本。"
+        ].join("\n"))}</pre>` : `<p class="body-text">下一步：保留有效证据，撤回失效来源，把复盘里真正起作用的部分带进下一周。</p>`}</div>
+      <div class="note-box">示例结束 · 想用自己的数据走一遍？<a href="../#/docs/release/INSTALL.md">查看安装说明</a></div>`;
+    $("#toggle-export").addEventListener("click", () => { state.showExport = !state.showExport; render(); });
+  }
+}
+document.querySelectorAll(".step-tab").forEach(b => b.addEventListener("click", () => { state.step = Number(b.dataset.step); render(); }));
+$("#btn-prev").addEventListener("click", () => { state.step = Math.max(0, state.step - 1); render(); });
+$("#btn-next").addEventListener("click", () => { state.step = Math.min(4, state.step + 1); render(); });
+$("#btn-reset").addEventListener("click", () => {
+  state.step = 0; state.selectedRecord = "rec-02"; state.capacity = 600; state.actual = 45; state.showExport = false;
+  state.confirmed = Object.fromEntries(candidates.map(c => [c.id, c.yes]));
+  render();
+});
+
+document.querySelectorAll("#lab .choice[data-answer]").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll("#lab .choice[data-answer]").forEach(x => x.classList.remove("correct", "wrong"));
+  const right = btn.dataset.answer === "right";
+  btn.classList.add(right ? "correct" : "wrong");
+  $("#lab1-feedback").innerHTML = right
+    ? "<strong class='ok'>正确。</strong>这条是本人明确写下、有日期与来源的决定，可确认为本人证据。"
+    : "<strong class='warn'>再想想。</strong>他人转述与助手推断都不是本人陈述；找那条「我决定……」的本人记录。";
+}));
+function renderLab2() {
+  const total = Array.from(document.querySelectorAll(".cap-choice:checked")).reduce((a, b) => a + Number(b.value), 0);
+  const left = 300 - total;
+  $("#lab2-feedback").innerHTML = `已选 ${total}′ / 300′ · 剩余 <strong class="${left < 0 ? "warn" : "ok"}">${left}′</strong>` +
+    (left < 0 ? "<br><span class='warn'>超出容量，计划不能保存——这正是周容量栅栏的作用。</span>"
+      : left === 0 ? "<br><span class='ok'>刚好排满，且不超额。</span>"
+      : left >= 90 ? "<br><span class='ok'>在容量内，还留有调整空间。</span>" : "<br>在容量内，但余量较少。");
+}
+document.querySelectorAll(".cap-choice").forEach(cb => cb.addEventListener("change", renderLab2));
+render(); renderLab2();
+</script>
+</body>
+</html>

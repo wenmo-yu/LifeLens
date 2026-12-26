@@ -1,15 +1,25 @@
 <div align="center">
 
-# LifeLens
+![LifeLens：记录经历，安排下一步](docs/assets/readme-banner.svg)
 
-**本地优先的个人成长工作台 —— 把经历、档案、目标、投入与复盘连成一条可核对的链路。**
+**本地优先的个人成长工作台 · 把经历、档案、目标、投入与复盘连成一条可核对的链路**
+
+[免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/) · [关于 LifeLens](docs/about.md) · [界面展示](docs/showcase.md) · [使用说明](docs/user-guide.md) · [快速开始](#快速开始)
+
+`Python` · `FastAPI` · `Next.js` · `React` · `Tailwind CSS` · `Tauri` · `SQLite / PostgreSQL` · `MIT`
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](backend/pyproject.toml)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-green.svg)](frontend/package.json)
 
-[快速开始](#快速开始) · [功能](docs/product-capabilities.md) · [架构](docs/architecture.md) · [用户指南](docs/user-guide.md)
-
-![LifeLens 目标与计划页](docs/release/assets/weekly-planning.png)
+<table align="center">
+  <tr>
+    <td align="center"><b>5 步</b><br>记录到复盘闭环</td>
+    <td align="center"><b>0 项</b><br>强制云账号依赖</td>
+    <td align="center"><b>双端</b><br>Web 与 Windows 桌面</td>
+    <td align="center"><b>100%</b><br>开源可审阅</td>
+  </tr>
+</table>
 
 </div>
 
@@ -17,25 +27,84 @@
 
 ## 为什么是 LifeLens
 
-多数记录工具只存下文字，多数计划工具只堆待办。LifeLens 想解决的是中间那段：**从"我经历过什么"到"我接下来做什么、实际做了多少、复盘得到什么"**，并且每一步都能回答"这条结论从哪来"。
+多数记录工具只存下文字，多数计划工具只堆待办。真正让人卡住的，是中间那段：
 
-- **本地优先**：数据留在你自己的设备和工作区；桌面端默认用本机身份，不依赖云端账号。
-- **证据可核对**：确认的个人陈述绑定具体来源版本；派生内容可回查原文，来源删除会沿依赖链撤回。
-- **授权才外发**：任何模型调用都先预览选材与接收方、明确授权，可撤回；结果只落成可编辑草稿，不自动写入事实或激活计划。
+> 「我经历过什么」→「我到底确认了哪些关于自己的事实」→「这周我真的能安排多少」→「实际做了多少」→「复盘之后下一步怎么调」
 
-## 它能做什么
+LifeLens 把这段链路做成一个完整工作台，并且每一步都回答同一个问题：**这条结论从哪来？**
 
-| 场景 | 入口与产出 |
-| --- | --- |
-| 记录经历 | 手写记录、事件日期、版本历史；时间线按来源与日期筛选，支持选定导出 |
-| 整理资料 | 导入 ChatGPT 聊天导出 JSON/ZIP 与 Markdown，按会话/日期/关键词筛选，区分已采用/已分析/待确认/失败/未分析，本地分批队列、逐条授权 |
-| 自我探索 | 离线模板访谈、已选答案的 AI 追问、引用所选记录与目标的个人助手 |
-| 管理档案 | 确认/拒绝/撤回陈述，查看个人说明书与受控用途上下文，生成带来源与未知项的可编辑说明书 |
-| 安排计划 | 设置时区与周容量，比较经资源校验的本周方案；4–12 周阶段路线可采纳为一周行动草稿 |
-| 复盘与导出 | 周/月/年复盘、周期内历史目标版本、Markdown/JSON 产物与来源回查 |
-| 职业发展 | 履历、岗位分析、学习路径、职业报告，沿用 CareerLens 的只读继承入口 |
+| | 记笔记 / 日记 | 待办与日历 | LifeLens |
+| --- | --- | --- | --- |
+| 记录 | 存文本，难与后续决定关联 | 只有任务，没有经历背景 | 记录带日期、来源与版本，可被后续引用 |
+| 认知 | 靠自己回翻 | 不涉及 | 候选陈述逐条确认/拒绝，可回查精确来源 |
+| 计划 | 手工列清单 | 容易一次排太满 | 先设周容量与目标，再排行动，超额自动拦下 |
+| 投入 | 靠感觉 | 勾完成即算 | 计划分钟与真实投入分开，账本只来自本人记录 |
+| 复盘 | 写完就结束 | 少有回看 | 汇总认知变化、反馈与账本事实，导出可编辑产物 |
 
-从一个日常记录开始：设置本周容量 → 安排目标 → 记一次实际投入 → 从复盘导出结果。完整路径见[用户指南](docs/user-guide.md)。
+它不是「更漂亮的笔记软件」，而是一套**把自我认识落实到真实时间**的工作方式。
+
+## 免安装，先玩五分钟
+
+不想先配环境？直接打开[免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/)（也可在本地打开 `docs-site/demo/index.html`）：
+
+- **五步实操**：用一份示例记录，点击完成证据确认、周容量调整、真实投入记录与复盘导出预览。
+- **两关小实验**：判断哪条摘录配成为本人证据；在 300 分钟容量里做取舍，亲手触发容量冲突。
+
+页面完全在浏览器内运行，不连接后端，也不会写入你的个人工作区。想进一步看完整界面，读[界面展示](docs/showcase.md)。
+
+## 真实产品长什么样
+
+![LifeLens 个人主页：本周行动、快速记录与剩余时间](docs/assets/screens/personal-home.png)
+
+左侧是稳定的工作区导航，中间把「今天到期 / 本周其他行动 / 快速记录 / 待审核 / 本周剩余时间」放在同一屏，打开就能判断下一步做什么。
+
+![LifeLens 每周计划：周容量、目标、来源记录与行动清单](docs/assets/screens/week.png)
+
+周计划页把容量、目标、来源记录与行动清单放在一起。调整容量或行动时，系统会重新校验剩余时间；真实投入与计划分钟分列，不会互相覆盖。
+
+![LifeLens 个人记录：带发生日期与来源说明的已保存记录](docs/assets/screens/records.png)
+
+所有记录都保留发生日期、来源说明与版本，按时间线回看，也能选定范围导出。
+
+## 一条可核对的链路
+
+![LifeLens 从记录到复盘的闭环](docs/assets/product-flow.svg)
+
+| 阶段 | 你做什么 | 系统守住什么 |
+| --- | --- | --- |
+| **01 记录与导入** | 手写记录、导入 AI 对话导出与微信可读存档、主动复制聊天文本 | 保留来源、日期与版本；本人、他人、AI 建议与引用分别标记 |
+| **02 证据确认** | 逐条确认、修订或拒绝候选陈述 | 只有本人确认的内容进入档案；来源撤回时沿依赖链传播 |
+| **03 容量与计划** | 设置时区、周容量与目标，安排本周行动 | 采纳方案时重读最新容量与认知版本，超额即停止 |
+| **04 真实投入** | 记录实际分钟、完成项与结果 | 模型不能代写账本；真实投入只来自本人记录或明确导入 |
+| **05 周期复盘** | 生成周/月/年复盘，回看历史目标版本，导出 Markdown / JSON | 变化摘要区分认知变化、用户反馈与账本事实 |
+
+每一步的完整操作见[使用说明](docs/user-guide.md)，能力清单见[产品能力](docs/product-capabilities.md)。
+
+## 核心能力
+
+| 场景 | 入口 | 产出 |
+| --- | --- | --- |
+| 个人记录 | `/records`、`/capture` | 带日期、来源与版本的历史记录，支持时间线筛选与选定导出 |
+| 资料导入 | `/import`、`/import/wechat` | ChatGPT 导出与微信可读存档/主动复制，按会话与日期预览，逐条授权 |
+| 证据与档案 | `/profile`、`/insights` | 已确认个人陈述、个人说明书、主题时间线、支持与反例回查 |
+| 自我探索 | `/interview`、`/insights` | 离线模板访谈、已选答案的追问候选、可选自陈量表 |
+| 目标与计划 | `/planning`、`/week` | 目标优先级、周容量与阶段路线，采纳为经资源校验的本周行动 |
+| 复盘与产物 | `/review` | 周期复盘、历史目标版本、可编辑 Markdown / JSON 产物 |
+| 个人助手 | `/agent` | 本地推荐选材，预览外发范围与预算，确认后生成可编辑草稿 |
+| 数据控制 | `/settings` | 账号导出、精确来源删除、审计记录 |
+
+## 系统架构
+
+![LifeLens 架构总览：Web 与桌面共用业务 API，证据内核与栅栏贯穿决策层](docs/assets/architecture-overview.svg)
+
+桌面与 Web 共用一套业务服务，避免双份实现漂移：
+
+| 层 | 职责 | 入口 |
+| --- | --- | --- |
+| 交互层 | Next.js Web 工作台、Windows 桌面宿主与本机 daemon | [界面展示](docs/showcase.md) · [桌面与持久 Agent](docs/desktop-and-agent.md) |
+| 业务服务 | FastAPI 统一接口，记录、导入、档案、计划、复盘、导出 | [API 与配置](docs/api-and-configuration.md) |
+| 决策与栅栏 | 统一证据内核、授权预览、容量校验、预算与租约 | [数据与证据生命周期](docs/data-and-evidence.md) · [Agent、检索与模型](docs/agent-and-retrieval.md) |
+| 模型与存储 | L0 本地规则始终可用；外部模型按需授权；版本化 SQLite / PostgreSQL | [架构说明](docs/architecture.md) |
 
 ## 快速开始
 
@@ -73,21 +142,37 @@ docker compose -f docker-compose.yml -f docker-compose.production.yml up --build
 
 如需为选定记录排序，设置 `PERSONAL_RETRIEVAL_BASE_URL` 与 `PERSONAL_RETRIEVAL_API_KEY`，再配置 `PERSONAL_EMBEDDING_MODEL` 或 `PERSONAL_RERANK_MODEL`。服务分别提供 OpenAI 兼容 `/embeddings` 或 Cohere 兼容 `/rerank`。提交前会预览本次查询与记录正文，详见[隐私数据流](docs/release/PRIVACY_DATA_FLOW.md)。
 
-## 架构一览
+## 文档地图
 
-- **单一业务服务**：桌面与 Web 共用同一套业务服务与 API，避免双份实现漂移。
-- **统一证据内核**：Finding/Claim/访谈/复盘共享证据资格与精确版本解析；来源变更沿依赖链传播，失效不会复活旧结论。
-- **任务与预算栅栏**：分析任务从预览、授权、租约、计费到回执是一条状态机；预算不足、来源失效、模型或接收方变化都会在派发前停止。
-- **可选模型层**：L0 归档与人工核对始终可用；L1 受限结构处理在模型可用时开放；外部模型按需接入并受授权控制。
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 了解产品理念与设计取舍 | [关于 LifeLens](docs/about.md) |
+| 免安装试玩完整链路 | [交互示例](https://wenmo-yu.github.io/LifeLens/demo/) |
+| 看图认识每个页面 | [界面展示](docs/showcase.md) |
+| 上手使用全部功能 | [使用说明](docs/user-guide.md) · [产品能力](docs/product-capabilities.md) |
+| 理解系统与数据模型 | [架构](docs/architecture.md) · [数据与证据生命周期](docs/data-and-evidence.md) |
+| 本地运行与配置 | [安装与升级](docs/release/INSTALL.md) · [API 与配置](docs/api-and-configuration.md) |
+| 理解 Agent 与检索 | [Agent、检索与模型](docs/agent-and-retrieval.md) · [桌面与持久 Agent](docs/desktop-and-agent.md) |
+| 参与项目 | [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全策略](SECURITY.md) |
 
-细节见[架构文档](docs/architecture.md)、[数据与其证据](docs/data-and-evidence.md)、[智能体与检索](docs/agent-and-retrieval.md)。
+完整索引见[文档首页](docs/README.md)；按课号学习实现原理见[实现教程](tutorials/README.md)。
 
-## 文档
+## 常见问题
 
-- [用户指南](docs/user-guide.md) · [产品能力](docs/product-capabilities.md) · [API 与配置](docs/api-and-configuration.md)
-- [架构](docs/architecture.md) · [数据与其证据](docs/data-and-evidence.md) · [接入、MCP 与安全](docs/integrations-and-security.md)
-- [安装与升级](docs/release/INSTALL.md) · [界面展示](docs/showcase.md)
-- [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全策略](SECURITY.md)
+**不配置模型还能用吗？**
+能。导入、归档、搜索、人工确认、手工记录、周容量规划、真实投入与复盘都在本地完成，不依赖外部模型。
+
+**我的数据会默认上传到云端吗？**
+不会。桌面端默认用本机身份与本地数据库；任何外部模型或检索服务调用，都要先预览选材与接收方并逐次授权。
+
+**计划里的行动会自动变成「已完成」吗？**
+不会。计划分钟与真实投入分开记录，只有你亲手记录或明确导入的真实事件才进入投入账本。
+
+**来源删掉之后，基于它生成的结论还留着吗？**
+依赖链会一起撤回或进入待重核，不复活旧结论；历史记录与真实投入日志仍保留，便于回看发生了什么。
+
+**Web 和桌面端是两套不同实现吗？**
+不是。两端共用同一套 FastAPI 业务服务与数据模型，桌面宿主负责本机进程、托盘与身份管理。
 
 ## 许可
 

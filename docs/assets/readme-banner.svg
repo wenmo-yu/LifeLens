@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 520" width="1600" height="520" role="img" aria-labelledby="t d">
+  <title id="t">LifeLens 品牌首图</title>
+  <desc id="d">LifeLens：本地优先的个人成长工作台，把记录经历、确认证据、安排周容量、记录真实投入与周期复盘连成一条可回查的链路。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B0A08"/><stop offset="0.55" stop-color="#161310"/><stop offset="1" stop-color="#100E0B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#C9F27A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FF6A3D" stop-opacity="0.18"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" fill="none" stroke="#241F1A" stroke-width="1" opacity="0.55"/>
+    </pattern>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7.5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#FF6A3D"/>
+    </marker>
+  </defs>
+  <rect width="1600" height="520" fill="url(#bg)"/>
+  <rect width="1600" height="520" fill="url(#grid)" opacity="0.5"/>
+  <ellipse cx="1210" cy="230" rx="420" ry="300" fill="url(#glow)"/>
+  <rect x="0" y="0" width="7" height="520" fill="url(#accent)"/>
+
+  <text x="96" y="96" font-family="'JetBrains Mono','Cascadia Code',Consolas,monospace" font-size="16" font-weight="600" fill="#FF6A3D" letter-spacing="3">LOCAL-FIRST  ·  PERSONAL GROWTH WORKSPACE</text>
+  <text x="96" y="212" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="102" font-weight="800" fill="#F2ECDF" letter-spacing="-1">LifeLens</text>
+  <text x="96" y="274" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="36" font-weight="600" fill="#D3CBBA">记录经历，安排下一步。</text>
+
+  <g font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="15" fill="#A79E8E">
+    <rect x="96" y="308" width="116" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="154" y="331" text-anchor="middle">证据可核对</text>
+    <rect x="226" y="308" width="116" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="284" y="331" text-anchor="middle">本地优先</text>
+    <rect x="356" y="308" width="142" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="427" y="331" text-anchor="middle">授权才外发</text>
+    <rect x="512" y="308" width="142" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="583" y="331" text-anchor="middle">周容量校验</text>
+    <rect x="668" y="308" width="116" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="726" y="331" text-anchor="middle">开源 MIT</text>
+  </g>
+
+  <g font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif">
+    <text x="96" y="420" font-size="42" font-weight="700" fill="#FF6A3D">5 步</text>
+    <text x="96" y="450" font-size="15" fill="#948B7C" letter-spacing="1">记录到复盘闭环</text>
+    <line x1="236" y1="390" x2="236" y2="452" stroke="#32291F"/>
+    <text x="272" y="420" font-size="42" font-weight="700" fill="#C9F27A">0</text>
+    <text x="272" y="450" font-size="15" fill="#948B7C" letter-spacing="1">项强制云账号依赖</text>
+    <line x1="434" y1="390" x2="434" y2="452" stroke="#32291F"/>
+    <text x="470" y="420" font-size="42" font-weight="700" fill="#FF6A3D">100%</text>
+    <text x="470" y="450" font-size="15" fill="#948B7C" letter-spacing="1">开源可审阅</text>
+  </g>
+
+  <!-- right-side evidence chain illustration -->
+  <g transform="translate(990,86)">
+    <rect x="0" y="0" width="520" height="348" rx="24" fill="#14110E" stroke="#332A21"/>
+    <rect x="24" y="26" width="472" height="40" rx="10" fill="#1C1712"/>
+    <circle cx="46" cy="46" r="5" fill="#FF6A3D"/><circle cx="64" cy="46" r="5" fill="#5B4A38"/><circle cx="82" cy="46" r="5" fill="#5B4A38"/>
+    <text x="468" y="51" font-family="'JetBrains Mono',Consolas,monospace" font-size="12" fill="#948B7C" text-anchor="end">lifelens.local/home</text>
+
+    <g font-family="'PingFang SC','Microsoft YaHei',system-ui,sans-serif">
+      <rect x="24" y="86" width="206" height="72" rx="12" fill="#1D1813" stroke="#3A2F24"/>
+      <text x="42" y="112" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#FF6A3D">01 / RECORD</text>
+      <text x="42" y="138" font-size="16" font-weight="700" fill="#F2ECDF">写下真实经历</text>
+
+      <line x1="234" y1="122" x2="266" y2="122" stroke="#FF6A3D" stroke-width="2" marker-end="url(#arrow)"/>
+      <rect x="272" y="86" width="224" height="72" rx="12" fill="#1D1813" stroke="#3A2F24"/>
+      <text x="290" y="112" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#C9F27A">02 / EVIDENCE</text>
+      <text x="290" y="138" font-size="16" font-weight="700" fill="#F2ECDF">确认可回查来源</text>
+
+      <line x1="128" y1="162" x2="128" y2="194" stroke="#FF6A3D" stroke-width="2" marker-end="url(#arrow)"/>
+      <rect x="24" y="200" width="206" height="72" rx="12" fill="#1D1813" stroke="#3A2F24"/>
+      <text x="42" y="226" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#FF6A3D">03 / CAPACITY</text>
+      <text x="42" y="252" font-size="16" font-weight="700" fill="#F2ECDF">按周容量排行动</text>
+
+      <line x1="234" y1="236" x2="266" y2="236" stroke="#FF6A3D" stroke-width="2" marker-end="url(#arrow)"/>
+      <rect x="272" y="200" width="224" height="72" rx="12" fill="#1D1813" stroke="#3A2F24"/>
+      <text x="290" y="226" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#C9F27A">04 / LEDGER</text>
+      <text x="290" y="252" font-size="16" font-weight="700" fill="#F2ECDF">只记真实投入</text>
+
+      <path d="M384 276 L384 288 L128 288 L128 278" fill="none" stroke="#C9F27A" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+      <text x="256" y="324" font-size="12" fill="#948B7C" text-anchor="middle">05 / REVIEW · 版本化复盘与来源撤回</text>
+    </g>
+  </g>
+
+  <line x1="96" y1="482" x2="1504" y2="482" stroke="#241F1A"/>
+  <text x="96" y="508" font-family="'PingFang SC','Microsoft YaHei',system-ui,sans-serif" font-size="15" fill="#A79E8E">把经历、档案、目标、投入与复盘连成一条可核对的链路</text>
+  <text x="1504" y="508" font-family="'JetBrains Mono',Consolas,monospace" font-size="14" fill="#948B7C" text-anchor="end">MIT · github.com/wenmo-yu/LifeLens</text>
+</svg>

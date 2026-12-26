@@ -1,6 +1,26 @@
-- [从这里开始](tutorials/从这里开始.md)
-- [完整学习路线](tutorials/README.md)
-- [贯穿项目骨架](examples/tutorials/course/README.md)
+- **认识 LifeLens**
+  - [关于 LifeLens](docs/about.md)
+  - [免安装交互示例](demo/index.html)
+  - [界面展示](docs/showcase.md)
+  - [使用说明](docs/user-guide.md)
+  - [产品能力](docs/product-capabilities.md)
+  - [安装与升级](docs/release/INSTALL.md)
+
+- **产品与技术文档**
+  - [技术文档首页](docs/README.md)
+  - [系统架构](docs/architecture.md)
+  - [数据与证据生命周期](docs/data-and-evidence.md)
+  - [Agent、检索与模型](docs/agent-and-retrieval.md)
+  - [桌面与持久 Agent](docs/desktop-and-agent.md)
+  - [接入、MCP 与安全](docs/integrations-and-security.md)
+  - [测评题库与许可](docs/assessments.md)
+  - [GitHub 仓库导入](docs/github-token-import.md)
+  - [API 与配置参考](docs/api-and-configuration.md)
+
+- **实现教程**
+  - [从这里开始](tutorials/从这里开始.md)
+  - [完整学习路线](tutorials/README.md)
+  - [贯穿项目骨架](examples/tutorials/course/README.md)
 
 - **一 · 全景（01–03）**
   - [01 一张图看懂 LifeLens](tutorials/01-一张图看懂LifeLens.md)
@@ -96,16 +116,3 @@
   - [受控执行 49–52](tutorials/旧版/受控执行/README.md)
   - [画像与成长 53–55](tutorials/旧版/画像与成长/README.md)
   - [作品 56–57](tutorials/旧版/作品/README.md)
-
-- **项目文档**
-  - [技术文档首页](docs/README.md)
-  - [界面展示](docs/showcase.md)
-  - [系统架构](docs/architecture.md)
-  - [数据与证据生命周期](docs/data-and-evidence.md)
-  - [画像、推荐与自陈探索](docs/profile-and-recommendations.md)
-  - [评分与学习路线](docs/job-matching-and-planning.md)
-  - [Agent、检索与模型](docs/agent-and-retrieval.md)
-  - [接入、MCP 与安全](docs/integrations-and-security.md)
-  - [测评题库与许可](docs/assessments.md)
-  - [GitHub 仓库导入](docs/github-token-import.md)
-  - [API 与配置参考](docs/api-and-configuration.md)

@@ -36,7 +36,7 @@ SHELL_FILES = [
     "index.html", "mermaid-docsify.js", "foundations-lab.html",
     "_sidebar.md", "_coverpage.md", ".nojekyll",
 ]
-SHELL_DIRS = ["vendor"]
+SHELL_DIRS = ["vendor", "demo"]
 SITE_NAVIGATION = {"tutorials/从这里开始.md", "_sidebar.md", "_coverpage.md"}
 MARKDOWN_LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)]+)\)")
 
