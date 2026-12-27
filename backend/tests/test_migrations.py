@@ -172,7 +172,9 @@ def test_previous_revision_upgrades_live_records(tmp_path, dialect):
             pytest.skip("Set LIFELENS_TEST_POSTGRES_URL to an empty test database")
         database_name = f"mig_{uuid4().hex[:12]}"
         asyncio.run(_pg_admin(base_url, f'CREATE DATABASE "{database_name}"'))
-        url = str(make_url(base_url).set(database=database_name))
+        url = make_url(base_url).set(database=database_name).render_as_string(
+            hide_password=False
+        )
     else:
         url = f"sqlite+aiosqlite:///{(tmp_path / 'previous.db').as_posix()}"
     try:
@@ -185,7 +187,7 @@ def test_previous_revision_upgrades_live_records(tmp_path, dialect):
 
 
 async def _pg_admin(base_url: str, statement: str) -> None:
-    admin_url = str(make_url(base_url).set(database="postgres"))
+    admin_url = make_url(base_url).set(database="postgres")
     engine = create_async_engine(admin_url)
     try:
         async with engine.begin() as conn:
