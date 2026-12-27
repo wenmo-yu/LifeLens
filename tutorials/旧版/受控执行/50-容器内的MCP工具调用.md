@@ -2,9 +2,9 @@
 
 上一课讲准入：`admit()` 说"这个工具可以调用"。但"可以"不等于"能跑"——真正执行外部 MCP server 的工具，必须在 AppContainer 里进行，而且失败要有明确错误码，不能把一堆 base64 图片塞进模型上下文。
 
-这一课讲受控执行层：一个最小的 MCP stdio 客户端怎样完成 `initialize` + `tools/call`，单帧和文本的上限是多少，错误怎样分类，以及为什么每次调用都起一个容器进程并终止。阅读约 22 分钟，动手约 20 分钟。需要 Windows + 暂存运行时（ADR 0031）。 [上一课：MCP 连接器准入](49-MCP连接器准入.md) · [下一课：AppContainer 沙箱与攻击矩阵](51-AppContainer沙箱与攻击矩阵.md)
+这一课讲受控执行层：一个最小的 MCP stdio 客户端怎样完成 `initialize` + `tools/call`，单帧和文本的上限是多少，错误怎样分类，以及为什么每次调用都起一个容器进程并终止。阅读约 22 分钟，动手约 20 分钟。需要 Windows + 暂存运行时。 [上一课：MCP 连接器准入](49-MCP连接器准入.md) · [下一课：AppContainer 沙箱与攻击矩阵](51-AppContainer沙箱与攻击矩阵.md)
 
-**对应版本**：按 ADR 0033 与 `backend/tools/mcp_sandbox_e2e.py` 核对。
+**对应源码**：`backend/tools/mcp_sandbox_e2e.py`。
 
 **对应源码**：`backend/app/runtime/agent/mcp_client.py`、`backend/app/runtime/agent/mcp_execution.py`、`backend/tools/mcp_sandbox_e2e.py`。
 
@@ -193,7 +193,7 @@ return McpDecision(True, True, "ok", "", result)
 | `code` | 上表中的固定错误码 |
 | `message` / `result` | 短说明；成功或 `tool_error` 时带规整后的结果 |
 
-**双层 fail closed**：没有启动配置 → `execution_unavailable`；有配置但沙箱不可用 → `sandbox_unavailable`。**绝不回退到普通子进程**——宁可拒绝，也不在无隔离环境里跑第三方代码。ADR 0033 明确写了执行只有容器内 stdio 一条路径；别把 ADR 0031 里 scheduler CLI 的 `AGENT_SANDBOX=off` 回退路径套到 MCP 上。
+**双层 fail closed**：没有启动配置 → `execution_unavailable`；有配置但沙箱不可用 → `sandbox_unavailable`。**绝不回退到普通子进程**——宁可拒绝，也不在无隔离环境里跑第三方代码。MCP 执行只走容器内 stdio 一条路径；scheduler CLI 的 `AGENT_SANDBOX=off` 回退不适用于 MCP。
 
 ## 第 4 块：进程清理在 finally
 
@@ -227,11 +227,11 @@ finally:
 | 退出等待 | `asyncio.wait_for(process.wait(), timeout=10)` | 先温和终止，超时就放弃等待 |
 | 子进程环境 | `env={"PYTHONUNBUFFERED": "1"}` | 让 stdout 按行及时送出，避免读侧卡住 |
 
-早期版本有个 bug：管道句柄写反会清掉子端 stdout，导致子进程 `0xC0000142`——这类细节在 ADR 0031 里有记录。测试 `test_mcp_handshake_and_call_share_deadline` 专门断言握手与调用共用同一截止线。
+早期版本有个 bug：管道句柄写反会清掉子端 stdout，导致子进程 `0xC0000142`——这类细节在暂存脚本里有对应处理。测试 `test_mcp_handshake_and_call_share_deadline` 专门断言握手与调用共用同一截止线。
 
 ## 可复跑实验：容器内的 fixture server
 
-**前置条件**：Windows + 已按 ADR 0031 暂存运行时；后端依赖齐全。暂存脚本的 `--verify-only` 不是独立开关——源码里 `if not args.confirm: refuse`，所以必须写成 `--confirm --verify-only`，否则退出码 2。
+**前置条件**：Windows + 已按沙箱 CLI 流程暂存运行时；后端依赖齐全。暂存脚本的 `--verify-only` 不是独立开关——源码里 `if not args.confirm: refuse`，所以必须写成 `--confirm --verify-only`，否则退出码 2。
 
 ```bash
 cd backend
@@ -243,7 +243,7 @@ python tools/mcp_sandbox_e2e.py
 python tools/mcp_sandbox_e2e.py --confirm
 ```
 
-第 0 步的预期输出里有 `"verify": {"ok": true, ...}`，stdout 含 `staged-ok`；第 1 步打印一整份 JSON 报告，末尾 `"passed": true` 且退出码 0；第 2 步额外把同一份报告写到 `docs/evidence/mcp-sandbox-e2e.json`。脚本每次只刷新 `app` 快照和 fixture server，不重建解释器与 site-packages（`_sync_app()`）。
+第 0 步的预期输出里有 `"verify": {"ok": true, ...}`，stdout 含 `staged-ok`；第 1 步打印一整份 JSON 报告，末尾 `"passed": true` 且退出码 0；第 2 步额外把同一份报告写到输出目录。脚本每次只刷新 `app` 快照和 fixture server，不重建解释器与 site-packages（`_sync_app()`）。
 
 脚本在 AppContainer 内起一个 fixture MCP server（`backend/tests/fixtures/mcp_stdio_server.py`），跑三次调用：
 
@@ -293,8 +293,8 @@ python tools/mcp_sandbox_e2e.py --confirm
 
 - 客户端：`backend/app/runtime/agent/mcp_client.py`，常量与规整逻辑。
 - 执行：`backend/app/runtime/agent/mcp_execution.py` 的 `execute()`；网关 `agent_internal.py` 的 `/tools/invoke`。
-- 验收：`backend/tools/mcp_sandbox_e2e.py`、证据 `docs/evidence/mcp-sandbox-e2e.json`。
-- 设计：ADR 0033（容器内 MCP 执行）、ADR 0029（AppContainer）、ADR 0031（沙箱 CLI）。
+- 验收：`backend/tools/mcp_sandbox_e2e.py`。
+- 设计：容器内 MCP 执行设计（容器内 MCP 执行）（AppContainer）（沙箱 CLI）。
 
 ## 只改一个变量，再跑一次
 
@@ -318,7 +318,7 @@ python tools/mcp_sandbox_e2e.py
 | 执行层全量 | 无 | | `17 passed in 2.10s` | `tests/test_agent_mcp_execution.py` |
 | e2e 调用 | `fixture.echo` → `fixture.boom` | | `ok` → `tool_error` | server 报 isError |
 | e2e 调用 | 指纹传 `0*64` | | `config_digest_mismatch` | 第 49 课的 `admit()` |
-| e2e 调用 | 不传旧指纹（用 `record.config_digest`） | | `ok`，文本 `hello from the container` | `docs/evidence/mcp-sandbox-e2e.json` |
+| e2e 调用 | 不传旧指纹（用 `record.config_digest`） | | `ok`，文本 `hello from the container` | 沙箱执行报告 |
 
 上面 4 条命令的输出都是本机实跑：前两组是 pytest 计数，最后一组是不写文件的 e2e 报告。注意"非文本结果被丢弃"并非完全不留下痕迹——`dropped` 会加一，但不会把 base64 送进模型上下文。
 
@@ -335,7 +335,7 @@ python tools/mcp_sandbox_e2e.py
 2. 第二种输入返回 **1 项**、`dropped=0`、`truncated=true`。`remaining = 20000 - 0`，`text[:20000]` 截到预算上限，累计量正好等于阈值，于是 `truncated = total >= MAX_TEXT_CHARS` 为真。
 3. 容易混淆："`truncated=true` 表示有块被丢弃"。不是。两个字段分工不同：`dropped` 记被跳过的块数（非文本、超项数、超文本预算），`truncated` 只看文本累计量是否触顶。第一种输入丢了 2 块却没截断；第二种一块没丢却截断了。
 4. 容易混淆："`isError` 缺省时客户端自己猜一个失败"。不是。`is_error = bool(result.get("isError"))`，没这个字段就是 `false`；是否失败由 server 明确报告，不由客户端推断。
-5. 容易混淆："客户端会转发 resource_link 给模型做引用"。不会。只保留 `type == "text"`，其余类型统一丢弃，这是 ADR 0033 的 text-only 边界。
+5. 容易混淆："客户端会转发 resource_link 给模型做引用"。不会。只保留 `type == "text"`，其余类型统一丢弃，这是 MCP 执行层的 text-only 边界。
 
 </details>
 

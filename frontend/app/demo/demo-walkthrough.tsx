@@ -26,7 +26,12 @@ export function DemoWalkthrough() {
   const [showExport, setShowExport] = useState(false);
 
   const plannedTotal = demoStory.actions.reduce((acc, a) => acc + a.planned, 0);
-  const remaining = capacity - plannedTotal - actual;
+  // 与周账本口径一致：已花时间 + 各行动剩余预留 = 已占用容量，真实投入不重复扣减
+  const reserved = demoStory.actions.reduce(
+    (acc, a, index) => acc + Math.max(a.planned - (index === 0 ? actual : 0), 0),
+    0,
+  );
+  const remaining = capacity - actual - reserved;
   const overCapacity = remaining < 0;
   const confirmedCount = Object.values(confirmed).filter(Boolean).length;
   const activeIndex = steps.findIndex((s) => s.id === step);

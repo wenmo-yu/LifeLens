@@ -317,7 +317,10 @@ function render() {
   $("#btn-next").style.display = state.step === 4 ? "none" : "";
   const s = $("#stage");
   const confirmedCount = Object.values(state.confirmed).filter(Boolean).length;
-  const remaining = state.capacity - plannedTotal - state.actual;
+  // 与周账本口径一致：已花时间 + 各行动剩余预留 = 已占用容量，真实投入不重复扣减
+  const reservedMinutes = actions.reduce(
+    (sum, a, i) => sum + Math.max(a.planned - (i === 0 ? state.actual : 0), 0), 0);
+  const remaining = state.capacity - state.actual - reservedMinutes;
 
   if (state.step === 0) {
     s.innerHTML = `<p class="lead">点击一条记录，把它作为本次确认的证据来源。每条记录都保留日期与来源说明，不会被自动改写。</p>` +

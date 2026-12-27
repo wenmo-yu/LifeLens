@@ -19,7 +19,7 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
         destructive:
           "border border-[#ff6b5e]/40 bg-[#c94135] text-white shadow-xs hover:bg-[#b0362b]",
-        dark: "border border-white/10 bg-ink text-cream shadow-[0_8px_20px_-10px_rgba(0,0,0,.6)] hover:bg-ink-700",
+        dark: "border border-white/10 bg-ink-800 text-cream shadow-[0_8px_20px_-10px_rgba(0,0,0,.6)] hover:bg-ink-700",
       },
       size: {
         default: "h-10 px-4",

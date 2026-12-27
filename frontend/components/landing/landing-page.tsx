@@ -212,7 +212,7 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
   if (kind === "insight") {
     return (
       <div className="mt-5 grid gap-2.5">
-        <div className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-ink px-3.5 py-2.5 text-[12px] leading-relaxed text-cream shadow-sm">
+        <div className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-[12px] leading-relaxed text-primary-foreground shadow-sm">
           我最近的工作节奏有什么变化？
         </div>
         <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-white/10 bg-[#161310] px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-2 shadow-xs">
@@ -287,7 +287,7 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
 
 export function LandingPage() {
   return (
-    <div className="relative min-h-dvh overflow-x-clip bg-background text-ink">
+    <main id="main-content" tabIndex={-1} className="relative min-h-dvh overflow-x-clip bg-background text-ink outline-none">
       {/* ---------- hero ---------- */}
       <section className="relative overflow-hidden bg-[#0e0b08] pb-28 text-[#f6efe2]">
         <HeroBackdrop />
@@ -626,6 +626,6 @@ export function LandingPage() {
       </section>
 
       <SiteFooter />
-    </div>
+    </main>
   );
 }

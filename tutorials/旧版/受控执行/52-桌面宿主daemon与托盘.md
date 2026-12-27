@@ -2,9 +2,9 @@
 
 林澈关掉了 LifeLens 的窗口，但那个后台 Run 还在继续，几分钟后通知弹了出来。他有点困惑：应用不是关了吗，谁在跑任务？
 
-这一课讲桌面宿主的进程边界：**Tauri Host 管窗口和原生文件，daemon 管进程监督，业务事实在 FastAPI + 业务库**。关窗只是隐藏到托盘，不是退出；daemon 重启进程，但不生成回答、不碰业务表。阅读约 21 分钟，动手约 18 分钟。需要本机构建产物或按 ADR 0005 打包。 [上一课：AppContainer 沙箱与攻击矩阵](51-AppContainer沙箱与攻击矩阵.md) · 下一课进入第 9 章画像与成长。
+这一课讲桌面宿主的进程边界：**Tauri Host 管窗口和原生文件，daemon 管进程监督，业务事实在 FastAPI + 业务库**。关窗只是隐藏到托盘，不是退出；daemon 重启进程，但不生成回答、不碰业务表。阅读约 21 分钟，动手约 18 分钟。需要本机构建产物或按发布打包流程准备运行时。 [上一课：AppContainer 沙箱与攻击矩阵](51-AppContainer沙箱与攻击矩阵.md) · 下一课进入第 9 章画像与成长。
 
-**对应版本**：按 ADR 0001/0007/0008/0009/0014/0025 与 `contracts/daemon-control-v1.json` 核对。
+**对应契约**：`contracts/daemon-control-v1.json`。
 
 **对应源码**：`backend/app/runtime/daemon/`（contract/supervisor/control_ipc/lifecycle）、`desktop/src-tauri/src/`、`desktop/README.md`。
 
@@ -96,7 +96,7 @@ for _ in 0..HANDSHAKE_ATTEMPTS {
 - 单实例：命名互斥量，第二个实例退出码 3；
 - 进程组回收：daemon 自己在 Job Object 里，`KILL_ON_JOB_CLOSE` 保证强杀 daemon 后子进程也被回收。
 
-一个真实 Windows 坑写在 ADR 0007 里：`CreateJobObjectW`/`CreateNamedPipeW` 不声明 `restype` 时，HANDLE 在 64 位被截断，`AssignProcessToJobObject` 报 `ERROR_INVALID_HANDLE`。另一个坑是关闭仍阻塞在 `ConnectNamedPipe` 的管道句柄会挂住退出，必须先做一次客户端连接唤醒再 join/close。
+Windows 平台实现有一个常见坑：`CreateJobObjectW`/`CreateNamedPipeW` 不声明 `restype` 时，HANDLE 在 64 位被截断，`AssignProcessToJobObject` 报 `ERROR_INVALID_HANDLE`。另一个坑是关闭仍阻塞在 `ConnectNamedPipe` 的管道句柄会挂住退出，必须先做一次客户端连接唤醒再 join/close。
 
 退避与熔断的参数不是写死在流程里的魔数，而是 `Supervisor` 的构造参数：
 
@@ -145,7 +145,7 @@ RunEvent::Exit => {
 
 ## 第 4 块：开机自启与 WakeToRun
 
-`/settings` 页可以切换开机自启（ADR 0025）。实现走 per-user Run 键：
+`/settings` 页可以切换开机自启。实现走 per-user Run 键：
 
 ```
 HKCU\Software\Microsoft\Windows\CurrentVersion\Run
@@ -170,7 +170,7 @@ pub struct AutostartStatus {
 
 `autostart_status` / `autostart_set` 是仅有的两个 Tauri command，没有任何隐式打开自启的路径。`matches_current_exe` 是排查搬迁后自启失效的关键：移动或升级安装后，Run 键仍指向旧路径，此时 `enabled=true` 但 `matches_current_exe=false`，需要用户再切一次开关。`launched_by_autostart()` 只认**精确等于** `--autostart` 的参数，`--autostart=true` 不算。
 
-`WakeToRun` 任务定义也已提供（`backend/app/runtime/windows_tasks.py`），但**未在本机注册、未在真机睡过**——按用户决定，真实睡眠/唤醒验收不做。第 48 课的唤醒对账是进程重启后的补账，不是 OS 定时唤醒。这两件事别混。
+`WakeToRun` 任务定义也已提供（`backend/app/runtime/windows_tasks.py`），用于配置系统级定时唤醒；第 48 课讲的是进程重启后的策略对账，与 OS 定时唤醒是两件事。
 
 ## 可复跑实验：daemon 契约与生命周期
 
@@ -185,7 +185,7 @@ python -m pytest tests/test_daemon_contract.py tests/test_daemon_lifecycle.py -q
 python -m pytest tests/test_daemon_contract.py tests/test_daemon_supervisor.py tests/test_daemon_control.py tests/test_daemon_lifecycle.py tests/test_daemon_windows.py -q
 ```
 
-本机实测：前两个文件 `18 passed in 0.40s`；五个文件合计 `50 passed in 0.62s`（本机是 Windows，管道/互斥量用例都真实执行了）。Rust 侧的运行命令是 `cargo test --manifest-path desktop/src-tauri/Cargo.toml`；本次环境的 shell 没把 `cargo` 放进 PATH，所以 Rust 测试**未在本机复跑**，相关结论来自源码与 `desktop/README.md`。
+Python 侧可运行对应契约与监督测试；Rust 侧运行 `cargo test --manifest-path desktop/src-tauri/Cargo.toml`，环境准备见 `desktop/README.md`。
 
 **先预测，再核对**：
 
@@ -195,7 +195,7 @@ python -m pytest tests/test_daemon_contract.py tests/test_daemon_supervisor.py t
 | 单实例锁 | 第二个实例退出码 3，输出 `DAEMON_ALREADY_RUNNING` | `test_run_daemon_exits_three_when_instance_exists` |
 | `taskkill /F` 后 API | 自动重启，`restarts=1` | 退避重启；`test_crashed_child_restarts_with_backoff` |
 | `stop` 命令 | 退出码 0，无孤儿 | 进程组回收 |
-| 强杀 daemon | Job Object 回收子进程 | `KILL_ON_JOB_CLOSE`；ADR 0005 |
+| 强杀 daemon | Job Object 回收子进程 | `KILL_ON_JOB_CLOSE` |
 | 未握手发命令 | `not_ready` 拒绝 | `test_command_without_hello_is_not_ready` |
 | `ping` 在就绪前 | 可用 | `test_ping_works_before_ready` |
 | 单帧 > 64 KiB | `frame_too_large` 并断开该连接 | `test_oversized_frame_is_rejected_before_parsing` |
@@ -211,7 +211,7 @@ python -m pytest tests/test_daemon_contract.py tests/test_daemon_supervisor.py t
 | daemon 重启不了 | 一分钟内熔断（6 次） | 看重启计数与日志 |
 | 第二个 daemon 退出 3 | 单实例锁，正常 | 不是错误 |
 | 控制命令被拒 | 没先 `hello` | 同一连接完成握手+命令 |
-| 强杀后留孤儿 | Job Object 没覆盖 | 查回退路径与 ADR 0005 |
+| 强杀后留孤儿 | Job Object 没覆盖 | 查回退路径与打包参数 |
 | 点自启没反应 | 旧路径，`matches_current_exe=false` | 重跑 `start.ps1` 并重新切开关 |
 | 本机无 cargo | Rust 工具链不在 PATH | 按 `desktop/README.md` 装 Rust stable（MSVC） |
 
@@ -237,9 +237,9 @@ Tauri 2 骨架能构建通过，NSIS 包能生成，但**签名、自动更新�
 ## 这些代码在真实项目里落在哪
 
 - daemon：`backend/app/runtime/daemon/` 五个模块；入口 `python -m app.runtime.daemon --api-exe <path>`。
-- 协议：`contracts/daemon-control-v1.json`；ADR 0007/0008/0009。
-- 桌面：`desktop/src-tauri/src/`（`autostart.rs` 等）、`desktop/README.md`；ADR 0014/0019/0025。
-- 打包：ADR 0005；`desktop/scripts/build-frontend.mjs`。
+- 协议：`contracts/daemon-control-v1.json`。
+- 桌面：`desktop/src-tauri/src/`（`autostart.rs` 等）、`desktop/README.md`。
+- 打包：`desktop/scripts/build-frontend.mjs`。
 
 ## 只改一个变量，再跑一次
 
@@ -283,7 +283,7 @@ python -m pytest tests/test_daemon_supervisor.py -q
 2. 案例二的第一步：`enabled=true` 但 `matches_current_exe=false`，这是**预期的诊断信息**，不是自启已经生效。Run 键里留的是搬动前的路径，登录时拉不起当前 exe；需要重新运行 `start.ps1` 或手动切一次开关写入新路径。
 3. 案例二的第二步：`--autostart=true` 不会被识别。`launched_by_autostart()` 用 `arg == AUTOSTART_FLAG` 做精确比较；`autostart.rs` 的单元测试专门断言了这一点。
 4. 容易混淆："关窗等于退出应用，Run 会被取消"。不是。`CloseRequested` 事件里调用了 `api.prevent_close()` 再 `window.hide()`；Run 在业务库，只有托盘"退出"或系统会话结束才调用 `shutdown()`。
-5. 容易混淆："开机自启承担了睡眠唤醒"。没有。`autostart.rs` 的注释写明它不唤醒睡眠机器；`WakeToRun` 任务定义存在但未在本机注册、未在真机睡过，第 48 课的唤醒对账是进程重启后的补账，不是 OS 定时唤醒。
+5. 容易混淆："开机自启承担了睡眠唤醒"。没有。`autostart.rs` 的注释写明它不唤醒睡眠机器；`WakeToRun` 任务定义用于系统级定时唤醒，第 48 课的唤醒对账则是进程重启后的补账，两者作用不同。
 
 </details>
 

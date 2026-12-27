@@ -4,7 +4,7 @@
 
 这一课讲 MCP 受控接入的**准入层**：默认禁用、命名空间、工具白名单、scope 门槛、配置 SHA256 指纹、撤销永久禁用。核心是 `admit()` 只回答"这个工具能不能被调用"，**不执行任何工具、不发网络请求、不加载第三方代码**。阅读约 22 分钟，动手约 18 分钟。 [上一课：任务搜索与唤醒对账](../Agent运行时/48-任务搜索与唤醒对账.md) · [下一课：容器内的 MCP 工具调用](50-容器内的MCP工具调用.md)
 
-**对应版本**：按 ADR 0022 与 `contracts/agent-mcp-connector-v1.json` 核对。
+**对应契约**：`contracts/agent-mcp-connector-v1.json`。
 
 **对应源码**：`backend/app/models/mcp_connector.py`、`backend/app/runtime/agent/mcp_connectors.py`、`backend/app/api/routes/agent_mcp.py`。
 
@@ -120,7 +120,7 @@ return hashlib.sha256(canonical.encode()).hexdigest()
 | `launch_command` | `list(...)`，缺省为空数组 | 换解释器、换脚本、加参数都会失效 |
 | `launch_cwd` | 原样，缺省为 `null` | 换工作目录会失效 |
 
-注意"工具名顺序不影响摘要"是**源码规则推算**：`sorted(allowed_tools)` 让 `["search","read"]` 与 `["read","search"]` 得到同一份 canonical JSON；测试 `test_register_is_disabled_by_default_and_digest_is_stable` 就断言了这一点。反过来，"命令没变但磁盘上的可执行文件被替换"不会进摘要——`config_digest` 覆盖的是配置文本，不是 binary 内容哈希，这是 ADR 0022 明说的边界。
+注意"工具名顺序不影响摘要"是**源码规则推算**：`sorted(allowed_tools)` 让 `["search","read"]` 与 `["read","search"]` 得到同一份 canonical JSON；测试 `test_register_is_disabled_by_default_and_digest_is_stable` 就断言了这一点。反过来，"命令没变但磁盘上的可执行文件被替换"不会进摘要——`config_digest` 覆盖的是配置文本，不是 binary 内容哈希，这是连接器准入规则的明确边界。
 
 **为什么启动命令和工作目录也进指纹**：它们是"审核时看到的那份配置"的一部分。改了命令就等于换了一个程序，之前批准的摘要不能再覆盖它。契约里写明：任何配置变更都需要重新审核、生成新摘要，审核过的配置不能静默改变。
 
@@ -243,7 +243,7 @@ python -m pytest tests/test_agent_mcp_connector.py::test_admission_default_deny_
 - 模型与迁移：`backend/app/models/mcp_connector.py`，迁移 `a9b0c1d2e3f4`、`d2e3f4a5b6c7`（启动配置纳入指纹）。
 - 服务：`backend/app/runtime/agent/mcp_connectors.py` 的 `_validate()`/`config_digest()`/`admit()`。
 - API：`backend/app/api/routes/agent_mcp.py`；契约 `contracts/agent-mcp-connector-v1.json`。
-- 设计：ADR 0022（准入）、ADR 0033（执行）。
+- 设计：连接器准入设计（准入）（执行）。
 
 ## 只改一个变量，再跑一次
 

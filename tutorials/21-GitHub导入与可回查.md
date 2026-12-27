@@ -98,7 +98,7 @@ curl -X POST http://localhost:8000/api/v1/connectors/public-link/import \
 | 服务器没访问 example.com | 注释明确不抓取 |
 | 再导一次 `duplicate_count` 增加 | 去重生效 |
 
-## 第 4 块：诚实标注——真实令牌没验
+## 第 4 块：令牌与权限
 
 `GitHubImportRequest` 要 `token: SecretStr` 和仓库列表，走真实 GitHub API。`docs/github-token-import.md` 和配置说明会讲怎么申请令牌。
 

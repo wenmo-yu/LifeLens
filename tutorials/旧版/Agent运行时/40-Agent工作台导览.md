@@ -55,7 +55,7 @@ flowchart TB
 | 只读检索 | 跨会话/任务/计划搜关键词 | `GET /agent/search` | 现查，不落第二份索引 |
 | 运行时状态 | 能不能提交新一轮 | `GET /runtime/status`、`/runtime/capabilities` | 心跳表 + 配置 |
 
-**为什么通知单独一行标"派生"**：待审批、失败 Run、失败任务、跳过计划都能从各自表里查出来。通知中心没有再存一份这些内容，只保存"哪条已读"。这样不会出现通知说失败、Run 实际已成功的分叉（ADR 0021）。
+**为什么通知单独一行标"派生"**：待审批、失败 Run、失败任务、跳过计划都能从各自表里查出来。通知中心没有再存一份这些内容，只保存"哪条已读"。这样不会出现通知说失败、Run 实际已成功的分叉。
 
 ## 第 1 块：进页面先读三样东西
 
@@ -104,7 +104,7 @@ run, created = await store.submit_turn(..., accept_new=accept_new)
 | 要观察什么 | 预期 | 依据 |
 | --- | --- | --- |
 | 提交后刷新页面，消息还在吗 | 在，消息已落库 | `agent_sessions/{id}/messages` |
-| 关掉网页时 Run 会停吗 | 不会，CLI 进程在后台跑，Run 状态在业务库 | ADR 0010/0019 |
+| 关掉网页时 Run 会停吗 | 不会，CLI 进程在后台跑，Run 状态在业务库 | 进程监督与业务库 |
 | scheduler 心跳过期后再提交 | 503，不创建 Run | `accept_new` 服务端门禁 |
 | 换一个 user_id 看同一会话 | 读不到，会话按用户隔离 | `agent_sessions.user_id` |
 
@@ -112,7 +112,7 @@ run, created = await store.submit_turn(..., accept_new=accept_new)
 
 写工具（例如保存职业笔记）不是模型说了就算。`requires_confirmation` 的任务会进入 `waiting_confirmation`，页面"待审批"面板列出这些调用；点批准或拒绝，才走 `POST /agent/approvals/{run_id}/decision`。
 
-这套闭环的细节在第 43 课展开。这里只建立直觉：**审批不是 UI 装饰，而是写工具能否执行的前提**。页面只是把数据库里的审批记录呈现出来，并让你做一个服务端会验证的决定。批准时还要校验 `digest`——同一个调用重放不会写第二遍（ADR 0013）。
+这套闭环的细节在第 43 课展开。这里只建立直觉：**审批不是 UI 装饰，而是写工具能否执行的前提**。页面只是把数据库里的审批记录呈现出来，并让你做一个服务端会验证的决定。批准时还要校验 `digest`——同一个调用重放不会写第二遍。
 
 `backend/app/models/agent.py` 里 `AgentApproval` 的关键字段能解释"待审批列表为什么不会凭空多出一条"：
 
@@ -146,7 +146,7 @@ run, created = await store.submit_turn(..., accept_new=accept_new)
 | 失败任务 | 任务表里的失败态 | 点击加载任务树 |
 | 跳过计划 | occurrence 被跳过 | 提醒错过了一次计划触发 |
 
-`fact_key` 是同一事实的稳定标识：同一条失败 Run 反复刷新不会产生新通知，只有已读回执单独落库（ADR 0021）。这正是"通知不是第二事实源"的具体含义。
+`fact_key` 是同一事实的稳定标识：同一条失败 Run 反复刷新不会产生新通知，只有已读回执单独落库。这正是"通知不是第二事实源"的具体含义。
 
 ## 第 5 块：实时事件订阅与轮询兜底
 
@@ -208,7 +208,6 @@ SSE 是主路径，轮询是兜底：网络不稳时流断了，`refresh()` 还�
 
 - 页面组件：`frontend/app/agent/page.tsx`；API 封装在 `frontend/lib/api.ts` 的 `createAgentSession`/`listAgentSessions`/`submitAgentRun`/`listApprovals` 等函数。
 - 服务端路由：`backend/app/api/routes/agent.py`（会话/消息/审批/运行时）、`agent_multi.py`（会话/任务/计划/搜索）、`agent_inbox.py`（通知）、`agent_mcp.py`（连接器）、`agent_wake.py`（唤醒对账）。
-- 设计基线：ADR 0019（最小工作台）、ADR 0021（通知派生）、ADR 0028（实时事件）、ADR 0001（进程边界与事实所有权）。
 
 ## 只改一个变量，再跑一次
 
