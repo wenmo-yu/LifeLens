@@ -213,11 +213,16 @@ async def delete_result(
     session: Session,
     authorization: Authorization = None,
 ) -> dict:
-    record = await session.get(AssessmentResult, result_id)
+    await authorize_user(
+        session, user_id=user_id, authorization=authorization, required_scope="write"
+    )
+    record = await session.scalar(
+        select(AssessmentResult).where(
+            AssessmentResult.id == result_id,
+            AssessmentResult.user_id == user_id,
+        )
+    )
     if record is None:
         raise HTTPException(status_code=404, detail="Assessment result not found")
-    await authorize_user(
-        session, user_id=record.user_id, authorization=authorization, required_scope="write"
-    )
     await delete_assessment_result(session, record)
     return {"deleted": True, "id": result_id}

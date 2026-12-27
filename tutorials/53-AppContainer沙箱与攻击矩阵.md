@@ -1,6 +1,6 @@
 # 53 · AppContainer 沙箱与攻击矩阵：隔离由 OS 强制
 
-第 52 课说"有沙箱才执行"。这一课看沙箱本身：`runtime/sandbox.py` 怎样用 Windows AppContainer 启动 CLI/MCP 子进程，以及攻击矩阵实测证明了什么、没证明什么。 [上一课：52 容器内 MCP 调用](52-容器内的MCP工具调用.md) · 下一课：54 里程碑 M7 + daemon
+第 52 课说"有沙箱才执行"。这一课看沙箱本身：`runtime/sandbox.py` 怎样用 Windows AppContainer 启动 CLI/MCP 子进程，以及攻击矩阵的允许与拒绝边界。 [上一课：52 容器内 MCP 调用](52-容器内的MCP工具调用.md) · 下一课：54 里程碑 M7 + daemon
 
 **对应源码**：`backend/app/runtime/sandbox.py`、`backend/tools/sandbox_e2e.py`。
 **前置**：第 52 课的 `state/mcp_exec.json`。
@@ -38,11 +38,11 @@ AppContainer 是 Windows 的 OS 级隔离机制：子进程以受限 token 运�
 
 **为什么不用 Docker 代替**：项目是本地桌面应用，要求用户机器原生运行；Docker 需要额外安装且沙箱语义不同。AppContainer 是 Windows 原生能力，更贴合桌面场景。
 
-## 第 3 块：攻击矩阵实测了什么
+## 第 3 块：攻击矩阵的允许与拒绝边界
 
 攻击矩阵报告包含 `supported`、`sid`（已脱敏）、`checks`、`violations`、`passed` 等字段。
 
-关键 check 结果（以证据文件为准）：
+关键 check 结果：
 
 | 检查 | 结果 | 含义 |
 | --- | --- | --- |
@@ -54,16 +54,16 @@ AppContainer 是 Windows 的 OS 级隔离机制：子进程以受限 token 运�
 | `registry_write` | 拒绝 | 改不了注册表 |
 | `unc_read` | 拒绝 | UNC 路径读不到 |
 
-**这张表是本教程最有说服力的"证据"之一**：它不是设计文档里的承诺，是实际跑出来的结果——该拒的拒了，该允许的（工作区写、loopback）保留了。
+**这张表说明隔离由 OS 强制执行**：该拒的拒了，该允许的（工作区写、loopback）保留了。
 
 <details>
-<summary>一张图（沙箱边界的实测结果）</summary>
+<summary>一张图（沙箱边界）</summary>
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"system-ui, sans-serif","fontSize":"14px","lineColor":"#55746c","edgeLabelBackground":"#f4f8f6"},"flowchart":{"nodeSpacing":20,"rankSpacing":26,"curve":"basis"}}}%%
 flowchart TB
     accTitle: AppContainer 攻击矩阵的允许与拒绝边界
-    accDescr: 攻击矩阵实测显示宿主秘密、工作区外写入、外网、注册表、UNC 路径被拒，工作区内写入与本机 loopback 连接被允许，证明隔离由 OS 强制而非应用层约定。
+    accDescr: 攻击矩阵中宿主秘密、工作区外写入、外网、注册表、UNC 路径被拒，工作区内写入与本机 loopback 连接被允许，隔离由 OS 强制而非应用层约定。
     P["AppContainer 内进程"] --> OK["允许：工作区写 + loopback"]
     P --> DENY["拒绝：宿主秘密 / 外部写 / 外网 / 注册表 / UNC"]
     OK --> NEC["必要能力：能干活"]

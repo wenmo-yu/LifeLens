@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 const registrationSecret = process.env.E2E_PERSONAL_REGISTRATION_SECRET;
+const API_BASE = process.env.E2E_API_URL
+  ?? (process.env.E2E_BASE_URL
+    ? new URL(process.env.E2E_BASE_URL).origin.replace(/:\d+$/, ":8100")
+    : "http://127.0.0.1:8100");
 
 function spanHash(text: string) {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -11,7 +15,7 @@ function spanHash(text: string) {
 test("signed-in Agent sends the reviewed cross-page selection to the real runtime", async ({ page, request }) => {
   test.skip(!registrationSecret || process.env.E2E_PERSONAL_AGENT !== "true",
     "Requires the authenticated API and the local Agent scheduler.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const user = `personal-agent-${randomUUID().slice(0, 8)}`;
   const registration = await request.post(api + "/auth/register", {
     headers: { "X-Registration-Secret": registrationSecret! },
@@ -421,7 +425,7 @@ test("personal assistant loads pages directly and previews selections from both 
 
 test("home, manual analysis and decision analysis use the signed-in workspace", async ({ page, request }) => {
   test.skip(!registrationSecret, "Requires the isolated API with account registration enabled.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const stamp = randomUUID().slice(0, 8);
   const user = `home-e2e-${stamp}`;
   const body = `主页来源验证 ${stamp}`;
@@ -474,7 +478,7 @@ test("home, manual analysis and decision analysis use the signed-in workspace", 
 
 test("WeChat archive scopes storage and previews model authorization separately", async ({ page, request }) => {
   test.skip(!registrationSecret, "Requires the isolated authenticated workspace.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const suffix = randomUUID().slice(0, 8);
   const registered = await request.post(api + "/auth/register", {
     headers: { "X-Registration-Secret": registrationSecret! },
@@ -531,7 +535,7 @@ test("WeChat archive scopes storage and previews model authorization separately"
 
 test("J2 topic timeline shows cross-time change, support, scope and unknowns", async ({ page, request }) => {
   test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const suffix = randomUUID().slice(0, 8);
   const user = `j2-timeline-${suffix}`;
   const registered = await request.post(api + "/auth/register", {
@@ -637,12 +641,13 @@ test("J2 topic timeline shows cross-time change, support, scope and unknowns", a
 
   // 空态与权限：未连接账号访问接口应被拒绝，不暴露他人时间线。
   const anonymous = await request.get(api + "/personal/intelligence/topics/preference/timeline");
-  expect(anonymous.ok()).toBe(false);
+  expect([401, 403]).toContain(anonymous.status());
+  expect(await anonymous.text()).not.toContain("支持来源");
 });
 
 test("J3 interview candidates come from unresolved cognition with evidence", async ({ page, request }) => {
   test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const suffix = randomUUID().slice(0, 8);
   const registered = await request.post(api + "/auth/register", {
     headers: { "X-Registration-Secret": registrationSecret! },
@@ -708,7 +713,7 @@ test("J3 interview candidates come from unresolved cognition with evidence", asy
 
 test("J4 assistant balanced context dedups repeats and surfaces counter evidence", async ({ request }) => {
   test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const suffix = randomUUID().slice(0, 8);
   const registered = await request.post(api + "/auth/register", {
     headers: { "X-Registration-Secret": registrationSecret! },
@@ -790,7 +795,7 @@ test("J4 assistant balanced context dedups repeats and surfaces counter evidence
 
 test("M3 J6 review feedback opens a revisable candidate and a separate change view", async ({ request }) => {
   test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const suffix = randomUUID().slice(0, 8);
   const registered = await request.post(api + "/auth/register", {
     headers: { "X-Registration-Secret": registrationSecret! },
@@ -835,7 +840,7 @@ test("M3 J6 review feedback opens a revisable candidate and a separate change vi
 
 test("M3 J5 advice becomes an explicit plan draft through the real ledger", async ({ request }) => {
   test.skip(!registrationSecret, "Requires the isolated authenticated API with registration enabled.");
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const suffix = randomUUID().slice(0, 8);
   const registered = await request.post(api + "/auth/register", {
     headers: { "X-Registration-Secret": registrationSecret! },
@@ -936,7 +941,7 @@ test("M3 J5 advice becomes an explicit plan draft through the real ledger", asyn
 });
 
 test("M4 media capabilities are local and screenshot degradation is honest", async ({ request }) => {
-  const api = "http://127.0.0.1:8100/api/v1";
+  const api = API_BASE + "/api/v1";
   const capabilities = await request.get(api + "/evidence/capabilities");
   expect(capabilities.ok(), await capabilities.text()).toBeTruthy();
   const payload = await capabilities.json();

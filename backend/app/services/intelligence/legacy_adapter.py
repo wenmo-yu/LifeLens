@@ -604,12 +604,18 @@ async def related(db: AsyncSession, owner: str, key: str) -> list[dict]:
     )
 
     sources = await db.scalars(
-        select(FindingCitation.source_id).where(FindingCitation.finding_id == key)
+        select(FindingCitation.source_id).where(
+            FindingCitation.finding_id == key,
+            FindingCitation.user_id == owner,
+        )
     )
     source_ids = list(sources.all())
     detail = await db.scalar(
         select(PersonalFindingVersion.category)
-        .where(PersonalFindingVersion.finding_id == key)
+        .where(
+            PersonalFindingVersion.finding_id == key,
+            PersonalFindingVersion.user_id == owner,
+        )
         .order_by(PersonalFindingVersion.revision.desc())
         .limit(1)
     )

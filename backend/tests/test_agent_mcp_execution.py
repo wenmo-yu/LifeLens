@@ -424,11 +424,14 @@ async def test_cli_round_trip_uses_registered_read_only_connector(api, monkeypat
 
 
 async def test_mcp_handshake_and_call_share_deadline(monkeypatch):
-    async def delayed(*_):
-        await asyncio.sleep(0.2)
+    async def handshake(*_):
+        await asyncio.sleep(0.05)
+
+    async def slow_call(*_):
+        await asyncio.sleep(0.5)
 
     process = Mock(wait=AsyncMock())
-    client = Mock(initialize=delayed, call_tool=AsyncMock(side_effect=delayed))
+    client = Mock(initialize=handshake, call_tool=AsyncMock(side_effect=slow_call))
     monkeypatch.setattr(mcp_execution.sandbox, "popen", AsyncMock(return_value=process))
     monkeypatch.setattr(mcp_execution.mcp_client, "StdioMcpClient", lambda *_: client)
     with pytest.raises(mcp_execution.mcp_client.McpTimeout):

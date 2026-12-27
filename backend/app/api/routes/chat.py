@@ -49,7 +49,7 @@ async def chat(
         session,
         user_id=payload.user_id,
         authorization=authorization,
-        required_scope="read",
+        required_scope="write",
         touch=False,
     )
     epoch = await read_scope(session, payload.user_id)

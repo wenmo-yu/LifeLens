@@ -233,6 +233,14 @@ async def test_unrelated_question_is_declined_without_evidence(client):
     assert "不在 LifeLens 的服务范围内" in body["answer"]
 
 
+async def test_demo_provider_declines_out_of_scope_question():
+    from app.graph.career import understand_intent
+
+    predicted = await understand_intent({"message": "法国的首都是哪里？"})
+    assert predicted["intent"] == "unrelated"
+    assert predicted["intent_method"] == "rules"
+
+
 async def test_structured_router_classifies_unrelated(monkeypatch):
     from app.graph.career import understand_intent
 
@@ -260,6 +268,7 @@ def test_unrelated_rule_does_not_shadow_career_questions_with_domain_words():
 
     assert _rule_intent("今天上海天气怎么样？") == "unrelated"
     assert _rule_intent("推荐两只股票吧") == "unrelated"
+    assert _rule_intent("我的股票亏了，买哪只？") == "unrelated"
     assert _rule_intent("我做过一个天气小程序，有哪些项目证据？") == "evidence_explanation"
     assert _rule_intent("我想学习股票推荐算法，应该补什么缺口？") == "skill_gap"
     assert _rule_intent("我的简历里有写天气数据的项目，适合什么岗位？") == "career_direction"

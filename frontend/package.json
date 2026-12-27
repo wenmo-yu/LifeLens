@@ -8,8 +8,8 @@
     "build": "next build",
     "build:desktop": "node ../desktop/scripts/build-frontend.mjs",
     "start": "next start --port 3100",
-    "lint": "eslint app lib components",
-    "test": "node --experimental-strip-types --test lib/agent-preview.test.mjs lib/assessment-format.test.mjs lib/authorization-preview.test.mjs lib/workspace-scope.test.mjs lib/browser-capture.test.mjs lib/profile-s2.test.mjs lib/profile-views.test.mjs lib/run-events.test.mjs",
+    "lint": "eslint app lib components e2e playwright.config.ts",
+    "test": "node --experimental-strip-types --test lib/*.test.mjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {

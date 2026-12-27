@@ -8,6 +8,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import JSON, bindparam, create_engine, insert, inspect, select, text
+from sqlalchemy.engine.url import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.database import Base
@@ -163,12 +164,40 @@ def test_desktop_migration_failure_restores_verified_snapshot(tmp_path, monkeypa
 
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
 def test_previous_revision_upgrades_live_records(tmp_path, dialect):
+    database_name = None
+    base_url = None
     if dialect == "postgresql":
-        url = os.getenv("LIFELENS_TEST_POSTGRES_URL")
-        if not url:
+        base_url = os.getenv("LIFELENS_TEST_POSTGRES_URL")
+        if not base_url:
             pytest.skip("Set LIFELENS_TEST_POSTGRES_URL to an empty test database")
+        database_name = f"mig_{uuid4().hex[:12]}"
+        asyncio.run(_pg_admin(base_url, f'CREATE DATABASE "{database_name}"'))
+        url = make_url(base_url).set(database=database_name).render_as_string(
+            hide_password=False
+        )
     else:
         url = f"sqlite+aiosqlite:///{(tmp_path / 'previous.db').as_posix()}"
+    try:
+        _run_previous_revision_case(tmp_path, dialect, url)
+    finally:
+        if database_name is not None:
+            asyncio.run(_pg_admin(
+                base_url, f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)'
+            ))
+
+
+async def _pg_admin(base_url: str, statement: str) -> None:
+    admin_url = make_url(base_url).set(database="postgres")
+    engine = create_async_engine(admin_url)
+    try:
+        async with engine.connect() as conn:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
+            await conn.execute(text(statement))
+    finally:
+        await engine.dispose()
+
+
+def _run_previous_revision_case(tmp_path, dialect, url):
     config = Config("alembic.ini")
     config.attributes["database_url"] = url
     command.upgrade(config, "d0e1f2a3b4c5")

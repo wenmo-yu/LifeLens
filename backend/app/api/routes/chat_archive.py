@@ -695,7 +695,9 @@ async def list_synthesis(
 async def synthesize_topic(topic_key: str, db: Session, authorization: Auth = None):
     owner = await personal_owner(db, authorization, "write")
     try:
-        return await synthesis.synthesize_topic(db, owner, topic_key)
+        result = await synthesis.synthesize_topic(db, owner, topic_key)
+        await db.commit()
+        return result
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

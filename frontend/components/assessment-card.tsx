@@ -41,10 +41,20 @@ function AssessmentContent({ userId, onNotice }: AssessmentProps) {
         setInstruments(payload.instruments);
         setInstrumentId((current) => current || payload.instruments[0]?.instrument_id || "");
       })
-      .catch(() => { if (active) setInstruments([]); });
+      .catch((failure) => {
+        if (active) {
+          setInstruments([]);
+          setLoadError(failure instanceof Error ? failure.message : "量表清单加载失败");
+        }
+      });
     void listAssessmentResults(userId)
       .then((value) => { if (active) setResults(value); })
-      .catch(() => { if (active) setResults([]); });
+      .catch((failure) => {
+        if (active) {
+          setResults([]);
+          setLoadError(failure instanceof Error ? failure.message : "测评历史加载失败");
+        }
+      });
     return () => { active = false; };
   }, [userId]);
 

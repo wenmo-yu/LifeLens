@@ -201,7 +201,7 @@ Python 侧可运行对应契约与监督测试；Rust 侧运行 `cargo test --ma
 | 单帧 > 64 KiB | `frame_too_large` 并断开该连接 | `test_oversized_frame_is_rejected_before_parsing` |
 | `restart` 传未知角色 | 拒绝 | `test_restart_rejects_unknown_role` |
 
-**完整桌面路径**（可选，需要构建产物）：在仓库根目录执行 `.\desktop\scripts\start.ps1`，再用 `Invoke-RestMethod http://127.0.0.1:8123/health/ready` 看 `status: ok`；`/settings` 切自启后，用 `autostart_status` 对照 `matches_current_exe`。
+**完整桌面路径**（可选，需要构建产物）：在仓库根目录执行 `.\desktop\scripts\start.ps1`，再用 `Invoke-RestMethod http://127.0.0.1:8223/health/ready` 看 `status: ok`；`/settings` 切自启后，用 `autostart_status` 对照 `matches_current_exe`。
 
 **失败恢复**：
 

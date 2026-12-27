@@ -94,7 +94,7 @@ download.addEventListener("click", async () => {
       filename,
       saveAs: true,
     });
-    status.textContent = "已导出。请在 CareerLens 工作台选择文件并确认入库。";
+    status.textContent = "已导出。请在 LifeLens 工作台选择文件并确认入库。";
   } catch (error) {
     status.textContent = error.message || "导出失败";
   }

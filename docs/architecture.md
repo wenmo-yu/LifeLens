@@ -50,7 +50,7 @@ flowchart LR
   end
   subgraph Local["本机 Python 服务"]
     Daemon["daemon"]
-    Api["FastAPI · 页面和 API · 8123"]
+    Api["FastAPI · 页面和 API · 8223"]
     Worker["业务 Worker"]
     Scheduler["Agent scheduler"]
     Cli["每会话 Agent CLI"]
@@ -68,7 +68,7 @@ flowchart LR
   Cli -->|"模型和工具网关"| Api
 ```
 
-源代码启动时，daemon 迁移本机 SQLite，再监督 API、Worker 与 scheduler。宿主通过命名管道核对自己启动的 daemon 和服务就绪状态。桌面静态页面、API 和 SSE 同源访问 `http://127.0.0.1:8123`。Windows 通知和自启命令只在对应桌面页面可用。Web 本机 API 默认使用 8000。 [桌面源码启动](../desktop/README.md) · [控制契约](../contracts/daemon-control-v1.json)
+源代码启动时，daemon 迁移本机 SQLite，再监督 API、Worker 与 scheduler。宿主通过命名管道核对自己启动的 daemon 和服务就绪状态。桌面静态页面、API 和 SSE 同源访问 `http://127.0.0.1:8223`。Windows 通知和自启命令只在对应桌面页面可用。Web 本机 API 默认使用 8000。 [桌面源码启动](../desktop/README.md) · [控制契约](../contracts/daemon-control-v1.json)
 
 | 模块 | 负责的状态 | 源码 |
 | --- | --- | --- |

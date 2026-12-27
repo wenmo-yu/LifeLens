@@ -51,8 +51,12 @@ UNRELATED_CUES = (
 # when they mention a domain word such as "天气" or "股票".
 PROFILE_CONTEXT_CUES = (
     "证据", "经历", "项目", "作品", "简历", "岗位", "职业", "画像", "技能", "能力",
-    "学习", "缺口", "实习", "面试", "求职", "转行", "规划", "我做过", "我的",
+    "学习", "缺口", "实习", "面试", "求职", "转行", "规划", "我做过",
+    "我的证据", "我的项目", "我的经历", "我的作品", "我的简历", "我的画像", "我的技能", "我的能力",
     "evidence", "project", "resume", "career", "skill", "job", "profile", "github",
+)
+IN_SCOPE_CUES = PROFILE_CONTEXT_CUES + (
+    "档案", "记录", "复盘", "目标", "计划", "偏好", "笔记", "投入", "周容量", "怎么用",
 )
 
 
@@ -103,6 +107,11 @@ async def understand_intent(state: CareerState) -> dict:
             result.update(intent=previous, search_query=f"{prior_questions[-1]} {message}"[:2000])
     model = get_llm_provider("answer")
     if model.diagnostics["provider"] == "demo":
+        query = result["search_query"].casefold()
+        if result["intent"] == "profile_question" and not any(
+            cue in query for cue in IN_SCOPE_CUES
+        ):
+            return {**result, "intent": "unrelated"}
         return result
     try:
         values = ReadOnlyIntent.model_validate(await model.generate_json(

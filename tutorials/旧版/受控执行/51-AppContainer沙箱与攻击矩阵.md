@@ -176,7 +176,7 @@ env.update({
     "AGENT_MODEL_PROVIDER": "demo",
     "AGENT_SANDBOX": "appcontainer",
     "AGENT_SANDBOX_RUNTIME": str(staged),
-    "AGENT_API_BASE": f"http://127.0.0.1:{PORT}",   # PORT = 8123
+    "AGENT_API_BASE": f"http://127.0.0.1:{PORT}",   # PORT = 8223
 })
 ```
 

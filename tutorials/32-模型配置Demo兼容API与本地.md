@@ -1,6 +1,6 @@
 # 32 · 模型配置：Demo、兼容 API 与本地，什么时候该接真实模型
 
-前几课的助手用的模型从哪来？这一课拆 `llm/provider.py`：Demo、OpenAI 兼容 API、本地模型三条路线，以及一致性服务器怎样测传输语义而**不是**供应商质量。最后老实标注：真实供应商账号的端到端验收，本教程没做。 [上一课：31 Coordinator 与子 Agent](31-Coordinator与子Agent.md) · 下一课：33 里程碑 M4
+前几课的助手用的模型从哪来？这一课拆 `llm/provider.py`：Demo、OpenAI 兼容 API、本地模型三条路线，以及一致性服务器怎样测传输语义而**不是**供应商质量。 [上一课：31 Coordinator 与子 Agent](31-Coordinator与子Agent.md) · 下一课：33 里程碑 M4
 
 **对应版本**：按当前 `backend/app/llm/provider.py` 与 `backend/tools/openai_conformance_server.py` 核对。
 **对应源码**：`backend/app/llm/provider.py`、`backend/tools/openai_conformance_server.py`、`backend/tests/test_agent_model_conformance.py`。
@@ -79,13 +79,7 @@ def model_fallback(provider, error, stage) -> dict:
 python -m pytest tests/test_agent_model_conformance.py -q
 ```
 
-**关键区分**：一致性服务器**不能**证明：
-
-- 真实 DeepSeek/OpenAI 的回答质量；
-- 真实账号的限流与计费行为；
-- 真实模型的语义理解能力。
-
-它只是用可控的假服务器，验证客户端对协议的处理是对的。把"一致性服务器通过"说成"真实模型验收通过"是常见误读，教程必须堵住。
+**关键区分**：一致性服务器用可控协议桩验证客户端对传输、分片与错误码的处理；回答质量与账号计费由实际接入的模型服务决定。
 
 ## 第 4 块：什么时候该接真实模型
 

@@ -53,7 +53,7 @@ def wait_for_success(run_id: str, user_id: str, base: str) -> dict:
 
 
 def main() -> None:
-    parser = ArgumentParser(description="验证 CareerLens Demo 后台任务和事件。")
+    parser = ArgumentParser(description="验证 LifeLens Demo 后台任务和事件。")
     parser.add_argument("api_url", nargs="?", default=DEFAULT_BASE)
     parser.add_argument("--without-profile", action="store_true", help="负例：省略准备画像，应失败")
     args = parser.parse_args()

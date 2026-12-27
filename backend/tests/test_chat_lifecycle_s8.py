@@ -224,3 +224,5 @@ async def test_synthesis_requires_two_independent_messages(session_factory):
         assert result["evidence_count"] == 2
         again = await synthesis.synthesize_topic(db, OWNER, topic)
         assert again["status"] == "reused"
+        page = await synthesis.synthesize_page(db, OWNER, 0, 20)
+        assert any(item["id"] == result["id"] and item["statement"] for item in page["items"])

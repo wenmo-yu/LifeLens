@@ -38,7 +38,7 @@ function TooltipContent({
         {...props}
       >
         {children}
-        <TooltipPrimitive.Arrow className="fill-ink" />
+        <TooltipPrimitive.Arrow className="fill-ink-900" />
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   );

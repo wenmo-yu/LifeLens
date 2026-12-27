@@ -268,12 +268,19 @@ function ReviewBody() {
     const values = new FormData(event.currentTarget);
     const file = values.get("file");
     if (!(file instanceof File)) return;
-    const payload = JSON.parse(await file.text()) as Record<string, unknown>;
-    await run(() => previewMigration({
-      request_key: crypto.randomUUID(),
-      schema_version: String(payload.schema_version ?? ""),
-      payload,
-    }), "迁移预览已生成；提交前请核对支持范围。");
+    await run(async () => {
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(await file.text()) as Record<string, unknown>;
+      } catch {
+        throw new Error("迁移文件不是有效的 JSON，请检查后重试。");
+      }
+      return previewMigration({
+        request_key: crypto.randomUUID(),
+        schema_version: String(payload.schema_version ?? ""),
+        payload,
+      });
+    }, "迁移预览已生成；提交前请核对支持范围。");
   }
 
   async function download(artifact: PersonalArtifact, format: "md" | "json") {

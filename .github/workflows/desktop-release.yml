@@ -137,7 +137,7 @@ jobs:
           fi
           notes="$RUNNER_TEMP/desktop-release-notes.md"
           cat > "$notes" <<'EOF'
-          本版面向 Windows 10/11 x64，随包提供 Python 运行环境。安装后可用本机 Demo 体验资料导入、岗位分析、报告和职业 Agent。
+          本版面向 Windows 10/11 x64，随包提供 Python 运行环境。安装后可用本机 Demo 体验记录采集、证据确认、周计划、真实投入与复盘。
 
           ### 下载与安装
 

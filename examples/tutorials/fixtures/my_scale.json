@@ -14,10 +14,10 @@
   "license": {
     "items": "project-authored",
     "license": "MIT",
-    "attribution": "CareerLens 教程原创合成题目。",
+    "attribution": "LifeLens 教程原创合成题目。",
     "not_used": ["未采用 MBTI、BFI 或其他正式测评的题目。"]
   },
-  "disclaimer": "课堂练习量表，未做信效度验证。结果仅供本人回顾学习过程。",
+  "disclaimer": "课堂练习量表，非官方量表，结果仅供本人回顾学习过程。",
   "scoring": {"type": "trait"},
   "dimensions": [
     {"key":"P","label":"计划","description":"开始前怎样安排任务。","high":"倾向预先列项。","low":"倾向边做边调整。"},

@@ -21,7 +21,7 @@ v3 增加重复技能证据、强弱混合、否定表述与非技术干扰样�
 Invoke-RestMethod -Method Post http://localhost:8000/api/v1/evaluation/sample
 ```
 
-运行 v2 开发基准：
+运行 v3 开发基准：
 
 ```powershell
 Invoke-RestMethod -Method Post http://localhost:8000/api/v1/evaluation/regression/benchmark

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>CareerLens 本地页面采集</title>
+    <title>LifeLens 本地页面采集</title>
     <style>
       body { width: 390px; margin: 0; padding: 18px; font: 13px/1.5 system-ui, sans-serif; color: #242820; background: #faf8f1; }
       h1 { font-size: 18px; margin: 0 0 8px; }
@@ -25,7 +25,7 @@
     </style>
   </head>
   <body>
-    <h1>CareerLens 页面采集</h1>
+    <h1>LifeLens 页面采集</h1>
     <p>先在平台页面登录并滚动加载需要的内容。可重复采集多个页面；数据仅暂存在扩展内存，关闭浏览器后清空，不读取 Cookie。</p>
     <label for="kind">当前页面属于</label>
     <select id="kind">
@@ -40,7 +40,7 @@
     <select id="groups" aria-label="已采集的分组"></select>
     <ul id="items" aria-label="待导出的条目"></ul>
     <div class="actions"><button id="download" disabled>导出当前分组 JSON</button><button id="clear" disabled>清空当前分组</button></div>
-    <small>点击“移除”可删掉误采项。仅采集自己的页面，不采集私信。导出后仍需在 CareerLens 工作台核对并确认入库。</small>
+    <small>点击“移除”可删掉误采项。仅采集自己的页面，不采集私信。导出后仍需在 LifeLens 工作台核对并确认入库。</small>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

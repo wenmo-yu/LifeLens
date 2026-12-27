@@ -206,6 +206,7 @@ class AgentScheduler:
         self.personal_review_task: asyncio.Task | None = None
         self.intelligence_task: asyncio.Task | None = None
         self.last_review_poll = 0.0
+        self.last_intelligence_poll = 0.0
         self.stopping = asyncio.Event()
         self.started_at = time.time()
         self.last_heartbeat = 0.0
@@ -331,9 +332,10 @@ class AgentScheduler:
         ):
             self.last_review_poll = now
             self.personal_review_task = asyncio.create_task(self._review_model_once())
-        if now - self.last_review_poll >= 5.0 and (
+        if now - self.last_intelligence_poll >= 5.0 and (
             self.intelligence_task is None or self.intelligence_task.done()
         ):
+            self.last_intelligence_poll = now
             self.intelligence_task = asyncio.create_task(self._intelligence_once())
         try:
             async with self.factory.begin() as session:

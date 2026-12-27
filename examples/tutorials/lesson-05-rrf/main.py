@@ -17,7 +17,7 @@ import argparse
 from itertools import zip_longest
 
 # 教学用的两张玩具榜单：值是按相关性排序的证据 ID，名次从 0 开始。
-# 这不是任何真实用户数据，也不是 CareerLens 的服务响应。
+# 这不是任何真实用户数据，也不是 LifeLens 的服务响应。
 LIST_A = ["A", "B"]        # A 第 0 名，B 第 1 名，C 缺席
 LIST_B = ["C", "B"]        # C 第 0 名，B 第 1 名，A 缺席
 K = 2                      # 教学用的平滑常数；真实服务由 Qdrant 内部决定，源码未显式指定

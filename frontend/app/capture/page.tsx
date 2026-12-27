@@ -29,19 +29,26 @@ function CaptureForm() {
   const [source, setSource] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const target = personalApiTarget();
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setError("");
+    setBusy(true);
     try {
       await createPersonalRecord(
         { body, event_date: date || null, source_note: source.trim() || null },
-        crypto.randomUUID(),
+        requestKey,
       );
       setSaved(true);
       setBody("");
+      setRequestKey(crypto.randomUUID());
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "保存失败，请重试。");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -105,8 +112,8 @@ function CaptureForm() {
                 />
               </label>
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={!body.trim()} className="h-10">
-                  保存为个人记录
+                <Button type="submit" disabled={!body.trim() || busy} className="h-10">
+                  {busy ? "保存中…" : "保存为个人记录"}
                 </Button>
                 <span className="text-[11.5px] text-faint">{body.length} / 12000</span>
               </div>

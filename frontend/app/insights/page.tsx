@@ -229,17 +229,22 @@ function M2SynthesisPanel() {
       } else setError(describe(failure));
     }).finally(() => setBusy(false));
   };
-  const refresh = () => {
-    const controller = new AbortController();
-    void listM2Synthesis(controller.signal).then((value) => setRows(value.items), () => {});
+  const refresh = (signal?: AbortSignal) => {
+    void listM2Synthesis(signal).then((value) => {
+      if (!signal?.aborted) setRows(value.items);
+    }, () => {});
   };
   useEffect(() => {
     const controller = new AbortController();
-    void listTopics(controller.signal).then((value) => {
-      if (!controller.signal.aborted) { setTopics(value); setTopicId((current) => current || value[0]?.topic_id || ""); }
+    const signal = controller.signal;
+    void listTopics(signal).then((value) => {
+      if (!signal.aborted) { setTopics(value); setTopicId((current) => current || value[0]?.topic_id || ""); }
     }, () => {});
-    void listCapabilities(controller.signal).then((value) => setCaps(value), () => {});
-    refresh();
+    void listCapabilities(signal).then((value) => {
+      if (!signal.aborted) setCaps(value);
+    }, () => {});
+    refresh(signal);
+    return () => controller.abort();
   }, []);
   const l3 = caps.find((item) => item.level === "L3");
   return <section className={styles.panel} aria-label="多证据汇总">
@@ -564,23 +569,30 @@ function AnalysisTaskPanel() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const refresh = () => {
-    void listJobs().then((rows) => {
+  const refresh = (signal?: AbortSignal) => {
+    void listJobs(signal).then((rows) => {
+      if (signal?.aborted) return;
       setJobs(rows);
       for (const job of rows) {
-        void readJobUnits(job.id).then((items) =>
-          setUnits((previous) => ({ ...previous, [job.id]: items }))
-        , () => {});
+        void readJobUnits(job.id, signal).then((items) => {
+          if (!signal?.aborted) setUnits((previous) => ({ ...previous, [job.id]: items }));
+        }, () => {});
       }
     }, () => {});
   };
 
   useEffect(() => {
-    void listPersonalRecords(0, 20).then((rows) => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void listPersonalRecords(0, 20, signal).then((rows) => {
+      if (signal.aborted) return;
       setRecords(rows);
       if (rows.length) setSelected(rows[0].id);
-    }, (failure) => setError(describe(failure)));
-    refresh();
+    }, (failure) => {
+      if (!signal.aborted) setError(describe(failure));
+    });
+    refresh(signal);
+    return () => controller.abort();
   }, []);
 
   const buildInput = async (): Promise<JobInput> => {
@@ -689,7 +701,7 @@ function AnalysisTaskPanel() {
       <button type="button" disabled={busy || !isPreviewUsable(session, session?.input ?? {
         refs: [], level: "L1", purpose: "self", mode, budget: 4000,
       })} onClick={() => void submit()}>确认授权并提交</button>
-      <button type="button" className="secondary" onClick={refresh}>刷新任务</button>
+      <button type="button" className="secondary" onClick={() => refresh()}>刷新任务</button>
     </div>
     {session && <div className={styles.extra}>
       <p className={styles.muted}>

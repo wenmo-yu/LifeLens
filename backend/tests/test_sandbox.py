@@ -24,27 +24,23 @@ def test_non_windows_refuses_to_create_a_sandbox(monkeypatch):
     assert sandbox.delete_profile() is False
 
 
-def test_environment_block_keeps_secrets_out_but_windows_can_start():
+def test_environment_block_keeps_secrets_out_but_windows_can_start(monkeypatch):
     import os
 
-    os.environ["AI_API_KEY"] = "sk-should-not-leak"
-    os.environ["GITHUB_TOKEN"] = "ghp_should_not_leak"
-    try:
-        block = sandbox._environment_block({"PYTHONIOENCODING": "utf-8"})
-        import ctypes
+    monkeypatch.setenv("AI_API_KEY", "sk-should-not-leak")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_should_not_leak")
+    block = sandbox._environment_block({"PYTHONIOENCODING": "utf-8"})
+    import ctypes
 
-        raw = ctypes.string_at(ctypes.addressof(block), ctypes.sizeof(block))
-        text = raw.decode("utf-16-le")
-        assert "AI_API_KEY" not in text
-        assert "GITHUB_TOKEN" not in text
-        # Process creation inside an AppContainer fails without these.
-        for required in ("SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
-            if os.environ.get(required):
-                assert f"{required}=" in text
-        assert text.endswith("\x00\x00")
-    finally:
-        os.environ.pop("AI_API_KEY", None)
-        os.environ.pop("GITHUB_TOKEN", None)
+    raw = ctypes.string_at(ctypes.addressof(block), ctypes.sizeof(block))
+    text = raw.decode("utf-16-le")
+    assert "AI_API_KEY" not in text
+    assert "GITHUB_TOKEN" not in text
+    # Process creation inside an AppContainer fails without these.
+    for required in ("SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+        if os.environ.get(required):
+            assert f"{required}=" in text
+    assert text.endswith("\x00\x00")
 
 
 def test_result_serialisation_trims_long_output():
@@ -59,9 +55,10 @@ def test_result_serialisation_trims_long_output():
 
 @pytest.mark.skipif(not sandbox.supported(), reason="Windows only")
 def test_status_reports_profile_without_creating_it():
-    status = sandbox.status()
-    assert status["supported"] is True
-    assert "profile" in status
-    # ready is False when the profile has never been created; either way the
-    # call must not create it or raise.
-    assert status["ready"] in (True, False)
+    before = sandbox.status()
+    after = sandbox.status()
+    assert before["supported"] is True
+    assert "profile" in after
+    assert isinstance(after["ready"], bool)
+    # status() is read-only: repeated calls must not create or mutate the profile.
+    assert before == after

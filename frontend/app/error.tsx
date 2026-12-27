@@ -16,7 +16,7 @@ export default function ErrorBoundary({
         <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#ff6b5e]/12 text-[#ff6b5e]">
           <AlertTriangle className="size-6" />
         </span>
-        <span className="mt-6 inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold tracking-[0.18em] text-[#a12b22] uppercase">
+        <span className="mt-6 inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold tracking-[0.18em] text-danger uppercase">
           SOMETHING BROKE
         </span>
         <h1 className="mt-3 text-[28px] font-extrabold tracking-[-0.035em] text-ink">这个页面没能加载</h1>

@@ -8,7 +8,7 @@ versions; support and counter evidence are never merged into one stance.
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat_archive import ChatArchiveMessage as Message
@@ -168,29 +168,7 @@ async def synthesize_topic(db: AsyncSession, owner: str, topic_key: str) -> dict
 
 
 async def synthesize_page(db: AsyncSession, owner: str, offset: int, limit: int) -> dict:
-    """List local summary Findings by their exact-evidence pipeline marker."""
-    from app.models.personal_finding import PersonalFinding
+    """List observations created by the unified local/model synthesis pipeline."""
+    from app.services.intelligence import synthesis as unified_synthesis
 
-    query = select(PersonalFinding).where(
-        PersonalFinding.user_id == owner,
-        PersonalFinding.status != "withdrawn",
-    )
-    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = (await db.scalars(
-        query.order_by(PersonalFinding.updated_at.desc(), PersonalFinding.id)
-        .offset(offset).limit(limit)
-    )).all()
-    items = []
-    for row in rows:
-        roles = dict((await db.execute(
-            select(Citation.role, func.count()).where(
-                Citation.insight_id == row.id
-            ).group_by(Citation.role)
-        )).all()) if False else {}
-        items.append({
-            "id": row.id, "statement": "", "status": row.status,
-            "level": "observation", "topic_key": "", "topic_id": None,
-            "roles": roles, "counter_evidence_count": 0,
-        })
-    return {"total": total, "next_offset": offset + limit if offset + limit < total else None,
-            "items": items}
+    return await unified_synthesis.synthesize_page(db, owner, offset, limit)

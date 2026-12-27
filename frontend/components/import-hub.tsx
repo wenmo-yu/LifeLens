@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getSourceRegistry, importGitHubRepos, importPublicLinks, previewGitHubRepos,
   type GitHubPreview, type SourceSpec } from "@/lib/api";
 
@@ -10,6 +10,8 @@ export function ImportHub({ userId, onNotice, onImported }: {
   userId: string; onNotice: (text: string) => void; onImported: () => void;
 }) {
   const [sources, setSources] = useState<SourceSpec[]>([]);
+  const noticeRef = useRef(onNotice);
+  useEffect(() => { noticeRef.current = onNotice; }, [onNotice]);
   const [draft, setDraft] = useState<LinkDraft>({
     url: "", title: "", note: "", confirmed: false,
   });
@@ -22,7 +24,9 @@ export function ImportHub({ userId, onNotice, onImported }: {
   const [diagnostics, setDiagnostics] = useState<GitHubPreview["diagnostics"]>([]);
 
   useEffect(() => {
-    void getSourceRegistry().then((payload) => setSources(payload.sources)).catch(() => undefined);
+    void getSourceRegistry()
+      .then((payload) => setSources(payload.sources))
+      .catch((failure) => noticeRef.current(failure instanceof Error ? failure.message : "来源清单加载失败"));
   }, []);
 
   function submitLink() {

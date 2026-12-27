@@ -1,4 +1,4 @@
-"""Run the published exercises twice against an isolated CareerLens Demo."""
+"""Run the published exercises twice against an isolated LifeLens Demo."""
 
 import os
 import platform
