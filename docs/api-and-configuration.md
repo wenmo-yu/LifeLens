@@ -4,11 +4,11 @@
 
 ## 服务地址速查
 
-- Web 工作台：`http://localhost:3000/workspace`
+- Web 工作台：`http://localhost:3100/workspace`
 - API 文档（Swagger）：`http://localhost:8000/docs`
-- Windows 桌面本机 API：`http://127.0.0.1:8123/docs`
+- Windows 桌面本机 API：`http://127.0.0.1:8223/docs`
 - MCP Streamable HTTP：`http://localhost:8001/mcp`
-- Qdrant Dashboard：`http://localhost:16333/dashboard`（`QDRANT_HTTP_PORT` 可改宿主机端口，容器内仍为 6333）
+- Qdrant Dashboard：`http://localhost:26333/dashboard`（`QDRANT_HTTP_PORT` 可改宿主机端口，容器内仍为 6333）
 
 ## 本地启动
 
@@ -59,8 +59,8 @@ pnpm --dir frontend dev
 ```powershell
 docker compose up -d postgres qdrant   # 必须显式限定服务
 
-$env:DATABASE_URL       = "postgresql+asyncpg://career:career@localhost:5432/career"
-$env:QDRANT_URL         = "http://localhost:16333"   # 注意不是 .env.example 的 6333
+$env:DATABASE_URL       = "postgresql+asyncpg://lifelens:lifelens@localhost:25432/lifelens"
+$env:QDRANT_URL         = "http://localhost:26333"   # 注意不是 .env.example 的 6333
 $env:RETRIEVAL_BACKEND  = "auto"                     # Qdrant 不可用时降级 local
 $env:CHECKPOINT_BACKEND = "auto"
 $env:AUTO_CREATE_SCHEMA = "false"
@@ -89,7 +89,7 @@ $env:AGENT_API_BASE = "http://127.0.0.1:8000"
 python -m app.runtime.agent.scheduler
 ```
 
-打开 [Agent 工作台](http://localhost:3000/agent)，等调度器显示 `ok` 后创建会话并发送消息。若 scheduler 未启动或心跳过期，API 对新消息返回 HTTP 503。账号的待处理 Run 达到上限时返回 429。已经接收的消息可凭原来的 `Idempotency-Key` 找回 Run。桌面源码启动器会自动配置 Agent。
+打开 [Agent 工作台](http://localhost:3100/agent)，等调度器显示 `ok` 后创建会话并发送消息。若 scheduler 未启动或心跳过期，API 对新消息返回 HTTP 503。账号的待处理 Run 达到上限时返回 429。已经接收的消息可凭原来的 `Idempotency-Key` 找回 Run。桌面源码启动器会自动配置 Agent。
 
 在 SQLite 模式下可运行 `python -m app.runtime.backup --database-url <数据库地址> --out backups`，再用 `--verify <快照文件>` 校验。PostgreSQL 使用 `pg_dump`。 [桌面与持久 Agent](desktop-and-agent.md)
 
@@ -149,7 +149,7 @@ python -m app.runtime.agent.scheduler
 - `POST /api/v1/agent/wake/reconcile`、`GET /agent/wake/reports`：M8 唤醒对账。调度器启动时会自动以上一次心跳为窗口对账，这两个端点用于运维复算与解释；报告只是诊断证据。
 - `GET /api/v1/runtime/status?user_id=...` 返回 Run、审批和租约诊断。调度器同时报告 `process_alive`、`dispatch_healthy` 和最近成功准入轮询时间 `last_scheduler_tick`。进程存活但准入轮询过期时报告 `degraded`，新提交返回 503。实例诊断还报告 `saturated`，需要 `instance=true` 和独立 `OPS_ACCESS_TOKEN`。
 - 角色的 `model_policy` 支持 `provider` 与 `model`，使用部署配置的服务地址和凭据。`budget` 保存请求值，`effective_budget` 表示受部署上限约束后的有效轮数、输入字节和输出 token。新角色最多可请求 12 轮。`output_schema` 使用无引用的 JSON Schema Draft 2020-12。回答未通过校验时，Run 以 `invalid_role_output` 结束。
-- 真实模型需 `AGENT_MODEL_PROVIDER=openai_compatible|deepseek|local` 与 `AI_API_KEY`；Demo/scripted 离线可用。真实供应商计费与 usage 未对账。
+- 真实模型需 `AGENT_MODEL_PROVIDER=openai_compatible|deepseek|local` 与 `AI_API_KEY`；Demo/scripted 离线可用。用量与计费以模型供应商账单为准。
 - 本地运维：`LOG_DIR` 控制 worker/scheduler 的滚动日志（空值表示只输出 stdout）；`python -m app.runtime.backup --database-url sqlite+aiosqlite:///... --out backups` 生成一致性快照，`--verify <file>` 校验完整性与迁移版本。PostgreSQL 请用 `pg_dump`，CLI 会明确拒绝。
 - 桌面客户端：开机自启默认关闭，在 `/settings` 打开后写入当前用户启动项；唤醒任务只提供 `WakeToRun` 定义，需要显式注册，应用不会自动创建。
 - 在 `backend/` 运行 `python tools/openai_conformance_server.py --port 8124`，把 `AI_BASE_URL` 指向 `http://127.0.0.1:8124/v1`，可以在本机复跑增量、工具分片、429 和超时。
@@ -224,7 +224,7 @@ python -m app.mcp.server --transport stdio
 Streamable HTTP Server（适合独立服务部署）：
 
 ```powershell
-$env:DATABASE_URL = "postgresql+asyncpg://career:career@localhost:5432/career"
+$env:DATABASE_URL = "postgresql+asyncpg://lifelens:lifelens@localhost:25432/lifelens"
 $env:MCP_AUTH_MODE = "required"
 $env:MCP_AUTH_ISSUER_URL = "http://localhost:8000"
 $env:MCP_RESOURCE_SERVER_URL = "http://localhost:8001/mcp"

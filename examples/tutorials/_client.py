@@ -1,4 +1,4 @@
-"""极简 HTTP 客户端：只用 Python 标准库，请求本机 CareerLens Demo API。
+"""极简 HTTP 客户端：只用 Python 标准库，请求本机 LifeLens Demo API。
 
 不是生产代码，仅供教学脚本复用。不导入 backend/app 的任何模块。
 """

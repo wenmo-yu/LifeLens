@@ -26,8 +26,15 @@ async function completeRun(page: Page, label: string) {
   // Most operations queue straight away; some wait for an explicit approval.
   // Handle both instead of hard-coding one policy.
   const approve = runs.getByRole("button", { name: "确认执行" });
-  await approve.waitFor({ state: "visible", timeout: 4_000 }).catch(() => undefined);
-  if (await approve.isVisible()) await approve.click();
+  const heading = runs.getByRole("heading", { name: new RegExp(label) });
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (await approve.isVisible()) {
+      await approve.click();
+      break;
+    }
+    if ((await heading.count()) && /已完成/.test(await heading.first().innerText())) break;
+    await page.waitForTimeout(500);
+  }
   await expect(runs.getByRole("heading", { name: new RegExp(label) })).toContainText(
     "已完成",
     { timeout: 90_000 },

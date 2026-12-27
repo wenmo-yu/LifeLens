@@ -960,7 +960,7 @@
   overflow: auto;
   padding: 10px;
   border-radius: var(--r-sm);
-  background: var(--ink);
+  background: var(--ink-800);
   color: var(--cream);
   font-size: var(--t-2xs);
   word-break: break-all;

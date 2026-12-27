@@ -308,7 +308,10 @@ async def ocr_preview(upload: Annotated[UploadFile, File()]) -> dict:
     filename = upload.filename or ""
     if Path(filename).suffix.lower() not in IMAGE_SUFFIXES:
         raise HTTPException(422, "只支持 PNG/JPG/JPEG/WEBP/BMP 截图")
-    content = await upload.read()
+    try:
+        content = await upload.read(get_settings().media_upload_max_bytes + 1)
+    finally:
+        await upload.close()
     if len(content) > get_settings().media_upload_max_bytes:
         raise HTTPException(413, "截图超过允许大小，请压缩后重试")
     try:

@@ -71,7 +71,7 @@ LifeLens 可以通过 [MCP 服务](integrations-and-security.md#mcp-暴露什么
 
 | 情况 | 从哪里看 |
 | --- | --- |
-| 窗口已经打开，API 仍在启动 | 检查 `http://127.0.0.1:8123/health/ready`，确认端口未被其他进程占用。 |
+| 窗口已经打开，API 仍在启动 | 检查 `http://127.0.0.1:8223/health/ready`，确认端口未被其他进程占用。 |
 | 发送键不可用 | 看 `/agent` 的调度器心跳，核对 API 和 scheduler 使用同一个数据库且启用了 Agent。 |
 | 关闭窗口后任务仍在处理 | 从托盘重新打开。需要退出时用托盘菜单，应用会回收它启动的后台进程。 |
 | 要备份数据库 | 用[备份命令](api-and-configuration.md#启动持久-agent)生成一致性快照并校验，再单独保管文件。 |

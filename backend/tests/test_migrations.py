@@ -163,12 +163,37 @@ def test_desktop_migration_failure_restores_verified_snapshot(tmp_path, monkeypa
 
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
 def test_previous_revision_upgrades_live_records(tmp_path, dialect):
+    schema = None
+    admin = None
     if dialect == "postgresql":
-        url = os.getenv("LIFELENS_TEST_POSTGRES_URL")
-        if not url:
+        base_url = os.getenv("LIFELENS_TEST_POSTGRES_URL")
+        if not base_url:
             pytest.skip("Set LIFELENS_TEST_POSTGRES_URL to an empty test database")
+        schema = f"mig_{uuid4().hex[:12]}"
+        admin = create_async_engine(base_url, isolation_level="AUTOCOMMIT")
+
+        async def create_schema() -> None:
+            async with admin.begin() as conn:
+                await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+
+        asyncio.run(create_schema())
+        separator = "&" if "?" in base_url else "?"
+        url = f"{base_url}{separator}options=-csearch_path%3D{schema}"
     else:
         url = f"sqlite+aiosqlite:///{(tmp_path / 'previous.db').as_posix()}"
+    try:
+        _run_previous_revision_case(tmp_path, dialect, url)
+    finally:
+        if admin is not None:
+            async def drop_schema() -> None:
+                async with admin.begin() as conn:
+                    await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+                await admin.dispose()
+
+            asyncio.run(drop_schema())
+
+
+def _run_previous_revision_case(tmp_path, dialect, url):
     config = Config("alembic.ini")
     config.attributes["database_url"] = url
     command.upgrade(config, "d0e1f2a3b4c5")

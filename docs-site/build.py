@@ -180,15 +180,10 @@ def check_no_local_links(out: Path) -> list[str]:
 
 
 def slugify_heading(text: str) -> str:
-    """按 Docsify 4.x 实测的标题锚点规则生成 id（用无头 Chrome 核对过）。
+    """按 Docsify 的标题锚点规则生成 id。
 
-    实测规则：去 markdown 强调符（`*_`）、小写化、空白转 `-`，
-    去掉 **ASCII 标点**（如 `/`、`&`、`.`），但保留 **全角标点**
-    （`：？（）｜，`）——slugify 库只处理 ASCII punctuation。
-    例：「观察 3：用两份合成 DOCX，亲手验证两级去重」→
-    `观察-3：用两份合成-docx，亲手验证两级去重`；
-    「与 WeKnora / WorkBuddy 的实现对照」→
-    `与-weknora-workbuddy-的实现对照`（ASCII `/` 被删）。
+    去 markdown 强调符（`*_`）、小写化、空白转 `-`，去掉 ASCII 标点
+    但保留全角标点（slugify 只处理 ASCII punctuation）。
     """
     text = re.sub(r"`|\*", "", text).strip().lower()
     punctuation = set(string.punctuation) - {"-", "_"}

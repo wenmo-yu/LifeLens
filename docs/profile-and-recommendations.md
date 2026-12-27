@@ -83,7 +83,7 @@
 - `event()` 用 `UPDATE ... RETURNING` 原子分配 `RunEvent.seq`；
 - 并行入口的测试使用两个无依赖的只读角色。任一分支失败时，`delegate_many()` 向调用方抛出异常。默认岗位、Wiki 与报告操作仍按各自依赖顺序派发；
 - `delegate()` 失败会补发 `step.failed`，避免 SSE 停在 running；
-- Demo provider 没有网络延迟，测不出提速；只有 fake provider 或真实 provider 的对照数据显示 P95 下降且失败率不升，才能说「提速」。
+- 响应耗时受 provider、网络与模型负载影响；评估提速时应使用同一 provider 与可复现数据集对照。
 
 ## 8. 补充轮：导入来源、画像模式与时间线
 

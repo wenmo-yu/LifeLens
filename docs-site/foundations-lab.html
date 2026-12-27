@@ -50,7 +50,7 @@
 </head>
 <body>
   <main>
-    <a id="lesson-link" href="./#/tutorials/00-foundations/00-1-Agent是什么">← 返回正文</a>
+    <a id="lesson-link" href="./#/tutorials/%E6%97%A7%E7%89%88/%E5%85%A5%E9%97%A8/01-%E4%BB%80%E4%B9%88%E6%98%AFAgent%E4%B8%8E%E8%AF%81%E6%8D%AE.md">← 返回正文</a>
     <nav aria-label="学概念练习">
       <a href="?lesson=agent" data-lesson="agent">00-1 Agent</a>
       <a href="?lesson=evidence" data-lesson="evidence">00-2 引用</a>
@@ -167,15 +167,15 @@
   <script>
     const byId = (id) => document.getElementById(id);
     const lessons = {
-      agent: '00-1-Agent是什么',
-      evidence: '00-2-提示词与证据',
-      retrieval: '00-3-RAG与检索',
-      data: '00-4-数据模型大白话',
+      agent: 'tutorials/%E6%97%A7%E7%89%88/%E5%85%A5%E9%97%A8/01-%E4%BB%80%E4%B9%88%E6%98%AFAgent%E4%B8%8E%E8%AF%81%E6%8D%AE.md',
+      evidence: 'tutorials/%E6%97%A7%E7%89%88/%E5%85%A5%E9%97%A8/02-%E6%8F%90%E7%A4%BA%E8%AF%8D%E6%80%8E%E6%A0%B7%E7%94%A8%E8%AF%81%E6%8D%AE.md',
+      retrieval: 'tutorials/%E6%97%A7%E7%89%88/%E5%85%A5%E9%97%A8/07-%E6%B7%B7%E5%90%88RAG%E4%B8%8E%E6%8E%92%E5%90%8D%E8%9E%8D%E5%90%88.md',
+      data: 'tutorials/%E6%97%A7%E7%89%88/%E5%85%A5%E9%97%A8/04-%E6%95%B0%E6%8D%AE%E6%A8%A1%E5%9E%8B%E5%A4%A7%E7%99%BD%E8%AF%9D.md',
     };
     const requested = new URLSearchParams(location.search).get('lesson');
     const active = Object.hasOwn(lessons, requested) ? requested : 'agent';
     byId(active).hidden = false;
-    byId('lesson-link').href = './#/tutorials/00-foundations/' + lessons[active];
+    byId('lesson-link').href = './#/' + lessons[active];
     document.querySelector('[data-lesson="' + active + '"]').setAttribute('aria-current', 'page');
     document.title = byId(active + '-title').textContent + ' · LifeLens 练习';
 

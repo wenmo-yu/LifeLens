@@ -18,4 +18,4 @@
 **做完能检查什么**：准入层能说出同一个工具在"未启用 / 命名空间错 / 白名单外 / scope 不足 / 旧指纹 / 已撤销"六种情况下各自的拒绝码；调用层能从执行报告指出 `fixture.echo` 成功、`fixture.boom` 为 `tool_error`、旧指纹为 `config_digest_mismatch`；沙箱层能从攻击矩阵报告读到 `violations=[]`，并解释为什么工作区与 loopback 放行而外网/注册表/UNC 拒绝；桌面层能验证关窗后后台 Run 继续、托盘退出才停 daemon。
 
 
-**对应 ADR**：0022（准入）、0029（隔离矩阵）、0031（容器内 CLI）、0033（容器内 MCP 执行）；桌面进程边界另见 0005/0007/0008/0009/0014/0025。
+**对应契约**：`contracts/agent-mcp-connector-v1.json`、`contracts/daemon-control-v1.json`。

@@ -14,7 +14,7 @@ import course.state as state  # noqa: E402
 
 
 def main() -> None:
-    print("my-careerlens 环境自检")
+    print("my-lifelens 环境自检")
     print("-" * 40)
     ok = True
 

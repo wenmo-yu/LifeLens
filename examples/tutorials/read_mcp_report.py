@@ -1,4 +1,4 @@
-"""Read one teaching report as a CareerLens MCP tool and as a resource."""
+"""Read one teaching report as a LifeLens MCP tool and as a resource."""
 
 import argparse
 import asyncio
@@ -34,7 +34,7 @@ def main() -> None:
     parser.add_argument("user_id")
     parser.add_argument("report_id")
     args = parser.parse_args()
-    token = getpass("CareerLens read token: ").strip()
+    token = getpass("LifeLens read token: ").strip()
     report = asyncio.run(
         read_report("http://localhost:8001/mcp", args.user_id, args.report_id, token)
     )

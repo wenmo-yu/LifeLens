@@ -164,6 +164,17 @@ def _kernel32():
         dll.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
         dll.CloseHandle.restype = wintypes.BOOL
         dll.CloseHandle.argtypes = [wintypes.HANDLE]
+        dll.CreatePipe.restype = wintypes.BOOL
+        dll.CreatePipe.argtypes = [
+            ctypes.POINTER(wintypes.HANDLE),
+            ctypes.POINTER(wintypes.HANDLE),
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        dll.SetHandleInformation.restype = wintypes.BOOL
+        dll.SetHandleInformation.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+        ]
         dll.LocalFree.restype = ctypes.c_void_p
         dll.LocalFree.argtypes = [ctypes.c_void_p]
         dll.InitializeProcThreadAttributeList.restype = wintypes.BOOL
@@ -806,7 +817,8 @@ def _pipe(inherit_child_end: bool):
     child, parent = (
         (read_handle, write_handle) if inherit_child_end else (write_handle, read_handle)
     )
-    kernel32.SetHandleInformation(parent, HANDLE_FLAG_INHERIT, 0)
+    if not kernel32.SetHandleInformation(parent, HANDLE_FLAG_INHERIT, 0):
+        raise SandboxUnavailable(f"SetHandleInformation failed: {ctypes.get_last_error()}")
     return int(child.value), int(parent.value)
 
 

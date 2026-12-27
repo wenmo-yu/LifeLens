@@ -280,7 +280,8 @@ async def prepare_synthesis(
     No provider call and no database write. The fingerprint must be echoed by
     the user in POST /synthesis before any synthesis task is created.
     """
-    owner = await personal_owner(db, authorization, "read")
+    actor = await personal_principal(db, authorization, "read")
+    owner = actor.user_id
     from app.services import personal_decision_model as gateway
 
     target = gateway.model_target()
@@ -291,7 +292,7 @@ async def prepare_synthesis(
     try:
         return await synthesis_service.authorization_preview(
             db, owner, payload.topic_id, target=target_dict,
-            token_id=getattr(authorization, "token_id", None),
+            token_id=actor.token_id,
         )
     except (LookupError, ValueError) as exc:
         raise _error(exc) from exc
@@ -301,7 +302,8 @@ async def prepare_synthesis(
 async def create_synthesis(
     payload: SynthesisIn, db: Session, authorization: Auth = None,
 ):
-    owner = await personal_owner(db, authorization, "write")
+    actor = await personal_principal(db, authorization, "write")
+    owner = actor.user_id
     from app.services import personal_decision_model as gateway
 
     target = gateway.model_target()
@@ -321,7 +323,7 @@ async def create_synthesis(
                 db, owner, payload.topic_id, target=target_dict,
                 request_key=str(payload.request_key),
                 expected_fingerprint=payload.fingerprint,
-                token_id=getattr(authorization, "token_id", None),
+                token_id=actor.token_id,
             )
         else:
             result = await synthesis_service.synthesize_local(db, owner, payload.topic_id)

@@ -46,9 +46,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setCommandOpen((value) => !value);
       }
     }
+    if (isLanding) return;
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [isLanding]);
 
   const toggleCollapsed = useCallback(() => {
     const next = !readCollapsed();
