@@ -4,7 +4,7 @@
 
 这一课讲隔离层：AppContainer 的能力边界、T14/T16 攻击矩阵实测、暂存运行时为什么不能直接用 venv，以及"网络默认 deny"的确切含义。阅读约 24 分钟，动手约 22 分钟。需要 Windows，且要管理员权限做一次 loopback 豁免。 [上一课：容器内的 MCP 工具调用](50-容器内的MCP工具调用.md) · [下一课：桌面宿主 daemon 与托盘](52-桌面宿主daemon与托盘.md)
 
-**对应版本**：按 ADR 0029/0031 与 `docs/evidence/appcontainer-attack-matrix.json` 核对。
+**对应源码**：按当前源码核对。
 
 **对应源码**：`backend/app/runtime/sandbox.py`、`backend/tools/sandbox_stage.py`、`backend/tools/sandbox_e2e.py`。
 
@@ -122,7 +122,7 @@ base["PYTHONUTF8"] = "1"
 
 ## 第 3 块：攻击矩阵实测
 
-`docs/evidence/appcontainer-attack-matrix.json` 是一次真实运行的结果（SID 已脱敏）。检查项与结论：
+攻击矩阵检查项与结论：
 
 | 检查 | 结果 | 含义 |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ base["PYTHONUTF8"] = "1"
 }
 ```
 
-`passed=true`、`violations=[]` 表示所有应拒绝的都被 OS 拒绝了，应放行的都放行了。这份证据是**本机实测**（SID 已脱敏），换机器要按 ADR 0005 的打包参数和 ADR 0031 的暂存流程重建；未提权时 loopback 项会如实记为失败，探针不会偷偷改成"通过"。
+`passed=true`、`violations=[]` 表示所有应拒绝的都被 OS 拒绝了，应放行的都放行了。报告中的 SID 已脱敏，换机器时按打包参数与沙箱暂存流程重建；未提权时 loopback 项会记为失败。
 
 ## 第 4 块：容器内完整 Run
 
@@ -165,7 +165,7 @@ base["PYTHONUTF8"] = "1"
 - Run 走到 `succeeded`，落库两条消息（user 与 assistant）；
 - 事件链 `run.queued → started → acknowledged → settled → committed` 完整。
 
-证据在 `docs/evidence/sandbox-run-e2e.json`。脚本的宿主侧环境决定了"哪些事实可信"：
+脚本的宿主侧环境决定了执行报告的口径：
 
 ```python
 # backend/tools/sandbox_e2e.py::api_env
@@ -241,7 +241,7 @@ python tools/sandbox_e2e.py --confirm
 | 子进程 0xC0000142 | 管道句柄写反 | 检查 STARTF_USESTDHANDLES 三个句柄 |
 | Python 报 203 | 缺 APPDATA 环境变量 | 看 `popen()` 的 env 构造 |
 | 想给 D:\work 加 ACE 卡住 | NTFS 继承传播 | 改用暂存运行时 |
-| 以为沙箱可选回退 | 设计上不回退（MCP 路径） | 查 `AGENT_SANDBOX` 配置与 ADR 0033 |
+| 以为沙箱可选回退 | 设计上不回退（MCP 路径） | 查 `AGENT_SANDBOX` 配置与 容器内 MCP 执行设计 |
 | `CreateProcessW` 报 87 | UTF-16 环境块缺 `CREATE_UNICODE_ENVIRONMENT` | 看启动标志 |
 | `--verify-only` 被拒 | 还要同时给 `--confirm` | 写 `--confirm --verify-only` |
 | 完整 Run 没启动 | `sandbox_e2e.py` 缺 `--confirm` | 补参数再看日志 |
@@ -256,8 +256,8 @@ python tools/sandbox_e2e.py --confirm
 
 - 沙箱：`backend/app/runtime/sandbox.py`（`supported()`/`popen()`）；配置 `agent_sandbox`/`agent_sandbox_runtime`。
 - 工具：`backend/tools/sandbox_stage.py`、`sandbox_cli_check.py`、`sandbox_e2e.py`。
-- 证据：`docs/evidence/appcontainer-attack-matrix.json`、`sandbox-run-e2e.json`。
-- 设计：ADR 0029（AppContainer）、ADR 0031（容器内 CLI）、ADR 0005（打包参数）。
+- 证据：沙箱执行报告与攻击矩阵报告。
+- 设计：AppContainer 隔离设计（AppContainer）（容器内 CLI）（打包参数）。
 
 ## 只改一个变量，再跑一次
 
@@ -277,10 +277,10 @@ python tools/sandbox_e2e.py --confirm
 | 沙箱全量 | 无 | | `6 passed in 0.03s` | `tests/test_sandbox.py`：非 Windows 拒绝、环境白名单、证据回放 |
 | 调度接线 | 无 | | `4 passed in 0.26s` | `tests/test_scheduler_sandbox.py`：命令/cwd/环境、缺 runtime 拒绝 |
 | 平台切换 | `sys.platform` 改成 `linux` | | `SandboxUnavailable`，不降级执行 | `supported()` 只认 `win32` |
-| 环境裁剪 | 去掉 `APPDATA` | | 容器内 `CreateProcessW` 报 203 | `ENV_WHITELIST` 注释与 ADR 0029 |
+| 环境裁剪 | 去掉 `APPDATA` | | 容器内 `CreateProcessW` 报 203 | `ENV_WHITELIST` 注释与 AppContainer 隔离设计 |
 | 网络目标 | loopback → 外网地址 | | 由 `connected` 变为失败 | `network_external` 拒绝 |
 | profile 状态 | 删掉 profile 后重跑完整 Run | | API 连不上，Run 失败 | loopback 豁免按 SID，随 profile 消失 |
-| 完整 Run | 无 | | `succeeded`，两条消息落库 | `docs/evidence/sandbox-run-e2e.json` |
+| 完整 Run | 无 | | `succeeded`，两条消息落库 | 沙箱执行报告 |
 
 前两组是本机实跑的 pytest 计数；后两组来自仓库证据与源码，不是本机在另一台机器上重新测过。`test_sandbox.py` 的两个证据回放用例（攻击矩阵、完整 Run）读的是已落盘 JSON，所以"测试通过"证明的是证据文件与源码规则一致，不等于换机器也能通过。
 
@@ -295,8 +295,8 @@ python tools/sandbox_e2e.py --confirm
 <details>
 <summary>展开参考答案与推理</summary>
 
-1. 案例一对**一半**。scheduler CLI 那条路径确实有 `AGENT_SANDBOX=off` 的回退（ADR 0031 的回滚一节写了回到 `create_subprocess_exec`）；但 MCP 执行路径没有 unsandboxed 分支——ADR 0033 明确说 `sandbox.supported()` 为假时返回 `sandbox_unavailable`，`AGENT_SANDBOX=off` 不会让 MCP 落到主机进程。把两条路径混为一谈是最常见的误读。
-2. 案例二：`network_loopback` 会失败，探针**如实记为失败**，不会伪装成通过。ADR 0029 写明"未提权时该项会失败并如实记录"。攻击矩阵的 `passed` 是"应拒绝的都拒绝、应放行的都放行"的整体结论，豁免丢失时 `violations` 不会为空。
+1. 案例一对**一半**。scheduler CLI 那条路径确实有 `AGENT_SANDBOX=off` 的回退（调度器支持回退到 `create_subprocess_exec`）；但 MCP 执行路径没有 unsandboxed 分支——MCP 执行在 `sandbox.supported()` 为假时返回 `sandbox_unavailable`，`AGENT_SANDBOX=off` 不会让 MCP 落到主机进程。把两条路径混为一谈是最常见的误读。
+2. 案例二：`network_loopback` 会失败，探针**如实记为失败**，不会伪装成通过。探针在未提权时会记录该项失败。攻击矩阵的 `passed` 是"应拒绝的都拒绝、应放行的都放行"的整体结论，豁免丢失时 `violations` 不会为空。
 3. 容易混淆："网络默认 deny 等于容器完全不能联网"。不是。默认 deny 由 OS 能力强制，loopback 是按 SID 单独豁免的例外，专门留给容器内 CLI 调可信网关；外网、注册表、UNC 仍然拒绝。
 4. 容易混淆："`child_process` 检查通过说明沙箱漏了进程限制"。AppContainer 管的是资源访问，不管进程数量；限制进程数由 Job Object 的 `ACTIVE_PROCESS` 承担。两者是不同层，不能互相替代。
 5. 容易混淆："暂存目录用了 `(OI)(CI)(RX)`，所以容器能读该目录下的秘密"。授权范围只是三块暂存目录；宿主用户目录、SSH key 等未授权路径仍由 OS 拒绝，`read_host_secret` 检查就是证据。

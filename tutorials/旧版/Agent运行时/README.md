@@ -23,4 +23,4 @@
 **做完能检查什么**：在 `/agent` 建一个会话、提交一轮、刷新页面看消息仍在；沿 `agent_runs` 与 `agent_tool_ledger` 找出同一轮的 `acknowledged`/`settled`/`committed` 与一次写工具的 invocation；制造一次失败 Run，在通知中心看到派生记录并验证已读回执幂等。每一步都能落到具体表或契约字段，而不是只看界面提示。
 
 
-**对应 ADR**：0010、0013、0015、0016、0019、0020–0024、0028；核心契约是 `contracts/runtime-jsonl-v1.methods.json` 与各 `contracts/agent-*.json`。
+**核心契约**：`contracts/runtime-jsonl-v1.methods.json` 与各 `contracts/agent-*.json`。

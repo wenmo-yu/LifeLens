@@ -4,7 +4,7 @@
 
 这一课拆开工作台里最容易混淆的两样东西：**会话消息**和**Run 执行**。学完你能说清三段结算各自确认了什么、CLI 的身份为什么被锁死在一次执行上，以及旧代 attempt 为什么写不进新事实。需要 Python 后端依赖跑测试，阅读约 24 分钟，动手约 25 分钟。 [上一课：Agent 工作台导览](40-Agent工作台导览.md) · [下一课：模型网关与流式 SSE](42-模型网关与流式SSE.md)
 
-**对应版本**：协议按 `contracts/runtime-jsonl-v1.methods.json` 与 ADR 0010 核对。
+**对应契约**：`contracts/runtime-jsonl-v1.methods.json`。
 
 **对应源码**：`backend/app/runtime/agent/store.py`、`capability.py`、`cli.py`、`backend/app/runtime/agent/scheduler.py`、`backend/app/models/agent.py`。
 
@@ -163,7 +163,7 @@ if forbidden in args:
 | 要观察什么 | 预期 | 依据 |
 | --- | --- | --- |
 | `acknowledged` 后 Run 状态 | 仍 `running`，不是 `succeeded` | 契约 `settlement` 说明 |
-| `settled` 后直接查 Run | 可能还没 `committed`，要等业务库事务 | ADR 0010 |
+| `settled` 后直接查 Run | 可能还没 `committed`，要等业务库事务 | Run 协议设计 |
 | 事件 `seq` 是否连续 | 连续，且与行写入同事务 | `store.py` 事件写入 |
 | 低 `runtime_generation` 重放 | `stale_generation`，不覆盖新代 | 契约代际拒绝规则 |
 | 模型传 `user_id` 调只读工具 | `identity_in_args` 拒绝，不是改写成当前用户 | `tools.py` 身份检查 |
@@ -198,7 +198,7 @@ macOS/Linux 把 `./.venv/Scripts/python.exe` 换成 `./.venv/bin/python`。
 
 ## 这些代码在真实项目里落在哪
 
-- 协议：`contracts/runtime-jsonl-v1.methods.json` 的 `run.start`/`run.settled` 与事件种类；ADR 0003/0006/0010。
+- 协议：`contracts/runtime-jsonl-v1.methods.json` 的 `run.start`/`run.settled` 与事件种类。
 - 数据：`backend/app/runtime/agent/store.py` 的 `submit_turn`/结算；`backend/app/models/agent.py` 的会话、消息、审批表。
 - 身份：`backend/app/runtime/agent/capability.py` 的 `issue()`/`verify()`；网关 `backend/app/api/routes/agent_internal.py`。
 - 工具：`backend/app/runtime/agent/tools.py` 的只读工具与身份拒绝。

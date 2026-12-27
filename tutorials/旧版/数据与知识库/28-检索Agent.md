@@ -150,7 +150,7 @@ python3 examples/tutorials/lesson-05-rrf/main.py --rankings "A,X,Y,B" "C,U,V,B"
 - `evidence[*].source_kind`：`rag` 或 `wiki`。`wiki` 模式不查证据检索器，所以它的诊断里**没有** `backend`/`fusion`/`reranker` 键——不是 bug，是它根本没走那条链。
 - `retrieval.knowledge_fusion`：只有 `hybrid` 出现 `rank_interleave`（RAG 与 Wiki 名次交错），与 Dense+Sparse 的融合不是一回事。
 
-> **重排的诚实说明**：级联重排（粗排 Top15 → 精排 Top5）默认**关闭**。源码里的默认值就是下面这样：
+> **重排配置**：级联重排（粗排 Top15 → 精排 Top5）默认**关闭**。源码里的默认值就是下面这样：
 >
 > ```python
 > rerank_stages_enabled: bool = False

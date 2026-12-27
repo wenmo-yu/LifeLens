@@ -101,7 +101,7 @@ python3 examples/tutorials/lesson-05-rrf/main.py --rankings "A,X,Y,B" "C,U,V,B"
 | `qdrant` | Qdrant 服务端 RRF | 真实稠密向量 + 服务端融合 |
 | 非 qdrant / fallback | `hybrid.py` 本地 | 词频余弦 + 加权稀疏，可离线演示 |
 
-`allow_fallback=settings.retrieval_backend != "qdrant"` 这行说明：非严格 qdrant 模式允许降级。这是"诚实标注基线"的体现——默认环境用可复现的本地方案，不假装每一步都连着真实向量引擎。
+`allow_fallback=settings.retrieval_backend != "qdrant"` 这行说明：非严格 qdrant 模式允许降级。默认环境使用可复现的本地方案，无需额外部署向量引擎即可跑通全流程。
 
 ## 第 5 块：常见坑，提前绕开
 

@@ -3,7 +3,7 @@
 第 51 课的准入通过后，这一课看真正的执行：工具怎样在 AppContainer 内用 stdio JSON-RPC 调用、结果怎样限制为 text-only、失败怎样变成可判定的错误码。 [上一课：51 MCP 连接器准入](51-MCP连接器准入.md) · 下一课：53 AppContainer 沙箱
 
 **对应版本**：按当前 `backend/app/runtime/agent/mcp_client.py` 与 `mcp_execution.py` 核对。
-**对应源码**：`backend/app/runtime/agent/mcp_client.py`、`mcp_execution.py`、`backend/tools/mcp_sandbox_e2e.py`、`docs/evidence/mcp-sandbox-e2e.json`。
+**对应源码**：`backend/app/runtime/agent/mcp_client.py`、`mcp_execution.py`、`backend/tools/mcp_sandbox_e2e.py`。
 **前置**：第 51 课的 `state/connector.json`。
 **本篇产出**：`state/mcp_exec.json`——调用与错误码对照。
 
@@ -99,7 +99,7 @@ flowchart TB
 - `fixture.boom` — 工具失败；
 - 旧指纹调用 — 被拒。
 
-证据在 `docs/evidence/mcp-sandbox-e2e.json`。
+执行结果会输出完整 JSON 报告。
 
 
 ## 第 5 块：只改一个变量
@@ -121,7 +121,7 @@ write('mcp_exec', {
   'protocol': 'stdio JSON-RPC',
   'boundary': 'text-only',
   'error_codes': ['tool_timeout','tool_protocol_error','tool_failed','execution_unavailable'],
-  'e2e_evidence': 'docs/evidence/mcp-sandbox-e2e.json'
+  'e2e_evidence': 'agent-runtime/e2e-report.json'
 })
 print('已写入 state/mcp_exec.json')
 "
@@ -131,4 +131,4 @@ print('已写入 state/mcp_exec.json')
 
 ## 下一步
 
-第 53 课拆 `runtime/sandbox.py` 与 `docs/evidence/appcontainer-attack-matrix.json`：-supported 检测、受限 token、攻击矩阵结果。
+第 53 课拆 `runtime/sandbox.py`，覆盖 -supported 检测、受限 token 与攻击矩阵结果。

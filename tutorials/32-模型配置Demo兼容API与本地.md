@@ -32,7 +32,7 @@ print('接上第 31 课：受控分工 =', s['orchestration'])
 
 `_get_llm_provider_for(role, model)`（第 212 行）按角色选 provider。还有 `MODEL_ROLE_BINDINGS` 这样的配置，让不同角色（画像抽取、JD 解析、Agent）用不同模型。
 
-`DemoProvider.diagnostics()` 返回 `{"provider": "demo", "model": "deterministic", "fallback": False, "status": "demo"}`——明明白白告诉你"这是 demo 模式"。这种诚实标注贯穿全项目。
+`DemoProvider.diagnostics()` 返回 `{"provider": "demo", "model": "deterministic", "fallback": False, "status": "demo"}`——明明白白告诉你"这是 demo 模式"。运行状态在诊断信息里清晰可见。
 
 **先预测，再核对**：
 
@@ -43,7 +43,7 @@ print('接上第 31 课：受控分工 =', s['orchestration'])
 | 三种路线的输出质量一样 | 错 | Demo 是示意，本地/真实模型各异 |
 | 默认配置会用真实供应商 | 错，默认 Demo | 可复优先 |
 
-## 第 2 块：model_fallback——失败时诚实降级
+## 第 2 块：model_fallback——自动降级
 
 ```python
 def model_fallback(provider, error, stage) -> dict:
@@ -57,7 +57,7 @@ def model_fallback(provider, error, stage) -> dict:
 
 模型调用失败时不静默，而是降级到 Demo 并**记录原本请求的是什么**。这样诊断信息里能看出"这次其实是 fallback"，不会把 Demo 结果当成真实模型结果汇报。
 
-这是第 20 课那条"诚实标注基线"在模型层的体现。
+这让模型不可用时仍可继续本地流程。
 
 ## 第 3 块：一致性服务器测什么
 

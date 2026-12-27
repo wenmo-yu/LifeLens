@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
@@ -302,9 +303,10 @@ async def test_review_artifact_exact_deps_known_at_and_legacy_quarantine(session
             approved=True, request_key=str(uuid4()),
         )
         await db.flush()
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         review = await reflection.create_review(db, OWNER, ReviewInput(
             request_key=uuid4(), period_type="week",
-            period_start=(now - timedelta(days=now.weekday())).date(),
+            period_start=today - timedelta(days=today.weekday()),
             findings="当前周观察", status="confirmed",
         ))
         assert review.input_snapshot["snapshot_meta"]["contract"] == reflection.SOURCE_CONTRACT

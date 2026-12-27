@@ -4,7 +4,7 @@
 
 这一课回答这个问题，并讲清 LifeLens 的模型网关具体做什么：把 OpenAI-compatible 的 SSE 流转成自己的 `delta`/`tool_call`/`done` 事件，装配工具、处理重试和 usage，同时把 API key 留在网关侧。阅读约 22 分钟，动手约 20 分钟。需要 Python 后端依赖跑一致性服务器；**不需要真实供应商密钥**。 [上一课：会话 Run 与三阶段结算](41-会话Run与三阶段结算.md) · [下一课：写工具审批与幂等账本](43-写工具审批与幂等账本.md)
 
-**对应版本**：接口按 `backend/app/runtime/agent/model.py` 与 ADR 0012/0026 核对。
+**对应源码**：`backend/app/runtime/agent/model.py`。
 
 **对应源码**：`backend/app/runtime/agent/model.py`、`backend/tools/openai_conformance_server.py`、`backend/app/api/routes/agent_internal.py`。
 
@@ -12,7 +12,7 @@
 
 ## 先把"模型客户端"和"Agent SDK"分开
 
-这是 V4 最重要的一条设计判断（ADR 0001/0004）：
+这是 V4 最重要的一条设计判断：
 
 - **模型客户端**只负责把提示词和工具定义发给一个 HTTP 接口，把返回的流解析成文本片段和工具调用。官方 `openai` 包或任何 OpenAI-compatible HTTP 客户端都属于这一类，可以用。
 - **Agent SDK**还要管 Agent 循环、会话状态、工具调度、审批、事件、宿主管控。这些在 LifeLens 里由自研 Core 和业务库负责。**不引入、不 fork、不 vendor**。
@@ -226,8 +226,8 @@ macOS/Linux 把 `./.venv/Scripts/python.exe` 换成 `./.venv/bin/python`。想�
 
 - 模型层：`backend/app/runtime/agent/model.py` 的 `stream_provider()`、`_validate_tools()`、`_RETRYABLE`。
 - 网关：`backend/app/api/routes/agent_internal.py` 的 `/model/complete`，负责 capability 与白名单。
-- 一致性服务器：`backend/tools/openai_conformance_server.py`，ADR 0026。
-- 设计判断：ADR 0001/0004（自研 Core）、ADR 0012（模型网关）、T27 依赖门禁（禁止 Pi/OpenAI Agents SDK 进入依赖）。
+- 一致性服务器：`backend/tools/openai_conformance_server.py`。
+- 设计判断：进程边界设计/0004（自研 Core）（模型网关）、T27 依赖门禁（禁止 Pi/OpenAI Agents SDK 进入依赖）。
 
 ## 只改一个变量，再跑一次
 
