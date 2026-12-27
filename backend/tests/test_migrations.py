@@ -8,6 +8,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import JSON, bindparam, create_engine, insert, inspect, select, text
+from sqlalchemy.engine.url import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.database import Base
@@ -163,34 +164,34 @@ def test_desktop_migration_failure_restores_verified_snapshot(tmp_path, monkeypa
 
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
 def test_previous_revision_upgrades_live_records(tmp_path, dialect):
-    schema = None
-    admin = None
+    database_name = None
+    base_url = None
     if dialect == "postgresql":
         base_url = os.getenv("LIFELENS_TEST_POSTGRES_URL")
         if not base_url:
             pytest.skip("Set LIFELENS_TEST_POSTGRES_URL to an empty test database")
-        schema = f"mig_{uuid4().hex[:12]}"
-        admin = create_async_engine(base_url, isolation_level="AUTOCOMMIT")
-
-        async def create_schema() -> None:
-            async with admin.begin() as conn:
-                await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-
-        asyncio.run(create_schema())
-        separator = "&" if "?" in base_url else "?"
-        url = f"{base_url}{separator}options=-csearch_path%3D{schema}"
+        database_name = f"mig_{uuid4().hex[:12]}"
+        asyncio.run(_pg_admin(base_url, f'CREATE DATABASE "{database_name}"'))
+        url = str(make_url(base_url).set(database=database_name))
     else:
         url = f"sqlite+aiosqlite:///{(tmp_path / 'previous.db').as_posix()}"
     try:
         _run_previous_revision_case(tmp_path, dialect, url)
     finally:
-        if admin is not None:
-            async def drop_schema() -> None:
-                async with admin.begin() as conn:
-                    await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-                await admin.dispose()
+        if database_name is not None:
+            asyncio.run(_pg_admin(
+                base_url, f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)'
+            ))
 
-            asyncio.run(drop_schema())
+
+async def _pg_admin(base_url: str, statement: str) -> None:
+    admin_url = str(make_url(base_url).set(database="postgres"))
+    engine = create_async_engine(admin_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(statement))
+    finally:
+        await engine.dispose()
 
 
 def _run_previous_revision_case(tmp_path, dialect, url):
