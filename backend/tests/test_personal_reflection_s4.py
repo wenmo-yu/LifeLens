@@ -1,11 +1,13 @@
 import json
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.core.config import get_settings
+from app.services.personal_calendar import DEFAULT_ZONE
 
 WEEK = date(2026, 12, 7)
 REVIEWS = "/api/v1/personal/reviews"
@@ -226,7 +228,7 @@ async def test_empty_review_reports_insufficient_data(client, private_desktop):
 async def test_withdrawn_claim_revokes_reviews_and_all_artifact_versions(client, private_desktop):
     # Use the CURRENT week: a historical period intentionally omits claims
     # created now from its frozen snapshot, so withdrawal cannot cascade.
-    today = date.today()
+    today = datetime.now(ZoneInfo(DEFAULT_ZONE)).date()
     current_week = today - timedelta(days=today.weekday())
     owner = await register(client, "reflection-owner")
     claims = []

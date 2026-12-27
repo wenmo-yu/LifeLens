@@ -1,7 +1,8 @@
 """Third audit B309/Z15/Z16: recursive dependency checks on artifact export."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -48,8 +49,8 @@ async def test_context_pack_export_rechecks_claim_purpose(session_factory):
 
 async def test_review_dependency_is_checked_before_export_preview(session_factory):
     owner = "review-export-owner"
-    now = datetime.now(UTC)
-    period = now.date() - timedelta(days=now.weekday())
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    period = today - timedelta(days=today.weekday())
     async with session_factory.begin() as db:
         claim = await profile.create_claim(
             db, owner, claim_draft("可导出的周期陈述"), approved=True,
