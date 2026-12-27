@@ -190,7 +190,8 @@ async def _pg_admin(base_url: str, statement: str) -> None:
     admin_url = make_url(base_url).set(database="postgres")
     engine = create_async_engine(admin_url)
     try:
-        async with engine.begin() as conn:
+        async with engine.connect() as conn:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
             await conn.execute(text(statement))
     finally:
         await engine.dispose()
