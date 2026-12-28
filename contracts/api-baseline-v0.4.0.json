@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "name": "careerlens-api-baseline",
+  "name": "lifelens-api-baseline",
   "api_version": "0.4.0",
   "openapi_version": "3.1.0",
   "source_commit": "adf54f29d973ab24ed358bfdbf32feebbf9bbc75",
@@ -1163,5 +1163,5 @@
       "deprecated": false
     }
   ],
-  "compatibility_rule": "M0–M9 只新增路径、方法或可选字段；不得改变现有 method/path、请求必填项、成功状态码或 SSE 游标语义。破坏性变化必须先升 API 主/次版本并写 ADR。"
+  "compatibility_rule": "M0–M9 只新增路径、方法或可选字段；不得改变现有 method/path、请求必填项、成功状态码或 SSE 游标语义。破坏性变化必须先升 API 主/次版本并更新契约快照。"
 }

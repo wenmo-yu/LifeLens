@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "scope": "CareerLens agent plane (sessions, runs, scheduler, capability). CLI frame envelopes stay in runtime-jsonl-v1.methods.json.",
+  "scope": "LifeLens agent plane (sessions, runs, scheduler, capability). CLI frame envelopes stay in runtime-jsonl-v1.methods.json.",
   "capability": {
     "transport": "X-Agent-Capability over loopback HTTP. In AppContainer the scheduler owns the capability and relays only Agent gateway requests over stdio.",
     "signature": "HMAC-SHA256(derived from AUTH_TOKEN_PEPPER, 'agent-capability|v2')",

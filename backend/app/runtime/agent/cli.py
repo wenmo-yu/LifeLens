@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 import threading
 from collections.abc import AsyncIterator
@@ -58,6 +59,10 @@ def emit(kind: str, payload: dict, *, run: dict | None = None, seq: int = 0) -> 
         "runtime_generation": (run or {}).get("runtime_generation", 0),
     }
     send_frame(frame)
+
+
+SID_PATTERN = re.compile(r"^s-[0-9]+$")
+CID_PATTERN = re.compile(r"^c-[0-9]+$")
 
 
 def respond(request_id: str, *, ok: bool, result: dict | None = None, error: dict | None = None):
@@ -519,11 +524,19 @@ async def serve(*, warm: bool) -> int:
             respond("s-0", ok=False, error={"code": "invalid_frame", "message": "invalid JSON"})
             continue
         if frame.get("type") == "gateway":
+            if not CID_PATTERN.fullmatch(str(frame.get("id", ""))):
+                continue
             await transport.receive(frame)
             continue
         if frame.get("type") != "request":
             continue
         request_id = str(frame.get("id", ""))
+        if not SID_PATTERN.fullmatch(request_id):
+            if 1 <= len(request_id) <= 128 and "\n" not in request_id and "\r" not in request_id:
+                respond(request_id, ok=False, error={
+                    "code": "invalid_id_space", "message": "scheduler request must use an s-<n> id",
+                })
+            continue
         method = frame.get("method")
         params = frame.get("params") or {}
 

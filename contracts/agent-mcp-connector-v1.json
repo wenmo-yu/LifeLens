@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wenmo-yu/careerlens/blob/main/contracts/agent-mcp-connector-v1.json",
-  "title": "CareerLens MCP Connector Admission Contract v1",
+  "$id": "https://github.com/wenmo-yu/LifeLens/blob/main/contracts/agent-mcp-connector-v1.json",
+  "title": "LifeLens MCP Connector Admission Contract v1",
   "protocol": "agent-mcp-connector",
   "version": 1,
   "states": ["registered", "enabled", "disabled"],
@@ -12,13 +12,13 @@
     "Admission is default deny: a tool is allowed only if its fully qualified name starts with the connector namespace, is in allowed_tools, and the caller has required_scope; explicit deny wins.",
     "Model-supplied user_id, workspace_id or scope are never accepted as an authority; identity comes from the trusted invocation context.",
     "An MCP connector never receives career-library manage scope automatically; it is read-scoped unless a user explicitly grants a higher scope.",
-    "The admission module never loads third-party code or opens a socket. Execution, when enabled, happens only inside the AppContainer via the sandboxed stdio client (ADR 0033); there is no unsandboxed execution path.",
+    "The admission module never loads third-party code or opens a socket. Execution, when enabled, happens only inside the AppContainer via the sandboxed stdio client ; there is no unsandboxed execution path.",
     "Namespaced MCP tool calls are routed through connector admission in the trusted gateway and never reach the built-in tool registry.",
     "Caller scopes are derived from the trusted run: a token-bound run is capped by that token's scopes, while a token-less local CLI run acts as the workspace owner. The model cannot supply scopes.",
     "An admitted connector without a launch spec returns execution_unavailable; a launch spec without an available OS sandbox returns sandbox_unavailable. Both fail closed.",
     "One call starts one server process in the sandbox, performs the MCP initialize handshake and tools/call over newline-delimited JSON-RPC, and terminates the process afterward. Non-text result blocks are dropped and text is bounded before it reaches the model.",
     "Tool-reported errors are returned as tool_error, never as success; timeouts, protocol violations and process failures have distinct codes.",
-    "Network policy remains the coarse AppContainer isolation from ADR 0029: outbound network, registry and UNC are denied; loopback is granted only for the trusted gateway. Per-server outbound allowlists are not implemented."
+    "Network policy remains the coarse AppContainer isolation rules: outbound network, registry and UNC are denied; loopback is granted only for the trusted gateway. Per-server outbound allowlists are not implemented."
   ],
   "name_format": "<namespace>.<tool>",
   "error_codes": [

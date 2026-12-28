@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wenmo-yu/careerlens/blob/main/contracts/agent-wake-v1.json",
-  "title": "CareerLens Wake Reconciliation Contract v1",
+  "$id": "https://github.com/wenmo-yu/LifeLens/blob/main/contracts/agent-wake-v1.json",
+  "title": "LifeLens Wake Reconciliation Contract v1",
   "protocol": "agent-wake",
   "version": 1,
   "rules": [

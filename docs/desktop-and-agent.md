@@ -33,19 +33,19 @@
 
 工具参数、缺失资料、队列配额等可恢复错误会作为工具结果交回模型。权限失效、租约丢失、未知文件副作用会结束当前执行。工作台的「核对文件状态」可查看写入前版本、预期版本及实际内容。确认需匹配预期版本，放弃操作会记录用户决定。后续操作可通过新的用户消息发起。
 
-## 职业工具
+## 可用工具
 
 | 用户目标 | 可用工具 |
 | --- | --- |
-| 核对经历能支持什么 | `search_evidence`、`get_evidence`、`search_wiki`、`get_profile` |
-| 发现已保存的业务记录 | `list_saved_jobs`、`get_saved_job`、`list_job_analyses`、`list_learning_plans`、`list_artifacts` |
-| 读 JD 和比较岗位 | `get_job_requirements`、`get_job_analysis`、`compare_jobs`、`analyze_skill_gap` |
-| 规划下一周的学习 | `get_learning_plan`、`propose_learning_plan`、`get_learning_progress` |
-| 整理报告和画像建议 | `generate_career_report`、`save_career_report`、`propose_profile_update` |
+| 核对经历与档案 | `search_evidence`、`get_evidence`、`get_profile`、`search_wiki`、`get_career_dossier` |
+| 读取已保存的业务资料 | `list_career_documents`、`list_saved_jobs`、`get_saved_job`、`list_job_analyses`、`list_learning_plans`、`list_artifacts` |
+| 职业分析与材料草稿 | `get_job_requirements`、`get_job_analysis`、`compare_jobs`、`analyze_skill_gap`、`generate_career_document`、`generate_career_report`、`propose_profile_update` |
+| 规划与进度 | `get_learning_plan`、`propose_learning_plan`、`get_learning_progress` |
+| 会话内写操作与协作 | `save_career_note`、`read_workspace_file`、`write_workspace_file`、`delegate_experts`、`read_team_mail`、`send_team_update`、`read_tool_result` |
 
-在 Agent 完成岗位草稿后，可预览并批准保存岗位分析和学习计划。结果卡打开保存的岗位输入与报告。画像建议保存为待审核条目，最终应用仍由本人确认。手动填写岗位或核对原文可以直接打开「资料与结果」。示例体验保存在独立案例页，个人表单初始为空。
+草稿类工具（生成文档、岗位分析、报告、画像建议、学习进度与周行动激活）只产出预览结果；写入需要用户逐项审批，审批绑定工具名、参数与审批 ID。画像建议保存为待审核条目，最终应用仍由本人确认；周行动激活还要通过周容量与目标版本校验。想先在浏览器里体验完整链路，可以打开[免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/)。
 
-这些工具使用当前账号的默认职业工作区。配好 Agent 的兼容 API 或本地模型后，岗位、规划、报告和画像建议可调用该模型，并计入同一个 Run 的模型次数、输入字节和输出额度。默认 Demo 使用确定性规则。
+这些工具使用当前账号的默认工作区。配好 Agent 的兼容 API 或本地模型后，模型回合计入同一个 Run 的模型次数、输入字节和输出额度；默认 Demo 使用确定性规则。
 
 较大结果可通过 `result_ref` 读取。使用 `read_tool_result` 按章节查找，从 `next_offset` 继续翻页。页面返回 `open_section` 时，可打开单独的长条目再翻页。结果超过 4,000,000 字节时会明确返回 `storage_limit_exceeded`。读取历史结果还需具备来源工具的权限。
 

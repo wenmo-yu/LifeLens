@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wenmo-yu/careerlens/blob/main/contracts/agent-file-broker-v1.json",
-  "title": "CareerLens Agent File Broker v1",
+  "$id": "https://github.com/wenmo-yu/LifeLens/blob/main/contracts/agent-file-broker-v1.json",
+  "title": "LifeLens Agent File Broker v1",
   "protocol": "agent-file-broker",
   "version": 1,
   "scope": "Workspace-scoped UTF-8 text files for the self-developed agent plane",
