@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wenmo-yu/careerlens/blob/main/contracts/runtime-jsonl-v1.schema.json",
-  "title": "CareerLens Runtime JSONL Protocol v1",
+  "$id": "https://github.com/wenmo-yu/LifeLens/blob/main/contracts/runtime-jsonl-v1.schema.json",
+  "title": "LifeLens Runtime JSONL Protocol v1",
   "description": "自定义 v1 双向 RPC over stdio。每行一条严格 UTF-8 JSON，LF 分帧；stdout 仅写协议帧，stderr 仅写诊断。非 Pi、非 ACP，不声明上游兼容。",
   "$defs": {
     "version": { "const": 1 },

@@ -1,11 +1,16 @@
 """Relay only the three internal Agent operations over the inherited CLI pipes."""
 
 import asyncio
+import itertools
 import json
+import re
 from collections.abc import Callable
-from uuid import uuid4
 
 import httpx
+
+# Runtime JSONL v1: scheduler->CLI uses s-<n>, CLI->scheduler uses c-<n>.
+_GATEWAY_REQUEST_SEQ = itertools.count(1)
+CID_PATTERN = re.compile(r"^c-[0-9]+$")
 
 PATHS = frozenset({
     "/internal/agent/model/complete",
@@ -44,7 +49,7 @@ class Transport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.method != "POST" or request.url.path not in PATHS or self.replies:
             raise httpx.RequestError("Invalid or overlapping gateway request")
-        request_id = f"c-{uuid4().hex}"
+        request_id = f"c-{next(_GATEWAY_REQUEST_SEQ)}"
         queue: asyncio.Queue = asyncio.Queue(maxsize=32)
         self.replies[request_id] = queue
 
@@ -75,7 +80,11 @@ class Transport(httpx.AsyncBaseTransport):
 async def relay(frame: dict, *, send, api_base: str, token: str, timeout: float) -> None:
     request_id = frame.get("id")
     params = frame.get("params")
-    if not isinstance(request_id, str) or not request_id.startswith("c-") or len(request_id) > 64:
+    if (
+        not isinstance(request_id, str)
+        or not CID_PATTERN.fullmatch(request_id)
+        or len(request_id) > 64
+    ):
         raise RuntimeError("Invalid gateway request ID")
     if not isinstance(params, dict):
         raise RuntimeError("Invalid gateway request")

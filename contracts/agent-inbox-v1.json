@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wenmo-yu/careerlens/blob/main/contracts/agent-inbox-v1.json",
-  "title": "CareerLens In-App Notification and Task Search Contract v1",
+  "$id": "https://github.com/wenmo-yu/LifeLens/blob/main/contracts/agent-inbox-v1.json",
+  "title": "LifeLens In-App Notification and Task Search Contract v1",
   "protocol": "agent-inbox",
   "version": 1,
   "notification_kinds": [

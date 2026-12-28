@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wenmo-yu/careerlens/blob/main/contracts/runtime-jsonl-v1.methods.json",
-  "title": "CareerLens Runtime JSONL v1 Method Registry",
+  "$id": "https://github.com/wenmo-yu/LifeLens/blob/main/contracts/runtime-jsonl-v1.methods.json",
+  "title": "LifeLens Runtime JSONL v1 Method Registry",
   "description": "Runtime JSONL v1 的方法注册表与错误码表。帧格式由 runtime-jsonl-v1.schema.json 定义；本文件只定义方法名、方向、参数与错误码，是 CLI 与调度器之间的机器可读契约。非 ACP、非 Pi。",
   "protocol": "runtime-jsonl",
   "version": 1,
   "id_space": {
-    "scheduler_to_runtime": "s-<n>",
-    "runtime_to_scheduler": "c-<n>",
-    "rule": "两个方向各自递增，互不复用；收到不属于本方向前缀的 id 立即以 invalid_id_space 拒绝，且不执行任何副作用。"
+    "scheduler_to_runtime": "^s-[0-9]+$",
+    "runtime_to_scheduler": "^c-[0-9]+$",
+    "rule": "两个方向各自从 1 递增且互不复用；response 与 gateway 帧必须回显本方向对应请求的完整 id。收到不属于本方向格式的 id 立即以 invalid_id_space 拒绝，且不执行任何副作用。"
   },
   "transport": {
     "framing": "每行一条 JSON，LF 分帧，禁止 CR",

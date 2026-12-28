@@ -597,3 +597,75 @@ async def test_cli_settles_for_budget_before_an_unfinishable_tool_round(monkeypa
         if process.returncode is None:
             process.kill()
             await process.wait()
+
+
+async def test_cli_enforces_contract_id_space():
+    process = await spawn_cli()
+    try:
+        ready = json.loads(await asyncio.wait_for(process.stdout.readline(), timeout=20))
+        assert ready["kind"] == "runtime.ready"
+        bad = await talk(process, {
+            "v": 1, "type": "request", "id": "s-uuid", "method": "runtime.ping", "params": {},
+        })
+        assert bad["ok"] is False
+        assert bad["error"]["code"] == "invalid_id_space"
+        good = await talk(process, {
+            "v": 1, "type": "request", "id": "s-1", "method": "runtime.ping", "params": {},
+        })
+        assert good["ok"] is True
+        assert good["id"] == "s-1"
+        assert good["result"]["pong"] is True
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+
+async def test_scheduler_and_gateway_use_contract_id_sequences():
+    import re
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    from app.runtime.agent import pipe_gateway, scheduler
+
+    sent = []
+
+    class FakeStdin:
+        async def drain(self):
+            return None
+
+    class FakeStderr:
+        async def readline(self):
+            return b""
+
+    class FakeProcess:
+        stdin = FakeStdin()
+        stderr = FakeStderr()
+
+    cli = scheduler.CliProcess("slot", FakeProcess())
+    cli.send = AsyncMock(side_effect=lambda frame: sent.append(frame))
+    cli.read_frame = AsyncMock(side_effect=lambda _timeout: {
+        "type": "response", "id": sent[-1]["id"], "ok": True, "result": {"pong": True},
+    })
+    assert await cli.request("runtime.ping", {}, 2) == {"pong": True}
+    assert await cli.request("runtime.ping", {}, 2) == {"pong": True}
+    assert len(sent) == 2
+    assert all(re.fullmatch(r"s-[0-9]+", frame["id"]) for frame in sent)
+    assert int(sent[1]["id"].split("-")[1]) == int(sent[0]["id"].split("-")[1]) + 1
+
+    gateway_frames = []
+
+    def send(frame):
+        gateway_frames.append(frame)
+        queue = transport.replies[frame["id"]]
+        queue.put_nowait({"v": 1, "type": "gateway", "id": frame["id"], "status": 200})
+        queue.put_nowait({"v": 1, "type": "gateway", "id": frame["id"], "end": True})
+
+    transport = pipe_gateway.Transport(send)
+    response = await transport.handle_async_request(httpx.Request(
+        "POST", "http://127.0.0.1/internal/agent/checkpoint", content=b"{}",
+    ))
+    assert response.status_code == 200
+    assert pipe_gateway.CID_PATTERN.fullmatch(gateway_frames[0]["id"])

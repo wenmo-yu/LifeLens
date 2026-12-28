@@ -11,6 +11,7 @@ finished) -> ``run.committed`` + terminal status (database authority).
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -52,6 +53,8 @@ from app.services import personal_reflection, personal_review_model
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
+# Runtime JSONL v1 uses independent increasing numeric sequences per direction.
+_SCHEDULER_REQUEST_SEQ = itertools.count(1)
 ALLOWED_EVENTS = {
     "message.delta",
     "message.completed",
@@ -127,7 +130,7 @@ class CliProcess:
         return json.loads(line.decode("utf-8", "strict"))
 
     async def request(self, method: str, params: dict, timeout: float) -> dict:
-        request_id = f"s-{uuid.uuid4().hex[:10]}"
+        request_id = f"s-{next(_SCHEDULER_REQUEST_SEQ)}"
         await self.send(
             {"v": 1, "type": "request", "id": request_id, "method": method, "params": params}
         )

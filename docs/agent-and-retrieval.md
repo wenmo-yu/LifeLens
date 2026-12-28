@@ -1,32 +1,44 @@
 # Agent、检索与模型路线
 
-项目使用 LangGraph 按问题意图做**有限条件路由**，而不是让模型自由调用一组 Agent。检索、证据解释与范围保护是不同的业务链路，不能把它们笼统地称作同一个 RAG 算法。
+LifeLens 用 LangGraph 做**有限条件路由**，并让范围守卫、授权选材与生成解耦：越界问题直接结束，不外发；需要外部模型时先确认选材与用途；本地确定性路径始终可用。
 
 ## 个人助手的条件路由
 
 ```mermaid
 flowchart LR
     Q[用户问题 + 会话 ID] --> I[understand_intent]
-    I -->|普通问答| R[retrieve_evidence]
-    R -->|画像与证据| A[compose_answer]
-    R -->|已有岗位分析 + 缺口问题| G[compose_gap_answer]
-    I -->|画像偏好修正| H[memory_guidance]
+    I -->|越界问题| U[unrelated_guidance · scope_guard]
+    I -->|画像更新意图| H[memory_guidance]
+    I -->|指代不明| CL[clarify]
+    I -->|业务问题| R[retrieve_evidence]
+    R -->|缺口问题且有岗位分析| G[compose_gap_answer]
+    R -->|其他业务问题| A[compose_answer]
     A --> O[回答 + 诊断]
     G --> O
     H --> O
+    U --> O
+    CL --> O
 ```
 
 | 节点 | 当前实现 | 不是 |
 | --- | --- | --- |
-| `understand_intent` | 按问题关键词识别证据解释、技能缺口、方向、画像或修正意图 | 通用任务规划器 |
+| `understand_intent` | 规则优先识别越界、修正、证据解释、技能缺口、方向、画像问题；按指代改写检索词；模型可用时走只读结构化分类，失败回退规则 | 通用任务规划器 |
+| `unrelated_guidance` | 返回 `scope_guard`，说明服务范围并直接结束图，不检索、不调用模型 | 通用聊天或百科问答 |
+| `memory_guidance` | 提醒通过现有「草案 → 确认」接口更新长期画像 | 在聊天中静默写入长期记忆 |
+| `clarify` | 指代不明时请用户补充名称 | 猜测式补全 |
 | `retrieve_evidence` | 限定当前用户，检索最多 5 条相关 Evidence | 跨用户全局知识搜索 |
 | `compose_answer` | 先准备确定性答案；启用模型时把本次问题、意图、画像、检索证据与最近 12 条历史消息一并装配为模型输入，要求结构化 `answer` 与 `cited_evidence_ids`，过滤未检索到的 ID | 对自然语言每个断言的形式化证明 |
-| `compose_gap_answer` | 从指定或最近一次同用户的 `JobAnalysis` 回答缺口与下一步实践 | 模型自主生成的新岗位结论 |
-| `memory_guidance` | 提醒用户通过现有“草案 → 确认”接口更新长期画像 | 在聊天中静默写入长期记忆 |
+| `compose_gap_answer` | 从指定或最近一次同用户的岗位分析回答缺口与下一步实践 | 模型自主生成的新岗位结论 |
 
-图在 [`graph/career.py`](../backend/app/graph/career.py)；[`api/routes/chat.py`](../backend/app/api/routes/chat.py) 管理会话与岗位分析的用户归属，并在每次请求前加载该线程的 `ConversationMessage` 历史，把 `{role, content}` 列表作为 `history` 传入图，使追问能解析指代并保留先前约束。回答生成后，本轮 user 与 assistant 消息在同一事务内持久化，响应中的 `messages` 返回该线程的完整历史供前端渲染。
+图在 [`graph/career.py`](../backend/app/graph/career.py)；[`api/routes/chat.py`](../backend/app/api/routes/chat.py) 管理会话归属，并在每次请求前加载该线程的 `ConversationMessage` 历史，把 `{role, content}` 列表作为 `history` 传入图，使追问能解析指代并保留先前约束。回答生成后，本轮 user 与 assistant 消息在同一事务内持久化，响应中的 `messages` 返回该线程的完整历史供前端渲染。
 
-每轮从持久化消息表装配近期历史，图状态存活到本次请求结束。识别不出的问法可走结构化只读分类，指代不明时会请用户补充名称。画像修正经独立 API 确认。答案和报告校验引用 ID，画像中的模型候选还要核对引文的位置。`AI_FAILURE_POLICY` 决定模型调用失败时返回错误还是降级结果。
+范围守卫同时覆盖规则与结构化分类两条路径：规则层用越界词表保护无关问题，但「我的证据」「我的项目」等个人语境词会优先保留业务意图；Demo 模式下无档案语境的越界问法也会归入 `unrelated`。`AI_FAILURE_POLICY` 决定模型调用失败时返回错误还是降级结果。
+
+## 本地选材与外发授权
+
+在个人工作台，[`services/intelligence/context.py`](../backend/app/services/intelligence/context.py) 的 `balanced_context` 从已确认陈述构造去重的支持/反例平衡视图，按 `self` / `planning` / `export` 用途经统一 Gate 校验；[`services/personal_evidence_policy.py`](../backend/app/services/personal_evidence_policy.py) 按来源的隐私范围与允许用途逐条裁决是否可以进入外发正文。
+
+需要生成或合成时，[`services/intelligence/synthesis.py`](../backend/app/services/intelligence/synthesis.py) 先生成冻结的输入清单与授权预览，再以 `request_key` 和 `fingerprint` 创建受预算约束的 `IntelligenceJob`；模型输出经 `validate_model_output` 校验引用后落成可编辑草稿。选中方案要进入周计划时，计划服务仍会重读最新周容量、目标与陈述版本，显式激活后才计入账本。
 
 ## Evidence 混合检索
 
@@ -45,17 +57,16 @@ flowchart LR
 
 ## 与其他 AI/规则链路的区别
 
-- **画像**：从用户 Evidence 提取 `ProfileItem`。Demo 模式使用别名目录等规则；真实模型路径可产出更多类别，但会校验引用 ID。人工修正另走“草案 → 确认”流程。
-- **JD 分析**：Demo 模式按技能别名、分句和显式优先级标题提取要求。模型可补充有原文依据的长尾技能，但不覆盖已识别的目录技能优先级。评分只使用当前用户仍有效的证据；必需项优先安排。详见[评分与学习路线](job-matching-and-planning.md)。当前实现**不**为每项 JD 要求单独做语义检索，长尾、隐含要求仍可能漏判。
-- **报告**：以画像和 JD 分析为输入，固定生成八章节与历史版本。可选模型增强叙述，但存在确定性回退。
+- **个人档案**：从已确认记录与导入条目提取 `PersonalClaim` 与 `PersonalFinding`。本人、他人、AI 建议与系统指令分别标记，模型不能生成「已完成」或自动确认事实；人工修正另走「草案 → 确认」流程。
+- **周容量与真实投入**：容量与计划来自本人设置和已采纳行动，真实分钟只来自本人记录或明确导入的真实事件；采纳与导出时会重读依赖版本。详见[产品能力与数据格式](product-capabilities.md)。
+- **继承的职业工作区**：画像抽取、JD 评分、学习路线与报告沿用确定性规则为主的路径，模型可在允许的证据边界内补充长尾内容，详见[评分与学习路线](job-matching-and-planning.md)。
 
 ## 生成模型的两条部署路线
 
-| 路线 | 配置思路 | 当前可验证范围 |
+| 路线 | 配置思路 | 适用方式 |
 | --- | --- | --- |
-| 无密钥 Demo | `AI_PROVIDER=demo` | 基础 Compose 已完成端到端验收；文本为确定性演示结果 |
-| 托管 API | `AI_PROVIDER=deepseek` 或 `openai_compatible`，配置 Base URL、Key、Model | OpenAI-compatible `/chat/completions` 调用代码已实现；真实密钥、模型版本和输出质量需自行验收 |
-| 本地模型 | `AI_PROVIDER=local`，接到 vLLM/Ollama 等兼容接口；可选 Qwen Embedding/Reranker | 接口与 Compose overlay 已预留；模型权重、显存、速度和效果需在目标机器验证 |
+| 无密钥 Demo | `AI_PROVIDER=demo` | 本地与默认 Compose 开箱可用；文本为确定性演示结果 |
+| 托管 API | `AI_PROVIDER=deepseek` 或 `openai_compatible`，配置 Base URL、Key、Model | OpenAI-compatible `/chat/completions` 调用代码已实现；按次预览选材与预算后外发 |
+| 本地模型 | `AI_PROVIDER=local`，接到 vLLM/Ollama 等兼容接口；可选 Qwen Embedding/Reranker | 模型与权重留在目标设备，接口与 Compose overlay 可按环境接入 |
 
 生成与检索分别由 `AI_*` 和 `RETRIEVAL_*` 配置，互不强制绑定；“本地 Qwen”可以只用于生成，也可以同时用于 Embedding/Reranker。具体启动命令见[项目首页](../README.md)。
-
