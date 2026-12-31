@@ -5,8 +5,8 @@ import { cn } from "@/lib/utils";
 
 const tones = {
   default: "border-border bg-secondary text-ink-2",
-  brand: "border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f]",
-  lime: "border-[#c9f27a]/30 bg-[#c9f27a]/10 text-[#c9f27a]",
+  brand: "border-[var(--brand-line)] bg-[var(--brand-soft)] text-[var(--brand-ink)]",
+  lime: "border-border-strong bg-[var(--success-soft)] text-[var(--success)]",
 } as const;
 
 export function EmptyState({

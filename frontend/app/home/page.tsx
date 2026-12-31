@@ -116,7 +116,7 @@ function HomeSession() {
               aria-hidden="true"
               className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full bg-[radial-gradient(circle,rgba(255,106,61,.16),transparent_65%)]"
             />
-            <span className="grid size-12 place-items-center rounded-2xl border border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f] shadow-xs">
+            <span className="grid size-12 place-items-center rounded-2xl border border-[var(--brand-line)] bg-[var(--brand-soft)] text-[var(--brand-ink)] shadow-xs">
               <Sparkles className="size-5" strokeWidth={1.9} />
             </span>
             <h2 className="mt-5 text-[22px] font-bold tracking-[-0.025em]">
@@ -374,11 +374,11 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
       {sample?.loaded && (
         <section
           aria-label="示例工作区"
-          className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#c9f27a]/25 bg-[#c9f27a]/[0.06] px-5 py-4"
+          className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--success-line)] bg-[var(--success-soft)] px-5 py-4"
         >
           <div className="min-w-0">
             <p className="flex items-center gap-2 text-[13.5px] font-semibold text-ink">
-              <Sparkles className="size-4 text-[#c9f27a]" /> 当前包含示例数据
+              <Sparkles className="size-4 text-[var(--success)]" /> 当前包含示例数据
             </p>
             <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted-foreground">
               示例工作区生成了 3 条记录、2 条已确认陈述、1 个目标、本周计划与 1 份复盘。清空时会移除这些示例记录、陈述、目标、示例行动与复盘；你之后写入的真实记录和行动会保留。
@@ -422,11 +422,11 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
       {showSetup && (
         <section
           aria-label="新用户引导"
-          className="mt-5 rounded-2xl border border-[#ff6a3d]/25 bg-[#ff6a3d]/[0.05] px-4 py-3.5 sm:px-5"
+          className="mt-5 rounded-2xl border border-[var(--brand-line)] bg-[var(--brand-soft)] px-4 py-3.5 sm:px-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              <span className="rounded-full border border-[#ff6a3d]/30 bg-[#ff6a3d]/10 px-2.5 py-1 font-mono text-[11px] font-semibold text-[#ff835f]">
+              <span className="rounded-full border border-[var(--brand-line)] bg-[var(--brand-soft)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--brand-ink)]">
                 {setupDone} / {setupSteps.length}
               </span>
               <h2 className="text-[15px] font-bold tracking-[-0.02em] text-ink">
@@ -456,14 +456,14 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                 key={step.title}
                 className={`rounded-xl border px-3 py-2 ${
                   step.done
-                    ? "border-[#c9f27a]/25 bg-[#c9f27a]/[0.06]"
+                    ? "border-[var(--success-line)] bg-[var(--success-soft)]"
                     : "border-border bg-card/70"
                 }`}
               >
                 <div className="flex items-center gap-2">
                   <span
                     className={`grid size-5 shrink-0 place-items-center rounded-md font-mono text-[10px] font-bold ${
-                      step.done ? "bg-[#c9f27a]/20 text-[#c9f27a]" : "bg-primary/15 text-primary"
+                      step.done ? "bg-[var(--success-soft)] text-[var(--success)]" : "bg-primary/15 text-primary"
                     }`}
                   >
                     {step.done ? <Check className="size-3" strokeWidth={2.8} /> : index + 1}
@@ -503,7 +503,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-4">
               <div className="flex items-start gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-[#ff6a3d]/35 bg-[#ff6a3d]/12 text-[#ff835f]">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-[var(--brand-line)] bg-[var(--brand-soft)] text-[var(--brand-ink)]">
                   <CalendarCheck className="size-4.5" strokeWidth={1.9} />
                 </span>
                 <div>
@@ -577,7 +577,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-4 pb-3">
               <div className="flex items-center gap-2.5">
-                <span className="grid size-8 place-items-center rounded-lg bg-[#ff6a3d]/12 text-[#ff835f]">
+                <span className="grid size-8 place-items-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand-ink)]">
                   <Feather className="size-4" strokeWidth={1.9} />
                 </span>
                 <CardTitle>
@@ -656,7 +656,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="grid size-8 place-items-center rounded-lg bg-[#c9f27a]/12 text-[#c9f27a]">
+                  <span className="grid size-8 place-items-center rounded-lg bg-[var(--success-soft)] text-[var(--success)]">
                     <Clock3 className="size-4" strokeWidth={1.9} />
                   </span>
                   <CardTitle>
@@ -717,7 +717,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
 
                 <Link
                   href="/review"
-                  className="mt-4 flex items-center justify-between rounded-xl border border-border bg-secondary/50 px-3.5 py-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-[#ff6a3d]/40 hover:bg-[#ff6a3d]/10 hover:text-ink"
+                  className="mt-4 flex items-center justify-between rounded-xl border border-border bg-secondary/50 px-3.5 py-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-[var(--brand-line)] hover:bg-[var(--brand-soft)] hover:text-ink"
                 >
                   回顾实际成果 <ArrowRight className="size-3.5 text-primary" />
                 </Link>
@@ -797,7 +797,7 @@ function ActionList({ items, empty }: { items: {
       {items.map((item) => (
         <li
           key={item.href}
-          className="group flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-3 shadow-xs transition-colors hover:border-[#ff6a3d]/40"
+          className="group flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-3 shadow-xs transition-colors hover:border-[var(--brand-line)]"
         >
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <span
@@ -805,7 +805,7 @@ function ActionList({ items, empty }: { items: {
                 "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border",
                 item.blocked
                   ? "border-border bg-secondary text-faint"
-                  : "border-[#ff6a3d]/35 bg-[#ff6a3d]/15 text-[#ff835f]"
+                  : "border-[var(--brand-line)] bg-[var(--brand-soft)] text-[var(--brand-ink)]"
               )}
             >
               {item.blocked ? <Lock className="size-2.5" /> : <span className="size-2 rounded-full bg-primary" />}
@@ -864,7 +864,7 @@ function QuickRecord({ today, onSaved }: { today: string; onSaved?: () => void }
   return (
     <Card>
       <CardHeader className="flex flex-row items-center gap-2.5 pb-3">
-        <span className="grid size-8 place-items-center rounded-lg bg-[#ff6a3d]/12 text-[#ff835f]">
+        <span className="grid size-8 place-items-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand-ink)]">
           <Feather className="size-4" strokeWidth={1.9} />
         </span>
         <div>
@@ -897,7 +897,7 @@ function QuickRecord({ today, onSaved }: { today: string; onSaved?: () => void }
           <InlineAlert className="mt-3">{error}</InlineAlert>
         )}
         {saved && (
-          <p role="status" className="mt-3 rounded-xl border border-[#c9f27a]/30 bg-[#c9f27a]/12 px-3.5 py-2.5 text-[12.5px] font-medium text-[#c9f27a]">
+          <p role="status" className="mt-3 rounded-xl border border-[var(--success-line)] bg-[var(--success-soft)] px-3.5 py-2.5 text-[12.5px] font-medium text-[var(--success)]">
             记录已保存。{" "}
             <Link href={`/records?record=${saved}`} className="font-semibold underline underline-offset-2">
               查看原记录

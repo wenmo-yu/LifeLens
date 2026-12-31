@@ -15,13 +15,13 @@ import { listPersonalTimeline, type PersonalTimelineItem } from "@/lib/api";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 
 const sources = {
-  record: { name: "个人记录", href: "/records", tone: "bg-[#ff6a3d]/12 text-[#ff835f]" },
-  claim: { name: "档案生效", href: "/profile", tone: "bg-[#c9f27a]/12 text-[#c9f27a]" },
-  target: { name: "目标日期", href: "/planning", tone: "bg-[#f0b25c]/12 text-[#f0b25c]" },
-  decision: { name: "已确认决策", href: "/planning", tone: "bg-[#8fb0ff]/12 text-[#8fb0ff]" },
-  progress: { name: "实际投入", href: "/planning", tone: "bg-[#c9f27a]/12 text-[#c9f27a]" },
-  week_progress: { name: "每周行动投入", href: "/week", tone: "bg-[#c9f27a]/12 text-[#c9f27a]" },
-  review: { name: "周期复盘", href: "/review", tone: "bg-[#ff6a3d]/12 text-[#ff835f]" },
+  record: { name: "个人记录", href: "/records", tone: "bg-[var(--brand-soft)] text-[var(--brand-ink)]" },
+  claim: { name: "档案生效", href: "/profile", tone: "bg-[var(--success-soft)] text-[var(--success)]" },
+  target: { name: "目标日期", href: "/planning", tone: "bg-[var(--warn-soft)] text-[var(--warn)]" },
+  decision: { name: "已确认决策", href: "/planning", tone: "bg-[var(--info-soft)] text-[var(--info)]" },
+  progress: { name: "实际投入", href: "/planning", tone: "bg-[var(--success-soft)] text-[var(--success)]" },
+  week_progress: { name: "每周行动投入", href: "/week", tone: "bg-[var(--success-soft)] text-[var(--success)]" },
+  review: { name: "周期复盘", href: "/review", tone: "bg-[var(--brand-soft)] text-[var(--brand-ink)]" },
   career: { name: "职业经历", href: "/workspace", tone: "bg-secondary text-ink-2" },
 } as const;
 
@@ -64,7 +64,7 @@ function TimelineEntry({ item, last }: { item: PersonalTimelineItem; last?: bool
           <Milestone className="size-2.5" strokeWidth={2.4} />
         </span>
       </div>
-      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card px-4 py-3.5 shadow-xs transition-colors hover:border-[#ff6a3d]/40">
+      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card px-4 py-3.5 shadow-xs transition-colors hover:border-[var(--brand-line)]">
         <div className="flex flex-wrap items-center gap-2">
           {item.day ? (
             <time dateTime={item.day} className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink">

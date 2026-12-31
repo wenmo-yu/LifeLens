@@ -65,10 +65,10 @@ export function InlineAlert({
   className?: string;
 }) {
   const tones = {
-    error: "border-[#ff6b5e]/35 bg-[#ff6b5e]/12 text-[#ff6b5e]",
-    warn: "border-[#f0b25c]/35 bg-[#f0b25c]/12 text-[#f0b25c]",
-    success: "border-[#c9f27a]/30 bg-[#c9f27a]/12 text-[#c9f27a]",
-    info: "border-[#8fb0ff]/35 bg-[#8fb0ff]/12 text-[#8fb0ff]",
+    error: "border-[var(--danger-line)] bg-[var(--danger-soft)] text-[var(--danger)]",
+    warn: "border-[var(--warn-line)] bg-[var(--warn-soft)] text-[var(--warn)]",
+    success: "border-[var(--success-line)] bg-[var(--success-soft)] text-[var(--success)]",
+    info: "border-[var(--info-line)] bg-[var(--info-soft)] text-[var(--info)]",
   } as const;
   return (
     <p

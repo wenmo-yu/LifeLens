@@ -1,11 +1,13 @@
 /* ============================================================
-   LifeLens · design tokens v4 ("Warm Obsidian")
-   Warm-black canvas, paper-white ink, Ember signal brand,
-   lime evidence accent. Single source of truth for web and
-   desktop; Tailwind @theme inline maps onto these vars.
-   LifeLens Warm Obsidian design language.
+   LifeLens · design tokens v5 (Warm Obsidian / Warm Paper)
+   Default is "Warm Obsidian" (dark). :root[data-theme="light"]
+   switches to "Warm Paper" — same warm hue family, deeper
+   Ember and olive ink so every surface keeps readable contrast.
+   Single source of truth for web and desktop; Tailwind
+   @theme inline maps onto these vars.
    ============================================================ */
-:root {
+:root,
+:root[data-theme="dark"] {
   color-scheme: dark;
 
   /* surfaces — warm black, never blue-black */
@@ -66,6 +68,10 @@
   --info-soft: rgba(143, 176, 255, 0.13);
   --unknown: #9aa3b2;
   --unknown-soft: rgba(154, 163, 178, 0.12);
+  --success-line: rgba(201, 242, 122, 0.3);
+  --warn-line: rgba(240, 178, 92, 0.35);
+  --danger-line: rgba(255, 107, 94, 0.35);
+  --info-line: rgba(143, 176, 255, 0.35);
 
   /* dark band / elevated features (now part of the same dark system) */
   --ink-900: #0b0a08;
@@ -131,4 +137,206 @@
   --sand: var(--line-strong);
   --clay: var(--danger);
   --sage: var(--success-soft);
+
+  /* surfaces & controls shared by shell, landing and overlays */
+  --rail-bg: #100e0b;
+  --rail-ink: #f2ecdf;
+  --rail-ink-2: #f4ecdd;
+  --rail-active-ink: #fff8ee;
+  --rail-muted: rgba(242, 236, 223, 0.58);
+  --rail-faint: rgba(242, 236, 223, 0.30);
+  --rail-line: rgba(255, 255, 255, 0.06);
+  --rail-soft: rgba(255, 255, 255, 0.04);
+  --rail-hover: rgba(255, 255, 255, 0.05);
+  --rail-hover-strong: rgba(255, 255, 255, 0.09);
+  --rail-active: rgba(255, 255, 255, 0.09);
+  --rail-active-ring: rgba(255, 255, 255, 0.05);
+  --rail-glow-1: rgba(255, 106, 61, 0.16);
+  --rail-glow-2: rgba(201, 242, 122, 0.08);
+  --rail-grid: rgba(255, 255, 255, 0.035);
+  --rail-toggle-border: #2e2519;
+  --rail-toggle-bg: #241d14;
+  --rail-status: #6fbf9f;
+  --topbar-bg: rgba(11, 10, 8, 0.85);
+  --body-grad: linear-gradient(180deg, #100e0b 0%, var(--bg) 40%, #0b0a08 100%);
+  --body-glow: rgba(255, 106, 61, 0.075);
+  --selection-bg: rgba(255, 106, 61, 0.28);
+  --scrollbar-thumb: rgba(242, 236, 223, 0.2);
+  --hover-line: rgba(242, 236, 223, 0.3);
+  --danger-solid: #c94135;
+  --danger-solid-border: #a83329;
+  --danger-solid-hover: #b0362b;
+  --skeleton-from: #161310;
+  --skeleton-via: #26211b;
+  --overlay-scrim: rgba(0, 0, 0, 0.45);
+  --hero-bg: #0e0b08;
+  --hero-ink: #f6efe2;
+  --hero-muted: rgba(242, 236, 223, 0.58);
+  --hero-faint: rgba(242, 236, 223, 0.45);
+  --hero-line: rgba(255, 255, 255, 0.10);
+  --hero-soft: rgba(255, 255, 255, 0.05);
+  --hero-soft-hover: rgba(255, 255, 255, 0.11);
+  --hero-dark-band: #14100b;
+  --hero-glow-1: rgba(255, 106, 61, 0.24);
+  --hero-glow-2: rgba(255, 131, 95, 0.28);
+  --hero-glow-3: rgba(201, 242, 122, 0.12);
+  --hero-glow-4: rgba(240, 178, 92, 0.14);
+  --hero-grid: rgba(255, 255, 255, 0.05);
+  --hero-spot: rgba(255, 190, 140, 0.12);
+  --shimmer-base: #d9cdb8;
+  --shimmer-hi: #ffd6b8;
+}
+
+/* ---------- Warm Paper (light theme) ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f6f2e9;
+  --bg-subtle: #efe9dc;
+  --surface: #fffdf8;
+  --surface-2: #f7f2e7;
+  --surface-3: #ebe4d5;
+  --overlay: rgba(28, 22, 15, 0.42);
+
+  --ink: #241e17;
+  --ink-2: #473e32;
+  --muted: #6e6456;
+  --faint: #766c5d;
+  --on-brand: #fffdf8;
+
+  --line: rgba(36, 30, 23, 0.10);
+  --line-strong: rgba(36, 30, 23, 0.20);
+
+  --brand: #c8461c;
+  --brand-hover: #ae3a15;
+  --brand-soft: rgba(200, 70, 28, 0.10);
+  --brand-line: rgba(200, 70, 28, 0.34);
+  --brand-ink: #a63814;
+
+  --pine: #3d6b24;
+  --pine-soft: rgba(61, 107, 36, 0.11);
+
+  --tag-bg: #2a231b;
+  --tag-ink: #f7f2e7;
+
+  --series-1: #c8461c;
+  --series-2: #3d6b24;
+  --series-3: #2e5ba8;
+  --series-4: #9a5b00;
+  --series-5: #9b3f7a;
+  --series-6: #177a6b;
+  --series-7: #6449b8;
+  --series-8: #9a6e1e;
+  --series-9: #6e6456;
+
+  --success: #3d6b24;
+  --success-soft: rgba(61, 107, 36, 0.11);
+  --warn: #9a5b00;
+  --warn-soft: rgba(154, 91, 0, 0.11);
+  --danger: #b83227;
+  --danger-soft: rgba(184, 50, 39, 0.10);
+  --info: #2e5ba8;
+  --info-soft: rgba(46, 91, 168, 0.10);
+  --unknown: #6e6456;
+  --unknown-soft: rgba(110, 100, 86, 0.10);
+  --success-line: rgba(61, 107, 36, 0.28);
+  --warn-line: rgba(154, 91, 0, 0.28);
+  --danger-line: rgba(184, 50, 39, 0.28);
+  --info-line: rgba(46, 91, 168, 0.28);
+
+  --shadow-xs: 0 1px 2px rgba(36, 30, 23, 0.06);
+  --shadow-sm: 0 1px 2px rgba(36, 30, 23, 0.06), 0 6px 20px rgba(36, 30, 23, 0.06);
+  --shadow-md: 0 6px 18px rgba(36, 30, 23, 0.08), 0 18px 42px rgba(36, 30, 23, 0.07);
+  --shadow-lg: 0 12px 32px rgba(36, 30, 23, 0.10), 0 32px 72px rgba(36, 30, 23, 0.08);
+  --ring: 0 0 0 3px rgba(200, 70, 28, 0.22);
+
+  --rail-bg: #efe9dc;
+  --rail-ink: #241e17;
+  --rail-ink-2: #241e17;
+  --rail-active-ink: #8f2f10;
+  --rail-muted: #574d40;
+  --rail-faint: #6e6456;
+  --rail-line: rgba(36, 30, 23, 0.10);
+  --rail-soft: rgba(36, 30, 23, 0.035);
+  --rail-hover: rgba(36, 30, 23, 0.055);
+  --rail-hover-strong: rgba(36, 30, 23, 0.09);
+  --rail-active: rgba(200, 70, 28, 0.10);
+  --rail-active-ring: rgba(200, 70, 28, 0.18);
+  --rail-glow-1: rgba(200, 70, 28, 0.06);
+  --rail-glow-2: rgba(61, 107, 36, 0.05);
+  --rail-grid: rgba(36, 30, 23, 0.035);
+  --rail-toggle-border: rgba(36, 30, 23, 0.18);
+  --rail-toggle-bg: #f7f2e7;
+  --rail-status: #3d6b24;
+  --topbar-bg: rgba(246, 242, 233, 0.88);
+  --body-grad: linear-gradient(180deg, #efe9dc 0%, var(--bg) 40%, #f6f2e9 100%);
+  --body-glow: rgba(200, 70, 28, 0.05);
+  --selection-bg: rgba(200, 70, 28, 0.16);
+  --scrollbar-thumb: rgba(36, 30, 23, 0.22);
+  --hover-line: rgba(36, 30, 23, 0.28);
+  --danger-solid: #b83227;
+  --danger-solid-border: #96271e;
+  --danger-solid-hover: #9c2a20;
+  --skeleton-from: #ece5d7;
+  --skeleton-via: #f7f2e7;
+  --overlay-scrim: rgba(36, 30, 23, 0.36);
+  --hero-bg: #f6f2e9;
+  --hero-ink: #241e17;
+  --hero-muted: #574d40;
+  --hero-faint: #6e6456;
+  --hero-line: rgba(36, 30, 23, 0.12);
+  --hero-soft: rgba(36, 30, 23, 0.045);
+  --hero-soft-hover: rgba(36, 30, 23, 0.09);
+  --hero-dark-band: #14100b;
+  --hero-glow-1: rgba(200, 70, 28, 0.07);
+  --hero-glow-2: rgba(200, 70, 28, 0.06);
+  --hero-glow-3: rgba(61, 107, 36, 0.05);
+  --hero-glow-4: rgba(154, 91, 0, 0.05);
+  --hero-grid: rgba(36, 30, 23, 0.04);
+  --hero-spot: rgba(200, 70, 28, 0.05);
+  --shimmer-base: #6e6456;
+  --shimmer-hi: #c8461c;
+}
+
+/* ---------- Localized dark scope inside a light page ----------
+   Product preview, editorial dark bands and dark buttons keep
+   the original Warm Obsidian palette even when the page is light. */
+[data-theme-scope="dark"],
+:root[data-theme="light"] [data-theme-scope="dark"],
+:root[data-theme="light"] .dark-section {
+  color-scheme: dark;
+  --bg: #0b0a08;
+  --bg-subtle: #100e0b;
+  --surface: #161310;
+  --surface-2: #1d1915;
+  --surface-3: #26211b;
+  --ink: #f2ecdf;
+  --ink-2: #d3cbba;
+  --muted: #a79e8e;
+  --faint: #948b7c;
+  --on-brand: #1a0d08;
+  --line: rgba(242, 236, 223, 0.09);
+  --line-strong: rgba(242, 236, 223, 0.18);
+  --brand: #ff6a3d;
+  --brand-hover: #ff835f;
+  --brand-soft: rgba(255, 106, 61, 0.13);
+  --brand-line: rgba(255, 106, 61, 0.4);
+  --brand-ink: #ffb199;
+  --pine: #c9f27a;
+  --pine-soft: rgba(201, 242, 122, 0.12);
+  --success: #c9f27a;
+  --success-soft: rgba(201, 242, 122, 0.12);
+  --warn: #f0b25c;
+  --warn-soft: rgba(240, 178, 92, 0.13);
+  --danger: #ff6b5e;
+  --danger-soft: rgba(255, 107, 94, 0.13);
+  --info: #8fb0ff;
+  --info-soft: rgba(143, 176, 255, 0.13);
+  --success-line: rgba(201, 242, 122, 0.3);
+  --warn-line: rgba(240, 178, 92, 0.35);
+  --danger-line: rgba(255, 107, 94, 0.35);
+  --info-line: rgba(143, 176, 255, 0.35);
+  --tag-bg: #efe6d3;
+  --tag-ink: #1a1611;
+  --hover-line: rgba(242, 236, 223, 0.3);
 }

@@ -74,14 +74,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <TooltipProvider>
       <div className="min-h-dvh" style={{ "--rail-w": collapsed ? "78px" : "264px" } as CSSProperties}>
         <aside
-          className="fixed inset-y-0 left-0 z-40 hidden w-[var(--rail-w)] border-r border-black/10 shadow-[6px_0_28px_-18px_rgba(25,20,12,.45)] transition-[width] duration-300 ease-out lg:block"
+          className="fixed inset-y-0 left-0 z-40 hidden w-[var(--rail-w)] border-r border-[var(--rail-line)] shadow-[6px_0_28px_-18px_rgba(25,20,12,.45)] transition-[width] duration-300 ease-out lg:block"
           aria-label="侧边栏"
         >
           <SidebarNav collapsed={collapsed} onToggleCollapse={toggleCollapsed} />
         </aside>
 
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetContent side="left" className="w-[86%] max-w-[300px] border-0 bg-[#100e0b] p-0 [&>button]:text-white/60 [&>button:hover]:bg-white/10 [&>button:hover]:text-white">
+          <SheetContent side="left" className="w-[86%] max-w-[300px] border-0 bg-[var(--rail-bg)] p-0 [&>button]:text-[var(--rail-muted)] [&>button:hover]:bg-[var(--rail-hover)] [&>button:hover]:text-[var(--rail-ink)]">
             <SheetTitle className="sr-only">站点导航</SheetTitle>
             <SheetDescription className="sr-only">在 LifeLens 各功能页面间切换</SheetDescription>
             <SidebarNav mobile onNavigate={() => setMobileOpen(false)} />

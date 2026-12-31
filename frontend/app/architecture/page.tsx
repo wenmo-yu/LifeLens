@@ -55,7 +55,7 @@ export default function ArchitecturePage() {
     <main className="site-page">
       <SiteHeader active="architecture" />
 
-      <section className="relative overflow-hidden bg-[#100d09] text-[#f6efe2]">
+      <section data-theme-scope="dark" className="relative overflow-hidden bg-[#100d09] text-[#f6efe2]">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -120,11 +120,12 @@ export default function ArchitecturePage() {
             {layers.map((layer) => (
               <article
                 key={layer.index}
+                data-theme-scope={layer.tone === "dark" || layer.tone === "primary" ? "dark" : undefined}
                 className={
                   layer.tone === "dark"
                     ? "relative flex min-h-[210px] flex-col rounded-2xl border border-[#2a2219] bg-[#17130e] p-5 text-[#f6efe2] shadow-[var(--shadow-md)]"
                     : layer.tone === "primary"
-                      ? "relative flex min-h-[210px] flex-col rounded-2xl border border-brand-line bg-gradient-to-br from-[#ff6a3d]/18 to-[#161310] p-5"
+                      ? "relative flex min-h-[210px] flex-col rounded-2xl border border-brand-line bg-gradient-to-br from-[#452214] to-[#161310] p-5 text-[#f6efe2]"
                       : "relative flex min-h-[210px] flex-col rounded-2xl border border-border bg-card p-5"
                 }
               >
@@ -242,7 +243,7 @@ export default function ArchitecturePage() {
           </div>
         </section>
 
-        <section className="mt-16 overflow-hidden rounded-3xl bg-[#120f0a] p-8 text-[#f6efe2] md:p-12">
+        <section data-theme-scope="dark" className="mt-16 overflow-hidden rounded-3xl bg-[#120f0a] p-8 text-[#f6efe2] md:p-12">
           <div className="flex flex-wrap items-center justify-between gap-8">
             <div>
               <Kicker>FROM ARCHITECTURE TO ACTION</Kicker>

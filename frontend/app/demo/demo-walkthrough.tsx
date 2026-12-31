@@ -151,7 +151,7 @@ export function DemoWalkthrough() {
                         onClick={() => setConfirmed((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
                         className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-bold ${
                           confirmed[item.id]
-                            ? "border-[#c9f27a]/45 bg-[#c9f27a]/12 text-[#c9f27a]"
+                            ? "border-[var(--success-line)] bg-[var(--success-soft)] text-[var(--success)]"
                             : "border-border bg-secondary text-faint hover:text-ink"
                         }`}
                       >
@@ -168,7 +168,7 @@ export function DemoWalkthrough() {
               ))}
             </div>
             <p className="mt-4 text-[12px] text-muted-foreground">
-              已确认 <strong className="text-[#c9f27a]">{confirmedCount}</strong> 条 · 拒绝{" "}
+              已确认 <strong className="text-[var(--success)]">{confirmedCount}</strong> 条 · 拒绝{" "}
               <strong className="text-ink">{demoStory.candidates.length - confirmedCount}</strong> 条
             </p>
           </div>
@@ -201,13 +201,13 @@ export function DemoWalkthrough() {
                   计划预留 <strong className="text-ink tabular-nums">{reserved}</strong> 分钟，
                   实际投入 <strong className="text-ink tabular-nums">{actual}</strong> 分钟，
                   仍可安排{" "}
-                  <strong className={overCapacity ? "text-[#ff8b7a] tabular-nums" : "text-[#c9f27a] tabular-nums"}>
+                  <strong className={overCapacity ? "text-[var(--danger)] tabular-nums" : "text-[var(--success)] tabular-nums"}>
                     {remaining} 分钟
                   </strong>
                   。
                 </div>
                 {overCapacity && (
-                  <p className="mt-3 rounded-lg border border-[#ff8b7a]/40 bg-[#ff8b7a]/10 px-3 py-2 text-[11.5px] text-[#ff8b7a]">
+                  <p className="mt-3 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-soft)] px-3 py-2 text-[11.5px] text-[var(--danger)]">
                     当前已超出本周可用时间，需要先缩减行动或调高可用时间才能保存。
                   </p>
                 )}
@@ -252,7 +252,7 @@ export function DemoWalkthrough() {
                   onClick={() => setActual(v)}
                   className={`rounded-lg border px-3 py-2 text-[12px] font-bold tabular-nums ${
                     actual === v
-                      ? "border-primary bg-primary text-[#1a0d08]"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-card text-muted-foreground hover:border-primary/40"
                   }`}
                 >
@@ -336,12 +336,12 @@ export function DemoWalkthrough() {
             <button
               type="button"
               onClick={() => setStep(steps[activeIndex + 1].id)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-[12px] font-bold text-[#1a0d08]"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-[12px] font-bold text-primary-foreground"
             >
               下一步 <ArrowRight className="size-3.5" />
             </button>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#c9f27a]/40 bg-[#c9f27a]/12 px-3.5 py-2 text-[12px] font-bold text-[#c9f27a]">
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--success-line)] bg-[var(--success-soft)] px-3.5 py-2 text-[12px] font-bold text-[var(--success)]">
               <Sparkles className="size-3.5" /> 已完成完整链路
             </span>
           )}

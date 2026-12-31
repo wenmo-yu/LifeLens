@@ -3,6 +3,7 @@
 import { PersonalCalendarSettings } from "./personal-calendar-settings";
 
 import { SiteHeader } from "@/components/site-chrome";
+import { useTheme, type ThemePreference } from "@/components/theme/theme-provider";
 import {
   connectDesktopServer,
   getDesktopModel,
@@ -137,9 +138,16 @@ function LocalModel() {
   </div>;
 }
 
+const appearanceOptions: { value: ThemePreference; label: string }[] = [
+  { value: "dark", label: "深色 · 暖墨黑" },
+  { value: "light", label: "浅色 · 暖纸白" },
+  { value: "system", label: "跟随系统" },
+];
+
 export default function SettingsPage() {
   const inDesktop = useSyncExternalStore(noopSubscribe, desktopAvailable, () => false);
   const server = useSyncExternalStore(noopSubscribe, desktopServer, () => null);
+  const { preference: themePreference, setTheme } = useTheme();
   const [status, setStatus] = useState<AutostartStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -183,7 +191,31 @@ export default function SettingsPage() {
           <div>
             <h2>桌面设置</h2>
           </div>
-          <p>{inDesktop ? "管理桌面行为、模型与时间设置。" : "请在桌面客户端内修改连接、模型和后台设置。"}</p>
+          <p>{inDesktop ? "管理外观、桌面行为、模型与时间设置。" : "管理外观；连接、模型和后台设置请在桌面客户端内修改。"}</p>
+        </div>
+
+        <div className="input-panel" id="appearance">
+          <div className="panel-title">
+            <h3>外观主题</h3>
+            <span>网页与桌面客户端均支持</span>
+          </div>
+          <p>
+            深色沿用暖墨黑配色，浅色采用暖纸白配色；偏好保存在当前设备的浏览器或客户端中，重新打开时自动应用。
+            网页端与 Windows 客户端都可点顶栏的太阳 / 月亮图标快速切换，客户端也可从托盘菜单切换。
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="外观主题">
+            {appearanceOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={themePreference === option.value}
+                className={themePreference === option.value ? "" : "secondary"}
+                onClick={() => setTheme(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {inDesktop && <div className="two-column">
