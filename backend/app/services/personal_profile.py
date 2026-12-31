@@ -1212,9 +1212,9 @@ async def context_view(
     strict_history: bool = False,
 ) -> ContextRead:
     if purpose not in PURPOSE_SCOPES:
-        raise ClaimError("未知的用途，无法生成受控上下文")
+        raise ClaimError("未知的用途，无法生成选择性导出")
     if budget_chars is not None and not 200 <= budget_chars <= 20_000:
-        raise ClaimError("上下文预算需在 200 到 20000 字符之间")
+        raise ClaimError("导出内容预算需在 200 到 20000 字符之间")
     selected_date = valid_at or date.today()
     selected_time = _utc(known_at) if known_at else datetime.now(UTC)
     items = await _versions(session, user_id)
@@ -1257,14 +1257,14 @@ async def context_view(
         try:
             prefix, generation, claim_id = base64.urlsafe_b64decode(cursor).decode().split("|")
         except (ValueError, UnicodeError) as exc:
-            raise ClaimError("上下文游标与当前用途不匹配") from exc
+            raise ClaimError("导出游标与当前用途不匹配") from exc
         if prefix != query_fingerprint:
-            raise ClaimError("上下文游标与当前用途不匹配")
+            raise ClaimError("导出游标与当前用途不匹配")
         if generation != snapshot:
-            raise ClaimError("上下文资料已变化，请重新读取第一页")
+            raise ClaimError("导出资料已变化，请重新读取第一页")
         ids = [item.id for item in claims]
         if claim_id not in ids:
-            raise ClaimError("上下文游标与当前用途不匹配")
+            raise ClaimError("导出游标与当前用途不匹配")
         start = ids.index(claim_id) + 1
     page = claims[start:]
     truncated = False
@@ -1304,7 +1304,7 @@ async def context_view(
                 first.model_copy(
                     update={
                         "value": {},
-                        "excerpt": f"内容超出上下文预算，仅显示摘要：{summary}",
+                        "excerpt": f"内容超出导出预算，仅显示摘要：{summary}",
                     }
                 )
             ]
