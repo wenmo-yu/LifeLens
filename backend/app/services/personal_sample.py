@@ -84,11 +84,14 @@ SAMPLE_REVIEW_FINDINGS = (
 SAMPLE_REVIEW_ADJUSTMENT = "【示例】下周把深度工作固定到上午，并提前确认已答应的外部安排。"
 
 
-async def _has_content(db: AsyncSession, owner: str) -> bool:
+async def _has_blocking_content(db: AsyncSession, owner: str) -> bool:
+    """Only personal records may already exist when the sample is loaded.
+
+    Writing a first record is the natural first step of onboarding, so it must
+    not lock the sample out. Sample load/clear only needs an empty goal, plan,
+    profile, week, review and import space to stay safe and reversible.
+    """
     queries = (
-        select(PersonalRecord.id).where(
-            PersonalRecord.user_id == owner, PersonalRecord.deleted_at.is_(None)
-        ),
         select(PersonalClaim.id).where(
             PersonalClaim.user_id == owner, PersonalClaim.deleted_at.is_(None)
         ),
@@ -139,7 +142,7 @@ async def status(db: AsyncSession, owner: str) -> dict:
         }
     return {
         "loaded": False,
-        "eligible": not await _has_content(db, owner),
+        "eligible": not await _has_blocking_content(db, owner),
         "week_start": None,
         "counts": None,
     }
@@ -155,8 +158,10 @@ async def load(db: AsyncSession, owner: str) -> dict:
             "week_start": (existing.manifest or {}).get("week_start"),
             "counts": _counts(existing.manifest or {}),
         }
-    if await _has_content(db, owner):
-        raise SampleConflict("当前工作区已有内容，示例工作区只能载入到空白工作区。")
+    if await _has_blocking_content(db, owner):
+        raise SampleConflict(
+            "当前工作区已有目标、计划或档案内容，示例工作区只能载入到空白或只有个人记录的工作区。"
+        )
 
     rules = await calendar.load(db, owner)
     now = datetime.now(UTC)
