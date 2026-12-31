@@ -33,7 +33,7 @@ ASSET_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp"}
 
 # 站点壳里本来就有的文件，直接复制
 SHELL_FILES = [
-    "index.html", "mermaid-docsify.js", "foundations-lab.html",
+    "index.html", "landing.md", "mermaid-docsify.js", "foundations-lab.html",
     "_sidebar.md", "_coverpage.md", ".nojekyll",
 ]
 SHELL_DIRS = ["vendor", "demo"]
