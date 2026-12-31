@@ -55,7 +55,7 @@ export default function StartPage() {
     <main className="site-page">
       <SiteHeader active="start" />
 
-      <section className="relative overflow-hidden bg-[#100d09] text-[#f6efe2]">
+      <section data-theme-scope="dark" className="relative overflow-hidden bg-[#100d09] text-[#f6efe2]">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -222,7 +222,7 @@ export default function StartPage() {
           </p>
         </section>
 
-        <section className="mt-16 overflow-hidden rounded-3xl bg-[#120f0a] p-8 text-[#f6efe2] md:p-12">
+        <section data-theme-scope="dark" className="mt-16 overflow-hidden rounded-3xl bg-[#120f0a] p-8 text-[#f6efe2] md:p-12">
           <div className="flex flex-wrap items-center justify-between gap-8">
             <div>
               <Kicker>READY WHEN YOU ARE</Kicker>

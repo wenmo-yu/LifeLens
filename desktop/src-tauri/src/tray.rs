@@ -6,15 +6,17 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{App, Manager, Runtime};
 
 const MENU_CAPTURE: &str = "quick_capture";
+const MENU_THEME: &str = "toggle_theme";
 const MENU_OPEN: &str = "open_main_window";
 const MENU_QUIT: &str = "quit";
 const MAIN_WINDOW: &str = "main";
 
 pub fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let capture = MenuItem::with_id(app, MENU_CAPTURE, "写一条记录", true, None::<&str>)?;
+    let theme = MenuItem::with_id(app, MENU_THEME, "切换深浅色", true, None::<&str>)?;
     let open = MenuItem::with_id(app, MENU_OPEN, "打开主窗口", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&capture, &open, &quit])?;
+    let menu = Menu::with_items(app, &[&capture, &theme, &open, &quit])?;
 
     let tray = TrayIconBuilder::with_id("lifelens-main")
         .icon(icon_image())
@@ -23,6 +25,7 @@ pub fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_CAPTURE => open_capture(app),
+            MENU_THEME => toggle_theme(app),
             MENU_OPEN => show_main_window(app),
             MENU_QUIT => {
                 app.state::<DaemonState>().shutdown();
@@ -60,6 +63,16 @@ pub fn open_capture<R: Runtime>(app: &tauri::AppHandle<R>) {
     show_main_window(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.eval("window.location.assign('/records?new=1')");
+    }
+}
+
+/// Toggle the same persisted preference used by the web app and settings page.
+pub fn toggle_theme<R: Runtime>(app: &tauri::AppHandle<R>) {
+    show_main_window(app);
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.eval(
+            "(() => { try { const k = 'lifelens:theme'; const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'; const next = cur === 'dark' ? 'light' : 'dark'; localStorage.setItem(k, next); document.documentElement.dataset.theme = next; document.documentElement.style.colorScheme = next; window.dispatchEvent(new Event('lifelens:theme-change')); } catch (e) {} })();"
+        );
     }
 }
 

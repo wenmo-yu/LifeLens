@@ -89,7 +89,7 @@ export function ShinyText({ children, className }: { children: ReactNode; classN
   return (
     <span
       className={cn(
-        "animate-shimmer bg-[linear-gradient(110deg,#d9cdb8_28%,#ffd6b8_48%,#d9cdb8_68%)] bg-[length:220%_100%] bg-clip-text text-transparent",
+        "animate-shimmer bg-[linear-gradient(110deg,var(--shimmer-base)_28%,var(--shimmer-hi)_48%,var(--shimmer-base)_68%)] bg-[length:220%_100%] bg-clip-text text-transparent",
         className
       )}
     >
@@ -198,7 +198,7 @@ export function SpotlightCard({
       onMouseMove={handleMove}
       style={style}
       className={cn(
-        "group relative overflow-hidden rounded-2xl border border-border bg-card transition-[transform,box-shadow,border-color] duration-300 ease-out hover:-translate-y-1 hover:border-[#ff6a3d]/40 hover:shadow-md",
+        "group relative overflow-hidden rounded-2xl border border-border bg-card transition-[transform,box-shadow,border-color] duration-300 ease-out hover:-translate-y-1 hover:border-[var(--brand-line)] hover:shadow-md",
         className
       )}
     >
@@ -242,32 +242,32 @@ export function HeroBackdrop() {
   }, [reduce]);
 
   return (
-    <div ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0e0b08]">
-      <div className="absolute inset-0 bg-[radial-gradient(120%_85%_at_50%_-10%,rgba(255,106,61,.24),transparent_58%)]" />
+    <div ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden bg-[var(--hero-bg)]">
+      <div className="absolute inset-0 bg-[radial-gradient(120%_85%_at_50%_-10%,var(--hero-glow-1),transparent_58%)]" />
       <motion.div
-        className="absolute -top-40 -left-32 size-[520px] rounded-full bg-[radial-gradient(circle,rgba(255,131,95,.28),transparent_65%)] blur-3xl"
+        className="absolute -top-40 -left-32 size-[520px] rounded-full bg-[radial-gradient(circle,var(--hero-glow-2),transparent_65%)] blur-3xl"
         animate={reduce ? undefined : { x: [0, 50, -20, 0], y: [0, 30, 10, 0] }}
         transition={{ duration: 20, repeat: Infinity, ease: "easeInOut" }}
       />
       <motion.div
-        className="absolute top-1/4 -right-28 size-[560px] rounded-full bg-[radial-gradient(circle,rgba(201,242,122,.12),transparent_65%)] blur-3xl"
+        className="absolute top-1/4 -right-28 size-[560px] rounded-full bg-[radial-gradient(circle,var(--hero-glow-3),transparent_65%)] blur-3xl"
         animate={reduce ? undefined : { x: [0, -60, 20, 0], y: [0, 40, -20, 0] }}
         transition={{ duration: 24, repeat: Infinity, ease: "easeInOut" }}
       />
       <motion.div
-        className="absolute bottom-[-220px] left-1/3 size-[460px] rounded-full bg-[radial-gradient(circle,rgba(240,178,92,.14),transparent_65%)] blur-3xl"
+        className="absolute bottom-[-220px] left-1/3 size-[460px] rounded-full bg-[radial-gradient(circle,var(--hero-glow-4),transparent_65%)] blur-3xl"
         animate={reduce ? undefined : { x: [0, 40, -30, 0], y: [0, -30, 10, 0] }}
         transition={{ duration: 26, repeat: Infinity, ease: "easeInOut" }}
       />
-      <div className="absolute inset-0 opacity-[0.5] [background-image:linear-gradient(rgba(255,255,255,.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.05)_1px,transparent_1px)] [background-size:64px_64px] [mask-image:radial-gradient(72%_62%_at_50%_35%,black,transparent)]" />
+      <div className="absolute inset-0 opacity-[0.5] [background-image:linear-gradient(var(--hero-grid)_1px,transparent_1px),linear-gradient(90deg,var(--hero-grid)_1px,transparent_1px)] [background-size:64px_64px] [mask-image:radial-gradient(72%_62%_at_50%_35%,black,transparent)]" />
       <div
         className="absolute inset-0 transition-opacity duration-500"
         style={{
           background:
-            "radial-gradient(620px circle at var(--spot-x, 68%) var(--spot-y, 28%), rgba(255, 190, 140, 0.12), transparent 62%)",
+            "radial-gradient(620px circle at var(--spot-x, 68%) var(--spot-y, 28%), var(--hero-spot), transparent 62%)",
         }}
       />
-      <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-[#0b0a08]" />
+      <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-[var(--hero-bg)]" />
     </div>
   );
 }

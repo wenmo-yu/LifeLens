@@ -763,7 +763,7 @@
   align-self: flex-end;
   border-bottom-right-radius: 4px;
   background: var(--brand);
-  color: #fff;
+  color: var(--on-brand);
   box-shadow: 0 8px 18px -12px rgba(192, 73, 31, 0.7);
 }
 .bubble.agent {
@@ -823,7 +823,7 @@
   padding: 7px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  background: rgba(22, 19, 16, 0.92);
+  background: var(--surface);
   backdrop-filter: blur(12px);
   box-shadow: var(--shadow-sm);
 }
@@ -1844,7 +1844,7 @@
   min-height: 56px;
   padding: 0 max(20px, calc((100% - var(--shell)) / 2 + 24px));
   border-bottom: 1px solid var(--line);
-  background: rgba(11, 10, 8, 0.88);
+  background: var(--topbar-bg);
   backdrop-filter: blur(16px) saturate(150%);
 }
 .workspace-subnav > span {

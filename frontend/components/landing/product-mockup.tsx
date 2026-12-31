@@ -34,7 +34,7 @@ export function ProductMockup() {
   const reduce = useReducedMotion();
 
   return (
-    <div className="relative mx-auto w-full min-w-0 max-w-[560px]">
+    <div data-theme-scope="dark" className="relative mx-auto w-full min-w-0 max-w-[560px]">
       <div
         aria-hidden="true"
         className="absolute -inset-10 rounded-[40px] bg-[radial-gradient(closest-side,rgba(255,106,61,.22),rgba(201,242,122,.07)_60%,transparent)] blur-3xl"

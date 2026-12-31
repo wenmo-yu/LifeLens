@@ -18,7 +18,7 @@ export default function NotFound() {
         <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
           <Link
             href="/workspace"
-            className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-primary px-4 text-[13.5px] font-semibold text-primary-foreground shadow-[var(--shadow-xs)] transition-colors hover:bg-[#a63d17]"
+            className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-primary px-4 text-[13.5px] font-semibold text-primary-foreground shadow-[var(--shadow-xs)] transition-colors hover:bg-[var(--brand-hover)]"
           >
             <LayoutGrid className="size-4" /> 进入工作台
           </Link>

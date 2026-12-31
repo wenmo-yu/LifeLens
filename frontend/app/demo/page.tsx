@@ -56,7 +56,7 @@ export default function DemoPage() {
     <main className="site-page">
       <SiteHeader active="demo" />
 
-      <section className="relative overflow-hidden bg-[#100d09] text-[#f6efe2]">
+      <section data-theme-scope="dark" className="relative overflow-hidden bg-[#100d09] text-[#f6efe2]">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -139,7 +139,7 @@ export default function DemoPage() {
                 className="group rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-xs)] transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[var(--shadow-md)]"
               >
                 <div className="flex items-center justify-between">
-                  <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-[#ff6a3d] group-hover:text-[#1a0d08]">
+                  <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-[var(--brand)] group-hover:text-[var(--on-brand)]">
                     <item.icon className="size-[18px]" />
                   </span>
                   <span className="font-mono text-[11px] font-semibold tracking-[0.12em] text-faint">
@@ -154,7 +154,7 @@ export default function DemoPage() {
           </div>
         </section>
 
-        <section className="mt-16 overflow-hidden rounded-3xl bg-[#120f0a] p-8 text-[#f6efe2] md:p-12">
+        <section data-theme-scope="dark" className="mt-16 overflow-hidden rounded-3xl bg-[#120f0a] p-8 text-[#f6efe2] md:p-12">
           <div className="flex flex-wrap items-center justify-between gap-8">
             <div>
               <Kicker>TRY THE REAL FLOW</Kicker>
