@@ -4,7 +4,7 @@
     <h1>记录经历，<br><em>安排下一步。</em></h1>
     <p class="lp-lead">LifeLens 把零散经历整理成可回查的个人事实，再按本周真实可用时间安排行动，并用实际投入完成复盘。数据保存在你自己的设备里。</p>
     <div class="lp-actions">
-      <a class="lp-btn lp-btn-primary" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows 安装包</a>
+      <a class="lp-btn lp-btn-primary" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3">下载 Windows 安装包</a>
       <a class="lp-btn lp-btn-ghost" href="demo/index.html">打开免安装示例</a>
     </div>
     <ul class="lp-meta">
@@ -55,7 +55,7 @@
     <p>安装桌面版后，在「我的主页」点一下即可生成 3 条记录、2 条确认陈述、1 个目标、本周计划与复盘，并支持一键清空。</p>
   </div>
   <div class="lp-actions">
-    <a class="lp-btn lp-btn-primary" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows 安装包</a>
+    <a class="lp-btn lp-btn-primary" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3">下载 Windows 安装包</a>
     <a class="lp-btn lp-btn-ghost" href="demo/index.html">免安装体验</a>
   </div>
 </div>

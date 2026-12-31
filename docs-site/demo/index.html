@@ -2,7 +2,11 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
+<script>
+(function(){try{var k='lifelens:theme';var p=localStorage.getItem(k);var m=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var t=p==='light'?'light':p==='system'?(m?'dark':'light'):'dark';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;var meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute('content',t==='light'?'#f6f2e9':'#0b0a08');}catch(e){document.documentElement.dataset.theme='dark';}})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0a08">
 <title>LifeLens 免安装示例 · 五步走完记录到复盘</title>
 <meta name="description" content="无需安装、无需注册，直接在浏览器里体验 LifeLens 的记录、证据确认、本周可用时间安排、实际投入与周期复盘。">
 <style>
@@ -22,7 +26,56 @@
     --evidence-soft: rgba(201, 242, 122, .12);
     --danger: #FF8B7A;
     --danger-soft: rgba(255, 139, 122, .12);
+    --on-brand: var(--on-brand);
+    --brand-hover: var(--brand-hover);
+    --brand-line: rgba(255, 106, 61, .45);
+    --evidence-line: rgba(201, 242, 122, .5);
+    --danger-line: rgba(255, 139, 122, .45);
+    --header-bg: var(--header-bg);
+    --card-soft: rgba(255, 255, 255, .04);
+    --card-line: rgba(255, 255, 255, .10);
+    --hero-bg: #100d09;
+    --cta-bg: var(--cta-bg);
+    --headline-gradient: var(--headline-gradient);
+    --shadow: rgba(0, 0, 0, .7);
+    --brand-glow: rgba(255, 106, 61, .20);
   }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f6f2e9;
+    --surface: #fffdf8;
+    --surface-2: #f7f2e7;
+    --line: rgba(36, 30, 23, .16);
+    --ink: #241e17;
+    --ink-2: #473e32;
+    --muted: #6e6456;
+    --faint: #766c5d;
+    --brand: #c8461c;
+    --brand-soft: rgba(200, 70, 28, .10);
+    --brand-glow: rgba(200, 70, 28, .07);
+    --evidence: #3d6b24;
+    --evidence-soft: rgba(61, 107, 36, .11);
+    --danger: #b83227;
+    --danger-soft: rgba(184, 50, 39, .10);
+    --on-brand: #fffdf8;
+    --brand-hover: #a63814;
+    --brand-line: rgba(200, 70, 28, .42);
+    --evidence-line: rgba(61, 107, 36, .45);
+    --danger-line: rgba(184, 50, 39, .42);
+    --header-bg: rgba(246, 242, 233, .9);
+    --card-soft: rgba(36, 30, 23, .035);
+    --card-line: rgba(36, 30, 23, .12);
+    --hero-bg: #efe9dc;
+    --cta-bg: linear-gradient(120deg, #efe9dc, #f7f2e7);
+    --headline-gradient: linear-gradient(95deg, #c8461c, #241e17 55%, #3d6b24);
+    --shadow: rgba(36, 30, 23, .22);
+  }
+  #theme-toggle {
+    padding: 6px 11px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--surface-2); color: var(--ink); font-size: 12px;
+    font-weight: 700; cursor: pointer; font-family: inherit;
+  }
+  #theme-toggle:hover { border-color: var(--brand); color: var(--brand); }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body {
@@ -37,18 +90,18 @@
   .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
   header {
     border-bottom: 1px solid var(--line);
-    background: rgba(11, 10, 8, .88);
+    background: var(--header-bg);
     backdrop-filter: blur(12px);
     position: sticky; top: 0; z-index: 10;
   }
   .nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 62px; flex-wrap: wrap; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; color: var(--ink); letter-spacing: -.02em; }
   .brand:hover { text-decoration: none; }
-  .brand i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--brand); color: #1a0d08; font-style: normal; font-size: 14px; }
+  .brand i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--brand); color: var(--on-brand); font-style: normal; font-size: 14px; }
   .nav-links { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
   .nav-links a { color: var(--muted); }
   .nav-links a:hover { color: var(--ink); text-decoration: none; }
-  .nav-links a.btn-primary, .nav-links a.btn-primary:hover { color: #1a0d08; }
+  .nav-links a.btn-primary, .nav-links a.btn-primary:hover { color: var(--on-brand); }
   .btn:disabled { opacity: .38; cursor: not-allowed; transform: none; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -56,28 +109,28 @@
     color: var(--ink); padding: 9px 15px; font-size: 13px; font-weight: 700; cursor: pointer;
     transition: border-color .18s, transform .18s, background .18s;
   }
-  .btn:hover { border-color: rgba(255, 106, 61, .55); transform: translateY(-1px); text-decoration: none; }
-  .btn-primary { background: var(--brand); border-color: var(--brand); color: #1a0d08; }
-  .btn-primary:hover { background: #ff835f; }
+  .btn:hover { border-color: var(--brand-line); transform: translateY(-1px); text-decoration: none; }
+  .btn-primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+  .btn-primary:hover { background: var(--brand-hover); }
   .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
   .hero {
     position: relative; overflow: hidden; padding: 76px 0 64px;
-    background: radial-gradient(680px 360px at 85% -15%, rgba(255,106,61,.20), transparent 62%),
-                radial-gradient(520px 300px at 0% 100%, rgba(201,242,122,.07), transparent 60%), #100d09;
+    background: radial-gradient(680px 360px at 85% -15%, var(--brand-glow), transparent 62%),
+                radial-gradient(520px 300px at 0% 100%, var(--evidence-soft), transparent 60%), var(--hero-bg);
     border-bottom: 1px solid var(--line);
   }
   .kicker { display: inline-flex; align-items: center; gap: 9px; font-size: 11px; font-weight: 700; letter-spacing: .16em; color: var(--brand); text-transform: uppercase; }
-  .kicker::before { content: ""; width: 22px; height: 1px; background: rgba(255,106,61,.55); }
+  .kicker::before { content: ""; width: 22px; height: 1px; background: var(--brand-line); }
   .hero-grid { display: grid; gap: 36px; grid-template-columns: 1.15fr .85fr; align-items: center; }
   h1 { margin: 18px 0 0; font-size: clamp(34px, 5vw, 54px); line-height: 1.08; letter-spacing: -.04em; }
-  h1 em { font-style: normal; background: linear-gradient(95deg, #ff835f, #f2ecdf 55%, #c9f27a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  h1 em { font-style: normal; background: var(--headline-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .hero p { max-width: 560px; color: var(--muted); font-size: 14.5px; line-height: 1.85; margin: 18px 0 0; }
   .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; align-items: center; }
-  .case-card { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.10); border-radius: 20px; padding: 26px; }
+  .case-card { background: var(--card-soft); border: 1px solid var(--card-line); border-radius: 20px; padding: 26px; }
   .case-card strong { display: block; font-size: 24px; margin-top: 10px; letter-spacing: -.02em; }
   .case-card .role { color: var(--evidence); font-size: 12.5px; font-weight: 700; margin-top: 4px; }
   .case-card p { margin: 12px 0 0; font-size: 13px; color: var(--ink-2); line-height: 1.8; }
-  .case-card small { display: block; margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.10); color: var(--faint); font-size: 11px; }
+  .case-card small { display: block; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--card-line); color: var(--faint); font-size: 11px; }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 40px; padding-top: 28px; border-top: 1px solid var(--line); }
   .stat b { display: block; font-size: 24px; color: var(--brand); letter-spacing: -.03em; }
   .stat:nth-child(2) b, .stat:nth-child(4) b { color: var(--evidence); }
@@ -92,8 +145,8 @@
     text-align: left; border-radius: 12px; border: 1px solid var(--line); background: transparent;
     color: var(--faint); padding: 10px 12px; cursor: pointer; transition: .18s;
   }
-  .step-tab:hover { border-color: rgba(255,106,61,.4); color: var(--ink); }
-  .step-tab[aria-selected="true"] { border-color: rgba(255,106,61,.7); background: var(--brand-soft); color: var(--ink); }
+  .step-tab:hover { border-color: var(--brand-line); color: var(--ink); }
+  .step-tab[aria-selected="true"] { border-color: var(--brand-line); background: var(--brand-soft); color: var(--ink); }
   .step-tab .no { display: block; font-size: 10px; font-weight: 700; letter-spacing: .14em; color: var(--brand); }
   .step-tab .label { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 700; }
   .stage { background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; padding: 22px; min-height: 330px; }
@@ -103,8 +156,8 @@
     padding: 14px 16px; margin-bottom: 10px; text-align: left; color: var(--ink); width: 100%;
   }
   button.record { cursor: pointer; transition: border-color .18s, background .18s; }
-  button.record:hover { border-color: rgba(255,106,61,.45); }
-  button.record[aria-pressed="true"] { border-color: rgba(255,106,61,.75); background: var(--brand-soft); }
+  button.record:hover { border-color: var(--brand-line); }
+  button.record[aria-pressed="true"] { border-color: var(--brand-line); background: var(--brand-soft); }
   .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--faint); }
   .meta .accent { color: var(--brand); }
   .body-text { margin: 8px 0 0; color: var(--ink-2); font-size: 13px; line-height: 1.75; }
@@ -116,7 +169,7 @@
     border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2);
     color: var(--muted); padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
   }
-  .pill[aria-pressed="true"] { border-color: rgba(201,242,122,.5); background: var(--evidence-soft); color: var(--evidence); }
+  .pill[aria-pressed="true"] { border-color: var(--evidence-line); background: var(--evidence-soft); color: var(--evidence); }
   .two-col { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
   input[type="range"] { width: 100%; accent-color: var(--brand); margin: 16px 0 6px; }
   .numbers { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 14px; }
@@ -125,8 +178,8 @@
   .numbers b { display: block; margin-top: 4px; font-size: 20px; letter-spacing: -.02em; }
   .ok { color: var(--evidence); }
   .warn { color: var(--danger); }
-  .alert { margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 12px; border: 1px solid rgba(255,139,122,.4); background: var(--danger-soft); color: var(--danger); }
-  .note-box { margin-top: 12px; border-radius: 10px; border: 1px solid rgba(201,242,122,.3); background: var(--evidence-soft); padding: 12px 14px; font-size: 12.5px; color: var(--ink-2); }
+  .alert { margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 12px; border: 1px solid var(--danger-line); background: var(--danger-soft); color: var(--danger); }
+  .note-box { margin-top: 12px; border-radius: 10px; border: 1px solid var(--evidence-line); background: var(--evidence-soft); padding: 12px 14px; font-size: 12.5px; color: var(--ink-2); }
   .stage-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; font-size: 11.5px; color: var(--faint); }
   .stage-foot .actions { display: flex; gap: 8px; }
   pre { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-size: 11.5px; line-height: 1.7; color: var(--ink-2); }
@@ -135,11 +188,11 @@
   .lab h3 { margin: 8px 0 6px; font-size: 18px; }
   .lab > p { margin: 0 0 16px; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
   .choice { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); border-radius: 10px; padding: 11px 13px; margin-bottom: 8px; cursor: pointer; font-size: 12.5px; line-height: 1.65; }
-  .choice:hover { border-color: rgba(255,106,61,.45); }
-  .choice.correct { border-color: rgba(201,242,122,.6); background: var(--evidence-soft); color: var(--ink); }
-  .choice.wrong { border-color: rgba(255,139,122,.6); background: var(--danger-soft); }
+  .choice:hover { border-color: var(--brand-line); }
+  .choice.correct { border-color: var(--evidence-line); background: var(--evidence-soft); color: var(--ink); }
+  .choice.wrong { border-color: var(--danger-line); background: var(--danger-soft); }
   .feedback { min-height: 44px; margin-top: 10px; font-size: 12px; color: var(--muted); line-height: 1.7; }
-  .cta { margin-top: 16px; background: linear-gradient(120deg, #17120d, #120f0a); border: 1px solid var(--line); border-radius: 22px; padding: 34px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 20px; }
+  .cta { margin-top: 16px; background: var(--cta-bg); border: 1px solid var(--line); border-radius: 22px; padding: 34px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 20px; }
   .cta h2 { margin: 10px 0 6px; font-size: 26px; letter-spacing: -.03em; }
   .cta p { margin: 0; color: var(--muted); font-size: 13px; }
   footer { border-top: 1px solid var(--line); padding: 26px 0; color: var(--faint); font-size: 12px; }
@@ -165,6 +218,7 @@
       <a href="../#/docs/about.md">关于 LifeLens</a>
       <a href="../#/docs/user-guide.md">使用说明</a>
       <a class="btn btn-primary btn-sm" href="https://github.com/wenmo-yu/LifeLens">GitHub ↗</a>
+      <button id="theme-toggle" type="button" aria-label="切换浅色外观" title="切换浅色外观">☀ 浅色</button>
     </nav>
   </div>
 </header>
@@ -266,7 +320,7 @@
         <p>安装桌面端或自托管 Web，从一条真实记录开始，把经历、目标、投入与复盘连成自己的链路。</p>
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <a class="btn btn-primary" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows 安装包</a>
+        <a class="btn btn-primary" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3">下载 Windows 安装包</a>
         <a class="btn" href="../#/docs/release/INSTALL.md">查看安装说明</a>
         <a class="btn" href="https://github.com/wenmo-yu/LifeLens">打开项目仓库 ↗</a>
       </div>
@@ -380,7 +434,7 @@ function render() {
           `- 还可安排：${Math.max(0, remaining)} 分钟${remaining < 0 ? "（当前已超额，需先调整计划）" : ""}`,
           "", "观察与调整均来自本人记录，可回溯到具体来源版本。"
         ].join("\n"))}</pre>` : `<p class="body-text">下一步：保留有效证据，撤回失效来源，把复盘里真正起作用的部分带进下一周。</p>`}</div>
-      <div class="note-box">示例结束 · 想用自己的数据走一遍？<a href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows 安装包</a>，或<a href="../#/docs/release/INSTALL.md">查看安装说明</a></div>`;
+      <div class="note-box">示例结束 · 想用自己的数据走一遍？<a href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3">下载 Windows 安装包</a>，或<a href="../#/docs/release/INSTALL.md">查看安装说明</a></div>`;
     $("#toggle-export").addEventListener("click", () => { state.showExport = !state.showExport; render(); });
   }
 }
@@ -411,6 +465,30 @@ function renderLab2() {
 }
 document.querySelectorAll(".cap-choice").forEach(cb => cb.addEventListener("change", renderLab2));
 render(); renderLab2();
+</script>
+<script>
+(function(){
+  var KEY='lifelens:theme', EVT='lifelens:theme-change';
+  function current(){return document.documentElement.dataset.theme==='light'?'light':'dark';}
+  function apply(t){
+    document.documentElement.dataset.theme=t;
+    document.documentElement.style.colorScheme=t;
+    var meta=document.querySelector('meta[name="theme-color"]');
+    if(meta)meta.setAttribute('content',t==='light'?'#f6f2e9':'#0b0a08');
+    var b=document.getElementById('theme-toggle');
+    if(b){var label=t==='dark'?'切换浅色外观':'切换深色外观';b.setAttribute('aria-label',label);b.setAttribute('title',label);b.textContent=t==='dark'?'☀ 浅色':'☾ 深色';}
+  }
+  apply(current());
+  var btn=document.getElementById('theme-toggle');
+  if(btn)btn.addEventListener('click',function(){
+    var next=current()==='dark'?'light':'dark';
+    try{localStorage.setItem(KEY,next);}catch(e){}
+    apply(next);
+    window.dispatchEvent(new Event(EVT));
+  });
+  window.addEventListener('storage',function(e){if(e.key===KEY)apply(current());});
+  window.addEventListener(EVT,function(){apply(current());});
+})();
 </script>
 </body>
 </html>

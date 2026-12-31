@@ -2,7 +2,7 @@
 
 ![LifeLens 从记录到复盘的闭环](assets/product-flow.svg)
 
-从[快速开始](../README.md#快速开始)运行 Web 或 Windows 桌面端；Windows 用户也可以直接下载[桌面预览版安装包](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2)；不想先安装，可以打开[免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/)，在浏览器里走完五步链路。
+从[快速开始](../README.md#快速开始)运行 Web 或 Windows 桌面端；Windows 用户也可以直接下载[桌面预览版安装包](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3)；不想先安装，可以打开[免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/)，在浏览器里走完五步链路。
 
 ## 按目标选择
 

@@ -4,7 +4,7 @@
 
 **本地优先的个人成长工作台 · 把经历、档案、目标、投入与复盘连成一条可核对的链路**
 
-[下载 Windows 预览版](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2) · [免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/) · [关于 LifeLens](docs/about.md) · [界面展示](docs/showcase.md) · [使用说明](docs/user-guide.md) · [快速开始](#快速开始)
+[下载 Windows 预览版](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3) · [免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/) · [关于 LifeLens](docs/about.md) · [界面展示](docs/showcase.md) · [使用说明](docs/user-guide.md) · [快速开始](#快速开始)
 
 `Python` · `FastAPI` · `Next.js` · `React` · `Tailwind CSS` · `Tauri` · `SQLite / PostgreSQL` · `MIT`
 
@@ -52,9 +52,13 @@ LifeLens 把这段链路做成一个完整工作台，并且每一步都回答�
 
 页面完全在浏览器内运行，不连接后端，也不会写入你的个人工作区。想进一步看完整界面，读[界面展示](docs/showcase.md)。
 
-想要完整桌面端？Windows 10/11 可以下载[LifeLens 桌面预览版](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2)（未签名的早期预览包，随包附带运行环境，安装后即可离线使用）。
+想要完整桌面端？Windows 10/11 可以下载[LifeLens 桌面预览版](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3)（未签名的早期预览包，随包附带运行环境，安装后即可离线使用）。
 
 ## 真实产品长什么样
+
+默认深色 Warm Obsidian，也可一键切换浅色 Warm Paper（顶栏、设置页或桌面托盘，支持跟随系统）；网页端与 Windows 客户端共用同一套主题逻辑。
+
+![LifeLens 浅色主题个人主页](docs/assets/screens/personal-home-light.png)
 
 ![LifeLens 个人主页：写一条记录、本周行动与还可安排的时间](docs/assets/screens/personal-home.png)
 

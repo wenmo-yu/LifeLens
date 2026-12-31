@@ -1,6 +1,6 @@
 # 安装与升级
 
-Windows 10/11 用户可以直接下载 [LifeLens 桌面预览版安装包](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2)（未签名预览包，随包附带运行环境，安装后即可离线使用）。也可以按下文从源码运行或自托管。
+Windows 10/11 用户可以直接下载 [LifeLens 桌面预览版安装包](https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3)（未签名预览包，随包附带运行环境，安装后即可离线使用）。也可以按下文从源码运行或自托管。
 
 ## 从源码运行（Windows 本地工作台）
 

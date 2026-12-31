@@ -65,10 +65,10 @@ L0 本地归档、搜索、人工确认、规划与复盘始终可用。任何�
 
 | 层面 | 选型 |
 | --- | --- |
-| 前端 | Next.js、React、Tailwind CSS v4、Warm Obsidian 深色设计系统 |
+| 前端 | Next.js、React、Tailwind CSS v4、Warm Obsidian 深色 / Warm Paper 浅色双主题 |
 | 后端 | FastAPI、Pydantic、SQLAlchemy、Alembic |
 | 存储 | SQLite（本机与桌面）/ PostgreSQL（Web 部署） |
-| 桌面 | Tauri 宿主、本机 daemon、托盘「写一条记录」入口 |
+| 桌面 | Tauri 宿主、本机 daemon、托盘「写一条记录」与「切换深浅色」入口 |
 | 检索与模型 | 本地检索与确定性规则为默认；外部模型与检索服务按需授权接入 |
 
 技术细节见[系统架构](architecture.md)、[Agent、检索与模型](agent-and-retrieval.md)与[API 与配置](api-and-configuration.md)。

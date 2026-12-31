@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b0a08">
+<script>
+(function(){try{var k='lifelens:theme';var p=localStorage.getItem(k);var m=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var t=p==='light'?'light':p==='system'?(m?'dark':'light'):'dark';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;var c=t==='light'?'#f6f2e9':'#0b0a08';document.querySelectorAll('meta[name="theme-color"]').forEach(function(meta){meta.setAttribute('content',c);});}catch(e){document.documentElement.dataset.theme='dark';}})();
+</script>
   <title>LifeLens · 本地优先的个人成长工作台</title>
   <meta name="description" content="LifeLens 把记录经历、确认证据、安排本周可用时间、记录实际投入与周期复盘连成一条可核对的链路。提供免安装交互示例、界面展示、使用说明与实现教程。">
   <meta property="og:type" content="website">
@@ -14,21 +18,99 @@
   <link rel="stylesheet" href="vendor/docsify-theme.css">
   <link rel="stylesheet" href="vendor/prism.min.css">
   <style>
-    :root { --theme-color: #ff6a3d; }
+    :root, :root[data-theme="dark"] {
+      color-scheme: dark;
+      --theme-color: #ff6a3d;
+      --ds-brand: #ff6a3d;
+      --ds-brand-hover: #ff835f;
+      --ds-brand-ink: #ffb28a;
+      --ds-on-brand: #1a0d08;
+      --ds-brand-line: rgba(255, 106, 61, .28);
+      --ds-brand-glow: rgba(255, 106, 61, .16);
+      --ds-bg: #0b0a08;
+      --ds-bg-subtle: #18130f;
+      --ds-bg-subtle-2: #0f0d0a;
+      --ds-surface: #15120e;
+      --ds-surface-2: #1c1813;
+      --ds-surface-3: #12100c;
+      --ds-ink: #f2ecdf;
+      --ds-ink-strong: #f6efe2;
+      --ds-ink-2: #d3cbba;
+      --ds-muted: #a79e8e;
+      --ds-lead: #c8beac;
+      --ds-code: #e8dfce;
+      --ds-line: #332b22;
+      --ds-evidence: #c9f27a;
+      --ds-green: #245948;
+      --ds-pale-bg: #f4f8f6;
+      --ds-pale-line: #dce9e3;
+      --ds-quote-bg: #16150f;
+      --ds-hero-soft: rgba(255, 255, 255, .05);
+      --ds-hero-line: rgba(255, 255, 255, .14);
+      --ds-hero-line-strong: rgba(255, 255, 255, .16);
+      --ds-topbar-bg: rgba(11, 10, 8, .85);
+      --ds-shadow: rgba(0, 0, 0, .85);
+      --ds-headline-gradient: linear-gradient(90deg, #ffc9a6, #f39464, #e9c58f);
+      --ds-cta-bg: #14100b;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --theme-color: #f6f2e9;
+      --ds-brand: #c8461c;
+      --ds-brand-hover: #a63814;
+      --ds-brand-ink: #a63814;
+      --ds-on-brand: #fffdf8;
+      --ds-brand-line: rgba(200, 70, 28, .22);
+      --ds-brand-glow: rgba(200, 70, 28, .07);
+      --ds-bg: #f6f2e9;
+      --ds-bg-subtle: #efe9dc;
+      --ds-bg-subtle-2: #f9f6ef;
+      --ds-surface: #fffdf8;
+      --ds-surface-2: #f7f2e7;
+      --ds-surface-3: #efe9dc;
+      --ds-ink: #241e17;
+      --ds-ink-strong: #241e17;
+      --ds-ink-2: #473e32;
+      --ds-muted: #6e6456;
+      --ds-lead: #574d40;
+      --ds-code: #241e17;
+      --ds-line: rgba(36, 30, 23, .16);
+      --ds-evidence: #3d6b24;
+      --ds-green: #3d6b24;
+      --ds-pale-bg: #f7f2e7;
+      --ds-pale-line: rgba(36, 30, 23, .16);
+      --ds-quote-bg: #f7f2e7;
+      --ds-hero-soft: rgba(36, 30, 23, .045);
+      --ds-hero-line: rgba(36, 30, 23, .14);
+      --ds-hero-line-strong: rgba(36, 30, 23, .18);
+      --ds-topbar-bg: rgba(246, 242, 233, .9);
+      --ds-shadow: rgba(36, 30, 23, .22);
+      --ds-headline-gradient: linear-gradient(90deg, #c8461c, #9a5b00, #3d6b24);
+      --ds-cta-bg: #efe9dc;
+    }
+    #theme-toggle {
+      margin-left: auto; padding: 6px 11px; border-radius: 9px;
+      border: 1px solid var(--ds-hero-line); background: var(--ds-hero-soft);
+      color: var(--ds-ink); font-size: 12px; font-weight: 700; cursor: pointer;
+      font-family: inherit; transition: background .16s, border-color .16s;
+    }
+    #theme-toggle:hover { border-color: var(--ds-brand); color: var(--ds-brand); }
+    body { color-scheme: dark; }
+    :root[data-theme="light"] body { color-scheme: light; }
     body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
     .site-hero {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
       padding: 14px clamp(18px, 4vw, 40px);
-      background: linear-gradient(105deg, #0b0a08, #18130f 60%, #0f0d0a);
-      color: #f2ecdf; border-bottom: 1px solid #332b22;
+      background: linear-gradient(105deg, var(--ds-bg), var(--ds-bg-subtle) 60%, var(--ds-bg-subtle-2));
+      color: var(--ds-ink); border-bottom: 1px solid var(--ds-line);
     }
     .site-hero .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; letter-spacing: -.02em; }
-    .site-hero .brand i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #ff6a3d; color: #1a0d08; font-style: normal; font-size: 14px; }
-    .site-hero .brand small { font-size: 11px; font-weight: 500; color: #a79e8e; letter-spacing: 0; }
+    .site-hero .brand i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--ds-brand); color: var(--ds-on-brand); font-style: normal; font-size: 14px; }
+    .site-hero .brand small { font-size: 11px; font-weight: 500; color: var(--ds-muted); letter-spacing: 0; }
     .site-hero nav { position: static; top: auto; left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 0; padding: 0; font-size: 12.5px; }
-    .site-hero nav a { color: #d3cbba; }
-    .site-hero nav a:hover { color: #ff835f; text-decoration: none; }
-    .site-hero nav a.cta { background: #ff6a3d; color: #1a0d08; font-weight: 700; padding: 7px 13px; border-radius: 9px; }
+    .site-hero nav a { color: var(--ds-ink-2); }
+    .site-hero nav a:hover { color: var(--ds-brand-hover); text-decoration: none; }
+    .site-hero nav a.cta { background: var(--ds-brand); color: var(--ds-on-brand); font-weight: 700; padding: 7px 13px; border-radius: 9px; }
     .mermaid-diagram { margin: 1rem 0; overflow-x: auto; }
     .mermaid-diagram svg { display: block; }
     .mermaid-diagram:focus-visible { outline: 2px solid var(--theme-color); }
@@ -38,20 +120,20 @@
       max-width: 100%;
       margin: 1.5rem auto;
       padding: clamp(8px, 2vw, 20px);
-      border: 1px solid #dce9e3;
+      border: 1px solid var(--ds-pale-line);
       border-radius: 14px;
-      background: #f4f8f6;
+      background: var(--ds-pale-bg);
     }
     .mermaid-diagram svg { margin-inline: auto; }
     .markdown-section details {
       margin: 1.1rem 0;
       padding: .7rem 1rem;
-      border: 1px solid #dce9e3;
+      border: 1px solid var(--ds-pale-line);
       border-radius: 9px;
     }
     .markdown-section summary {
       cursor: pointer;
-      color: #245948;
+      color: var(--ds-green);
       font-weight: 600;
     }
     @media (max-width: 768px) {
@@ -63,41 +145,41 @@
     /* 让代码块复制按钮在浅色主题下可见 */
     .docsify-copy-code-button { background: var(--theme-color); }
     /* 「说明」引用块：Docsify 不支持 GitHub 的 [!NOTE] alert，统一用带底色的引用块 */
-    .markdown-section blockquote { border-left: 4px solid var(--theme-color); background: #f4f7f5; padding: 10px 16px; margin: 16px 0; }
+    .markdown-section blockquote { border-left: 4px solid var(--theme-color); background: var(--ds-quote-bg); padding: 10px 16px; margin: 16px 0; }
     .markdown-section blockquote > p:first-child { margin-top: 0; }
     .markdown-section blockquote > p:last-child { margin-bottom: 0; }
     .sidebar-nav .course-section { margin: 0; }
-    .sidebar-nav .course-section > summary { cursor: pointer; color: #245948; font-weight: 600; }
+    .sidebar-nav .course-section > summary { cursor: pointer; color: var(--ds-green); font-weight: 600; }
     .sidebar-nav .course-section > summary:focus-visible { outline: 2px solid var(--theme-color); outline-offset: 3px; }
     .sidebar-nav .course-section > ul { margin-top: .25rem; }
     /* Warm Obsidian 文档站配色 */
-    body, .sidebar { background: #0b0a08; color: #f2ecdf; }
-    .sidebar { border-right-color: #332b22; }
-    .sidebar > h1 { color: #f2ecdf; }
-    .sidebar ul li a, .sidebar-nav .course-section > summary { color: #a79e8e; }
-    .sidebar ul li a:hover, .sidebar ul li.active > a, .sidebar-nav .course-section > summary { color: #ff835f; }
+    body, .sidebar { background: var(--ds-bg); color: var(--ds-ink); }
+    .sidebar { border-right-color: var(--ds-line); }
+    .sidebar > h1 { color: var(--ds-ink); }
+    .sidebar ul li a, .sidebar-nav .course-section > summary { color: var(--ds-muted); }
+    .sidebar ul li a:hover, .sidebar ul li.active > a, .sidebar-nav .course-section > summary { color: var(--ds-brand-hover); }
     .markdown-section h1, .markdown-section h2, .markdown-section h3, .markdown-section h4,
     .markdown-section h5, .markdown-section h6, .markdown-section strong,
-    .markdown-section .anchor span { color: #f2ecdf; }
-    .markdown-section .anchor:hover span { color: #ff835f; }
-    .markdown-section a { color: #ff835f; }
-    .markdown-section hr { border-bottom-color: #332b22; }
-    .markdown-section td, .markdown-section th { border-color: #332b22; }
-    .markdown-section tr { border-top-color: #332b22; }
-    .markdown-section tr:nth-child(2n), .markdown-section p.tip { background: #15120e; }
-    .markdown-section code, .markdown-section pre { background: #1c1813; color: #f2ecdf; }
-    .markdown-section pre > code { color: #e8dfce; }
-    .markdown-section code { color: #ffb28a; }
-    .markdown-section blockquote { border-left-color: #c9f27a; background: #16150f; color: #d3cbba; }
-    .markdown-section summary { color: #ff835f; }
-    .markdown-section details { border-color: #332b22; }
-    .mermaid-diagram { border-color: #332b22; background: #15120e; }
-    .search > input, .search .results { background: #15120e; color: #f2ecdf; border-color: #332b22; }
-    .search .results a { color: #d3cbba; }
-    .search .search-keyword, .search a:hover { color: #ff835f; }
-    .sidebar-toggle { background-color: rgba(11,10,8,.85); }
-    .sidebar-toggle span { background-color: #ff6a3d; }
-    .docsify-copy-code-button { background: #ff6a3d; color: #1a0d08; }
+    .markdown-section .anchor span { color: var(--ds-ink); }
+    .markdown-section .anchor:hover span { color: var(--ds-brand-hover); }
+    .markdown-section a { color: var(--ds-brand-hover); }
+    .markdown-section hr { border-bottom-color: var(--ds-line); }
+    .markdown-section td, .markdown-section th { border-color: var(--ds-line); }
+    .markdown-section tr { border-top-color: var(--ds-line); }
+    .markdown-section tr:nth-child(2n), .markdown-section p.tip { background: var(--ds-surface); }
+    .markdown-section code, .markdown-section pre { background: var(--ds-surface-2); color: var(--ds-ink); }
+    .markdown-section pre > code { color: var(--ds-code); }
+    .markdown-section code { color: var(--ds-brand-ink); }
+    .markdown-section blockquote { border-left-color: var(--ds-evidence); background: var(--ds-quote-bg); color: var(--ds-ink-2); }
+    .markdown-section summary { color: var(--ds-brand-hover); }
+    .markdown-section details { border-color: var(--ds-line); }
+    .mermaid-diagram { border-color: var(--ds-line); background: var(--ds-surface); }
+    .search > input, .search .results { background: var(--ds-surface); color: var(--ds-ink); border-color: var(--ds-line); }
+    .search .results a { color: var(--ds-ink-2); }
+    .search .search-keyword, .search a:hover { color: var(--ds-brand-hover); }
+    .sidebar-toggle { background-color: var(--ds-topbar-bg); }
+    .sidebar-toggle span { background-color: var(--ds-brand); }
+    .docsify-copy-code-button { background: var(--ds-brand); color: var(--ds-on-brand); }
 
     /* ---------- Product landing (homepage) ---------- */
     body.landing-mode .sidebar { display: none; }
@@ -115,20 +197,20 @@
     }
     .lp-badge {
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 6px 12px; border: 1px solid rgba(255,255,255,.14); border-radius: 999px;
-      background: rgba(255,255,255,.05); color: #f2ecdf; font-size: 11.5px; font-weight: 600;
+      padding: 6px 12px; border: 1px solid var(--ds-hero-line); border-radius: 999px;
+      background: var(--ds-hero-soft); color: var(--ds-ink); font-size: 11.5px; font-weight: 600;
     }
     .markdown-section .lp-hero h1 {
-      margin: 18px 0 0; color: #f6efe2; font-size: clamp(38px, 4.8vw, 58px);
+      margin: 18px 0 0; color: var(--ds-ink-strong); font-size: clamp(38px, 4.8vw, 58px);
       line-height: 1.06; letter-spacing: -.045em; font-weight: 800; border: 0;
     }
     .markdown-section .lp-hero h1 em {
       font-style: normal; color: transparent;
-      background: linear-gradient(90deg, #ffc9a6, #f39464, #e9c58f);
+      background: var(--ds-headline-gradient);
       -webkit-background-clip: text; background-clip: text;
     }
     .markdown-section .lp-lead {
-      margin: 18px 0 0; max-width: 560px; color: #c8beac; font-size: 15px; line-height: 1.85;
+      margin: 18px 0 0; max-width: 560px; color: var(--ds-lead); font-size: 15px; line-height: 1.85;
     }
     .lp-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
     .markdown-section .lp-btn {
@@ -137,48 +219,48 @@
       font-size: 13.5px; font-weight: 700; text-decoration: none; transition: transform .16s ease, background .16s ease;
     }
     .markdown-section .lp-btn:hover { text-decoration: none; transform: translateY(-1px); }
-    .markdown-section .lp-btn-primary { background: #ff6a3d; color: #1a0d08 !important; }
-    .markdown-section .lp-btn-ghost { border-color: rgba(255,255,255,.16); background: rgba(255,255,255,.05); color: #f2ecdf !important; }
-    .lp-meta { display: flex; flex-wrap: wrap; gap: 14px; list-style: none; padding: 0; margin: 20px 0 0; font-size: 12px; color: #a79e8e; }
-    .lp-meta li::before { content: "✓"; margin-right: 6px; color: #c9f27a; }
+    .markdown-section .lp-btn-primary { background: var(--ds-brand); color: var(--ds-on-brand) !important; }
+    .markdown-section .lp-btn-ghost { border-color: var(--ds-hero-line-strong); background: var(--ds-hero-soft); color: var(--ds-ink) !important; }
+    .lp-meta { display: flex; flex-wrap: wrap; gap: 14px; list-style: none; padding: 0; margin: 20px 0 0; font-size: 12px; color: var(--ds-muted); }
+    .lp-meta li::before { content: "✓"; margin-right: 6px; color: var(--ds-evidence); }
     .lp-hero-shot img {
       display: block; width: 100%; height: auto; border-radius: 16px;
-      border: 1px solid #332b22; box-shadow: 0 30px 80px -30px rgba(0,0,0,.85);
+      border: 1px solid var(--ds-line); box-shadow: 0 30px 80px -30px var(--ds-shadow);
     }
     .lp-strip {
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px;
-      margin: 22px 0 8px; overflow: hidden; border: 1px solid #332b22; border-radius: 16px; background: #332b22;
+      margin: 22px 0 8px; overflow: hidden; border: 1px solid var(--ds-line); border-radius: 16px; background: var(--ds-line);
     }
-    .lp-strip > div { padding: 18px 16px; background: #15120e; text-align: center; }
-    .lp-strip strong { display: block; color: #f6efe2; font-size: 25px; letter-spacing: -.03em; }
-    .lp-strip span { color: #a79e8e; font-size: 11.5px; }
+    .lp-strip > div { padding: 18px 16px; background: var(--ds-surface); text-align: center; }
+    .lp-strip strong { display: block; color: var(--ds-ink-strong); font-size: 25px; letter-spacing: -.03em; }
+    .lp-strip span { color: var(--ds-muted); font-size: 11.5px; }
     .markdown-section .lp-heading {
       margin: 46px 0 16px !important; padding: 0 !important; border: 0 !important;
-      font-size: 29px; letter-spacing: -.035em; color: #f2ecdf;
+      font-size: 29px; letter-spacing: -.035em; color: var(--ds-ink);
     }
     .lp-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-    .lp-step { padding: 20px; border: 1px solid #332b22; border-radius: 16px; background: #12100c; }
-    .lp-step > span { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; letter-spacing: .12em; color: #ff835f; }
-    .markdown-section .lp-step h3 { margin: 10px 0 8px; padding: 0; font-size: 18px; color: #f6efe2; }
-    .lp-step p { margin: 0 0 12px; color: #a79e8e; font-size: 13px; line-height: 1.75; }
-    .markdown-section .lp-step a { font-size: 12.5px; font-weight: 600; color: #ff835f; text-decoration: none; }
+    .lp-step { padding: 20px; border: 1px solid var(--ds-line); border-radius: 16px; background: var(--ds-surface-3); }
+    .lp-step > span { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; letter-spacing: .12em; color: var(--ds-brand-hover); }
+    .markdown-section .lp-step h3 { margin: 10px 0 8px; padding: 0; font-size: 18px; color: var(--ds-ink-strong); }
+    .lp-step p { margin: 0 0 12px; color: var(--ds-muted); font-size: 13px; line-height: 1.75; }
+    .markdown-section .lp-step a { font-size: 12.5px; font-weight: 600; color: var(--ds-brand-hover); text-decoration: none; }
     .lp-cta {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px;
-      margin-top: 26px; padding: 24px 26px; border: 1px solid rgba(255,106,61,.28); border-radius: 18px;
-      background: radial-gradient(520px 220px at 12% 0%, rgba(255,106,61,.16), transparent 65%), #14100b;
+      margin-top: 26px; padding: 24px 26px; border: 1px solid var(--ds-brand-line); border-radius: 18px;
+      background: radial-gradient(520px 220px at 12% 0%, var(--ds-brand-glow), transparent 65%), var(--ds-cta-bg);
     }
     .lp-cta > div:first-child { flex: 1 1 420px; min-width: 0; }
-    .lp-kicker { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; letter-spacing: .16em; color: #ff835f; }
-    .markdown-section .lp-cta h3 { margin: 8px 0 6px; padding: 0; border: 0; font-size: 21px; color: #f6efe2; }
-    .lp-cta p { margin: 0; color: #a79e8e; font-size: 13px; line-height: 1.75; }
+    .lp-kicker { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; letter-spacing: .16em; color: var(--ds-brand-hover); }
+    .markdown-section .lp-cta h3 { margin: 8px 0 6px; padding: 0; border: 0; font-size: 21px; color: var(--ds-ink-strong); }
+    .lp-cta p { margin: 0; color: var(--ds-muted); font-size: 13px; line-height: 1.75; }
     .markdown-section .lp-faq {
-      margin: 10px 0; padding: 14px 18px; border: 1px solid #332b22; border-radius: 12px; background: #12100c;
+      margin: 10px 0; padding: 14px 18px; border: 1px solid var(--ds-line); border-radius: 12px; background: var(--ds-surface-3);
     }
-    .markdown-section .lp-faq summary { cursor: pointer; color: #f2ecdf; font-weight: 600; font-size: 13.5px; }
-    .markdown-section .lp-faq p { margin: 10px 0 0; color: #b8ae9c; font-size: 13.5px; line-height: 1.8; }
-    .lp-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 34px; padding-top: 18px; border-top: 1px solid #332b22; font-size: 12.5px; }
-    .lp-links > span { color: #a79e8e; }
-    .markdown-section .lp-links a { color: #ff835f; text-decoration: none; }
+    .markdown-section .lp-faq summary { cursor: pointer; color: var(--ds-ink); font-weight: 600; font-size: 13.5px; }
+    .markdown-section .lp-faq p { margin: 10px 0 0; color: var(--ds-lead); font-size: 13.5px; line-height: 1.8; }
+    .lp-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 34px; padding-top: 18px; border-top: 1px solid var(--ds-line); font-size: 12.5px; }
+    .lp-links > span { color: var(--ds-muted); }
+    .markdown-section .lp-links a { color: var(--ds-brand-hover); text-decoration: none; }
     @media (max-width: 860px) {
       .lp-hero { grid-template-columns: 1fr; gap: 22px; padding-top: 18px; }
       .lp-strip { grid-template-columns: repeat(2, 1fr); }
@@ -205,7 +287,8 @@
       <a href="#/docs/showcase.md">界面展示</a>
       <a href="#/docs/README.md">文档</a>
       <a href="https://github.com/wenmo-yu/LifeLens">GitHub ↗</a>
-      <a class="cta" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows</a>
+      <a class="cta" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3">下载 Windows</a>
+      <button id="theme-toggle" type="button" aria-label="切换浅色外观" title="切换浅色外观">☀ 浅色</button>
     </nav>
   </div>
   <div id="app">正在加载文档…</div>
@@ -298,6 +381,7 @@
           hook.doneEach(function () {
             foldCourseSidebar();
             syncLandingMode();
+            if (window.__lifelensDocsApplyTheme) window.__lifelensDocsApplyTheme();
             if (isLandingRoute()) return;
             var main = document.querySelector('.markdown-section');
             if (!main || document.getElementById('github-source-link')) return;
@@ -308,7 +392,7 @@
             else if (!path.endsWith('.md')) path += '.md';
             var link = document.createElement('div');
             link.id = 'github-source-link';
-            link.style.cssText = 'margin-top:48px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:13px;';
+            link.style.cssText = 'margin-top:48px;padding-top:16px;border-top:1px solid var(--ds-line);font-size:13px;';
             link.innerHTML = '在 <a href="https://github.com/wenmo-yu/LifeLens/blob/main/' +
               path + '" target="_blank" rel="noopener">GitHub 查看本文原文</a> · ' +
               '<a href="https://github.com/wenmo-yu/LifeLens/issues" target="_blank" rel="noopener">反馈问题</a>';
@@ -318,6 +402,34 @@
       ]
     };
   </script>
+
+  <script>
+(function(){
+  var KEY='lifelens:theme', EVT='lifelens:theme-change';
+  function current(){return document.documentElement.dataset.theme==='light'?'light':'dark';}
+  function apply(t){
+    document.documentElement.dataset.theme=t;
+    document.documentElement.style.colorScheme=t;
+    var meta=document.querySelector('meta[name="theme-color"]');
+    if(meta)meta.setAttribute('content',t==='light'?'#f6f2e9':'#0b0a08');
+    var b=document.getElementById('theme-toggle');
+    if(b){var label=t==='dark'?'切换浅色外观':'切换深色外观';b.setAttribute('aria-label',label);b.setAttribute('title',label);b.textContent=t==='dark'?'☀ 浅色':'☾ 深色';}
+    var shot=document.querySelector('.lp-hero-shot img');
+    if(shot){var src=shot.getAttribute('src')||'';if(t==='light'){if(!src.includes('-light.png'))shot.setAttribute('src',src.replace(/\.png$/,'-light.png'));}else{shot.setAttribute('src',src.replace('-light.png','.png'));}}
+  }
+  window.__lifelensDocsApplyTheme=function(){apply(current());};
+  apply(current());
+  var btn=document.getElementById('theme-toggle');
+  if(btn)btn.addEventListener('click',function(){
+    var next=current()==='dark'?'light':'dark';
+    try{localStorage.setItem(KEY,next);}catch(e){}
+    apply(next);
+    window.dispatchEvent(new Event(EVT));
+  });
+  window.addEventListener('storage',function(e){if(e.key===KEY)apply(current());});
+  window.addEventListener(EVT,function(){apply(current());});
+})();
+</script>
 
   <script src="vendor/mermaid.min.js"></script>
   <script src="mermaid-docsify.js"></script>

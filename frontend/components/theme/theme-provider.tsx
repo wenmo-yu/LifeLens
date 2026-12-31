@@ -17,7 +17,7 @@ export const THEME_EVENT = "lifelens:theme-change";
 const DEFAULT_THEME: ThemePreference = "dark";
 
 /** Runs before first paint so web and Tauri clients never flash the wrong theme. */
-export const THEME_INIT_SCRIPT = `(function(){try{var k=${JSON.stringify(THEME_STORAGE_KEY)};var p=localStorage.getItem(k);var m=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var t=p==='light'?'light':p==='system'?(m?'dark':'light'):'dark';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;}catch(e){document.documentElement.dataset.theme='dark';}})();`;
+export const THEME_INIT_SCRIPT = `(function(){try{var k=${JSON.stringify(THEME_STORAGE_KEY)};var p=localStorage.getItem(k);var m=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var t=p==='light'?'light':p==='system'?(m?'dark':'light'):'dark';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;var c=t==='light'?'#f6f2e9':'#17130e';document.querySelectorAll('meta[name="theme-color"]').forEach(function(meta){meta.setAttribute('content',c);});}catch(e){document.documentElement.dataset.theme='dark';}})();`;
 
 function readPreference(): ThemePreference {
   try {
@@ -44,6 +44,10 @@ function resolve(preference: ThemePreference): ResolvedTheme {
 function applyTheme(resolved: ResolvedTheme) {
   document.documentElement.dataset.theme = resolved;
   document.documentElement.style.colorScheme = resolved;
+  const color = resolved === "light" ? "#f6f2e9" : "#17130e";
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    meta.setAttribute("content", color);
+  });
 }
 
 function subscribe(callback: () => void) {
