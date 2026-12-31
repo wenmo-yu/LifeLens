@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { FileText, RotateCcw } from "lucide-react";
 import { SiteHeader } from "@/components/site-chrome";
+import { EmptyState } from "@/components/ui/empty-state";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import { claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
@@ -210,6 +212,7 @@ function ReviewBody() {
   const reviewDay = reviewDate ?? calendar?.today ?? "";
   const [reportReviewId, setReportReviewId] = useState("");
   const [freshness, setFreshness] = useState<Record<string, boolean>>({});
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -222,8 +225,12 @@ function ReviewBody() {
       setMigrations(migrationList);
       setGoals(goalList.filter((goal) => goal.status === "active"));
       setError("");
+      setLoaded(true);
     }, (failure) => {
-      if (!controller.signal.aborted) setError(errorMessage(failure));
+      if (!controller.signal.aborted) {
+        setError(errorMessage(failure));
+        setLoaded(true);
+      }
     });
     return () => controller.abort();
   }, [refresh]);
@@ -299,6 +306,20 @@ function ReviewBody() {
   return <>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {loaded && !error && reviews.length === 0 && artifacts.length === 0 && (
+      <EmptyState
+        icon={RotateCcw}
+        title="还没有复盘记录"
+        description="复盘会汇总这周的认知变化、计划与真实投入。先积累几条记录和一次实际投入，再回来生成复盘。"
+        steps={[
+          "在个人记录写下这周发生的几件事",
+          "在每周计划设定容量、安排行动，并记录一次真实投入",
+          "回到这里填写观察与调整，生成可导出的周期复盘",
+        ]}
+        action={<Link href="/records" className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-[13px] font-semibold text-primary-foreground">去写记录</Link>}
+        secondaryAction={<Link href="/week" className="inline-flex h-9 items-center rounded-lg border border-border bg-secondary px-4 text-[13px] font-semibold text-ink-2">打开每周计划</Link>}
+      />
+    )}
     <div className={styles.columns}>
       <section className={styles.panel} aria-label="周期复盘">
         <h2>周期复盘</h2>
@@ -401,17 +422,32 @@ function ReviewBody() {
           </>}
         />}
         <ContextPackForm reviews={reviews} onSaved={() => setRefresh((value) => value + 1)} />
+        {artifacts.length === 0 && (
+          <EmptyState
+            compact
+            icon={FileText}
+            tone="lime"
+            title="还没有导出产物"
+            description="生成复盘后，可以把结论整理成个人说明书、规划报告或决策备忘录，编辑后再导出。"
+          />
+        )}
         <ul className={styles.list}>{artifacts.map((artifact) => <ArtifactCard key={`${artifact.id}-${artifact.version}`}
           artifact={artifact} onRun={run} onDownload={download} goals={goals}
           week={calendar?.window.week_start ?? ""} />)}</ul>
       </section>
 
-      <section className={styles.panel} aria-label="选择性迁移">
-        <h2>选择性迁移</h2>
-        <p>仅接受用户主动导出的 JSON。原库保持只读；凭证、活动租约、启用中的调度和职业报告不迁移。</p>
+      <section className={styles.panel} aria-label="导入旧版导出" style={{ gridColumn: "1 / -1" }}>
+        <h2>导入旧版导出</h2>
+        <p>如果你之前导出过 LifeLens 的 JSON 备份，可以在这里先预览、核对，再恢复支持的内容。凭证、进行中的任务与职业报告不会导入。</p>
         <form className={styles.form} onSubmit={(event) => { void submitMigration(event); }}>
-          <label>导出文件<input name="file" type="file" accept="application/json,.json" required /></label>
-          <button type="submit">生成迁移预览</button>
+          <label>导出文件（JSON）
+            <span className={styles.fileField}>
+              <span aria-hidden="true" className={styles.fileButton}>选择 JSON 文件</span>
+              <span className={styles.fileHint}>点击选择或拖入文件</span>
+              <input name="file" type="file" accept="application/json,.json" required />
+            </span>
+          </label>
+          <button type="submit">生成导入预览</button>
         </form>
         <ul className={styles.list}>{migrations.map((batch) => <li key={batch.id}>
           {batch.status} · schema {batch.source_schema_version}

@@ -4,9 +4,12 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { CalendarRange, Milestone, SlidersHorizontal } from "lucide-react";
 
+import { Feather, Target } from "lucide-react";
+
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert, PageContainer, PageHeader } from "@/components/page";
 import { listPersonalTimeline, type PersonalTimelineItem } from "@/lib/api";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
@@ -178,13 +181,30 @@ function TimelineBody() {
         {error && <InlineAlert>{error}</InlineAlert>}
         {busy && <p role="status" className="py-8 text-center text-[13px] text-muted-foreground">读取时间线…</p>}
         {!busy && !error && items.length === 0 && (
-          <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-white/15 bg-card/60 px-6 py-14 text-center">
-            <span className="grid size-11 place-items-center rounded-2xl bg-secondary text-faint">
-              <Milestone className="size-5" strokeWidth={1.8} />
-            </span>
-            <p className="text-[13.5px] font-medium text-ink-2">这个范围还没有事件。</p>
-            <p className="max-w-sm text-[12.5px] text-muted-foreground">先记录一段经历或设定一个目标，时间线会自动把它们串起来。</p>
-          </div>
+          <EmptyState
+            icon={Milestone}
+            title="这个范围还没有事件"
+            description="个人记录、档案生效、目标日期与实际投入都会自动串进时间线。先留下第一条记录，之后就能按时间回看。"
+            steps={[
+              "在个人记录写下今天发生的一件事",
+              "设定目标日期或安排一条本周行动",
+              "回到这里按时间或类型筛选回看",
+            ]}
+            action={
+              <Button asChild size="sm">
+                <Link href="/capture">
+                  <Feather className="size-3.5" /> 写一条记录
+                </Link>
+              </Button>
+            }
+            secondaryAction={
+              <Button asChild size="sm" variant="secondary">
+                <Link href="/planning">
+                  <Target className="size-3.5" /> 定一个目标
+                </Link>
+              </Button>
+            }
+          />
         )}
         {dated.length > 0 && (
           <ol className="rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-6 sm:py-6">

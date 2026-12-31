@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
+import { Brain } from "lucide-react";
 import { SiteHeader } from "@/components/site-chrome";
+import { EmptyState } from "@/components/ui/empty-state";
 import { ApiError } from "@/lib/api";
 import {
   createImmutablePreview, isFreshResponse, isPreviewUsable,
@@ -50,6 +52,7 @@ export default function InsightsPage() {
 function InsightsWorkspace({ session }: { session: number }) {
   const highlightIds = useSearchParams().getAll("finding");
   return <>
+    <InsightsStart key={`start-${session}`} />
     <AnalysisTaskPanel key={`jobs-${session}`} />
     <UnifiedFindingPanel key={`finding-${session}-${highlightIds.join(",")}`}
       highlightIds={highlightIds} />
@@ -59,6 +62,40 @@ function InsightsWorkspace({ session }: { session: number }) {
     <InterviewQuestionsPanel key={`questions-${session}`} />
     <Review key={session} />
   </>;
+}
+
+function InsightsStart() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.allSettled([
+      listFindings("needs_review", controller.signal),
+      listTopics(controller.signal),
+      listJobs(controller.signal),
+    ]).then(([findings, topics, jobs]) => {
+      if (controller.signal.aborted) return;
+      if (findings.status === "fulfilled" && topics.status === "fulfilled" && jobs.status === "fulfilled"
+        && findings.value.length === 0 && topics.value.length === 0 && jobs.value.length === 0) {
+        setShow(true);
+      }
+    });
+    return () => controller.abort();
+  }, []);
+  if (!show) return null;
+  return (
+    <EmptyState
+      icon={Brain}
+      title="还没有个人认知"
+      description="认知来自你保存的记录：先选一段记录，预览外发范围并授权分析，再逐条确认候选。系统不会凭空替你下结论。"
+      steps={[
+        "在个人记录写一条经历，或导入一份对话存档",
+        "在下方「分析任务」里选择这条记录，预览后授权分析",
+        "对生成的候选逐条确认、修订或拒绝；确认后才会写入档案",
+      ]}
+      action={<Link href="/records" className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-[13px] font-semibold text-primary-foreground">去写记录</Link>}
+      secondaryAction={<Link href="/import" className="inline-flex h-9 items-center rounded-lg border border-border bg-secondary px-4 text-[13px] font-semibold text-ink-2">导入聊天记录</Link>}
+    />
+  );
 }
 
 function Review() {

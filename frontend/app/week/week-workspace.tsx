@@ -2,7 +2,9 @@
 
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { CalendarCheck, RotateCcw } from "lucide-react";
 import { SiteHeader } from "@/components/site-chrome";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   correctWeekActual, listPersonalRecords, readPersonalRecord, readPersonalWeek, saveWeekActual,
   saveWeekAdjustment, saveWeekCapacity, saveWeekPlan, withdrawWeekActual,
@@ -201,8 +203,9 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
             return value ? [[day, Number(value)]] : [];
           })),
         }), "已保存本周容量和目标。"); }}>
-          <label>周可用分钟<input name="capacity" type="number" min={0} max={10080} step={1}
-            required defaultValue={week.capacity_minutes ?? ""} disabled={pending} /></label>
+          <label>周可用分钟<input id="week-capacity" name="capacity" type="number" min={0} max={10080} step={1}
+            placeholder="例如 300" required defaultValue={week.capacity_minutes ?? ""} disabled={pending} /></label>
+          <p className={styles.muted}>按本周真实可投入的时间填写，包括通勤、休息之外能留给目标的部分。之后可随时调整。</p>
           <label>本周目标<input name="goal" required maxLength={500}
             defaultValue={week.goal ?? week.draft_goal ?? ""} disabled={pending} /></label>
           <label>来源记录（可选）<select name="source" defaultValue={week.source_record?.id ?? ""} disabled={pending}>
@@ -236,11 +239,26 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
 
       <section className={styles.panel} aria-label="本周行动">
         <h2>本周行动</h2>
-        {week.capacity_minutes === null ? <p>保存本周容量和目标后可添加行动。</p> : <>
+        {week.capacity_minutes === null ? (
+          <EmptyState
+            icon={CalendarCheck}
+            title="先定下本周可用时间"
+            description="容量是周账本的上限。设好容量和目标后，才能在这里添加行动，系统也会在安排超额时提醒你。"
+            steps={["在左侧填写本周可用分钟", "写一句本周想推进的目标", "保存后回来添加行动，并在完成后记录真实投入"]}
+            action={
+              <button type="button" onClick={() => document.getElementById("week-capacity")?.focus()}>
+                去填写容量
+              </button>
+            }
+          />
+        ) : <>
           <p>实际投入 {week.spent_minutes} 分钟 · 未完成预留 {week.reserved_minutes} 分钟</p>
           {week.needs_replan
             ? <p role="alert">超出本周容量 {Math.abs(week.available_minutes ?? 0)} 分钟，请调整行动。</p>
             : <p>可新增 {week.available_minutes} 分钟</p>}
+          {rows.length === 0 && (
+            <p className={styles.muted}>还没有行动。点击下方「添加行动」，为每个行动填写名称和预计分钟；保存后，完成时可在「实际投入」里记录。</p>
+          )}
           <form className={styles.form} onSubmit={(event) => { void submit(event, () => saveWeekPlan(
             monday, week.revision, rows.map((row) => ({ id: row.id, title: row.title, planned_minutes: row.minutes })),
           ), "已保存本周计划。"); }}>
@@ -284,9 +302,17 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
         </form>
       </section>}
 
-      <section className={styles.panel} aria-label="周复盘">
+      <section className={styles.panel} aria-label="周复盘" style={{ gridColumn: "1 / -1" }}>
         <h2>周复盘</h2>
-        {!week.logs.length ? <p>记录实际投入后可查看复盘。</p> : <>
+        {!week.logs.length ? (
+          <EmptyState
+            compact
+            icon={RotateCcw}
+            tone="lime"
+            title="还没有可复盘的投入"
+            description="在上方「实际投入」记录一次完成情况与实际分钟，这里会汇总本周完成项与真实投入。"
+          />
+        ) : <>
           <p>{week.actions.filter((item) => item.completed).length} / {week.actions.length} 项行动已完成，已知实际投入 {week.spent_minutes} 分钟。</p>
           {week.logs.some((item) => item.actual_minutes === null) && <p>有投入记录未填写分钟。</p>}
           {week.source_record && <div>

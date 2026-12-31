@@ -266,7 +266,8 @@
         <p>安装桌面端或自托管 Web，从一条真实记录开始，把经历、目标、投入与复盘连成自己的链路。</p>
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <a class="btn btn-primary" href="../#/docs/release/INSTALL.md">查看安装说明</a>
+        <a class="btn btn-primary" href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows 安装包</a>
+        <a class="btn" href="../#/docs/release/INSTALL.md">查看安装说明</a>
         <a class="btn" href="https://github.com/wenmo-yu/LifeLens">打开项目仓库 ↗</a>
       </div>
     </div>
@@ -379,7 +380,7 @@ function render() {
           `- 仍可安排：${Math.max(0, remaining)} 分钟${remaining < 0 ? "（当前已超额，需先调整计划）" : ""}`,
           "", "观察与调整均来自本人记录，可回溯到具体来源版本。"
         ].join("\n"))}</pre>` : `<p class="body-text">下一步：保留有效证据，撤回失效来源，把复盘里真正起作用的部分带进下一周。</p>`}</div>
-      <div class="note-box">示例结束 · 想用自己的数据走一遍？<a href="../#/docs/release/INSTALL.md">查看安装说明</a></div>`;
+      <div class="note-box">示例结束 · 想用自己的数据走一遍？<a href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows 安装包</a>，或<a href="../#/docs/release/INSTALL.md">查看安装说明</a></div>`;
     $("#toggle-export").addEventListener("click", () => { state.showExport = !state.showExport; render(); });
   }
 }

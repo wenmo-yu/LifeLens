@@ -1,7 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { Feather, LockKeyhole } from "lucide-react";
 import { SiteHeader } from "@/components/site-chrome";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { ExtractionCandidates, ExtractionReceipts } from "@/components/model-extraction";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import { SourceReview, usePendingSources } from "@/components/source-review";
@@ -16,6 +20,11 @@ import styles from "./records.module.css";
 
 const pageSize = 20;
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+const starters = [
+  "今天完成了____，比预期更顺利（或更费劲），因为____。",
+  "我注意到自己最近在____上反复卡住。",
+  "这周想推进____，已经做的是____，下一步是____。",
+];
 
 type Draft = { id?: string; revision?: number; body: string; date: string; correction: boolean };
 type RecordChange = { deletedId?: string };
@@ -39,6 +48,7 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
   const [items, setItems] = useState<PersonalRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
+  const [authRequired, setAuthRequired] = useState(false);
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const sourceReview = usePendingSources(refresh);
@@ -53,6 +63,7 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
   const lastCreate = useRef<{ key: string; input: string } | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const detailRequest = useRef<AbortController | null>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!source) return;
@@ -74,12 +85,14 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
     void listPersonalRecords(offset, pageSize + 1, controller.signal).then((next) => {
       if (!controller.signal.aborted) {
         setItems(next);
+        setAuthRequired(false);
         setListError("");
         setLoading(false);
       }
     }, (failure) => {
       if (!controller.signal.aborted) {
         setItems([]);
+        setAuthRequired(failure instanceof ApiError && failure.status === 401);
         setListError(message(failure));
         setLoading(false);
       }
@@ -260,6 +273,24 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
         </div>
         <button type="button" className="secondary" onClick={startNew} disabled={busy}>新建记录</button>
       </header>
+      {authRequired ? (
+        <EmptyState
+          icon={LockKeyhole}
+          title="连接个人工作区后开始记录"
+          description="记录保存在你的个人工作区里。连接后可以写下经历、导入对话存档，并把它们整理成可回查的证据。"
+          steps={["用访问令牌或注册密钥连接工作区", "写下第一条个人记录", "在个人认知或时间线里继续整理"]}
+          action={
+            <Button asChild>
+              <Link href="/workspace">连接个人工作区</Link>
+            </Button>
+          }
+          secondaryAction={
+            <Button asChild variant="secondary">
+              <Link href="/demo">先看 5 分钟示例</Link>
+            </Button>
+          }
+        />
+      ) : (
       <div className={styles.columns}>
         <section className={styles.panel} aria-label="记录列表">
           <div className={styles.actions}>
@@ -270,7 +301,24 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
             }}>刷新</button>
           </div>
           {loading ? <p>正在读取…</p> : listError ? <p role="alert">{listError}</p> : <>
-            {items.length === 0 && <p>{offset === 0 ? "还没有个人记录。" : "这一页没有记录。"}</p>}
+            {items.length === 0 && (offset === 0 ? (
+              <EmptyState
+                compact
+                icon={Feather}
+                title="还没有个人记录"
+                description="先写下今天发生的一件事。哪怕只有一句话，之后也能成为核对认知、安排行动的来源。"
+                steps={[
+                  "记下发生了什么，不用先整理措辞",
+                  "日期可以留空，之后在时间线里补",
+                  "保存后可在个人认知与复盘里引用",
+                ]}
+                action={
+                  <button type="button" onClick={() => bodyRef.current?.focus()}>
+                    写下第一条记录
+                  </button>
+                }
+              />
+            ) : <p>这一页没有记录。</p>)}
             <ul className={styles.list}>
               {items.slice(0, pageSize).map((item) => <li key={item.id}>
                 <button type="button" className="secondary" onClick={() => { void open(item); }}
@@ -291,8 +339,23 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
         <section className={styles.panel} aria-label="记录编辑">
           <h2>{opened ? "编辑记录" : "新建记录"}</h2>
           {!loading && !listError && <form className={styles.form} onSubmit={save}>
-            <label>记录正文<textarea autoComplete="off" rows={9} value={draft.body} maxLength={65536}
+            <label>记录正文<textarea ref={bodyRef} autoComplete="off" rows={9} value={draft.body} maxLength={65536}
+              placeholder="例如：今天把访谈整理成了三条结论，其中两条可以直接放进下个迭代。"
               onChange={(event) => setDraft({ ...draft, body: event.target.value })} required disabled={busy} /></label>
+            {!opened && (
+              <div className={styles.prompts} aria-label="记录提示">
+                <span>不知道写什么？点一句填入：</span>
+                {starters.map((starter) => (
+                  <button key={starter} type="button" className="secondary"
+                    onClick={() => {
+                      setDraft((current) => ({ ...current, body: current.body.trim() ? `${current.body}\n${starter}` : starter }));
+                      bodyRef.current?.focus();
+                    }}>
+                    {starter}
+                  </button>
+                ))}
+              </div>
+            )}
             <label>发生日期<input type="date" value={draft.date}
               onChange={(event) => setDraft({ ...draft, date: event.target.value })} disabled={busy} /></label>
             {!!opened && <label><input type="checkbox" checked={draft.correction} disabled={busy}
@@ -352,6 +415,7 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
           </section>}
         </section>
       </div>
+      )}
     </div>
   </main>;
 }
