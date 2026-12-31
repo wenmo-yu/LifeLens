@@ -50,7 +50,7 @@ def _active_token(audience: str, now: datetime):
 def bearer_value(authorization: str | None) -> str:
     scheme, _, raw = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not raw.strip():
-        raise HTTPException(status_code=401, detail="A Bearer token is required")
+        raise HTTPException(status_code=401, detail="请先登录工作区后再访问")
     return raw.strip()
 
 

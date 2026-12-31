@@ -115,7 +115,7 @@ function Review() {
     <div className={styles.actions}><Link href="/conversations">会话与来源</Link>
       <Link href="/insights/analysis">后台任务</Link><Link href="/profile">个人档案</Link></div>
     <label>审核状态<select value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
-      <option value="needs_review">待审核</option><option value="needs_revalidation">待重新核对</option>
+      <option value="needs_review">待确认</option><option value="needs_revalidation">待重新核对</option>
       <option value="confirmed">已确认</option><option value="rejected">已拒绝</option>
       <option value="withdrawn">已撤回</option>
     </select></label>
@@ -304,7 +304,7 @@ function M2SynthesisPanel() {
         return;
       }
       void createSynthesis(topicId, "local").then((result) => {
-        setNotice(result.status === "created" ? "已生成待审核观察。" : "该观察已存在，复用原候选。");
+        setNotice(result.status === "created" ? "已生成待确认观察。" : "该观察已存在，复用原候选。");
         refresh();
       }, (failure) => setError(describe(failure)));
     }}>
@@ -321,7 +321,7 @@ function M2SynthesisPanel() {
         <option value="local">本地证据分组</option>
         <option value="L3" disabled={!l3?.available}>L3 语义综合</option>
       </select></label>
-      <button type="submit" disabled={!topicId}>生成待审核观察</button>
+      <button type="submit" disabled={!topicId}>生成待确认观察</button>
     </form>
     {planSession && <div className={styles.extra} aria-label="L3 授权确认">
       <p>

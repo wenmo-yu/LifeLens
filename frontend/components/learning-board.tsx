@@ -105,7 +105,7 @@ export function LearningBoard({ steps, items, busy, onProgress, onActivate }: {
                 <li key={resource.course_id}><a href={resource.url} target="_blank" rel="noreferrer">{resource.title}</a>（{resource.estimated_hours}h）</li>
               ))}</ul>}
               <small className="insight-note">验收：{step.verification || step.goal}</small>
-              <small>产物：{step.deliverables.join("、") || "待定义"}</small>
+              <small>交付物：{step.deliverables.join("、") || "待定义"}</small>
               {items === null ? <small>正在读取已保存的学习进度。</small> : <ProgressEditor
                 key={value?.revision ?? 0} value={value} busy={busy}
                 onSave={(changes, revision) => onProgress(step, changes, revision)} />}

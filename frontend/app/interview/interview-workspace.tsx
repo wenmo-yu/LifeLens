@@ -270,7 +270,7 @@ function InterviewBody() {
               {question.status === "superseded" && <small>该问题绑定的来源已变化，已失效；请刷新待核对问题。</small>}
               {question.skipped && question.status !== "superseded" && <small>已跳过{selected.status === "active" ? "，仍可补答。" : "。"}</small>}
               {question.status === "answered" && question.answer_revision && <small>
-                回答版本 {question.answer_revision}{question.finding_id ? " · 已形成待审核候选" : ""}
+                回答版本 {question.answer_revision}{question.finding_id ? " · 已形成待确认候选" : ""}
               </small>}
               {question.status !== "superseded" && selected.status === "active" && <div className={styles.actions}>
                 <button type="submit" disabled={busy}>{question.skipped ? "保存补答" : "保存本题"}</button>

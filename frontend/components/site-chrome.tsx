@@ -32,7 +32,7 @@ export function SiteFooter() {
               <li><Link className="transition-colors hover:text-primary" href="/home">我的主页</Link></li>
               <li><Link className="transition-colors hover:text-primary" href="/agent">个人助手</Link></li>
               <li><Link className="transition-colors hover:text-primary" href="/records">个人记录</Link></li>
-              <li><Link className="transition-colors hover:text-primary" href="/review">复盘与产物</Link></li>
+              <li><Link className="transition-colors hover:text-primary" href="/review">复盘与导出</Link></li>
             </ul>
           </div>
           <div>

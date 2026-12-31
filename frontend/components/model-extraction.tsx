@@ -14,12 +14,12 @@ const labels: Record<string, string> = {
 const destinations: Record<string, [string, string]> = {
   event: ["/records", "个人记录"],
   goal: ["/planning", "目标"],
-  capacity: ["/week", "每周容量"],
+  capacity: ["/week", "本周可用时间"],
   career: ["/workspace#dossier", "职业档案"],
   decision: ["/planning", "决策"],
 };
 
-const claimPurposes = { self: "个人助手", planning: "AI 规划", export: "选择性上下文包" } as const;
+const claimPurposes = { self: "个人助手", planning: "计划", export: "导出" } as const;
 
 function savedLink(kind: string, id: string): [string, string] {
   if (kind === "claim") return [`/profile?claim=${id}#claim-${id}`, "个人档案"];
@@ -27,7 +27,7 @@ function savedLink(kind: string, id: string): [string, string] {
   if (kind === "goal") return [`/planning#goal-${id}`, "目标"];
   if (kind === "decision") return [`/planning#decision-${id}`, "决策"];
   if (kind === "career") return [`/workspace#dossier-entry-${id}`, "职业档案"];
-  return ["/week", "每周容量"];
+  return ["/week", "本周可用时间"];
 }
 
 function readApproval(values: FormData, index: number, kind: string): ExtractionApproval {
@@ -77,7 +77,7 @@ function CandidateFields({ index, kind }: { index: number; kind: string }) {
   </>;
   if (kind === "capacity") return <>
     <label>生效周（周一）<input type="date" name={`week-${index}`} /></label>
-    <label>本周容量（分钟）<input type="number" min={0} max={10080} name={`minutes-${index}`} /></label>
+    <label>本周可用时间（分钟）<input type="number" min={0} max={10080} name={`minutes-${index}`} /></label>
     <label>该周目标（留空保留已有目标）<input maxLength={500} name={`week-goal-${index}`} /></label>
     <label>新建周时的时区<input name={`zone-${index}`}
       defaultValue={Intl.DateTimeFormat().resolvedOptions().timeZone} /></label>

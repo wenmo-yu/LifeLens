@@ -17,7 +17,6 @@ import {
   Sparkles,
   Target,
   User,
-  Zap,
 } from "lucide-react";
 
 export type NavLink = {
@@ -40,9 +39,8 @@ export const navGroups: NavGroup[] = [
       { href: "/agent", label: "个人助手", icon: Sparkles, keywords: "agent ai chat 助手 对话" },
       { href: "/week", label: "每周计划", icon: CalendarCheck, keywords: "week plan 周计划 行动" },
       { href: "/planning", label: "目标与计划", icon: Target, keywords: "goal planning 目标" },
-      { href: "/review", label: "复盘与产物", icon: RotateCcw, keywords: "review report 复盘" },
-      { href: "/inbox", label: "待审核", icon: Inbox, keywords: "inbox review 审核" },
-      { href: "/capture", label: "快速采集", icon: Zap, keywords: "capture quick 记录" },
+      { href: "/review", label: "复盘与导出", icon: RotateCcw, keywords: "review report 复盘 导出" },
+      { href: "/inbox", label: "待确认", icon: Inbox, keywords: "inbox review 审核 待确认" },
     ],
   },
   {

@@ -340,6 +340,8 @@ async def _snapshot(
         "decision_count": len(decisions),
         "decided_count": sum(1 for item in decisions if item.selected_option),
         "plan_count": len(in_period),
+        "week_plan_count": sum(1 for week in week_views if week.capacity_minutes is not None),
+        "week_plan_action_count": sum(len(week.actions) for week in week_views),
         "status_basis": "目标按截止时已知版本；决策为当前状态；投入按发生日统计",
         "activated_plan_count": len(activated_plans),
         "scheduled_plan_count": len({plan.logical_key for plan in activated_plans}),
@@ -352,8 +354,8 @@ async def _snapshot(
         "known_actual_minutes": known_minutes,
         "unknown_actual_entries": unknown_entries,
         "count_basis": (
-            "排定行动取相交周的普通周计划与曾激活计划，按行动身份去重。"
-            "有投入的行动与完成数按周期内日志计算，未知分钟单列。"
+            "排定行动按相交周的每周行动与已启用计划去重统计；"
+            "实际投入与完成数按周期内记录计算，时长未知的单列。"
         ),
         "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
         "capacity_basis": "相交周窗口的整周容量之和",
@@ -848,8 +850,10 @@ async def _generate_content(
         lines.extend(
             [
                 f"周期：{snapshot.get('period_start')} 至 {snapshot.get('period_end')}",
-                f"计划版本 {summary.get('plan_count', 0)} 份（含草稿与历史版本）· "
-                f"正式排定行动 {summary.get('scheduled_action_count', 0)} 项 · "
+                f"多目标计划 {summary.get('plan_count', 0)} 份（含草稿与历史版本）· "
+                f"每周计划 {summary.get('week_plan_count', 0)} 份"
+                f"（{summary.get('week_plan_action_count', 0)} 项行动）· "
+                f"排定行动合计 {summary.get('scheduled_action_count', 0)} 项 · "
                 f"{recorded} · "
                 f"已完成 {summary.get('completed_action_count', 0)} 项",
                 f"已知实际投入 {summary.get('known_actual_minutes', 0)} 分钟 · "

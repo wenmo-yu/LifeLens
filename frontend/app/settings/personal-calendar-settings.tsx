@@ -5,6 +5,13 @@ import { usePersonalCalendar } from "@/lib/personal-calendar";
 import { useState, type FormEvent } from "react";
 
 const weekdays = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
+const timeZoneLabels: Record<string, string> = {
+  "Asia/Shanghai": "北京时间（UTC+8）",
+  "Asia/Hong_Kong": "香港时间（UTC+8）",
+  "Asia/Taipei": "台北时间（UTC+8）",
+  "Asia/Tokyo": "东京时间（UTC+9）",
+  "UTC": "协调世界时（UTC）",
+};
 
 export function PersonalCalendarSettings() {
   const result = usePersonalCalendar();
@@ -43,7 +50,7 @@ function CalendarForm({ initial }: { initial: PersonalCalendar }) {
   }
 
   return <>
-    <p>当前每周从{weekdays[calendar.first_weekday]}开始，时区为 {calendar.time_zone}。</p>
+    <p>当前每周从{weekdays[calendar.first_weekday]}开始，时区为 {timeZoneLabels[calendar.time_zone] ?? calendar.time_zone}。</p>
     {calendar.pending_from && <p>下次变更自 {calendar.pending_from} 起陆续生效。</p>}
     <p>已开始或已有计划的周期保留原日期。改动周起始日时，可能先经过一个较短的过渡周期。</p>
     <form onSubmit={(event) => { void save(event); }}>

@@ -40,7 +40,7 @@ const subjectTitles: Record<string, string> = {
 const categoryTitles: Record<string, string> = {
   self_report: "个人经历与自述", preferences: "兴趣与偏好", reflection: "反思", custom: "自述与提取陈述",
 };
-const useTitles = { self: "个人助手", planning: "AI 规划", export: "选择性上下文包" };
+const useTitles = { self: "个人助手", planning: "计划", export: "导出" };
 const kindTitles: Record<string, string> = {
   fact: "事实", self_report: "自述", preference: "偏好", reflection: "反思", hypothesis: "假设", intention: "意向",
 };
@@ -146,7 +146,7 @@ function ManualAnalysis() {
           }, (cause: unknown) => {
             setSaveError(cause instanceof Error ? cause.message : "保存失败，请重试。");
           });
-        }}>保存为产物草稿</button>
+        }}>保存为报告草稿</button>
         <p className={styles.muted}>保存只生成草稿；洞察不会自动写入个人陈述。</p>
       </>} />
   </section>;
@@ -285,14 +285,14 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
         <nav className={styles.actions} aria-label="相关个人档案">
           <a href="#profile-statements">自述、偏好与反思</a>
           <Link href="/workspace#dossier">教育、项目与职业履历 ↗</Link>
-          <Link href="/week">时间约束与周容量 ↗</Link>
+          <Link href="/week">本周可用时间与计划 ↗</Link>
           <Link href="/planning">目标与决策 ↗</Link>
           <Link href="/timeline">事件时间线 ↗</Link>
         </nav>
 
         <div className={styles.grid}>
           <section className={styles.card}>
-            <h2>添加陈述候选</h2>
+            <h2>添加一条陈述</h2>
             <form className={styles.form} onSubmit={propose}>
               <label>
                 内容类别
@@ -310,9 +310,9 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
               </label>
               <label>
                 <input type="checkbox" checked={sensitive} onChange={(event) => setSensitive(event.target.checked)} />
-                标记为敏感内容（默认不进入规划上下文）
+                标记为敏感内容（默认只给个人助手使用）
               </label>
-              <button className={styles.button} type="submit" disabled={busy}>保存候选</button>
+              <button className={styles.button} type="submit" disabled={busy}>保存陈述</button>
             </form>
           </section>
 
@@ -320,10 +320,10 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
             <h2>个人说明书</h2>
             <p className={styles.muted}>{spec ? specHighlights(spec) : "正在读取…"}</p>
             <p className={styles.muted}>
-              已确认内容只使用已审核陈述；起始日期未知的当前自述单独列出，不进入精确历史查询。
+              摘要只使用你确认过的陈述；生效日期未知的当前自述会单独说明，不进入精确历史查询。
             </p>
             <label className={styles.form}>
-              受控上下文用途
+              摘要用途
               <select className={styles.select} value={purpose} onChange={(event) => {
                 setContext(null);
                 setPaging(false);
@@ -335,23 +335,29 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
               </select>
             </label>
             {context && <>
-              <p className={styles.muted}>本页 {context.claims.length} 条 · 排除 {context.excluded_count} 条</p>
-              <ul>{context.claims.map((item) => <li key={item.id}>
-                <Link href={`/profile?claim=${item.id}#claim-${item.id}`}>{item.excerpt}</Link>
-              </li>)}</ul>
+              <p className={styles.muted}>
+                给「{useTitles[purpose as keyof typeof useTitles]}」的摘要预览，已按用途与隐私规则筛选（排除 {context.excluded_count} 条）；完整记录见下方「我的陈述」。
+              </p>
+              <details>
+                <summary>查看摘要中的 {context.claims.length} 条内容</summary>
+                <ul>{context.claims.map((item) => <li key={item.id}>
+                  <Link href={`/profile?claim=${item.id}#claim-${item.id}`}>{item.excerpt}</Link>
+                </li>)}</ul>
+              </details>
             </>}
             <div className={styles.actions}>
               <button type="button" className={styles.button} disabled={paging}
-                onClick={() => void pageContext()}>重新读取第一页</button>
+                onClick={() => void pageContext()}>刷新摘要预览</button>
               {context?.cursor && <button type="button" className={styles.button} disabled={paging}
-                onClick={() => void pageContext(context.cursor!)}>下一页上下文</button>}
+                onClick={() => void pageContext(context.cursor!)}>下一页摘要</button>}
             </div>
             <ManualAnalysis />
           </section>
         </div>
 
         <section className={styles.card} id="profile-statements">
-          <h2>时序陈述与待审候选</h2>
+          <h2>我的陈述</h2>
+          <p className={styles.muted}>确认后的陈述会进入档案与摘要；候选需要你逐条确认或撤回。</p>
           <label>筛选档案类别
             <select className={styles.select} value={category}
               onChange={(event) => setCategory(event.target.value)}>
@@ -386,12 +392,12 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
                   <div className={styles.meta}>
                     <span>{claimStatus(claim)}</span>
                     {kindTitles[claim.kind] && <span>{kindTitles[claim.kind]}</span>}
-                    <span>生效 {claim.valid_from ?? "起始未知"}</span>
+                    <span>生效 {claim.valid_from ?? "生效日期未知"}</span>
                     <span>{claim.privacy_scope === "sensitive" ? "敏感" : "一般"}</span>
                   </div>
                   <details key={claim.entity_revision ?? claim.revision}>
                     <summary>版本与来源</summary>
-                    {claim.allowed_purposes && <p>允许用途 · {claim.allowed_purposes.length
+                    {claim.allowed_purposes && <p>可用于 · {claim.allowed_purposes.length
                       ? claim.allowed_purposes.map((use) => useTitles[use]).join("、") : "仅在档案查看"}</p>}
                     <p>当前版本 {claim.revision} · 记录于 {timestamp.format(new Date(claim.known_from))}</p>
                     {claim.valid_to && <p>有效至 {claim.valid_to}</p>}
@@ -438,13 +444,13 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
                     </>}
                     <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy}
                       onClick={() => {
-                        if (window.confirm("撤回该陈述及其所有有效区间和关联产物？")) {
+                        if (window.confirm("撤回这条陈述及其历史版本和关联导出？")) {
                           void run(() => deleteProfileClaim(
                             claim.id, claim.entity_revision ?? claim.revision,
                           ), "陈述已撤回。");
                         }
                       }}>
-                      撤回整条陈述
+                      撤回这条陈述
                     </button>
                   </div>
                 </div>

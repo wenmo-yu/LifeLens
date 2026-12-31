@@ -31,13 +31,13 @@ const highlights = [
     icon: Compass,
     title: "按真实容量安排",
     body: "先设周容量与目标，再排本周行动。超额会被拦下，实际投入只来自你亲手记录的事件。",
-    note: "计划与账本分开",
+    note: "计划与投入分开",
   },
   {
     step: "04",
     icon: Layers,
-    title: "复盘并带走产物",
-    body: "周期复盘汇总认知变化、用户反馈与账本事实，生成可编辑、可导出的 Markdown 与 JSON。",
+    title: "复盘并导出报告",
+    body: "周期复盘汇总认知变化、用户反馈与真实投入，生成可编辑、可导出的 Markdown 与 JSON。",
     note: "每一步都能回到原始记录",
   },
 ];
@@ -129,7 +129,7 @@ export default function DemoPage() {
               </h2>
             </div>
             <p className="max-w-[360px] text-[13px] leading-[1.75] text-muted-foreground">
-              不把待办伪装成已发生，不把推断伪装成事实，也不把模型输出直接写进账本。
+              不把待办伪装成已发生，不把推断伪装成事实，也不把模型输出直接写进记录。
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

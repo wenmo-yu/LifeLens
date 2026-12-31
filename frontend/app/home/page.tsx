@@ -92,7 +92,7 @@ function HomeSession() {
     {
       icon: CalendarCheck,
       title: "按真实可用时间安排下一步",
-      body: "先定本周容量，再排行动。计划分钟与实际投入分开记账，超额会被拦下。",
+      body: "先定本周可用时间，再排行动。计划分钟与实际投入分开记录，超额会被拦下。",
     },
   ];
 
@@ -101,7 +101,7 @@ function HomeSession() {
       <PageHeader
         eyebrow="Today"
         title="我的主页"
-        description="连接个人工作区后，这里会汇总今天到期的行动、本周时间预算与待处理事项。"
+        description="连接个人工作区后，这里会汇总今天到期的行动、本周可用时间与待确认事项。"
       />
       {state === "loading" ? (
         <div className="mt-8 grid gap-4 md:grid-cols-3">
@@ -237,7 +237,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
           claims: claims.status === "fulfilled" ? claims.value : [],
           records: records.status === "fulfilled" ? records.value : [],
         });
-        const labels = ["周预算", "多目标行动", "普通周行动", "发展目标", "待核对资料", "个人记录"];
+        const labels = ["本周可用时间", "多目标行动", "每周行动", "发展目标", "待确认资料", "个人记录"];
         setFailed([ledger, plans, current, goals, claims, records].flatMap(
           (result, index) => result.status === "rejected" ? [labels[index]] : [],
         ));
@@ -298,7 +298,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
         blocked: action.depends_on.some((id) => !plan.actions.find((item) => item.id === id)?.completed),
       }))),
     ...(data.week?.actions ?? []).filter((action) => !action.completed).map((action) => ({
-      ...action, due_date: null, goal: data.week?.goal ?? "", expected_outcome: "",
+      ...action, due_date: null, goal: "", expected_outcome: "",
       href: weekHref + "&action=" + action.id + "#week-progress", blocked: false,
     })),
   ] : [];
@@ -310,8 +310,8 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
   const hasRecords = (data?.records.length ?? 0) > 0;
   const capacitySet = data?.week?.capacity_minutes !== null && data?.week?.capacity_minutes !== undefined;
   const setupSteps = [
-    { done: hasRecords, title: "写下第一条记录", body: "记下今天发生的一件事，日期可以留空。", href: "/capture", cta: "快速记录" },
-    { done: capacitySet, title: "设定本周容量", body: "定下这周真正可用的分钟数与一句目标。", href: weekHref, cta: "设置容量" },
+    { done: hasRecords, title: "写一条记录", body: "记下今天发生的一件事，日期可以留空。", href: "/records?new=1", cta: "写一条记录" },
+    { done: capacitySet, title: "设定本周可用时间", body: "定下这周真正能投入的分钟数与一句目标。", href: weekHref, cta: "设置可用时间" },
     { done: goals.length > 0, title: "安排一个下一步", body: "把目标拆成一条可执行的本周行动。", href: planHref, cta: "打开计划" },
   ];
   const setupDone = setupSteps.filter((step) => step.done).length;
@@ -326,30 +326,23 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
   const timeLabel = !data
     ? "读取中"
     : !data.ledger
-      ? "周预算暂不可用"
+      ? "本周可用时间暂不可用"
       : data.ledger.available_minutes === null
-        ? "尚未设置周容量"
-        : "分钟可安排";
+        ? "尚未设置可用时间"
+        : "分钟还可安排";
 
   return (
     <PageContainer>
       <PageHeader
-        eyebrow={`${calendar.today} · ${calendar.window.time_zone}`}
+        eyebrow={`今天 · ${calendar.today}`}
         title="我的主页"
-        description="今天到期与逾期、本周其他行动，以及你还能安排的时间。"
+        description="写记录、安排本周，并查看还能投入多少时间。"
         actions={
-          <>
-            <Button asChild variant="secondary" size="sm" className="h-9">
-              <Link href="/agent">
-                <Sparkles className="size-3.5 text-primary" /> 问个人助手
-              </Link>
-            </Button>
-            <Button asChild variant="secondary" size="sm" className="h-9">
-              <Link href={weekHref}>
-                <CalendarCheck className="size-3.5" /> 安排本周
-              </Link>
-            </Button>
-          </>
+          <Button asChild variant="secondary" size="sm" className="h-9">
+            <Link href={weekHref}>
+              <CalendarCheck className="size-3.5" /> 安排本周
+            </Link>
+          </Button>
         }
       />
 
@@ -386,7 +379,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
               <Sparkles className="size-4 text-[#c9f27a]" /> 当前包含示例数据
             </p>
             <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted-foreground">
-              示例工作区生成了 3 条记录、2 条已确认陈述、1 个目标、本周计划与 1 份复盘。清空时会移除这些示例内容；你之后写入的真实记录会保留。
+              示例工作区生成了 3 条记录、2 条已确认陈述、1 个目标、本周计划与 1 份复盘。清空时会移除这些示例记录、陈述、目标、示例行动与复盘；你之后写入的真实记录和行动会保留。
             </p>
           </div>
           {confirmClear ? (
@@ -427,42 +420,39 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
       {showSetup && (
         <section
           aria-label="新用户引导"
-          className="mt-6 rounded-2xl border border-[#ff6a3d]/25 bg-[#ff6a3d]/[0.05] p-5 sm:p-6"
+          className="mt-5 rounded-2xl border border-[#ff6a3d]/25 bg-[#ff6a3d]/[0.05] px-4 py-3.5 sm:px-5"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="font-mono text-[10.5px] font-semibold tracking-[0.16em] text-primary uppercase">
-                Start here · 约 2 分钟
-              </p>
-              <h2 className="mt-1.5 text-[18px] font-bold tracking-[-0.02em] text-ink">
-                三步完成第一次完整记录
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <span className="rounded-full border border-[#ff6a3d]/30 bg-[#ff6a3d]/10 px-2.5 py-1 font-mono text-[11px] font-semibold text-[#ff835f]">
+                {setupDone} / {setupSteps.length}
+              </span>
+              <h2 className="text-[15px] font-bold tracking-[-0.02em] text-ink">
+                三步完成第一次记录
               </h2>
-              <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-                不用一次做完。先留下一条经历，再决定这周能投入多少。
+              <p className="hidden text-[12px] text-muted-foreground sm:inline">
+                不用一次做完，先留下一段经历。
               </p>
             </div>
-            <span className="rounded-full border border-[#ff6a3d]/30 bg-[#ff6a3d]/10 px-3 py-1 font-mono text-[11px] font-semibold text-[#ff835f]">
-              {setupDone} / {setupSteps.length}
-            </span>
-          </div>
-          {sample?.eligible && (
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/70 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-[13px] font-semibold text-ink">想直接看完整效果？</p>
-                <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                  一键载入示例工作区（约 10 秒），自动生成记录、陈述、目标、本周计划与复盘，可随时清空。
-                </p>
-              </div>
-              <Button type="button" size="sm" onClick={() => void loadSample()} disabled={sampleBusy}>
-                <Sparkles className="size-3.5" /> {sampleBusy ? "正在载入…" : "一键载入示例工作区"}
+            {sample?.eligible && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8"
+                onClick={() => void loadSample()}
+                disabled={sampleBusy}
+              >
+                <Sparkles className="size-3.5" />
+                {sampleBusy ? "正在载入…" : "一键载入示例工作区"}
               </Button>
-            </div>
-          )}
-          <ol className="mt-5 grid gap-3 md:grid-cols-3">
+            )}
+          </div>
+          <ol className="mt-3 grid gap-2 sm:grid-cols-3">
             {setupSteps.map((step, index) => (
               <li
                 key={step.title}
-                className={`rounded-xl border px-4 py-3.5 ${
+                className={`rounded-xl border px-3 py-2 ${
                   step.done
                     ? "border-[#c9f27a]/25 bg-[#c9f27a]/[0.06]"
                     : "border-border bg-card/70"
@@ -470,31 +460,44 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`grid size-5 place-items-center rounded-md font-mono text-[10px] font-bold ${
+                    className={`grid size-5 shrink-0 place-items-center rounded-md font-mono text-[10px] font-bold ${
                       step.done ? "bg-[#c9f27a]/20 text-[#c9f27a]" : "bg-primary/15 text-primary"
                     }`}
                   >
                     {step.done ? <Check className="size-3" strokeWidth={2.8} /> : index + 1}
                   </span>
-                  <p className="text-[13.5px] font-semibold text-ink">{step.title}</p>
+                  {step.done ? (
+                    <p className="truncate text-[12.5px] font-semibold text-ink">{step.title}</p>
+                  ) : (
+                    <Link
+                      href={step.href}
+                      className="inline-flex min-w-0 items-center gap-1 text-[12.5px] font-semibold text-ink hover:text-primary"
+                    >
+                      <span className="truncate">{step.title}</span>
+                      <ArrowRight className="size-3 shrink-0 text-primary" />
+                    </Link>
+                  )}
                 </div>
-                <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground">{step.body}</p>
                 {!step.done && (
-                  <Link
-                    href={step.href}
-                    className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-semibold text-primary hover:underline hover:underline-offset-2"
-                  >
-                    {step.cta} <ArrowRight className="size-3" />
-                  </Link>
+                  <p className="mt-1 pl-7 text-[11.5px] leading-relaxed text-muted-foreground">
+                    {step.body}
+                  </p>
                 )}
               </li>
             ))}
           </ol>
+          {sample?.eligible && (
+            <p className="mt-2.5 text-[11.5px] leading-relaxed text-muted-foreground">
+              想直接看完整效果？也可以一键载入示例：3 条记录、1 个目标、本周计划与复盘，可随时清空。
+            </p>
+          )}
         </section>
       )}
 
-      <div className="mt-7 grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+      <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
         <div className="grid min-w-0 content-start gap-5">
+          <QuickRecord today={calendar.today} onSaved={() => setRefresh((value) => value + 1)} />
+
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-4">
               <div className="flex items-start gap-3">
@@ -542,21 +545,27 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                   <Carryover previousDay={shiftCalendarDay(week, -1)} planHref={planHref} />
                 </div>
               ) : (
-                <div className="grid gap-6">
-                  <div>
-                    <div className="flex items-center justify-between gap-3">
-                      <h3 className="text-[13px] font-bold tracking-[-0.01em] text-ink">今天到期与逾期</h3>
-                      <span className="font-mono text-[10px] tracking-[0.08em] text-faint uppercase">{due.length} items</span>
+                <div className="grid gap-5">
+                  {due.length > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <h3 className="text-[13px] font-bold tracking-[-0.01em] text-ink">今天到期与逾期</h3>
+                        <span className="text-[11px] font-medium text-faint">{due.length} 项</span>
+                      </div>
+                      <ActionList items={due} empty="" />
                     </div>
-                    <ActionList items={due} empty="今天没有到期或逾期的行动。" />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between gap-3">
-                      <h3 className="text-[13px] font-bold tracking-[-0.01em] text-ink">本周其他行动</h3>
-                      <span className="font-mono text-[10px] tracking-[0.08em] text-faint uppercase">{later.length} items</span>
+                  )}
+                  {later.length > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <h3 className="text-[13px] font-bold tracking-[-0.01em] text-ink">
+                          {due.length > 0 ? "本周其他行动" : "本周待执行行动"}
+                        </h3>
+                        <span className="text-[11px] font-medium text-faint">{later.length} 项</span>
+                      </div>
+                      <ActionList items={later} empty="" />
                     </div>
-                    <ActionList items={later} empty="本周没有其他待执行行动。" />
-                  </div>
+                  )}
                   <Carryover previousDay={shiftCalendarDay(week, -1)} planHref={planHref} />
                 </div>
               )}
@@ -588,7 +597,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                     还没有记录。写下今天发生的一件事，它会出现在这里，并可被认知、计划与复盘引用。
                   </p>
                   <Button asChild size="sm" variant="secondary">
-                    <Link href="/capture">去写一条</Link>
+                    <Link href="/records?new=1">写一条记录</Link>
                   </Button>
                 </div>
               ) : (
@@ -613,8 +622,6 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
         </div>
 
         <aside className="grid min-w-0 content-start gap-5">
-          <QuickRecord today={calendar.today} onSaved={() => setRefresh((value) => value + 1)} />
-
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
               <div className="flex items-center gap-2.5">
@@ -626,7 +633,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                 </CardTitle>
               </div>
               <Link href="/inbox" className="inline-flex items-center gap-1 text-[12px] font-semibold text-primary hover:underline">
-                打开待审核列表 <ArrowRight className="size-3" />
+                打开待确认列表 <ArrowRight className="size-3" />
               </Link>
             </CardHeader>
             <CardContent className="pt-0">
@@ -651,11 +658,11 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                     <Clock3 className="size-4" strokeWidth={1.9} />
                   </span>
                   <CardTitle>
-                    <h2 className="text-[15px] font-bold">本周剩余时间</h2>
+                    <h2 className="text-[15px] font-bold">本周还可安排</h2>
                   </CardTitle>
                 </div>
                 <Link href={weekHref} className="text-[12px] font-semibold text-primary hover:underline">
-                  查看周预算
+                  调整可用时间
                 </Link>
               </CardHeader>
               <CardContent className="pt-0">
@@ -665,12 +672,12 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                 </p>
                 {data.ledger?.needs_replan && (
                   <InlineAlert tone="warn" role="status" className="mt-3">
-                    投入和预留超过周容量，请调整本周计划。
+                    实际投入与计划预留超过本周可用时间，请调整行动计划。
                   </InlineAlert>
                 )}
                 {data.week?.day_minutes?.[calendar.today] !== undefined && (
                   <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-ink-2">
-                    <Timer className="size-3.5 text-muted-foreground" /> 今天预算 {data.week.day_minutes[calendar.today]} 分钟
+                    <Timer className="size-3.5 text-muted-foreground" /> 今天计划 {data.week.day_minutes[calendar.today]} 分钟
                   </p>
                 )}
                 {claims > 0 && (
@@ -804,9 +811,12 @@ function ActionList({ items, empty }: { items: {
             <div className="min-w-0">
               <strong className="block text-[13.5px] font-semibold tracking-[-0.01em] text-ink">{item.title}</strong>
               <small className="mt-1 block text-[12px] text-muted-foreground">
-                {item.due_date ? `截止 ${item.due_date}` : "未指定日期"} · {item.planned_minutes} 分钟
-                {item.goal && ` · ${item.goal}`}
-                {item.blocked && " · 等待前置行动"}
+                {[
+                  item.due_date ? `截止 ${item.due_date}` : "",
+                  `${item.planned_minutes} 分钟`,
+                  item.goal,
+                  item.blocked ? "等待前置行动" : "",
+                ].filter(Boolean).join(" · ")}
               </small>
               {item.expected_outcome && (
                 <span className="mt-1.5 block text-[12px] leading-relaxed text-ink-2">{item.expected_outcome}</span>
@@ -857,9 +867,9 @@ function QuickRecord({ today, onSaved }: { today: string; onSaved?: () => void }
         </span>
         <div>
           <CardTitle>
-            <h2 className="text-[15px] font-bold">记录今天</h2>
+            <h2 className="text-[16px] font-bold">写一条记录</h2>
           </CardTitle>
-          <CardDescription className="text-[12px]">写下发生了什么，稍后再整理</CardDescription>
+          <CardDescription className="text-[12px]">记下今天发生的一件事，日期自动记为今天。</CardDescription>
         </div>
       </CardHeader>
       <CardContent className="pt-0">
@@ -877,7 +887,7 @@ function QuickRecord({ today, onSaved }: { today: string; onSaved?: () => void }
               className="min-h-[108px] resize-y"
             />
           </label>
-          <Button disabled={busy || !body.trim()} type="submit" className="w-full">
+          <Button disabled={busy || !body.trim()} type="submit" className="w-full sm:w-auto sm:min-w-[140px]">
             {busy ? "保存中…" : "保存记录"}
           </Button>
         </form>

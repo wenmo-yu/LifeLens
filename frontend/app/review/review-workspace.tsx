@@ -42,9 +42,9 @@ function ReviewEvidence({ review }: { review: PeriodicReview }) {
     { id: string; kind: string; week: string; plan_id?: string; revision: number; date: string }[] | undefined;
   if (!records || !outcomes) return null;
   return <details>
-    <summary>成果依据 · {Number(review.summary.reported_outcome_count ?? 0)} 条结果备注 · {Number(review.summary.record_count ?? 0)} 条记录</summary>
+    <summary>记录与结果依据 · {Number(review.summary.record_count ?? 0)} 条记录 · {Number(review.summary.reported_outcome_count ?? 0)} 条结果备注</summary>
     <p>记录依据使用当前保存的版本回看此周期。每类展示最近至多 12 条；计数包括其余匹配资料。</p>
-    {!records.length && !outcomes.length && <p>本周期没有可回看的成果依据。</p>}
+    {!records.length && !outcomes.length && <p>本周期没有可回看的记录或结果备注。</p>}
     <ul>{outcomes.map((item) => <li key={item.id}>
       <Link href={item.kind === "week" ? `/week?week=${item.week}#week-log-${item.revision}`
         : `/planning?week=${item.week}&plan=${item.plan_id}#plan-${item.plan_id}`}>
@@ -192,7 +192,7 @@ export function ReviewWorkspace() {
   return <main className="site-page">
     <SiteHeader active="review" />
     <div className={styles.workspace}>
-      <header className={styles.title}><h1>复盘与产物</h1></header>
+      <header className={styles.title}><h1>复盘与导出</h1></header>
       <ReviewBody key={sessionRevision} />
     </div>
   </main>;
@@ -267,7 +267,7 @@ function ReviewBody() {
       });
       form.reset();
       setReviewDate(null);
-    }, "周期复盘已生成，数字来自权威记录。");
+    }, "复盘已生成。");
   }
 
   async function submitMigration(event: FormEvent<HTMLFormElement>) {
@@ -313,16 +313,16 @@ function ReviewBody() {
         description="复盘会汇总这周的认知变化、计划与真实投入。先积累几条记录和一次实际投入，再回来生成复盘。"
         steps={[
           "在个人记录写下这周发生的几件事",
-          "在每周计划设定容量、安排行动，并记录一次真实投入",
-          "回到这里填写观察与调整，生成可导出的周期复盘",
+          "在每周计划设定可用时间、安排行动，并记录一次真实投入",
+          "回到这里填写观察与调整，生成可导出的复盘",
         ]}
-        action={<Link href="/records" className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-[13px] font-semibold text-primary-foreground">去写记录</Link>}
+        action={<Link href="/records?new=1" className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-[13px] font-semibold text-primary-foreground">写一条记录</Link>}
         secondaryAction={<Link href="/week" className="inline-flex h-9 items-center rounded-lg border border-border bg-secondary px-4 text-[13px] font-semibold text-ink-2">打开每周计划</Link>}
       />
     )}
     <div className={styles.columns}>
-      <section className={styles.panel} aria-label="周期复盘">
-        <h2>周期复盘</h2>
+      <section className={styles.panel} aria-label="复盘记录">
+        <h2>复盘记录</h2>
         <form className={styles.form} onSubmit={(event) => { void submitReview(event); }}>
           <label>周期<select name="period" defaultValue="week">
             <option value="week">周</option><option value="month">月</option><option value="year">年</option>
@@ -343,13 +343,17 @@ function ReviewBody() {
           setRefresh((version) => version + 1);
         }} />}
         <ul className={styles.list}>{reviews.map((review) => <li key={review.id} id={`review-${review.id}`}>
-          {review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
+          {({ week: "周", month: "月", year: "年" } as Record<string, string>)[review.period_type] ?? review.period_type} · {review.period_start} 至 {review.period_end} · 版本 {review.revision}
           {review.status === "superseded" && " · 历史版本"}
-          <p>计划版本 {review.summary.plan_count ?? 0} 份 · 排定行动 {review.summary.scheduled_action_count ?? 0} 项
+          <p>每周计划 {review.summary.week_plan_count ?? 0} 份（{review.summary.week_plan_action_count ?? 0} 项行动）
+            {" · "}多目标计划 {review.summary.plan_count ?? 0} 份
+            {" · "}排定行动合计 {review.summary.scheduled_action_count ?? 0} 项
             {" · "}有日志的行动 {review.summary.recorded_action_count ?? "旧版本未单列"}
-            {" · "}已知投入 {review.summary.known_actual_minutes ?? 0} 分钟
-            {" · "}未知投入 {review.summary.unknown_actual_entries ?? 0} 条</p>
-          {typeof review.summary.count_basis === "string" && <p>{review.summary.count_basis}</p>}
+            {" · "}实际投入 {review.summary.known_actual_minutes ?? 0} 分钟
+            {" · "}时长未知 {review.summary.unknown_actual_entries ?? 0} 条</p>
+          {typeof review.summary.count_basis === "string" && (
+            <details><summary>统计口径</summary><p>{review.summary.count_basis}</p></details>
+          )}
           {review.summary.insufficient_data === true && <p>本周期暂无可汇总的记录，资料不足。</p>}
           <ReviewGoalSnapshot review={review} />
           <ReviewEvidence review={review} />
@@ -385,10 +389,10 @@ function ReviewBody() {
         </li>)}</ul>
       </section>
 
-      <section className={styles.panel} aria-label="产物中心">
-        <h2>产物中心</h2>
+      <section className={styles.panel} aria-label="导出与报告">
+        <h2>导出与报告</h2>
         <p>说明书、规划报告和决策备忘录根据已保存资料生成结构化草稿，可编辑后导出。</p>
-        <label className={styles.form}>复盘报告使用的周期
+        <label className={styles.form}>报告使用的复盘范围
           <select value={reportReviewId} onChange={(event) => setReportReviewId(event.target.value)}>
             <option value="">使用近期统计</option>
             {reviews.map((review) => <option key={review.id} value={review.id}>
@@ -427,7 +431,7 @@ function ReviewBody() {
             compact
             icon={FileText}
             tone="lime"
-            title="还没有导出产物"
+            title="还没有导出报告"
             description="生成复盘后，可以把结论整理成个人说明书、规划报告或决策备忘录，编辑后再导出。"
           />
         )}
@@ -509,12 +513,12 @@ function ContextPackForm({ reviews, onSaved }: {
     setMessage("");
     try {
       await generateArtifact({
-        request_key: crypto.randomUUID(), artifact_type: "context_pack", title: "选择性上下文包",
+        request_key: crypto.randomUUID(), artifact_type: "context_pack", title: "选择性导出",
         context_selection: preview.selection, preview_hash: preview.preview_hash,
       });
       setPreview(null);
       setOpened(false);
-      setMessage("上下文包已保存，可在产物列表下载。");
+      setMessage("选择性导出已保存，可在导出列表中下载。");
       onSaved();
     } catch (error) {
       setPreview(null);
@@ -529,7 +533,7 @@ function ContextPackForm({ reviews, onSaved }: {
     {opened ? <>
       <form className={styles.form} onSubmit={(event) => { void renderPreview(event); }}>
         <fieldset className={disclosure.choices} disabled={busy}>
-          <legend>选择要放入上下文包的内容</legend>
+          <legend>选择要放入导出内容</legend>
           <PersonalSourcePicker purpose="export" limits={{ claim: 50, goal: 50, decision: 50 }}
             selected={sources} initialSearch onChange={(items) => { setSources(items); setPreview(null); }} />
           <label>复盘观察
@@ -550,11 +554,11 @@ function ContextPackForm({ reviews, onSaved }: {
         </div>
       </form>
       {preview && <>
-        <label>核对上下文包正文<textarea value={preview.markdown} rows={8} readOnly /></label>
+        <label>核对导出正文<textarea value={preview.markdown} rows={8} readOnly /></label>
         <button type="button" disabled={busy} onClick={() => { void save(); }}>确认并保存</button>
       </>}
     </> : <button type="button" className="secondary" disabled={busy}
-      onClick={open}>选择上下文包内容</button>}
+      onClick={open}>选择要导出的内容</button>}
   </div>;
 }
 
@@ -570,7 +574,7 @@ function SuggestionToDraft({ artifact, goals, week, onRun }: {
   if (!steps.length || !goals.length || !week) return null;
   return <details className={styles.extra}>
     <summary>把复盘建议转为行动草稿</summary>
-    <p className={styles.muted}>只生成草稿，不自动激活；保存前会重新读取本周账本。</p>
+    <p className={styles.muted}>只生成草稿，不自动激活；保存前会重新读取本周时间与投入。</p>
     <label>关联目标<select value={goalId} onChange={(event) => setGoalId(event.target.value)}>
       <option value="">请选择目标</option>
       {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
@@ -663,7 +667,7 @@ function ArtifactCard({ artifact, onRun, onDownload, goals, week }: {
       <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "md"); }}>下载已保存版 Markdown</button>
       <button type="button" className="secondary" onClick={() => { void onDownload(artifact, "json"); }}>下载已保存版 JSON</button>
       <button type="button" className="secondary" onClick={() => {
-        void onRun(() => deleteArtifact(artifact.id), "产物及其历史版本已删除。");
+        void onRun(() => deleteArtifact(artifact.id), "导出内容及其历史版本已删除。");
       }}>删除全部版本</button>
     </div>
   </li>;

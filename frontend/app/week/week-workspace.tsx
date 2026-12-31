@@ -15,6 +15,14 @@ import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { shiftCalendarDay, todayInZone, usePersonalCalendar } from "@/lib/personal-calendar";
 import styles from "../records/records.module.css";
 
+const timeZoneLabels: Record<string, string> = {
+  "Asia/Shanghai": "北京时间",
+  "Asia/Hong_Kong": "香港时间",
+  "Asia/Taipei": "台北时间",
+  "Asia/Tokyo": "东京时间",
+  UTC: "协调世界时",
+};
+
 type DraftAction = { key: string; id: string | null; title: string; minutes: number; locked: boolean };
 
 function errorMessage(error: unknown) {
@@ -56,7 +64,7 @@ function WeekNavigation({ initialDay, actionId }: { initialDay: string; actionId
       <label className="w-[190px] shrink-0 gap-1.5 text-[12px]">选择一周 <input type="date" value={day || window?.week_start || ""} className="mt-0"
         onChange={(event) => { setDay(event.target.value); }} /></label>
       {window && <div className="min-w-0 flex-1">
-        <p className="text-[12.5px] font-medium text-ink-2">从 {window.week_start} 至 {shiftCalendarDay(window.week_end, -1)} · {window.time_zone}</p>
+        <p className="text-[12.5px] font-medium text-ink-2">从 {window.week_start} 至 {shiftCalendarDay(window.week_end, -1)} · {timeZoneLabels[window.time_zone] ?? window.time_zone}</p>
         <Link href="/settings#personal-calendar" className="mt-1 inline-flex text-[12px] font-semibold text-primary hover:underline">时区与周起始设置</Link>
       </div>}
     </div>
@@ -191,8 +199,8 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
   return <>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <div className={styles.columns}>
-      <section className={styles.panel} aria-label="本周容量和目标">
-        <h2>本周容量和目标</h2>
+      <section className={styles.panel} aria-label="本周可用时间与目标">
+        <h2>本周可用时间与目标</h2>
         {week.draft_goal && <p>从上周保存的调整草稿：{week.draft_goal}</p>}
         <form className={styles.form} onSubmit={(event) => { void submit(event, (values) => saveWeekCapacity(monday, {
           revision: week.revision, time_zone: week.time_zone ?? timeZone,
@@ -202,8 +210,8 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
             const value = values.get(`minutes-${day}`);
             return value ? [[day, Number(value)]] : [];
           })),
-        }), "已保存本周容量和目标。"); }}>
-          <label>周可用分钟<input id="week-capacity" name="capacity" type="number" min={0} max={10080} step={1}
+        }), "已保存本周可用时间与目标。"); }}>
+          <label>本周可用时间（分钟）<input id="week-capacity" name="capacity" type="number" min={0} max={10080} step={1}
             placeholder="例如 300" required defaultValue={week.capacity_minutes ?? ""} disabled={pending} /></label>
           <p className={styles.muted}>按本周真实可投入的时间填写，包括通勤、休息之外能留给目标的部分。之后可随时调整。</p>
           <label>本周目标<input name="goal" required maxLength={500}
@@ -222,7 +230,7 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
                 defaultValue={week.day_minutes?.[day] ?? ""} disabled={pending} />
             </label>)}</div>
           </details>
-          <button type="submit" disabled={pending}>保存容量和目标</button>
+          <button type="submit" disabled={pending}>保存可用时间与目标</button>
         </form>
         {week.history.length > 0 && <div className={styles.extra}>
           <label>查阅历史版本<select defaultValue="" disabled={pending}
@@ -232,7 +240,7 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
               版本 {item.revision} · {item.capacity_minutes} 分钟 · {new Date(item.known_at).toLocaleString("zh-CN")}
             </option>)}
           </select></label>
-          {historical && <div><p>{historical.goal} · 容量 {historical.capacity_minutes} 分钟</p>
+          {historical && <div><p>{historical.goal} · 可用时间 {historical.capacity_minutes} 分钟</p>
             {historical.actions.map((item) => <p key={item.id}>{item.title} · 预计 {item.planned_minutes} 分钟</p>)}</div>}
         </div>}
       </section>
@@ -243,25 +251,25 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
           <EmptyState
             icon={CalendarCheck}
             title="先定下本周可用时间"
-            description="容量是周账本的上限。设好容量和目标后，才能在这里添加行动，系统也会在安排超额时提醒你。"
-            steps={["在左侧填写本周可用分钟", "写一句本周想推进的目标", "保存后回来添加行动，并在完成后记录真实投入"]}
+            description="本周可用时间是这周的投入上限。设好可用时间和目标后，才能在这里添加行动，系统也会在安排超额时提醒你。"
+            steps={["在左侧填写本周可用时间", "写一句本周想推进的目标", "保存后回来添加行动，并在完成后记录真实投入"]}
             action={
               <button type="button" onClick={() => document.getElementById("week-capacity")?.focus()}>
-                去填写容量
+                去填写可用时间
               </button>
             }
           />
         ) : <>
-          <p>实际投入 {week.spent_minutes} 分钟 · 未完成预留 {week.reserved_minutes} 分钟</p>
+          <p>实际投入 {week.spent_minutes} 分钟 · 计划预留 {week.reserved_minutes} 分钟</p>
           {week.needs_replan
-            ? <p role="alert">超出本周容量 {Math.abs(week.available_minutes ?? 0)} 分钟，请调整行动。</p>
-            : <p>可新增 {week.available_minutes} 分钟</p>}
+            ? <p role="alert">超出本周可用时间 {Math.abs(week.available_minutes ?? 0)} 分钟，请调整行动。</p>
+            : <p>还可安排 {week.available_minutes} 分钟</p>}
           {rows.length === 0 && (
             <p className={styles.muted}>还没有行动。点击下方「添加行动」，为每个行动填写名称和预计分钟；保存后，完成时可在「实际投入」里记录。</p>
           )}
           <form className={styles.form} onSubmit={(event) => { void submit(event, () => saveWeekPlan(
             monday, week.revision, rows.map((row) => ({ id: row.id, title: row.title, planned_minutes: row.minutes })),
-          ), "已保存本周计划。"); }}>
+          ), "已保存本周行动。"); }}>
             {rows.map((row, index) => <fieldset key={row.key} className={styles.extra}>
               <legend>行动 {index + 1}</legend>
               <label>行动名称<input value={row.title} disabled={pending || row.locked} required maxLength={500}
@@ -276,7 +284,7 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
             <div className={styles.actions}>
               <button type="button" className="secondary" disabled={pending || rows.length >= 50}
                 onClick={() => setRows([...rows, { key: crypto.randomUUID(), id: null, title: "", minutes: 0, locked: false }])}>添加行动</button>
-              <button type="submit" disabled={pending}>保存本周计划</button>
+              <button type="submit" disabled={pending}>保存本周行动</button>
             </div>
           </form>
         </>}
@@ -316,7 +324,7 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
           <p>{week.actions.filter((item) => item.completed).length} / {week.actions.length} 项行动已完成，已知实际投入 {week.spent_minutes} 分钟。</p>
           {week.logs.some((item) => item.actual_minutes === null) && <p>有投入记录未填写分钟。</p>}
           {week.source_record && <div>
-            <button type="button" className="secondary" onClick={() => { void loadSource(); }}>查看容量依据</button>
+            <button type="button" className="secondary" onClick={() => { void loadSource(); }}>查看时间依据</button>
             {source && <p className={styles.content}>{source.body}</p>}
           </div>}
           <ul className={styles.list}>{week.logs.map((log) => <li key={log.revision}
@@ -342,7 +350,7 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
                 <div className={styles.actions}>
                   <button type="submit" disabled={pending}>保存更正</button>
                   <button type="button" className="secondary" disabled={pending} onClick={() => {
-                    if (window.confirm("撤回这条实际投入？本周账本和复盘统计将重新计算。")) {
+                    if (window.confirm("撤回这条实际投入？本周统计与复盘会重新计算。")) {
                       void mutate(() => withdrawWeekActual(monday, log.revision, week.revision,
                         requestKey(["withdraw", log.revision])), "实际投入已撤回。");
                     }

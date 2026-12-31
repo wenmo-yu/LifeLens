@@ -39,6 +39,21 @@ function sourceHref(item: PersonalTimelineItem) {
   }
 }
 
+function sourceRefLabel(reference: string) {
+  if (reference.startsWith("record:")) {
+    const match = reference.match(/^record:[^:]+:(\d+)$/);
+    return match ? `个人记录 · 第 ${match[1]} 版` : "个人记录";
+  }
+  if (reference.startsWith("manual:")) return "手动添加";
+  if (reference.startsWith("chat-insight:")) return "聊天认知";
+  if (reference.startsWith("claim:")) return "档案陈述";
+  if (reference.startsWith("goal:")) return "目标";
+  if (reference.startsWith("week:")) return "每周行动";
+  if (reference.startsWith("plan:")) return "计划行动";
+  if (reference.startsWith("decision:")) return "决策";
+  return "支持来源";
+}
+
 function TimelineEntry({ item, last }: { item: PersonalTimelineItem; last?: boolean }) {
   const source = sources[item.kind];
   return (
@@ -71,7 +86,7 @@ function TimelineEntry({ item, last }: { item: PersonalTimelineItem; last?: bool
               {item.source_refs.length} 条支持来源
             </summary>
             <ul className="mt-2 grid list-disc gap-1 pl-4 text-[12px] text-muted-foreground">
-              {item.source_refs.map((reference) => <li key={reference} className="break-words">{reference}</li>)}
+              {item.source_refs.map((reference) => <li key={reference} className="break-words">{sourceRefLabel(reference)}</li>)}
             </ul>
           </details>
         )}
@@ -192,7 +207,7 @@ function TimelineBody() {
             ]}
             action={
               <Button asChild size="sm">
-                <Link href="/capture">
+                <Link href="/records?new=1">
                   <Feather className="size-3.5" /> 写一条记录
                 </Link>
               </Button>

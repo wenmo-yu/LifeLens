@@ -8,7 +8,6 @@ import {
   Rocket,
   RotateCcw,
   Sparkles,
-  Zap,
 } from "lucide-react";
 
 import {
@@ -23,10 +22,10 @@ import {
 import { allNavLinks } from "@/components/shell/nav";
 
 const quickActions = [
-  { href: "/capture", label: "快速记录今天", icon: Zap, hint: "记录" },
+  { href: "/records?new=1", label: "写一条记录", icon: Plus, hint: "记录" },
   { href: "/agent", label: "问个人助手", icon: Sparkles, hint: "助手" },
   { href: "/import", label: "导入资料", icon: FolderInput, hint: "导入" },
-  { href: "/review", label: "查看复盘与产物", icon: RotateCcw, hint: "复盘" },
+  { href: "/review", label: "复盘与导出", icon: RotateCcw, hint: "复盘" },
   { href: "/demo", label: "打开示例体验", icon: PlayCircle, hint: "案例" },
   { href: "/start", label: "快速开始指南", icon: Rocket, hint: "开始" },
 ];
