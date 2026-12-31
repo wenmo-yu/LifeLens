@@ -1010,3 +1010,37 @@ test("signed-in personal workbench stays usable on a narrow screen", async ({ pa
     }
   }
 });
+
+test("first-run sample workspace loads and clears sample content", async ({ page, request }) => {
+  test.skip(!registrationSecret, "Requires the isolated authenticated workspace with registration enabled.");
+  const api = API_BASE + "/api/v1";
+  const user = `sample-e2e-${randomUUID().slice(0, 8)}`;
+  const registration = await request.post(api + "/auth/register", {
+    headers: { "X-Registration-Secret": registrationSecret! },
+    data: { user_id: user, name: "示例验收" },
+  });
+  expect(registration.ok(), await registration.text()).toBeTruthy();
+  const { token } = await registration.json();
+
+  await page.goto("/workspace");
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "连接工作台" }).click();
+  await expect(page.getByRole("button", { name: "退出会话" })).toBeVisible();
+
+  await page.goto("/home");
+  await page.getByRole("button", { name: "一键载入示例工作区" }).click();
+  await expect(page.getByRole("region", { name: "示例工作区" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "示例工作区已载入" })).toBeVisible();
+
+  await page.goto("/records");
+  await expect(page.getByRole("region", { name: "记录列表" }).getByText("还没有个人记录")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "记录列表" }).getByRole("button", { name: /【示例】/ })).toHaveCount(3);
+
+  await page.goto("/home");
+  await page.getByRole("button", { name: "清空示例数据" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "示例数据已清空" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "一键载入示例工作区" })).toBeVisible();
+
+  await page.goto("/records");
+  await expect(page.getByRole("region", { name: "记录列表" })).toContainText("还没有个人记录");
+});

@@ -956,6 +956,34 @@ export async function readPersonalWeek(week: string, revision?: number, signal?:
     .json() as Promise<WeekPlan>;
 }
 
+export type SampleWorkspaceStatus = {
+  loaded: boolean;
+  eligible: boolean;
+  week_start: string | null;
+  counts: {
+    records: number;
+    claims: number;
+    goals: number;
+    actions: number;
+    reviews: number;
+  } | null;
+};
+
+export async function getSampleWorkspace(signal?: AbortSignal) {
+  return (await localPersonalFetch("/sample-workspace", { signal }))
+    .json() as Promise<SampleWorkspaceStatus>;
+}
+
+export async function loadSampleWorkspace() {
+  return (await localPersonalFetch("/sample-workspace", { method: "POST" }))
+    .json() as Promise<SampleWorkspaceStatus>;
+}
+
+export async function clearSampleWorkspace() {
+  return (await localPersonalFetch("/sample-workspace", { method: "DELETE" }))
+    .json() as Promise<{ cleared: boolean; removed: Record<string, number> }>;
+}
+
 async function updatePersonalWeek(week: string, action: string, method: string, input: object) {
   return (await localPersonalFetch("/weeks/" + encodeURIComponent(week) + "/" + action, {
     method, body: JSON.stringify(input),

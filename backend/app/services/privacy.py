@@ -59,6 +59,7 @@ from app.services.personal_planning import export_planning_data, purge_planning
 from app.services.personal_profile import export_profile_data, purge_claims
 from app.services.personal_record import export_record_history, purge_records
 from app.services.personal_reflection import export_reflection_data, purge_reflection
+from app.services.personal_sample import purge_sample_workspaces
 from app.services.personal_week import export_week_data, purge_weeks
 from app.services.profile_state import record_evidence_change, writable_build_state
 
@@ -921,6 +922,9 @@ async def delete_user_account(
     await purge_planning(session, user_id)
     await purge_interviews(session, user_id)
     await purge_reflection(session, user_id)
+    deleted_counts["personal_sample_workspaces"] = await purge_sample_workspaces(
+        session, user_id
+    )
     # K29: account deletion also clears the exact-dependency graph and the
     # owner migration state so no owner-scoped metadata survives a tombstone.
     dependency_deleted = await session.execute(

@@ -59,6 +59,7 @@ from app.models.personal_profile import (
     PersonalImportMessageSource,
 )
 from app.models.personal_record import PersonalRecord, PersonalRecordVersion
+from app.models.personal_sample import PersonalSampleWorkspace
 from app.models.personal_week import PersonalWeek, PersonalWeekLog, PersonalWeekVersion
 from app.models.profile import ProfileBuildState, ProfileItem
 from app.models.profile_extension import DimensionDefinition, ProfileExtension
@@ -133,6 +134,7 @@ __all__ = [
     "PersonalInterview",
     "PersonalRecord",
     "PersonalRecordVersion",
+    "PersonalSampleWorkspace",
     "PersonalCalendarRule",
     "PersonalWeek",
     "PersonalWeekLog",

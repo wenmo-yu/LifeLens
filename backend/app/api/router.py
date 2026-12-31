@@ -27,6 +27,7 @@ from app.api.routes import (
     personal_profile,
     personal_records,
     personal_reflection,
+    personal_sample,
     personal_sources,
     personal_timeline,
     personal_weeks,
@@ -70,6 +71,7 @@ router.include_router(personal_interview.router, tags=["personal"])
 router.include_router(personal_model.router, tags=["personal"])
 router.include_router(personal_planning.router, tags=["personal"])
 router.include_router(personal_reflection.router, tags=["personal"])
+router.include_router(personal_sample.router, tags=["personal"])
 router.include_router(personal_sources.router, tags=["personal"])
 router.include_router(personal_timeline.router, tags=["personal"])
 router.include_router(wiki.router, prefix="/wiki", tags=["wiki"])
