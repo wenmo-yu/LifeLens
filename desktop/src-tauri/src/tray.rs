@@ -71,7 +71,7 @@ pub fn toggle_theme<R: Runtime>(app: &tauri::AppHandle<R>) {
     show_main_window(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.eval(
-            "(() => { try { const k = 'lifelens:theme'; const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'; const next = cur === 'dark' ? 'light' : 'dark'; localStorage.setItem(k, next); document.documentElement.dataset.theme = next; document.documentElement.style.colorScheme = next; window.dispatchEvent(new Event('lifelens:theme-change')); } catch (e) {} })();"
+            "(() => { try { const k = 'lifelens:theme'; const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'; const next = cur === 'dark' ? 'light' : 'dark'; localStorage.setItem(k, next); document.documentElement.dataset.theme = next; document.documentElement.style.colorScheme = next; document.querySelectorAll('meta[name=\"theme-color\"]').forEach(function(meta){meta.setAttribute('content', next === 'light' ? '#f6f2e9' : '#17130e');}); window.dispatchEvent(new Event('lifelens:theme-change')); } catch (e) {} })();"
         );
     }
 }

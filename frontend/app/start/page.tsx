@@ -80,7 +80,7 @@ export default function StartPage() {
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <a
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#ff6a3d] px-5 text-[13.5px] font-bold text-[#1a0d08] transition-transform hover:-translate-y-0.5"
-                href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2"
+                href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.3"
               >
                 下载 Windows 安装包 <ExternalLink className="size-3.5" />
               </a>

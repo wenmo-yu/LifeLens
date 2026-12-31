@@ -300,7 +300,8 @@
 
 /* ---------- Localized dark scope inside a light page ----------
    Product preview, editorial dark bands and dark buttons keep
-   the original Warm Obsidian palette even when the page is light. */
+   the original Warm Obsidian palette even when the page is light.
+   Keep this block in sync with :root dark tokens. */
 [data-theme-scope="dark"],
 :root[data-theme="light"] [data-theme-scope="dark"],
 :root[data-theme="light"] .dark-section {
@@ -339,4 +340,114 @@
   --tag-bg: #efe6d3;
   --tag-ink: #1a1611;
   --hover-line: rgba(242, 236, 223, 0.3);
+
+  /* chart, elevation, shell, overlay and hero tokens from Warm Obsidian */
+  --overlay: rgba(5, 4, 3, 0.62);
+  --lime: var(--pine);
+  --lime-soft: var(--pine-soft);
+  --series-1: #ff6a3d;
+  --series-2: #c9f27a;
+  --series-3: #8fb0ff;
+  --series-4: #f0b25c;
+  --series-5: #d994c8;
+  --series-6: #7fd4c1;
+  --series-7: #b7a6f2;
+  --series-8: #e8c07a;
+  --series-9: #9aa3b2;
+  --unknown: #9aa3b2;
+  --unknown-soft: rgba(154, 163, 178, 0.12);
+  --ink-900: #0b0a08;
+  --ink-800: #161310;
+  --ink-700: #1d1915;
+  --ink-600: #26211b;
+  --cream: #f2ecdf;
+  --cream-muted: #a79e8e;
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+  --r-2xl: 26px;
+  --r-pill: 999px;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36), 0 6px 20px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.4), 0 18px 42px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.45), 0 32px 72px rgba(0, 0, 0, 0.35);
+  --ring: 0 0 0 3px rgba(255, 106, 61, 0.32);
+  --shell: 1280px;
+  --gutter: 32px;
+  --rail: 264px;
+  --rail-collapsed: 78px;
+  --topbar: 64px;
+  --t-2xs: 11px;
+  --t-xs: 12px;
+  --t-sm: 13px;
+  --t-base: 14px;
+  --t-md: 15px;
+  --t-lg: 18px;
+  --t-xl: 22px;
+  --t-2xl: 26px;
+  --t-3xl: 32px;
+  --t-4xl: 40px;
+  --t-5xl: 56px;
+  --serif: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", serif;
+  --sans: "Inter", "SF Pro Text", "Noto Sans SC", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --fast: 0.18s;
+  --normal: 0.3s;
+  --paper: var(--bg);
+  --panel: var(--surface);
+  --accent: var(--brand);
+  --accent-soft: var(--brand-soft);
+  --brass: var(--brand);
+  --sand: var(--line-strong);
+  --clay: var(--danger);
+  --sage: var(--success-soft);
+  --rail-bg: #100e0b;
+  --rail-ink: #f2ecdf;
+  --rail-ink-2: #f4ecdd;
+  --rail-active-ink: #fff8ee;
+  --rail-muted: rgba(242, 236, 223, 0.58);
+  --rail-faint: rgba(242, 236, 223, 0.30);
+  --rail-line: rgba(255, 255, 255, 0.06);
+  --rail-soft: rgba(255, 255, 255, 0.04);
+  --rail-hover: rgba(255, 255, 255, 0.05);
+  --rail-hover-strong: rgba(255, 255, 255, 0.09);
+  --rail-active: rgba(255, 255, 255, 0.09);
+  --rail-active-ring: rgba(255, 255, 255, 0.05);
+  --rail-glow-1: rgba(255, 106, 61, 0.16);
+  --rail-glow-2: rgba(201, 242, 122, 0.08);
+  --rail-grid: rgba(255, 255, 255, 0.035);
+  --rail-toggle-border: #2e2519;
+  --rail-toggle-bg: #241d14;
+  --rail-status: #6fbf9f;
+  --topbar-bg: rgba(11, 10, 8, 0.85);
+  --body-grad: linear-gradient(180deg, #100e0b 0%, var(--bg) 40%, #0b0a08 100%);
+  --body-glow: rgba(255, 106, 61, 0.075);
+  --selection-bg: rgba(255, 106, 61, 0.28);
+  --scrollbar-thumb: rgba(242, 236, 223, 0.2);
+  --danger-solid: #c94135;
+  --danger-solid-border: #a83329;
+  --danger-solid-hover: #b0362b;
+  --skeleton-from: #161310;
+  --skeleton-via: #26211b;
+  --overlay-scrim: rgba(0, 0, 0, 0.45);
+  --hero-bg: #0e0b08;
+  --hero-ink: #f6efe2;
+  --hero-muted: rgba(242, 236, 223, 0.58);
+  --hero-faint: rgba(242, 236, 223, 0.45);
+  --hero-line: rgba(255, 255, 255, 0.10);
+  --hero-soft: rgba(255, 255, 255, 0.05);
+  --hero-soft-hover: rgba(255, 255, 255, 0.11);
+  --hero-dark-band: #14100b;
+  --hero-glow-1: rgba(255, 106, 61, 0.24);
+  --hero-glow-2: rgba(255, 131, 95, 0.28);
+  --hero-glow-3: rgba(201, 242, 122, 0.12);
+  --hero-glow-4: rgba(240, 178, 92, 0.14);
+  --hero-grid: rgba(255, 255, 255, 0.05);
+  --hero-spot: rgba(255, 190, 140, 0.12);
+  --shimmer-base: #d9cdb8;
+  --shimmer-hi: #ffd6b8;
 }
