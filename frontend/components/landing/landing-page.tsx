@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   Target,
+  Timer,
   UserRound,
   Zap,
 } from "lucide-react";
@@ -43,7 +44,7 @@ const navLinks = [
 ];
 
 const stats = [
-  { value: 3, suffix: " 步", label: "记录 → 规划 → 复盘闭环" },
+  { value: 5, suffix: " 步", label: "记录到复盘的完整闭环" },
   { value: 6, suffix: " 个", label: "核心成长模块" },
   { value: 100, suffix: "%", label: "开源可审计（MIT）" },
   { value: 0, suffix: " 项", label: "强制云端或模型依赖" },
@@ -128,26 +129,42 @@ const steps = [
   {
     no: "01",
     icon: Feather,
-    title: "记录与整理",
-    copy: "手工记录或导入聊天记录，核对原文来源，把零散经历沉淀成可回看的个人资料。",
+    title: "记录与导入",
+    copy: "手工记录或导入对话与文档，保留原文、日期与来源。",
     href: "/records",
     action: "从一段记录开始",
   },
   {
     no: "02",
-    icon: Target,
-    title: "规划与行动",
-    copy: "按可用时间与目标期限安排下一步，确认计划后占用时间预算，避免过度承诺。",
-    href: "/planning",
-    action: "打开目标与计划",
+    icon: ShieldCheck,
+    title: "核对证据",
+    copy: "逐条确认哪些陈述属于你本人，每句话都能回到原始来源。",
+    href: "/profile",
+    action: "打开个人档案",
   },
   {
     no: "03",
+    icon: CalendarCheck,
+    title: "容量与计划",
+    copy: "先定本周可用时间，再拆行动；超额会被自动拦下。",
+    href: "/week",
+    action: "安排本周计划",
+  },
+  {
+    no: "04",
+    icon: Timer,
+    title: "真实投入",
+    copy: "完成后记录实际分钟与结果。计划与投入分开，模型不能代写。",
+    href: "/week",
+    action: "查看时间账本",
+  },
+  {
+    no: "05",
     icon: RotateCcw,
-    title: "执行与复盘",
-    copy: "记录真实投入，按周、月、年复盘并生成产物，再根据实际结果调整节奏。",
+    title: "复盘与导出",
+    copy: "汇总认知变化与账本事实，生成可编辑、可导出的周期产物。",
     href: "/review",
-    action: "查看复盘与产物",
+    action: "生成复盘与产物",
   },
 ];
 
@@ -525,7 +542,7 @@ export function LandingPage() {
                 <span className="h-px w-6 bg-primary/50" /> 工作流
               </span>
               <h2 className="mt-4 text-[32px] leading-[1.14] font-extrabold tracking-[-0.035em] sm:text-[42px]">
-                三步，走完一个成长闭环。
+                五步，走完一个成长闭环。
               </h2>
             </div>
             <p className="max-w-[400px] text-[14px] leading-[1.8] text-muted-foreground">
@@ -533,10 +550,10 @@ export function LandingPage() {
             </p>
           </Reveal>
 
-          <div className="relative mt-12 grid gap-4 md:grid-cols-3">
+          <div className="relative mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-[52px] right-[16%] left-[16%] hidden h-px bg-gradient-to-r from-transparent via-[#ff6a3d]/40 to-transparent md:block"
+              className="pointer-events-none absolute top-[52px] right-[10%] left-[10%] hidden h-px bg-gradient-to-r from-transparent via-[#ff6a3d]/40 to-transparent lg:block"
             />
             {steps.map((step, index) => {
               const Icon = step.icon;

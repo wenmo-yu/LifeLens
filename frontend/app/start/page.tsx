@@ -68,21 +68,27 @@ export default function StartPage() {
           <div>
             <Kicker>GET STARTED / LOCAL FIRST</Kicker>
             <h1 className="mt-5 text-[42px] leading-[1.06] font-extrabold tracking-[-0.045em] sm:text-[52px]">
-              拉起项目，
+              选一种方式，
               <br />
               <span className="bg-gradient-to-r from-[#ff835f] via-[#f2ecdf] to-[#c9f27a] bg-clip-text text-transparent">
                 开始认识自己。
               </span>
             </h1>
             <p className="mt-5 max-w-[560px] text-[14px] leading-[1.8] text-[#f6efe2]/70">
-              先把自己的经历、目标与资料留在本地，再选出本次要分析的范围。LifeLens 把已确认事实与 AI 推断分开，并把洞察变成可执行的本周行动。
+              Windows 可以直接下载安装包，也可以从源码或 Docker 自托管。所有记录、档案与计划都保存在你自己的设备里，可随时导出或删除。
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <a
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#efe6d3] px-5 text-[13.5px] font-bold text-[#1a1611] transition-transform hover:-translate-y-0.5"
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#ff6a3d] px-5 text-[13.5px] font-bold text-[#1a0d08] transition-transform hover:-translate-y-0.5"
+                href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2"
+              >
+                下载 Windows 安装包 <ExternalLink className="size-3.5" />
+              </a>
+              <a
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-5 text-[13.5px] font-semibold text-[#f6efe2] transition-colors hover:bg-white/[0.11]"
                 href="#run"
               >
-                查看启动命令 <Terminal className="size-4" />
+                源码 / Docker 启动 <Terminal className="size-4" />
               </a>
               <Link className="text-[13px] font-semibold text-[#ffc39e] underline-offset-4 hover:underline" href="/demo">
                 先看案例 →
@@ -91,18 +97,19 @@ export default function StartPage() {
           </div>
           <aside className="rounded-3xl border border-white/10 bg-white/[0.045] p-7 backdrop-blur-sm">
             <span className="font-mono text-[10.5px] font-semibold tracking-[0.18em] text-[#ffb28a] uppercase">
-              LOCAL STACK
+              TWO WAYS IN
             </span>
-            <strong className="mt-4 block text-[46px] leading-none font-extrabold tracking-[-0.05em]">
-              05<span className="ml-2 font-mono text-[11px] font-semibold tracking-[0.14em] text-[#f6efe2]/50">SERVICES</span>
+            <strong className="mt-4 block text-[30px] leading-tight font-extrabold tracking-[-0.04em]">
+              Windows 安装包
+              <span className="mt-2 block text-[22px] text-[#f6efe2]/75">或源码自托管</span>
             </strong>
-            <p className="mt-4 font-mono text-[11.5px] leading-[1.9] text-[#f6efe2]/65">
-              WEB · API · MCP
-              <br />
-              POSTGRESQL · QDRANT
-            </p>
+            <ul className="mt-5 grid gap-2.5 text-[12.5px] leading-relaxed text-[#f6efe2]/65">
+              <li>· 桌面版随包提供运行环境，安装后即可记录与复盘</li>
+              <li>· 未配置模型时，记录、核对、计划与复盘依然可用</li>
+              <li>· 数据默认保存在本机，可随时导出或删除</li>
+            </ul>
             <small className="mt-5 block border-t border-white/10 pt-4 text-[11.5px] text-[#f6efe2]/45">
-              默认演示模型 / 无需密钥
+              预览版安装包未签名 · MIT 开源
             </small>
           </aside>
         </div>

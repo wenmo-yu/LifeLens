@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, Inbox as InboxIcon } from "lucide-react";
+import { ArrowRight, Feather, FolderInput, Inbox as InboxIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert, PageContainer, PageHeader } from "@/components/page";
 import { usePersonalSessionRevision } from "@/lib/use-personal-session";
 import { describe, inboxCounts, listInbox, type InboxItem } from "@/lib/chat-archive";
@@ -67,13 +69,31 @@ export default function InboxPage() {
             {[0, 1].map((item) => <Skeleton key={item} className="h-20 rounded-2xl" />)}
           </div>
         ) : items.length === 0 && !error ? (
-          <Card className="grid place-items-center gap-2 border-dashed bg-card/60 px-6 py-14 text-center">
-            <span className="grid size-11 place-items-center rounded-2xl bg-secondary text-faint">
-              <InboxIcon className="size-5" strokeWidth={1.8} />
-            </span>
-            <p className="text-[13.5px] font-medium text-ink-2">目前没有需要处理的审核项。</p>
-            <p className="max-w-sm text-[12.5px] text-muted-foreground">新的认知、档案候选和来源复核会汇总到这里。</p>
-          </Card>
+          <EmptyState
+            icon={InboxIcon}
+            tone="default"
+            title="目前没有需要处理的审核项"
+            description="新的认知候选、档案候选和来源复核会自动汇总到这里。它们来自你保存的记录与导入的资料，不会凭空生成。"
+            steps={[
+              "写一条个人记录，或导入一份对话存档",
+              "在个人认知里预览并授权分析",
+              "回到这里逐条确认、修订或拒绝候选",
+            ]}
+            action={
+              <Button asChild size="sm">
+                <Link href="/capture">
+                  <Feather className="size-3.5" /> 写一条记录
+                </Link>
+              </Button>
+            }
+            secondaryAction={
+              <Button asChild size="sm" variant="secondary">
+                <Link href="/import">
+                  <FolderInput className="size-3.5" /> 导入资料
+                </Link>
+              </Button>
+            }
+          />
         ) : (
           <ul className="grid gap-3">
             {items.map((item) => (

@@ -183,7 +183,7 @@ export default function SettingsPage() {
           <div>
             <h2>桌面设置</h2>
           </div>
-          {!inDesktop && <p>请在桌面客户端内修改连接、模型和后台设置。</p>}
+          <p>{inDesktop ? "管理桌面行为、模型与时间设置。" : "请在桌面客户端内修改连接、模型和后台设置。"}</p>
         </div>
 
         {inDesktop && <div className="two-column">
@@ -200,13 +200,8 @@ export default function SettingsPage() {
               <span>{enabled ? "已开启" : "已关闭"}</span>
             </div>
             <p>
-              开启后，登录 Windows 时会在托盘启动 LifeLens，持久计划才能在到期时真正执行；
-              关闭时只有你手动打开应用后才会补跑错过的计划。
-            </p>
-            <p>
-              实现方式是当前用户的启动项（注册表
-              <code> HKCU\Software\Microsoft\Windows\CurrentVersion\Run </code>
-              下的 <code>LifeLens</code> 值），不需要管理员权限，可在任务管理器“启动”标签里随时禁用。
+              开启后，登录 Windows 时会自动在托盘启动 LifeLens，到期的计划才能按时运行。
+              关闭后，需要你手动打开应用，错过的计划才会补跑。随时可以在系统「启动」设置里关闭。
             </p>
             {inDesktop ? (
               <button
@@ -235,20 +230,15 @@ export default function SettingsPage() {
 
           <div className="input-panel">
             <div className="panel-title">
-              <h3>计划与唤醒</h3>
-              <span>未注册</span>
+              <h3>计划与补跑</h3>
+              <span>下次启动补跑</span>
             </div>
             <p>
-              自启解决“登录后是否在跑”，唤醒解决“到点时机器在睡眠”。后者需要 Windows
-              计划任务的 <code>WakeToRun</code> 能力，配置为当前用户、最低权限、每 30 分钟一次。
-            </p>
-            <p>
-              当前版本只提供任务定义与显式注册入口，<strong>不会自动注册</strong>；真实睡眠/唤醒与
-              跨时区行为仍未在本机验证，所以这里不声称已生效。
+              已启用的计划可以在本机后台按时运行，不需要保持页面打开。
+              如果到点时电脑处于睡眠或关机，错过的计划会在下次启动应用后按设定策略补跑。
             </p>
             <p className="settings-hint">
-              未实现前，睡眠期间到期的计划会在下次启动时按 <code>skip</code> /{" "}
-              <code>run_once</code> 策略对账。
+              自动唤醒电脑执行计划暂未启用；需要严格准点执行的计划，请保持设备唤醒或开机。
             </p>
           </div>
         </div>
@@ -260,8 +250,7 @@ export default function SettingsPage() {
               <span>隐藏到托盘</span>
             </div>
             <p>
-              点击窗口关闭按钮只会隐藏窗口，后台会话与 Run 不中断；真正退出请用托盘菜单的“退出”，
-              退出时会先停止 daemon 再结束进程。
+              点击窗口关闭按钮只会隐藏到托盘，后台任务不会中断。需要完全退出时，请从托盘菜单选择「退出」。
             </p>
           </div>
 

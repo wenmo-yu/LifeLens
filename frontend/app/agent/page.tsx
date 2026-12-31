@@ -5,6 +5,8 @@ import { AgentMessageBody } from "@/components/agent-message-body";
 import { briefingLimits, claimVersions, PersonalSourcePicker, sourceIds, type SourceChoice } from "@/components/personal-source-picker";
 import { usePersonalCalendar } from "@/lib/personal-calendar";
 import { SiteHeader } from "@/components/site-chrome";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Sparkles } from "lucide-react";
 import { PersonalBriefing } from "./personal-briefing";
 import {
   ApiError,
@@ -167,7 +169,7 @@ export default function AgentPage() {
     <SiteHeader active="agent" />
     <section className="workspace agent-workspace" aria-label="Agent 工作台">
       <div className="section-heading light">
-        <div><h2>Agent 对话</h2></div>
+        <div><h2>个人助手</h2></div>
         <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>
       </div>
       {demo && <details className="agent-demouser">
@@ -797,7 +799,19 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
           <h3>{selectedSession?.title || "对话"}</h3>
           {!!runtime.model && <span>{runtime.model === "demo" ? "Demo" : "已配置模型"}</span>}
         </div>
-        {!selected && <p>新建会话或打开一个已有会话，继续整理职业资料。</p>}
+        {!selected && (
+          <EmptyState
+            compact
+            icon={Sparkles}
+            title="从一个具体问题开始"
+            description="先在左侧给会话起个名字并新建，再选择本轮可读的资料。只有你预览并确认后的内容，才会发给模型。"
+            steps={[
+              "在左侧输入会话标题，点「新建会话」",
+              "展开「为本轮选择个人资料」，勾选要引用的记录或陈述",
+              "在下方写下问题并提交；未配置模型时也能先整理记录与计划",
+            ]}
+          />
+        )}
         {selected && <div ref={historyPane} className="agent-history" aria-live="polite" onScroll={(event) => {
           const pane = event.currentTarget;
           followHistory.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 64;
@@ -839,11 +853,11 @@ function Workbench({ userId, signedIn }: { userId: string; signedIn: boolean }) 
           </details>}
           {!input && <div className="agent-shortcuts" aria-label="常用任务">
             <button type="button" className="secondary" onClick={() =>
-              setInput("从我的经历中找出适合写进简历的项目证据，并列出需要补充的细节。")
-            }>整理简历证据</button>
+              setInput("查看我这周的记录，找出反复出现的主题或卡点，并标出对应记录。")
+            }>梳理这周记录</button>
             <button type="button" className="secondary" onClick={() =>
-              setInput("查看我已保存的岗位，先请我选择要对比的岗位。")
-            }>对比收藏岗位</button>
+              setInput("根据我已确认的陈述，给一个下周就能开始的小步骤，并说明依据。")
+            }>从陈述到下一步</button>
           </div>}
           <label>消息<textarea value={input} rows={4} maxLength={20000} disabled={busy}
             onChange={(event) => setInput(event.target.value)}

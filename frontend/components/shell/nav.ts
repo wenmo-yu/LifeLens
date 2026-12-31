@@ -38,7 +38,7 @@ export const navGroups: NavGroup[] = [
     links: [
       { href: "/home", label: "我的主页", icon: Home, keywords: "home dashboard today 首页" },
       { href: "/agent", label: "个人助手", icon: Sparkles, keywords: "agent ai chat 助手 对话" },
-      { href: "/week", label: "每周行动", icon: CalendarCheck, keywords: "week plan 周计划" },
+      { href: "/week", label: "每周计划", icon: CalendarCheck, keywords: "week plan 周计划 行动" },
       { href: "/planning", label: "目标与计划", icon: Target, keywords: "goal planning 目标" },
       { href: "/review", label: "复盘与产物", icon: RotateCcw, keywords: "review report 复盘" },
       { href: "/inbox", label: "待审核", icon: Inbox, keywords: "inbox review 审核" },
@@ -53,7 +53,7 @@ export const navGroups: NavGroup[] = [
       { href: "/profile", label: "个人档案", icon: User, keywords: "profile 档案" },
       { href: "/insights", label: "个人认知", icon: Brain, keywords: "insights 认知" },
       { href: "/interview", label: "个人访谈", icon: MessageSquare, keywords: "interview 访谈" },
-      { href: "/import", label: "资料中心", icon: FolderInput, keywords: "import 导入 资料" },
+      { href: "/import", label: "资料导入", icon: FolderInput, keywords: "import 导入 资料 资料中心" },
       { href: "/workspace", label: "职业档案与账号", icon: Briefcase, keywords: "workspace career 职业 账号" },
       { href: "/settings", label: "设置", icon: Settings, keywords: "settings 设置" },
     ],

@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { FolderInput } from "lucide-react";
 import { ExtractionCandidates, ExtractionReceipts } from "@/components/model-extraction";
 import { PersonalModelTask, usePersonalModelCapability } from "@/components/personal-model-task";
 import { SelectedItems } from "@/components/personal-source-picker";
 import { SiteHeader } from "@/components/site-chrome";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   commitPersonalImport, deletePersonalImport, listModelImportMessages, listPersonalImports,
   personalSourceScope, previewPersonalImport, type ImportBatch, type ImportPreview,
@@ -119,8 +121,20 @@ function ImportBody() {
           <h2>选择资料</h2>
           <p className={styles.muted}>支持 ChatGPT 官方导出（conversations.json / ZIP）、Codex rollout、Claude Code、WorkBuddy 的 .jsonl 会话，以及通用消息 JSON / Markdown。请只导入你有权整理的本人的资料。</p>
           <div className={styles.form}>
-            <input type="file" aria-label="选择导入文件" disabled={busy} accept=".json,.jsonl,.md,.markdown,.zip,text/plain"
-              onChange={(event) => void chooseFile(event.target.files?.[0])} />
+            <label className={styles.fileField}>
+              <span className={styles.fileButton}>选择文件</span>
+              <span className={styles.fileHint}>
+                {filename || "点击选择文件，或把文件拖到这里"}
+              </span>
+              <input className={styles.fileInput} type="file" aria-label="选择导入文件" disabled={busy}
+                accept=".json,.jsonl,.md,.markdown,.zip,text/plain"
+                onChange={(event) => void chooseFile(event.target.files?.[0])} />
+            </label>
+            <div className={styles.formatChips} aria-label="支持的文件格式">
+              {["ChatGPT 导出 ZIP", "conversations.json", "JSONL 会话", "Markdown / TXT", "通用消息 JSON"].map((item) => (
+                <span key={item}>{item}</span>
+              ))}
+            </div>
             <label>
               文件名
               <input className={styles.input} value={filename} disabled={busy} onChange={(event) => {
@@ -190,7 +204,19 @@ function ImportBody() {
 
         <section className={styles.card}>
           <h2>已保存批次</h2>
-          {batches.length === 0 && <p className={styles.muted}>还没有导入资料。</p>}
+          {batches.length === 0 && (
+            <EmptyState
+              compact
+              icon={FolderInput}
+              title="还没有导入的资料"
+              description="选择文件并预览后，原文会保存在当前工作区，你可以逐条核对消息、生成候选，或随时撤回整批资料。"
+              steps={[
+                "选择一份你自己的聊天导出或 Markdown / JSON 文件",
+                "点「预览」核对识别出的消息与时间",
+                "确认后保存，再到个人认知里逐条审核候选",
+              ]}
+            />
+          )}
           {batches.map((batch) => (
             <div className={styles.item} key={batch.id}>
               <p className={styles.itemText}>{batch.filename}</p>

@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { UserRound } from "lucide-react";
 import { SiteHeader } from "@/components/site-chrome";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   ApiError, adoptModelManualAnalysis, createProfileClaim, decideProfileClaim, deleteProfileClaim,
   listProfileClaims, readControlledContext, readPersonalSpec, readProfileClaim, updateProfileClaimUse,
@@ -359,7 +361,22 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
               </option>)}
             </select>
           </label>
-          {groups.length === 0 && <p className={styles.muted}>还没有陈述。导入资料或手动添加一条候选。</p>}
+          {groups.length === 0 && (
+            <EmptyState
+              compact
+              icon={UserRound}
+              tone="lime"
+              title="还没有已确认的陈述"
+              description="档案只收录你亲自确认过的内容。可以从上方手动添加一条候选，也可以先写记录或做一次访谈，再回来逐条确认。"
+              steps={[
+                "写下几段有具体细节的个人记录",
+                "从记录中确认哪些陈述可以作为「关于我」的事实",
+                "确认后的内容会出现在这里，并可被计划与复盘引用",
+              ]}
+              action={<Link href="/records" className="inline-flex h-8 items-center rounded-lg bg-primary px-3.5 text-[12.5px] font-semibold text-primary-foreground">先去写记录</Link>}
+              secondaryAction={<Link href="/interview" className="inline-flex h-8 items-center rounded-lg border border-border bg-secondary px-3.5 text-[12.5px] font-semibold text-ink-2">做一次访谈</Link>}
+            />
+          )}
           {groups.filter((group) => !category || group.key.split(".")[0] === category).map((group) => (
             <div className={styles.group} key={group.key}>
               <h3>{subjectTitles[group.key] ?? categoryTitles[group.key.split(".")[0]] ?? "其他陈述"}</h3>
@@ -421,7 +438,7 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
           ))}
         </section>
         {context && <p className={styles.muted}>
-          {context.manifest.policy_version as string} · 来源清单 {Array.isArray(context.manifest.source_refs) ? context.manifest.source_refs.length : 0} 项（内容不复制到上下文清单）
+          上下文规则 {context.manifest.policy_version as string} · 来源清单 {Array.isArray(context.manifest.source_refs) ? context.manifest.source_refs.length : 0} 项 · 只记录引用关系，不复制正文
         </p>}
       </div>
     </main>

@@ -416,6 +416,11 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
     <div className={`${styles.columns} ${layout.columns}`}>
       <section className={styles.panel} aria-label="目标">
         <h2>我的目标</h2>
+        {goals.length === 0 && (
+          <p className={styles.muted}>
+            还没有目标。在右侧表单写下一个具体、可验收的目标和期望日期，保存后会出现在这里，并可以拆成本周行动。
+          </p>
+        )}
         <ul className={styles.list}>{goals.map((goal) => <li key={goal.id} id={`goal-${goal.id}`}>
           <strong>{goal.title}</strong> · 优先级 {goal.priority} · {statusLabels[goal.status] ?? goal.status}
           <SourceReview source={sourceReview.find("goal", goal.id)} revision={goal.revision}
@@ -539,7 +544,9 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
         <form className={styles.form} onSubmit={(event) => { void submitPlan(event); }}>
           <fieldset className={styles.extra}>
             <legend>关联目标</legend>
-            {schedulable.length === 0 && <p>请先添加可排期的目标。</p>}
+            {schedulable.length === 0 && (
+              <p className={styles.muted}>还没有可排期的目标。先在上方「我的目标」里保存一个带日期的目标，再回到这里勾选并拆分行动。</p>
+            )}
             {schedulable.map((goal) => <label key={goal.id} className={layout.choice}>
               <input type="checkbox" checked={selected.includes(goal.id)}
                 onChange={() => setSelected((current) => current.includes(goal.id)

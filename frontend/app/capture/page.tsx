@@ -111,6 +111,25 @@ function CaptureForm() {
                   className="mt-0 min-h-[220px]"
                 />
               </label>
+              {!body && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                  <span className="mr-1">不知道写什么？点一句填入：</span>
+                  {[
+                    "今天完成了____，比预期更顺利（或更费劲），因为____。",
+                    "我注意到自己在____时状态最好。",
+                    "这周想推进____，卡在____。",
+                  ].map((starter) => (
+                    <button
+                      key={starter}
+                      type="button"
+                      onClick={() => setBody(starter)}
+                      className="max-w-full rounded-full border border-border bg-secondary/60 px-3 py-1 text-left text-[11.5px] font-medium text-ink-2 transition-colors hover:border-primary/50 hover:text-primary"
+                    >
+                      {starter}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" disabled={!body.trim() || busy} className="h-10">
                   {busy ? "保存中…" : "保存为个人记录"}
@@ -143,7 +162,7 @@ function CaptureForm() {
             </CardContent>
           </Card>
           <p className="px-1 text-[11.5px] leading-relaxed text-muted-foreground">
-            桌面端托盘「快速采集」会打开此页；全局快捷键尚未启用，若托盘不可用，请使用主导航或普通导入入口。
+            在桌面客户端里，也可以从托盘菜单打开快速采集。只有你点「保存为个人记录」时才会写入工作区。
           </p>
         </div>
       </div>
