@@ -12,7 +12,7 @@ import styles from "../../records/records.module.css";
 
 const statuses: Record<string, string> = {
   queued: "等待运行", running: "分析中", paused: "已暂停", partial_failed: "部分失败",
-  failed: "失败", cancelled: "已取消", waiting_review: "等待审核", completed: "已完成",
+  failed: "失败", cancelled: "已取消", waiting_review: "等待确认", completed: "已完成",
 };
 const actionLabels = { pause: "暂停", resume: "恢复排队", cancel: "取消", retry: "重试失败片段" } as const;
 

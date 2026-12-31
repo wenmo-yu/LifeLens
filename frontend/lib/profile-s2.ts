@@ -64,5 +64,5 @@ export function specHighlights(spec: {
   unknown_start: S2Claim[];
   source_count: number;
 }): string {
-  return `已确认 ${spec.confirmed.length} 条 · 起始未知 ${spec.unknown_start.length} 条 · 来源 ${spec.source_count} 个`;
+  return `已确认 ${spec.confirmed.length} 条 · 生效日期未知 ${spec.unknown_start.length} 条 · 来源 ${spec.source_count} 个`;
 }

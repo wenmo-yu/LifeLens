@@ -56,7 +56,7 @@ describe("S2 personal profile views", () => {
     assert.match(summary, /current、alternate/);
     assert.match(
       specHighlights({ confirmed: [claim()], unknown_start: [claim()], source_count: 2 }),
-      /已确认 1 条 · 起始未知 1 条 · 来源 2 个/,
+      /已确认 1 条 · 生效日期未知 1 条 · 来源 2 个/,
     );
   });
 });

@@ -47,9 +47,9 @@ export default function InboxPage() {
   return (
     <PageContainer>
       <PageHeader
-        eyebrow="Review Inbox"
-        title="待审核"
-        description="这里只聚合各模块已有的待办，具体操作在对应页面完成。"
+        eyebrow="待确认"
+        title="待确认"
+        description="需要你确认的内容会汇总到这里，具体操作在对应页面完成。"
       />
 
       <div className="mt-6 grid grid-cols-3 gap-3 sm:max-w-lg">
@@ -72,7 +72,7 @@ export default function InboxPage() {
           <EmptyState
             icon={InboxIcon}
             tone="default"
-            title="目前没有需要处理的审核项"
+            title="目前没有需要确认的内容"
             description="新的认知候选、档案候选和来源复核会自动汇总到这里。它们来自你保存的记录与导入的资料，不会凭空生成。"
             steps={[
               "写一条个人记录，或导入一份对话存档",
@@ -81,7 +81,7 @@ export default function InboxPage() {
             ]}
             action={
               <Button asChild size="sm">
-                <Link href="/capture">
+                <Link href="/records?new=1">
                   <Feather className="size-3.5" /> 写一条记录
                 </Link>
               </Button>
@@ -111,7 +111,7 @@ export default function InboxPage() {
                       href={item.action_url}
                       className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-primary hover:underline hover:underline-offset-2"
                     >
-                      打开原审核页面 <ArrowRight className="size-3.5" />
+                      打开原页面 <ArrowRight className="size-3.5" />
                     </Link>
                   </CardContent>
                 </Card>

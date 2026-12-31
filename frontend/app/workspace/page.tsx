@@ -204,7 +204,7 @@ function WorkspaceContent({ userId, canOperate, onDeleted }: {
           goal_revisions: { [goal.id]: goal.revision },
         },
       });
-      setNotice({ kind: "ok", text: "学习步骤已通过统一周账本纳入计划。" });
+      setNotice({ kind: "ok", text: "学习步骤已纳入本周时间安排。" });
       retryResources();
     } catch (error) {
       setNotice({

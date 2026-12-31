@@ -258,7 +258,7 @@ export function DemoWalkthrough() {
               ))}
             </div>
             <div className="mt-5 rounded-xl border border-brand-line bg-brand-soft/60 p-4">
-              <span className="font-mono text-[10.5px] text-primary uppercase">LEDGER / 真实账本</span>
+              <span className="font-mono text-[10.5px] text-primary uppercase">本周时间</span>
               <p className="mt-2 text-[14px] font-semibold text-ink">
                 {actual === 0
                   ? "本周还没有真实投入记录。"
@@ -274,7 +274,7 @@ export function DemoWalkthrough() {
         {step === "review" && (
           <div>
             <p className="text-[13px] leading-[1.75] text-muted-foreground">
-              复盘汇总已确认证据、计划与实际投入的差距，并生成可编辑、可导出的周期产物。
+              复盘汇总已确认证据、计划与实际投入的差距，并生成可编辑、可导出的复盘与报告。
             </p>
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[

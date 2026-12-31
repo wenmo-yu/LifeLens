@@ -132,12 +132,12 @@ test("calendar preference survives reload and determines future planning windows
 
   await page.goto(`/week?week=${start}`);
   await expect(page.getByText(/America\/Los_Angeles/)).toBeVisible();
-  await page.getByLabel("周可用分钟").fill("120");
+  await page.getByLabel("本周可用时间（分钟）").fill("120");
   await page.getByLabel("本周目标", { exact: true }).fill("新周历容量");
-  await page.getByRole("button", { name: "保存容量和目标" }).click();
-  await expect(page.getByText("已保存本周容量和目标。")).toBeVisible();
+  await page.getByRole("button", { name: "保存可用时间与目标" }).click();
+  await expect(page.getByText("已保存本周可用时间与目标。")).toBeVisible();
   await page.goto(`/planning?week=${start}`);
-  await expect(page.getByRole("region", { name: "本周资源账本" }).getByText("120 分钟").first())
+  await expect(page.getByRole("region", { name: "本周时间安排" }).getByText("120 分钟").first())
     .toBeVisible();
 });
 
@@ -234,13 +234,13 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await expect(page.locator("#profile-statements").getByText(source, { exact: true })).toBeVisible();
 
   await page.goto("/week");
-  await page.getByLabel("周可用分钟").fill("180");
+  await page.getByLabel("本周可用时间（分钟）").fill("180");
   await page.getByLabel("本周目标", { exact: true }).fill("合成周目标");
-  await page.getByRole("button", { name: "保存容量和目标" }).click();
-  await expect(page.getByText("已保存本周容量和目标。")).toBeVisible();
+  await page.getByRole("button", { name: "保存可用时间与目标" }).click();
+  await expect(page.getByText("已保存本周可用时间与目标。")).toBeVisible();
 
   await page.goto("/planning");
-  const ledger = page.getByRole("region", { name: "本周资源账本" });
+  const ledger = page.getByRole("region", { name: "本周时间安排" });
   await expect(ledger.getByText("180 分钟").first()).toBeVisible();
   await page.getByLabel("目标名称").fill(goal);
   await page.getByRole("button", { name: "保存目标", exact: true }).click();
@@ -338,13 +338,13 @@ test("signed-in personal workbench saves, plans, reviews and exports real data",
   await expect(generateReview).toBeDisabled();
   releaseCalendar();
   await generateReview.click();
-  await expect(page.getByText(/已知投入 35 分钟/)).toBeVisible();
+  await expect(page.getByText(/实际投入 35 分钟/)).toBeVisible();
 
-  await page.getByRole("button", { name: "选择上下文包内容" }).click();
+  await page.getByRole("button", { name: "选择要导出的内容" }).click();
   await page.getByRole("checkbox", { name: goal }).check();
   await page.getByRole("button", { name: "预览实际正文" }).click();
-  await expect(page.getByLabel("核对上下文包正文")).toHaveValue(new RegExp(goal));
-  await expect(page.getByLabel("核对上下文包正文")).not.toHaveValue(new RegExp(source));
+  await expect(page.getByLabel("核对导出正文")).toHaveValue(new RegExp(goal));
+  await expect(page.getByLabel("核对导出正文")).not.toHaveValue(new RegExp(source));
   await page.getByRole("button", { name: "确认并保存" }).click();
   const downloadEvent = page.waitForEvent("download");
   await page.getByRole("button", { name: "下载已保存版 Markdown" }).click();
@@ -993,10 +993,10 @@ test("signed-in personal workbench stays usable on a narrow screen", async ({ pa
     ["/import", "资料导入"],
     ["/week", "每周计划"],
     ["/planning", "目标与计划"],
-    ["/review", "复盘与产物"],
+    ["/review", "复盘与导出"],
     ["/insights", "个人认知中心"],
     ["/timeline", "人生时间线"],
-    ["/inbox", "待审核"],
+    ["/inbox", "待确认"],
   ];
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: 844 });

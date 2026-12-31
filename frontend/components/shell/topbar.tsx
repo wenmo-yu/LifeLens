@@ -76,10 +76,15 @@ export function Topbar({
           <Search className="size-4" />
         </button>
 
-        <Button asChild size="sm" className="h-9 rounded-[10px] px-3.5">
-          <Link href="/capture">
+        <Button
+          asChild
+          size="sm"
+          variant={pathname === "/home" ? "secondary" : "default"}
+          className="h-9 rounded-[10px] px-3.5"
+        >
+          <Link href="/records?new=1" aria-label="写一条记录">
             <Plus className="size-4" strokeWidth={2.2} />
-            <span className="hidden sm:inline">快速记录</span>
+            <span className="hidden sm:inline">写记录</span>
           </Link>
         </Button>
 

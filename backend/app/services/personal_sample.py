@@ -2,13 +2,13 @@
 
 The sample only loads into an empty workspace and stores an explicit manifest of
 everything it created, so clearing removes the sample without touching any real
-records the user adds later.
+records or week actions the user adds later.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,12 +32,7 @@ from app.schemas.personal_planning import GoalInput
 from app.schemas.personal_profile import ClaimDraft
 from app.schemas.personal_record import RecordInput
 from app.schemas.personal_reflection import ReviewInput
-from app.schemas.personal_week import (
-    WeekActual,
-    WeekCapacity,
-    WeekPlan,
-    WeekPlannedAction,
-)
+from app.schemas.personal_week import WeekActual
 from app.services import personal_calendar as calendar
 from app.services import personal_planning as planning
 from app.services import personal_profile as profile
@@ -52,36 +47,36 @@ class SampleConflict(ValueError):
 
 SAMPLE_SOURCE_NOTE = "示例工作区"
 SAMPLE_RECORDS = (
-    "【示例】昨天把访谈笔记整理成三条结论，其中两条可以直接放进下个迭代。",
-    "【示例】发现上午 9 点到 11 点写东西最顺，下午开完会很难重新进入状态。",
-    "【示例】答应朋友周末去爬山，但直到周三才想起这周还要交一份报告。",
+    "【示例】昨晚本来想十一点睡，结果刷短视频到十二点半，今天上午一直犯困。",
+    "【示例】今天试着把手机放到客厅充电，睡前读了几页书，十一点多就睡着了。",
+    "【示例】这两天发现，只要躺到床上拿起手机就很难停下来；白天忙起来反而不会一直想刷。",
 )
 SAMPLE_CLAIMS = (
     (
-        "preferences.learning_method",
-        "preference",
-        "【示例】上午 9 点到 11 点是我最适合深度工作的时间段。",
+        "reflection.note",
+        "reflection",
+        "【示例】把手机放到客厅后，我更容易在十一点前睡着。",
         1,
     ),
     (
         "reflection.note",
         "reflection",
-        "【示例】把决定和依据立刻记下来，比事后回忆更可靠。",
-        0,
+        "【示例】我一躺到床上拿起手机，就很难停下来。",
+        2,
     ),
 )
-SAMPLE_GOAL_TITLE = "【示例】连续两周按计划记录真实投入"
-SAMPLE_WEEK_GOAL = "【示例】整理三条访谈结论并完成作品原型"
+SAMPLE_GOAL_TITLE = "【示例】两周内把入睡时间提前到 23 点前"
+SAMPLE_WEEK_GOAL = "【示例】这周三晚把手机留在客厅再睡觉"
 SAMPLE_ACTIONS = (
-    ("整理访谈结论", 90),
-    ("搭出作品原型第一版", 120),
-    ("写本周复盘", 30),
+    ("【示例】睡前把手机放到客厅充电", 90),
+    ("【示例】读 20 页书再睡", 120),
+    ("【示例】记录三晚睡前刷手机的时长", 30),
 )
 SAMPLE_REVIEW_FINDINGS = (
-    "【示例】本周把 3 条记录整理出 2 条已确认陈述，并按 360 分钟容量安排了 "
-    "3 条行动，已记录 75 分钟真实投入。"
+    "【示例】本周把 3 条记录整理出 2 条已确认陈述，按 360 分钟可用时间安排了 "
+    "3 条行动，并记录了 75 分钟真实投入。"
 )
-SAMPLE_REVIEW_ADJUSTMENT = "【示例】下周把深度工作固定到上午，并提前确认已答应的外部安排。"
+SAMPLE_REVIEW_ADJUSTMENT = "【示例】下周继续把手机留在客厅，并固定在 23 点前关灯。"
 
 
 async def _has_blocking_content(db: AsyncSession, owner: str) -> bool:
@@ -126,7 +121,7 @@ def _counts(manifest: dict) -> dict[str, int]:
         "records": len(manifest.get("records") or []),
         "claims": len(manifest.get("claims") or []),
         "goals": len(manifest.get("goals") or []),
-        "actions": int(manifest.get("action_count") or 0),
+        "actions": len(manifest.get("action_ids") or []),
         "reviews": len(manifest.get("reviews") or []),
     }
 
@@ -214,48 +209,48 @@ async def load(db: AsyncSession, owner: str) -> dict:
             title=SAMPLE_GOAL_TITLE,
             domain="growth",
             priority=2,
-            success_criteria="每周至少完成 2 条行动并记录真实分钟",
+            success_criteria="连续三晚在 23 点前放下手机",
             target_date=today + timedelta(days=30),
             status="active",
         ),
     )
 
-    week = await weeks.set_capacity(
-        db,
-        owner,
-        week_start,
-        WeekCapacity(
-            revision=0,
-            time_zone=time_zone,
-            capacity_minutes=360,
+    action_plans = [
+        {"id": str(uuid4()), "title": title, "planned_minutes": minutes}
+        for title, minutes in SAMPLE_ACTIONS
+    ]
+    week_row = PersonalWeek(
+        user_id=owner, week_start=week_start, time_zone=time_zone, revision=1
+    )
+    db.add(week_row)
+    await db.flush()
+    source_record = created_records[1]
+    db.add(
+        PersonalWeekVersion(
+            user_id=owner,
+            week_start=week_start,
+            revision=1,
+            known_at=now,
             goal=SAMPLE_WEEK_GOAL,
-            source_record_id=created_records[0].id,
-        ),
+            capacity_minutes=360,
+            day_minutes={},
+            actions=action_plans,
+            source_record_id=str(source_record.id),
+            source_record_revision=source_record.revision,
+        )
     )
-    week = await weeks.save_plan(
-        db,
-        owner,
-        week_start,
-        WeekPlan(
-            revision=week.revision,
-            actions=[
-                WeekPlannedAction(title=title, planned_minutes=minutes)
-                for title, minutes in SAMPLE_ACTIONS
-            ],
-        ),
-    )
-    first_action = week.actions[0].id
-    week = await weeks.log_action(
+    await db.flush()
+    await weeks.log_action(
         db,
         owner,
         week_start,
         WeekActual(
-            revision=week.revision,
+            revision=1,
             request_key=uuid4(),
-            action_id=first_action,
+            action_id=UUID(action_plans[0]["id"]),
             occurred_on=today,
             actual_minutes=75,
-            outcome="已整理两条结论，第三条等补一条访谈记录",
+            outcome="【示例】昨晚把手机留在客厅，11 点前睡着了，比平时早了半小时。",
             completed=False,
         ),
     )
@@ -274,14 +269,14 @@ async def load(db: AsyncSession, owner: str) -> dict:
     )
 
     manifest = {
-        "version": 1,
+        "version": 2,
         "week_start": week_start.isoformat(),
         "records": [{"id": str(item.id)} for item in created_records],
         "claims": [{"id": str(item.id)} for item in created_claims],
         "goals": [{"id": str(goal.id)}],
         "weeks": [week_start.isoformat()],
         "reviews": [{"id": str(review.id)}],
-        "action_count": len(week.actions),
+        "action_ids": [item["id"] for item in action_plans],
     }
     db.add(PersonalSampleWorkspace(user_id=owner, manifest=manifest, created_at=now))
     await db.flush()
@@ -300,6 +295,38 @@ async def purge_sample_workspaces(db: AsyncSession, owner: str) -> int:
     return int(result.rowcount or 0)
 
 
+async def _latest_week_version(
+    db: AsyncSession, owner: str, week_day: date
+) -> PersonalWeekVersion | None:
+    return await db.scalar(
+        select(PersonalWeekVersion)
+        .where(
+            PersonalWeekVersion.user_id == owner,
+            PersonalWeekVersion.week_start == week_day,
+        )
+        .order_by(PersonalWeekVersion.revision.desc())
+        .limit(1)
+    )
+
+
+async def _goal_referenced_by_plan(db: AsyncSession, owner: str, goal_id: str) -> bool:
+    plans = list(
+        await db.scalars(
+            select(PersonalPlan).where(
+                PersonalPlan.user_id == owner, PersonalPlan.deleted_at.is_(None)
+            )
+        )
+    )
+    for plan in plans:
+        if goal_id in (plan.goal_ids or []):
+            return True
+        if any(
+            goal_id in (action.get("goal_ids") or []) for action in (plan.actions or [])
+        ):
+            return True
+    return False
+
+
 async def clear(db: AsyncSession, owner: str) -> dict:
     await check_write_scope(db, owner)
     row = await db.get(PersonalSampleWorkspace, owner)
@@ -308,6 +335,7 @@ async def clear(db: AsyncSession, owner: str) -> dict:
     manifest = row.manifest or {}
     now = datetime.now(UTC)
     removed = {"records": 0, "claims": 0, "goals": 0, "weeks": 0, "reviews": 0}
+    sample_actions = {str(item) for item in (manifest.get("action_ids") or [])}
 
     for item in manifest.get("reviews") or []:
         review = await db.scalar(
@@ -331,6 +359,47 @@ async def clear(db: AsyncSession, owner: str) -> dict:
 
     for raw_week in manifest.get("weeks") or []:
         week_day = date.fromisoformat(raw_week)
+        week_row = await db.get(PersonalWeek, (owner, week_day))
+        if week_row is None:
+            continue
+        latest = await _latest_week_version(db, owner, week_day)
+        current_actions = list((latest.actions if latest else None) or [])
+        user_actions = [
+            dict(action)
+            for action in current_actions
+            if str(action.get("id")) not in sample_actions
+        ]
+        if user_actions:
+            # The user added their own actions to the sample week: keep those
+            # actions and their logs, and only strip the sample ones.
+            if sample_actions:
+                await db.execute(
+                    delete(PersonalWeekLog).where(
+                        PersonalWeekLog.user_id == owner,
+                        PersonalWeekLog.week_start == week_day,
+                        PersonalWeekLog.action_id.in_(sample_actions),
+                    )
+                )
+            goal_text = latest.goal if latest else SAMPLE_WEEK_GOAL
+            if goal_text == SAMPLE_WEEK_GOAL:
+                goal_text = "本周计划"
+            week_row.revision += 1
+            db.add(
+                PersonalWeekVersion(
+                    user_id=owner,
+                    week_start=week_day,
+                    revision=week_row.revision,
+                    known_at=now,
+                    goal=goal_text,
+                    capacity_minutes=latest.capacity_minutes if latest else 360,
+                    day_minutes=(latest.day_minutes or {}) if latest else {},
+                    actions=user_actions,
+                    source_record_id=None,
+                    source_record_revision=None,
+                )
+            )
+            await db.flush()
+            continue
         await db.execute(
             delete(PersonalWeekLog).where(
                 PersonalWeekLog.user_id == owner, PersonalWeekLog.week_start == week_day
@@ -357,6 +426,9 @@ async def clear(db: AsyncSession, owner: str) -> dict:
             )
         )
         if goal is None:
+            continue
+        if await _goal_referenced_by_plan(db, owner, str(goal.id)):
+            # Deleting a goal would cascade into the user's own plan; keep it.
             continue
         await planning.forget_goal(db, owner, goal.id, goal.revision)
         removed["goals"] += 1

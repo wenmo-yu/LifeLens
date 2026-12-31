@@ -26,9 +26,16 @@ const starters = [
   "这周想推进____，已经做的是____，下一步是____。",
 ];
 
-type Draft = { id?: string; revision?: number; body: string; date: string; correction: boolean };
+type Draft = {
+  id?: string;
+  revision?: number;
+  body: string;
+  date: string;
+  sourceNote: string;
+  correction: boolean;
+};
 type RecordChange = { deletedId?: string };
-const emptyDraft: Draft = { body: "", date: "", correction: false };
+const emptyDraft: Draft = { body: "", date: "", sourceNote: "", correction: false };
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试。";
@@ -38,12 +45,16 @@ export function RecordsWorkspace() {
   const params = useSearchParams();
   const session = usePersonalSessionRevision();
   const source = params.get("record");
+  const isNew = params.get("new") === "1";
   const revision = Number(params.get("revision"));
-  return <RecordsBody key={`${session}:${source ?? ""}:${revision || 0}`} source={source}
+  return <RecordsBody key={`${session}:${source ?? ""}:${revision || 0}:${isNew ? "new" : ""}`}
+    source={source} isNew={isNew}
     revision={Number.isInteger(revision) && revision > 0 ? revision : undefined} />;
 }
 
-function RecordsBody({ source, revision }: { source: string | null; revision?: number }) {
+function RecordsBody({ source, revision, isNew }: {
+  source: string | null; revision?: number; isNew?: boolean;
+}) {
   const modelAvailable = usePersonalModelCapability();
   const [items, setItems] = useState<PersonalRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -66,6 +77,12 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    if (!isNew || loading || listError) return;
+    bodyRef.current?.focus();
+    bodyRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [isNew, loading, listError]);
+
+  useEffect(() => {
     if (!source) return;
     const controller = new AbortController();
     detailRequest.current = controller;
@@ -73,7 +90,7 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
       if (controller.signal.aborted) return;
       setOpened(record);
       setDraft({ id: record.id, revision: record.revision, body: record.body,
-        date: record.event_date ?? "", correction: false });
+        date: record.event_date ?? "", sourceNote: record.source_note ?? "", correction: false });
     }, (failure) => {
       if (!controller.signal.aborted) setError(message(failure));
     });
@@ -154,7 +171,7 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
       if (!controller.signal.aborted) {
         setOpened(record);
         setDraft({ id: record.id, revision: record.revision, body: record.body,
-          date: record.event_date ?? "", correction: false });
+          date: record.event_date ?? "", sourceNote: record.source_note ?? "", correction: false });
       }
     } catch (failure) {
       if (!controller.signal.aborted) setError(message(failure));
@@ -172,7 +189,11 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
     setError("");
     setStatus("");
     setBusy(true);
-    const input = { body: draft.body, event_date: draft.date || null };
+    const input = {
+      body: draft.body,
+      event_date: draft.date || null,
+      source_note: draft.sourceNote.trim() || null,
+    };
     try {
       if (draft.id && draft.revision !== undefined) {
         const record = await editPersonalRecord(draft.id, {
@@ -180,7 +201,7 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
         });
         setOpened(record);
         setDraft({ id: record.id, revision: record.revision, body: record.body,
-          date: record.event_date ?? "", correction: false });
+          date: record.event_date ?? "", sourceNote: record.source_note ?? "", correction: false });
         resetDetails();
       } else {
         const serialized = JSON.stringify(input);
@@ -269,9 +290,9 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
       <header className={styles.title}>
         <div>
           <h1>个人记录</h1>
-            <p>记录保存在当前工作区。发生日期可以留空。</p>
+          <p>记录保存在当前工作区，只记录你主动填写的内容。发生日期可以留空。</p>
         </div>
-        <button type="button" className="secondary" onClick={startNew} disabled={busy}>新建记录</button>
+        <button type="button" className="secondary" onClick={startNew} disabled={busy}>写一条记录</button>
       </header>
       {authRequired ? (
         <EmptyState
@@ -337,7 +358,7 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
           </>}
         </section>
         <section className={styles.panel} aria-label="记录编辑">
-          <h2>{opened ? "编辑记录" : "新建记录"}</h2>
+          <h2>{opened ? "编辑记录" : "写一条记录"}</h2>
           {!loading && !listError && <form className={styles.form} onSubmit={save}>
             <label>记录正文<textarea ref={bodyRef} autoComplete="off" rows={9} value={draft.body} maxLength={65536}
               placeholder="例如：今天把访谈整理成了三条结论，其中两条可以直接放进下个迭代。"
@@ -356,6 +377,9 @@ function RecordsBody({ source, revision }: { source: string | null; revision?: n
                 ))}
               </div>
             )}
+            <label>来源说明（可选）<input value={draft.sourceNote} maxLength={120}
+              placeholder="例如：与朋友的对话" disabled={busy}
+              onChange={(event) => setDraft({ ...draft, sourceNote: event.target.value })} /></label>
             <label>发生日期<input type="date" value={draft.date}
               onChange={(event) => setDraft({ ...draft, date: event.target.value })} disabled={busy} /></label>
             {!!opened && <label><input type="checkbox" checked={draft.correction} disabled={busy}

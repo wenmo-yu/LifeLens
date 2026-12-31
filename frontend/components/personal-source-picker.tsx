@@ -34,7 +34,7 @@ export function choiceOf(item: PersonalSourceCandidate): SourceChoice {
     revision: item.source_type === "claim" ? item.revision : undefined,
     period: item.source_type === "claim"
       ? item.valid_at ? `有效期 ${item.valid_at} 至 ${item.valid_to ?? "无结束日期"}`
-        : `起始未知 · 录入 ${item.known_at?.slice(0, 10) ?? "日期未知"}`
+        : `生效日期未知 · 录入 ${item.known_at?.slice(0, 10) ?? "日期未知"}`
       : item.source_type === "record" && !item.valid_at && item.known_at
         ? `按录入日期 ${item.known_at.slice(0, 10)}` : undefined,
   };

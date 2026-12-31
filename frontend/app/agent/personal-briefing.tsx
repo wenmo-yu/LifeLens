@@ -241,7 +241,7 @@ function BriefingForm({ recovery, available, ranking }: AssistantSettings) {
           {item.text}
           <ul>{item.source_ids.map((id) => <li key={id}>
             {id === "ledger" ? <Link href={confirmed?.operation === "personal_briefing"
-              ? `/planning?week=${confirmed.week}` : "/planning"}>周资源账本</Link>
+              ? `/planning?week=${confirmed.week}` : "/planning"}>本周时间安排</Link>
               : confirmed?.operation === "personal_briefing" && confirmed.record_ids.includes(id)
                 ? <Link href={`/records?record=${id}`}>查看原记录</Link>
                 : confirmed?.operation === "personal_briefing" && confirmed.claim_ids?.includes(id)
@@ -314,7 +314,7 @@ function AgentPlanApproval({ task, result }: { task: string; result: PlanningOpt
   </Link></p>;
   return <>
     <h3>待审批的计划方案</h3>
-    <p>确认后保存为草稿。可以在计划页面查看行动和周容量，再决定是否激活。</p>
+    <p>确认后保存为草稿。可以在计划页面查看行动和本周可用时间，再决定是否激活。</p>
     <ol className={styles.list}>{result.options.map((option, index) => <li key={index}>
       <strong>{option.title} · {option.total_minutes} 分钟</strong>
       <p>{option.tradeoff}</p>

@@ -70,7 +70,7 @@ const HISTORY_PAGE = 40;
 const outputLinks = {
   analysis: { label: "岗位分析与学习计划", section: "matching" },
   report: { label: "正式报告", section: "report" },
-  proposal: { label: "待审核的画像建议", section: "copilot" },
+  proposal: { label: "待确认的画像建议", section: "copilot" },
 };
 
 function mergeMessages(first: AgentMessage[], second: AgentMessage[]) {
@@ -82,7 +82,7 @@ const approvalLabel: Record<string, string> = {
   write_workspace_file: "写入工作区文件",
   save_career_report: "保存正式职业报告",
   save_job_analysis: "保存岗位分析和学习计划",
-  save_profile_proposal: "保存待审核的画像建议",
+  save_profile_proposal: "保存待确认的画像建议",
   update_learning_progress: "更新学习进度",
   save_career_document: "保存简介或简历",
 };
@@ -170,7 +170,7 @@ export default function AgentPage() {
     <section className="workspace agent-workspace" aria-label="Agent 工作台">
       <div className="section-heading light">
         <div><h2>个人助手</h2></div>
-        <p>{identity && desktopServer() ? "服务器工作区" : "当前工作区"}{identity && " · " + identity}</p>
+        <p>只读取你本轮授权的资料</p>
       </div>
       {demo && <details className="agent-demouser">
         <summary>本地访客工作区</summary>
@@ -200,10 +200,10 @@ function AgentPersonalSources({ sources, includeLedger, preview, busy, onSources
   return <fieldset disabled={busy} className="input-panel">
     <legend>本轮资料与授权</legend>
     <p>核对预览后提交。Agent 只能读取所列资料，并只续用同一组资料版本的对话。</p>
-    <p className="muted">更换资料、模型或周账本会切换上下文：新会话不会自动继承之前选材下说过的内容。需要沿用旧结论时，请重新预览并授权相关产物。</p>
+    <p className="muted">更换资料、模型或本周时间安排会切换上下文：新会话不会自动继承之前选材下说过的内容。需要沿用旧结论时，请重新预览并授权相关资料。</p>
     <PersonalSourcePicker purpose="self" limits={briefingLimits} selected={sources} onChange={onSources} />
     {week && <label><input type="checkbox" checked={includeLedger}
-      onChange={(event) => onLedger(event.target.checked)} /> 包含 {week} 的周资源账本</label>}
+      onChange={(event) => onLedger(event.target.checked)} /> 包含 {week} 的本周时间安排</label>}
     <button type="button" className="secondary" disabled={!sources.length && !includeLedger}
       onClick={() => onPreview({
         purpose: "self", record_ids: sourceIds(sources, "record"), claim_ids: sourceIds(sources, "claim"),

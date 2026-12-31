@@ -115,7 +115,7 @@ function DecisionAnalysisTask({ decisionId, week }: { decisionId: string; week: 
             setSaveError("");
             finish();
           }, (cause: unknown) => setSaveError(errorMessage(cause)));
-        }}>保存为决策分析产物</button>
+        }}>保存为决策分析报告</button>
       </>} />
   </details>;
 }
@@ -310,26 +310,26 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
   const schedulable = goals.filter((goal) => goal.status === "active" || goal.status === "draft");
 
   return <>
-    <section className={layout.budget} aria-label="本周资源账本">
+    <section className={layout.budget} aria-label="本周时间安排">
       <div className={layout.budgetTop}>
         <div>
           <p>{week} 至 {shiftCalendarDay(weekEnd, -1)}</p>
         </div>
-        <Link href={`/week?week=${week}`}>设置本周容量与目标 ↗</Link>
+        <Link href={`/week?week=${week}`}>设置本周可用时间与目标 ↗</Link>
       </div>
       {ledger && <>
         <dl className={layout.metrics}>
-          <div><dt>周容量</dt><dd>{ledger.capacity_minutes === null ? "未设置" : `${ledger.capacity_minutes} 分钟`}</dd></div>
-          <div><dt>已知实际</dt><dd>{ledger.spent_minutes} 分钟</dd></div>
-          <div><dt>当前预留</dt><dd>{ledger.reserved_minutes} 分钟</dd></div>
-          <div><dt>可用余量</dt><dd>{ledger.available_minutes === null ? "待设置" : `${ledger.available_minutes} 分钟`}</dd></div>
+          <div><dt>本周可用时间</dt><dd>{ledger.capacity_minutes === null ? "未设置" : `${ledger.capacity_minutes} 分钟`}</dd></div>
+          <div><dt>实际投入</dt><dd>{ledger.spent_minutes} 分钟</dd></div>
+          <div><dt>计划预留</dt><dd>{ledger.reserved_minutes} 分钟</dd></div>
+          <div><dt>还可安排</dt><dd>{ledger.available_minutes === null ? "待设置" : `${ledger.available_minutes} 分钟`}</dd></div>
         </dl>
         {Object.keys(ledger.day_minutes ?? {}).length > 0 && <details>
-          <summary>每日时间预算</summary>
+          <summary>每天可安排时间</summary>
           <ul>{Object.entries(ledger.day_minutes ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([day, amount]) =>
             <li key={day}>{day} · {amount} 分钟可安排</li>)}</ul>
         </details>}
-        {ledger.needs_replan && <p role="status" className={layout.overbooked}>已超出容量，请调整未执行的行动。</p>}
+        {ledger.needs_replan && <p role="status" className={layout.overbooked}>已超出本周可用时间，请调整未执行的行动。</p>}
       </>}
     </section>
     <SavedStageRoutes goals={goals} refresh={refresh} />
@@ -337,7 +337,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
       <h2>AI 方案比较</h2>
       <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
       <h3>阶段路线（4–12 周）</h3>
-      <p>未来周只作为条件建议；只有采纳的「本周行动」会进入现有账本校验。</p>
+      <p>未来周只作为条件建议；只有采纳的「本周行动」会进入本周可用时间校验。</p>
       <label>阶段周期（周）<input type="number" min={4} max={12} required value={horizonWeeks}
         onChange={(event) => setHorizonWeeks(Number(event.target.value) || 8)} /></label>
       <PersonalModelTask<StagePlanResult>
@@ -364,7 +364,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
               {!!option.conflicts?.length && <p>{option.conflicts.join("；")}</p>}
               <button type="button" className="secondary" disabled={busy || option.feasibility !== "feasible"}
                 onClick={() => void run(() => adoptModelStagePlan(task, result, index),
-                  "路线已保存为产物，本周行动已生成草稿。").then((saved) => {
+                  "路线已保存为报告，本周行动已生成草稿。").then((saved) => {
                   if (saved) { finish(); clearPlanEditor(); }
                 })}>采纳为阶段路线并生成本周草稿</button>
             </li>)}
@@ -455,7 +455,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
               </select></label>
               <button type="submit">保存目标修改</button>
               <button type="button" className="secondary" onClick={() => {
-                if (window.confirm("删除此目标及引用它的派生产物？")) {
+                if (window.confirm("删除此目标及引用它的派生报告？")) {
                   void run(() => deleteGoal(goal.id, goal.revision), "目标已删除。");
                 }
               }}>隐私删除目标</button>
@@ -521,7 +521,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
               </div>}
             </form>}
           <button type="button" className="secondary" disabled={busy} onClick={() => {
-            if (window.confirm("删除这条决策以及引用它的产物，并撤销相关模型授权？")) {
+            if (window.confirm("删除这条决策以及引用它的报告，并撤销相关模型授权？")) {
               void run(() => deleteDecision(decision.id, decision.revision), "决策与相关授权已删除。");
             }
           }}>删除决策</button>
@@ -619,7 +619,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
             <span>{plan.actions.length} 项行动 · 版本 {plan.revision}</span>
           </div>
           {plan.status === "draft" && plan.feasibility !== "feasible" && <p role="status">
-            {draftIssues[plan.id]?.join("；") || "此草稿尚未通过校验，请核对容量或编辑行动。"}
+            {draftIssues[plan.id]?.join("；") || "此草稿尚未通过校验，请核对本周可用时间或编辑行动。"}
           </p>}
           <div className={layout.commands}>
           {plan.status === "draft" && <button type="button" className="secondary" disabled={busy}
@@ -884,7 +884,7 @@ function ProgressHistory({ plan, opened, onRun, refresh }: {
     setPending(true);
     const saved = await onRun(() => amendPlanProgress(log.plan_id, log.id, {
       request_key: requestKey, revision: log.revision, ledger_revision: plan.ledger_revision, entry,
-    }), entry ? "投入已更正，账本已重新计算。" : "投入已撤回，保留更正记录。");
+    }), entry ? "投入已更正，本周统计已重新计算。" : "投入已撤回，保留更正记录。");
     if (saved) lastEdit.current = null;
     setPending(false);
   }
@@ -918,7 +918,7 @@ function ProgressHistory({ plan, opened, onRun, refresh }: {
           <div className={styles.actions}>
             <button type="submit" disabled={pending}>保存更正</button>
             <button type="button" className="secondary" disabled={pending} onClick={() => {
-              if (window.confirm("撤回这条投入？账本会重新计算。")) void amend(log, null);
+              if (window.confirm("撤回这条投入？本周统计会重新计算。")) void amend(log, null);
             }}>撤回这条投入</button>
           </div>
         </form>

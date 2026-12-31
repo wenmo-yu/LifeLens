@@ -20,7 +20,7 @@ const walkthrough = [
   { href: "/home", no: "01", title: "打开个人主页", body: "从待确认资料、本周时间和当前目标继续" },
   { href: "/profile", no: "02", title: "核对个人陈述", body: "确认事实、用途和敏感范围" },
   { href: "/planning", no: "03", title: "比较阶段路线", body: "把选中的路线变成有校验的周草稿" },
-  { href: "/review", no: "04", title: "复盘并回查依据", body: "保留产物版本，追溯每条洞察的来源" },
+  { href: "/review", no: "04", title: "复盘并回查依据", body: "保留报告版本，追溯每条洞察的来源" },
 ];
 
 const modes = [

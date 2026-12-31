@@ -62,6 +62,13 @@ async def test_sample_workspace_loads_then_clears_cleanly(client, private_deskto
     claims = (await client.get(CLAIMS, headers=headers)).json()
     assert len(claims) == 2
     assert all(item["approval_status"] == "confirmed" for item in claims)
+    record_ids = {str(item["id"]) for item in records}
+    for claim in claims:
+        assert claim["source_refs"]
+        assert all(
+            ref.startswith("record:") and ref.split(":")[1] in record_ids
+            for ref in claim["source_refs"]
+        )
 
     goals = (await client.get(GOALS, headers=headers)).json()
     assert len(goals) == 1 and goals[0]["title"].startswith("【示例】")
@@ -69,8 +76,10 @@ async def test_sample_workspace_loads_then_clears_cleanly(client, private_deskto
     week = (await client.get(f"{WEEKS}/{week_start}", headers=headers)).json()
     assert week["capacity_minutes"] == 360
     assert len(week["actions"]) == 3
+    assert all(action["title"].startswith("【示例】") for action in week["actions"])
     assert week["spent_minutes"] == 75
-    assert week["source_record"]["id"] in {str(item["id"]) for item in records}
+    assert week["source_record"]["id"] in record_ids
+    assert len(week.get("history", [])) == 1
 
     reviews = (await client.get(REVIEWS, headers=headers)).json()
     assert len(reviews) == 1 and reviews[0]["status"] == "confirmed"
@@ -179,3 +188,64 @@ async def test_sample_workspace_keeps_real_records_and_rejects_other_content(
     blocked = await client.post(BASE, headers=headers)
     assert blocked.status_code == 409
     assert "只有个人记录" in blocked.json()["detail"]
+
+
+async def test_clearing_sample_keeps_actions_the_user_added(client, private_desktop):
+    user = f"sample-{uuid.uuid4().hex[:8]}"
+    headers = await register(client, user)
+
+    loaded = await client.post(BASE, headers=headers)
+    assert loaded.status_code == 200, loaded.text
+    week_start = loaded.json()["week_start"]
+    week = (await client.get(f"{WEEKS}/{week_start}", headers=headers)).json()
+    existing = [
+        {"id": action["id"], "title": action["title"], "planned_minutes": action["planned_minutes"]}
+        for action in week["actions"]
+    ]
+    planned = await client.put(
+        f"{WEEKS}/{week_start}/plan",
+        headers=headers,
+        json={
+            "revision": week["revision"],
+            "actions": existing + [
+                {"title": "我自己加的行动", "planned_minutes": 20},
+            ],
+        },
+    )
+    assert planned.status_code == 200, planned.text
+    planned_week = planned.json()
+    own_id = next(
+        action["id"] for action in planned_week["actions"]
+        if action["title"] == "我自己加的行动"
+    )
+    today = planned_week["week_start"]
+    logged = await client.post(
+        f"{WEEKS}/{week_start}/actual",
+        headers=headers,
+        json={
+            "revision": planned_week["revision"],
+            "request_key": str(uuid.uuid4()),
+            "action_id": own_id,
+            "occurred_on": today,
+            "actual_minutes": 10,
+            "outcome": "我自己的投入",
+            "completed": False,
+        },
+    )
+    assert logged.status_code == 200, logged.text
+
+    cleared = await client.delete(BASE, headers=headers)
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["removed"] == {
+        "records": 3, "claims": 2, "goals": 1, "weeks": 0, "reviews": 1,
+    }
+
+    kept = (await client.get(f"{WEEKS}/{week_start}", headers=headers)).json()
+    assert [action["title"] for action in kept["actions"]] == ["我自己加的行动"]
+    assert kept["spent_minutes"] == 10
+    assert kept["goal"] != "【示例】这周三晚把手机留在客厅再睡觉"
+    assert kept["source_record"] is None
+    assert (await client.get(RECORDS, headers=headers)).json() == []
+    assert (await client.get(CLAIMS, headers=headers)).json() == []
+    assert (await client.get(GOALS, headers=headers)).json() == []
+    assert (await client.get(REVIEWS, headers=headers)).json() == []

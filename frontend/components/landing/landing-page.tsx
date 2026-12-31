@@ -99,7 +99,7 @@ const features = [
   {
     icon: Download,
     title: "选择性导出",
-    copy: "按需生成个人说明书、人生规划、决策备忘或受控上下文；随时撤回与删除。",
+    copy: "按需生成个人说明书、人生规划、决策备忘或选择性导出；随时撤回与删除。",
     href: "/review",
     span: "lg:col-span-6",
     tone: "from-[#f0b25c]/14 to-[#f0b25c]/6 text-[#f0b25c]",
@@ -156,15 +156,15 @@ const steps = [
     title: "真实投入",
     copy: "完成后记录实际分钟与结果。计划与投入分开，模型不能代写。",
     href: "/week",
-    action: "查看时间账本",
+    action: "查看本周时间",
   },
   {
     no: "05",
     icon: RotateCcw,
     title: "复盘与导出",
-    copy: "汇总认知变化与账本事实，生成可编辑、可导出的周期产物。",
+    copy: "汇总认知变化与真实投入，生成可编辑、可导出的复盘与报告。",
     href: "/review",
-    action: "生成复盘与产物",
+    action: "生成复盘与导出",
   },
 ];
 
@@ -292,7 +292,7 @@ function FeatureVisual({ kind }: { kind: (typeof features)[number]["visual"] }) 
 
   return (
     <div className="mt-5 flex flex-wrap gap-2">
-      {["个人说明书", "人生规划", "决策备忘", "受控上下文", "按范围导出", "随时撤回"].map((item) => (
+      {["个人说明书", "人生规划", "决策备忘", "选择性导出", "按范围导出", "随时撤回"].map((item) => (
         <span key={item} className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#161310] px-3 py-1.5 text-[11.5px] font-medium text-ink-2 shadow-xs">
           <Check className="size-3 text-[#c9f27a]" strokeWidth={2.6} />
           {item}
@@ -632,8 +632,8 @@ export function LandingPage() {
                   variant="secondary"
                   className="h-11 rounded-xl border-white/15 bg-white/[0.06] px-6 text-sm text-cream shadow-none hover:border-white/25 hover:bg-white/[0.11]"
                 >
-                  <Link href="/capture">
-                    <Feather className="size-4" /> 快速记录今天
+                  <Link href="/records?new=1">
+                    <Feather className="size-4" /> 写一条记录
                   </Link>
                 </Button>
               </div>
