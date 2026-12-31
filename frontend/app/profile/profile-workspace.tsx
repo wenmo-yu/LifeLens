@@ -393,10 +393,25 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
                     <summary>版本与来源</summary>
                     {claim.allowed_purposes && <p>允许用途 · {claim.allowed_purposes.length
                       ? claim.allowed_purposes.map((use) => useTitles[use]).join("、") : "仅在档案查看"}</p>}
-                    <p>{group.key} · 版本 {claim.revision} · 记录于 {timestamp.format(new Date(claim.known_from))}</p>
+                    <p>当前版本 {claim.revision} · 记录于 {timestamp.format(new Date(claim.known_from))}</p>
                     {claim.valid_to && <p>有效至 {claim.valid_to}</p>}
-                    {claim.source_refs.map((ref) => <p key={ref}>{ref.startsWith("chat-insight:")
-                      ? <Link href="/insights">聊天认知与原文证据</Link> : ref}</p>)}
+                    {claim.source_refs.map((ref) => {
+                      if (ref.startsWith("chat-insight:")) {
+                        return <p key={ref}><Link href="/insights">聊天认知与原文证据</Link></p>;
+                      }
+                      const recordRef = ref.match(/^record:([0-9a-fA-F-]+):(\d+)$/);
+                      if (recordRef) {
+                        return (
+                          <p key={ref}>
+                            <Link href={`/records?record=${encodeURIComponent(recordRef[1])}`} className="underline underline-offset-2">
+                              个人记录 · 第 {recordRef[2]} 版
+                            </Link>
+                          </p>
+                        );
+                      }
+                      if (ref.startsWith("manual:")) return <p key={ref}>手动添加</p>;
+                      return <p key={ref}>{ref}</p>;
+                    })}
                     {claim.approval_status === "confirmed" && <UseEditor claim={claim}
                       onDone={(note) => { setNotice(note); void load(); }}
                       onError={setError} />}
@@ -438,7 +453,7 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
           ))}
         </section>
         {context && <p className={styles.muted}>
-          上下文规则 {context.manifest.policy_version as string} · 来源清单 {Array.isArray(context.manifest.source_refs) ? context.manifest.source_refs.length : 0} 项 · 只记录引用关系，不复制正文
+          来源清单 {Array.isArray(context.manifest.source_refs) ? context.manifest.source_refs.length : 0} 项 · 只记录来源引用，不复制原文
         </p>}
       </div>
     </main>

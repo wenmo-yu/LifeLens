@@ -110,7 +110,9 @@ async def test_sample_workspace_loads_then_clears_cleanly(client, private_deskto
     assert reloaded.json()["counts"]["records"] == 3
 
 
-async def test_sample_workspace_keeps_real_data_and_rejects_non_empty(client, private_desktop):
+async def test_sample_workspace_keeps_real_records_and_rejects_other_content(
+    client, private_desktop,
+):
     user = f"sample-{uuid.uuid4().hex[:8]}"
     headers = await register(client, user)
 
@@ -120,27 +122,29 @@ async def test_sample_workspace_keeps_real_data_and_rejects_non_empty(client, pr
         json={"body": "真实记录：今天完成了复盘。", "event_date": None},
     )
     assert real.status_code == 201, real.text
+    real_id = real.json()["id"]
 
-    rejected = await client.post(BASE, headers=headers)
-    assert rejected.status_code == 409
-    assert "空白工作区" in rejected.json()["detail"]
+    # A first real record must not lock the sample out: onboarding asks the user
+    # to write one before offering the sample workspace.
+    status = await client.get(BASE, headers=headers)
+    assert status.status_code == 200
+    assert status.json()["eligible"] is True
 
-    # Remove the real record to reach an empty workspace, then load the sample
-    # and add a new real record next to it before clearing.
-    record_id = real.json()["id"]
-    removed = await client.delete(
-        f"{RECORDS}/{record_id}?revision=1", headers=headers,
-    )
-    assert removed.status_code == 204, removed.text
-    assert (await client.post(BASE, headers=headers)).status_code == 200
+    loaded = await client.post(BASE, headers=headers)
+    assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["counts"]["records"] == 3
 
+    records = (await client.get(RECORDS, headers=headers)).json()
+    assert len(records) == 4
+
+    # A new real record written next to the sample survives clearing.
     added = await client.post(
         RECORDS,
         headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
         json={"body": "载入示例后写下的真实记录。", "event_date": None},
     )
     assert added.status_code == 201, added.text
-    real_id = added.json()["id"]
+    added_id = added.json()["id"]
 
     cleared = await client.delete(BASE, headers=headers)
     assert cleared.status_code == 200, cleared.text
@@ -149,5 +153,29 @@ async def test_sample_workspace_keeps_real_data_and_rejects_non_empty(client, pr
     }
 
     remaining = (await client.get(RECORDS, headers=headers)).json()
-    assert [item["id"] for item in remaining] == [real_id]
-    assert remaining[0]["body"] == "载入示例后写下的真实记录。"
+    assert {item["id"] for item in remaining} == {real_id, added_id}
+
+    # After clearing, the sample is offered again because only records remain.
+    restored = await client.get(BASE, headers=headers)
+    assert restored.json()["loaded"] is False
+    assert restored.json()["eligible"] is True
+
+    # Other workspace content still blocks the sample to keep clearing safe.
+    goal = await client.post(
+        GOALS,
+        headers=headers,
+        json={
+            "request_key": str(uuid.uuid4()),
+            "title": "真实目标",
+            "domain": "growth",
+            "priority": 2,
+            "success_criteria": "完成第一版",
+            "target_date": None,
+            "status": "active",
+        },
+    )
+    assert goal.status_code in (200, 201), goal.text
+
+    blocked = await client.post(BASE, headers=headers)
+    assert blocked.status_code == 409
+    assert "只有个人记录" in blocked.json()["detail"]

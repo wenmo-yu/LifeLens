@@ -216,6 +216,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleError, setSampleError] = useState("");
   const [sampleNotice, setSampleNotice] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -273,6 +274,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
     setSampleNotice("");
     try {
       await clearSampleWorkspace();
+      setConfirmClear(false);
       setSampleNotice("示例数据已清空。你后来写入的真实记录会保留。");
       setRefresh((value) => value + 1);
       const next = await getSampleWorkspace();
@@ -384,18 +386,41 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
               <Sparkles className="size-4 text-[#c9f27a]" /> 当前包含示例数据
             </p>
             <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted-foreground">
-              示例工作区生成了 3 条记录、2 条已确认陈述、1 个目标、本周计划与 1 份复盘。清空时只会移除示例内容，不影响你之后写入的真实记录。
+              示例工作区生成了 3 条记录、2 条已确认陈述、1 个目标、本周计划与 1 份复盘。清空时会移除这些示例内容；你之后写入的真实记录会保留。
             </p>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => void clearSample()}
-            disabled={sampleBusy}
-          >
-            <Trash2 className="size-3.5" /> {sampleBusy ? "正在清空…" : "清空示例数据"}
-          </Button>
+          {confirmClear ? (
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="确认清空示例数据">
+              <span className="text-[12.5px] font-medium text-ink-2">确定清空示例内容？</span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setConfirmClear(false)}
+                disabled={sampleBusy}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void clearSample()}
+                disabled={sampleBusy}
+              >
+                {sampleBusy ? "正在清空…" : "确认清空"}
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmClear(true)}
+              disabled={sampleBusy}
+            >
+              <Trash2 className="size-3.5" /> 清空示例数据
+            </Button>
+          )}
         </section>
       )}
 
@@ -588,7 +613,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
         </div>
 
         <aside className="grid min-w-0 content-start gap-5">
-          <QuickRecord today={calendar.today} />
+          <QuickRecord today={calendar.today} onSaved={() => setRefresh((value) => value + 1)} />
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
@@ -799,7 +824,7 @@ function ActionList({ items, empty }: { items: {
   );
 }
 
-function QuickRecord({ today }: { today: string }) {
+function QuickRecord({ today, onSaved }: { today: string; onSaved?: () => void }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -817,6 +842,7 @@ function QuickRecord({ today }: { today: string }) {
       request.current = null;
       setBody("");
       setSaved(record.id);
+      onSaved?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "保存记录失败。");
     } finally {
