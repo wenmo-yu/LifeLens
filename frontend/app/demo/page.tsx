@@ -8,7 +8,7 @@ import { DemoWalkthrough } from "./demo-walkthrough";
 
 export const metadata: Metadata = {
   title: "示例体验 · LifeLens",
-  description: "用一份示例记录，走完从证据确认、安排周容量、记录真实投入到周期复盘的完整链路。",
+  description: "用一份示例记录，走完从证据确认、安排本周可用时间、记录实际投入与复盘导出的完整链路。",
 };
 
 const highlights = [
@@ -29,15 +29,15 @@ const highlights = [
   {
     step: "03",
     icon: Compass,
-    title: "按真实容量安排",
-    body: "先设周容量与目标，再排本周行动。超额会被拦下，实际投入只来自你亲手记录的事件。",
+    title: "按本周可用时间安排",
+    body: "先设本周可用时间与目标，再排本周行动。超额会被拦下，实际投入只来自你亲手记录的事件。",
     note: "计划与投入分开",
   },
   {
     step: "04",
     icon: Layers,
     title: "复盘并导出报告",
-    body: "周期复盘汇总认知变化、用户反馈与真实投入，生成可编辑、可导出的 Markdown 与 JSON。",
+    body: "复盘汇总认知变化、用户反馈与实际投入，生成可编辑、可导出的复盘报告与 Markdown / JSON。",
     note: "每一步都能回到原始记录",
   },
 ];
@@ -76,7 +76,7 @@ export default function DemoPage() {
               </span>
             </h1>
             <p className="mt-5 max-w-[560px] text-[14px] leading-[1.8] text-[#f6efe2]/70">
-              从记录经历、确认可回查证据，到按周容量安排行动、记下真实投入，最后完成一次复盘。下面五步都可以直接点击操作。
+              从记录经历、确认可回查证据，到按本周可用时间安排行动、记下实际投入，最后完成一次复盘。下面五步都可以直接点击操作。
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-4">
               <Link

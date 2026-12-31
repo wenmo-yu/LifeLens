@@ -12,7 +12,7 @@
 
 1. 在 `/agent` 选择会话后提交消息。API 核对 scheduler 心跳，将用户输入保存在待领取的 Run 中。重复请求使用同一个 `Idempotency-Key` 时返回原 Run。
 2. Scheduler 领取 Run 时将输入追加到会话，再把截至本轮输入的最新历史交给 Python CLI。CLI 用 JSONL 回传 ACK 和增量事件，模型与工具请求走 FastAPI 内部网关。
-3. 内置写工具如 `save_career_note` 需要用户审批。批准只对指定的审批 ID、这次工具调用及其参数生效。取消或过期会清理待批记录。文件写入遇到结果不确定的中断时，账本标记为需人工核对。
+3. 内置写工具如 `save_career_note` 需要用户审批。批准只对指定的审批 ID、这次工具调用及其参数生效。取消或过期会清理待批记录。文件写入遇到结果不确定的中断时，写入记录会标记为需人工核对。
 4. 工作台从 SSE 读取生成中的文字和步骤，用最后一条序号重连。重新打开会话时先显示最近 40 条消息，可向前加载；新回复按消息序号增量追加。终态以 `GET /api/v1/runs/{run_id}` 为准。
 
 模型可用 `delegate_experts` 按剩余输入、输出预算发起多批委派。单次 Run 最多委派三批，每批最多三个专家。研究专家可以再委派一层，二级专家使用独立会话和更窄的预算、工具权限。任务树展示委派来源。队列名额不足时，Agent 收到 `available_children`，可缩减团队或继续单独处理。
@@ -43,7 +43,7 @@
 | 规划与进度 | `get_learning_plan`、`propose_learning_plan`、`get_learning_progress` |
 | 会话内写操作与协作 | `save_career_note`、`read_workspace_file`、`write_workspace_file`、`delegate_experts`、`read_team_mail`、`send_team_update`、`read_tool_result` |
 
-草稿类工具（生成文档、岗位分析、报告、画像建议、学习进度与周行动激活）只产出预览结果；写入需要用户逐项审批，审批绑定工具名、参数与审批 ID。画像建议保存为待审核条目，最终应用仍由本人确认；周行动激活还要通过周容量与目标版本校验。想先在浏览器里体验完整链路，可以打开[免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/)。
+草稿类工具（生成文档、岗位分析、报告、画像建议、学习进度与周行动激活）只产出预览结果；写入需要用户逐项审批，审批绑定工具名、参数与审批 ID。画像建议保存为待确认条目，最终应用仍由本人确认；周行动激活还要通过本周可用时间与目标版本校验。想先在浏览器里体验完整链路，可以打开[免安装交互示例](https://wenmo-yu.github.io/LifeLens/demo/)。
 
 这些工具使用当前账号的默认工作区。配好 Agent 的兼容 API 或本地模型后，模型回合计入同一个 Run 的模型次数、输入字节和输出额度；默认 Demo 使用确定性规则。
 

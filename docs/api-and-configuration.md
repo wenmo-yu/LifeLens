@@ -140,7 +140,7 @@ python -m app.runtime.agent.scheduler
 - `POST /api/v1/agent/sessions/{id}/runs` 提交一轮。新 Run 返回 202，重放相同 `Idempotency-Key` 返回原 Run。scheduler 不可用时新任务返回 503。
 - `GET /api/v1/agent/approvals` 列出待审批，`GET /api/v1/agent/approvals/{approval_id}/preview` 核对目标、内容和文件版本。调用 `POST /api/v1/agent/approvals/{run_id}/decision` 时须传 `user_id`、`approve` 和预览对应的 `approval_id`。缺少审批 ID 返回 422，当前操作变动时返回 409。
 - `GET /api/v1/agent/file-effects` 列出待核对的文件记录，`GET /api/v1/agent/file-effects/{id}` 查看版本和当前内容。向 `POST /api/v1/agent/file-effects/{id}/decision` 传入 `user_id` 与 `confirm`，可确认已匹配的写入结果或放弃操作。
-- `GET /api/v1/agent/artifacts`、`GET /agent/artifacts/{id}`：读取 `save_career_note` 产物。
+- `GET /api/v1/agent/artifacts`、`GET /agent/artifacts/{id}`：读取 `save_career_note` 报告。
 - `POST /api/v1/agent/teams`、`GET /agent/teams/{team_id}/tasks`、`POST /agent/tasks/{id}/cancel`：M6 子任务、结果投影与父取消级联。
 - `POST/GET /api/v1/agent/schedules`、`POST /agent/schedules/{id}/state`、`POST /agent/schedules/{id}/trigger`：M8 持久计划；`(schedule_id,due_at)` 幂等；`role_id` 可选绑定持久角色。
 - `POST/GET /api/v1/agent/roles`、`PATCH /agent/roles/{id}`、`POST /agent/roles/{id}/state|trigger`：M8 持久角色与配置版本快照；工具只可收窄，撤销令牌自动暂停。

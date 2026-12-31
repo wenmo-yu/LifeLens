@@ -314,7 +314,7 @@ export function useWorkspace(
         if (pending) setProposal(pending);
         else setNotice({ kind: "error", text: "这条画像建议已处理或不属于当前工作区。" });
       }, () => {
-        if (active) setNotice({ kind: "error", text: "无法读取待审核的画像建议。" });
+        if (active) setNotice({ kind: "error", text: "无法读取待确认的画像建议。" });
       });
       return () => { active = false; };
     }

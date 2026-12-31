@@ -90,7 +90,7 @@ const features = [
   {
     icon: LineChart,
     title: "执行与复盘",
-    copy: "记录真实投入，按周、月、年回看统计，把复盘结论变成下一次调整。",
+    copy: "记录实际投入，按周、月、年回看统计，把复盘结论变成下一次调整。",
     href: "/review",
     span: "lg:col-span-2",
     tone: "from-[#c9f27a]/14 to-[#c9f27a]/6 text-[#c9f27a]",
@@ -145,7 +145,7 @@ const steps = [
   {
     no: "03",
     icon: CalendarCheck,
-    title: "容量与计划",
+    title: "时间与计划",
     copy: "先定本周可用时间，再拆行动；超额会被自动拦下。",
     href: "/week",
     action: "安排本周计划",
@@ -153,7 +153,7 @@ const steps = [
   {
     no: "04",
     icon: Timer,
-    title: "真实投入",
+    title: "实际投入",
     copy: "完成后记录实际分钟与结果。计划与投入分开，模型不能代写。",
     href: "/week",
     action: "查看本周时间",
@@ -162,7 +162,7 @@ const steps = [
     no: "05",
     icon: RotateCcw,
     title: "复盘与导出",
-    copy: "汇总认知变化与真实投入，生成可编辑、可导出的复盘与报告。",
+    copy: "汇总认知变化与实际投入，生成可编辑、可导出的复盘与报告。",
     href: "/review",
     action: "生成复盘与导出",
   },
@@ -362,7 +362,7 @@ export function LandingPage() {
               </h1>
 
               <p className="mt-6 max-w-[530px] text-[15px] leading-[1.85] text-white/58">
-                回顾过去、认识当下、规划未来。LifeLens 把零散经历整理成可回看的个人档案，按可用时间安排目标与行动，并用真实投入复盘。未配置模型时，核心流程依然完整可用。
+                回顾过去、认识当下、规划未来。LifeLens 把零散经历整理成可回看的个人档案，按可用时间安排目标与行动，并用实际投入复盘。未配置模型时，核心流程依然完整可用。
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3">

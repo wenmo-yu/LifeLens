@@ -56,7 +56,8 @@ PROFILE_CONTEXT_CUES = (
     "evidence", "project", "resume", "career", "skill", "job", "profile", "github",
 )
 IN_SCOPE_CUES = PROFILE_CONTEXT_CUES + (
-    "档案", "记录", "复盘", "目标", "计划", "偏好", "笔记", "投入", "周容量", "怎么用",
+    "档案", "记录", "复盘", "目标", "计划", "偏好", "笔记", "投入",
+    "本周可用时间", "周容量", "怎么用",
 )
 
 

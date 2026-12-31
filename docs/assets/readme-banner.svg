@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 520" width="1600" height="520" role="img" aria-labelledby="t d">
   <title id="t">LifeLens 品牌首图</title>
-  <desc id="d">LifeLens：本地优先的个人成长工作台，把记录经历、确认证据、安排周容量、记录真实投入与周期复盘连成一条可回查的链路。</desc>
+  <desc id="d">LifeLens：本地优先的个人成长工作台，把记录经历、确认证据、安排本周可用时间、记录实际投入与周期复盘连成一条可回查的链路。</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0B0A08"/><stop offset="0.55" stop-color="#161310"/><stop offset="1" stop-color="#100E0B"/>
@@ -31,7 +31,7 @@
     <rect x="96" y="308" width="116" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="154" y="331" text-anchor="middle">证据可核对</text>
     <rect x="226" y="308" width="116" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="284" y="331" text-anchor="middle">本地优先</text>
     <rect x="356" y="308" width="142" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="427" y="331" text-anchor="middle">授权才外发</text>
-    <rect x="512" y="308" width="142" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="583" y="331" text-anchor="middle">周容量校验</text>
+    <rect x="512" y="308" width="142" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="583" y="331" text-anchor="middle">可用时间校验</text>
     <rect x="668" y="308" width="116" height="36" rx="18" fill="#1A1512" stroke="#3A2F24"/><text x="726" y="331" text-anchor="middle">开源 MIT</text>
   </g>
 
@@ -66,12 +66,12 @@
       <line x1="128" y1="162" x2="128" y2="194" stroke="#FF6A3D" stroke-width="2" marker-end="url(#arrow)"/>
       <rect x="24" y="200" width="206" height="72" rx="12" fill="#1D1813" stroke="#3A2F24"/>
       <text x="42" y="226" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#FF6A3D">03 / CAPACITY</text>
-      <text x="42" y="252" font-size="16" font-weight="700" fill="#F2ECDF">按周容量排行动</text>
+      <text x="42" y="252" font-size="16" font-weight="700" fill="#F2ECDF">按可用时间排行动</text>
 
       <line x1="234" y1="236" x2="266" y2="236" stroke="#FF6A3D" stroke-width="2" marker-end="url(#arrow)"/>
       <rect x="272" y="200" width="224" height="72" rx="12" fill="#1D1813" stroke="#3A2F24"/>
-      <text x="290" y="226" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#C9F27A">04 / LEDGER</text>
-      <text x="290" y="252" font-size="16" font-weight="700" fill="#F2ECDF">只记真实投入</text>
+      <text x="290" y="226" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#C9F27A">04 / ACTUAL</text>
+      <text x="290" y="252" font-size="16" font-weight="700" fill="#F2ECDF">只记实际投入</text>
 
       <path d="M384 276 L384 288 L128 288 L128 278" fill="none" stroke="#C9F27A" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
       <text x="256" y="324" font-size="12" fill="#948B7C" text-anchor="middle">05 / REVIEW · 版本化复盘与来源撤回</text>

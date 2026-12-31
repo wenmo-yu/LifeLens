@@ -15,7 +15,7 @@
     </ul>
   </div>
   <div class="lp-hero-shot">
-    <img src="docs/assets/screens/personal-home.png" alt="LifeLens 个人主页：本周行动、快速记录与剩余时间">
+    <img src="docs/assets/screens/personal-home.png" alt="LifeLens 个人主页：写一条记录、本周行动与本周还可安排的时间">
   </div>
 </div>
 
@@ -38,12 +38,12 @@
     <span>02 / PLAN</span>
     <h3>核对与计划</h3>
     <p>逐条确认哪些内容算是「关于我」的事实；先设本周可用时间，再把目标拆成行动，超额安排会被拦住。</p>
-    <a href="#/docs/product-capabilities.md">看证据与周容量 →</a>
+    <a href="#/docs/product-capabilities.md">看证据与可用时间 →</a>
   </div>
   <div class="lp-step">
     <span>03 / REVIEW</span>
     <h3>投入与复盘</h3>
-    <p>完成后记下实际分钟与结果。计划与实际分开记账，周期复盘汇总变化，并生成可编辑、可导出的产物。</p>
+    <p>完成后记下实际分钟与结果。计划与实际投入分开记录，周期复盘汇总变化，并生成可编辑、可导出的复盘与报告。</p>
     <a href="#/docs/showcase.md">看界面与复盘 →</a>
   </div>
 </div>
@@ -63,7 +63,7 @@
 <h2 class="lp-heading">常见问题</h2>
 <details class="lp-faq" open>
   <summary>需要配置模型或 API Key 吗？</summary>
-  <p>不需要。升级到 Windows 预览版后，记录、证据核对、周容量计划、真实投入与复盘都可以直接使用；只有在你希望获得模型辅助的洞察或草稿时，才需要配置兼容的模型服务，并逐次确认要发送的资料范围。</p>
+  <p>不需要。升级到 Windows 预览版后，记录、证据核对、可用时间与计划、实际投入与复盘都可以直接使用；只有在你希望获得模型辅助的洞察或草稿时，才需要配置兼容的模型服务，并逐次确认要发送的资料范围。</p>
 </details>
 <details class="lp-faq">
   <summary>我的数据存在哪里？</summary>

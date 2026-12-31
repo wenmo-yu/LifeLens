@@ -117,9 +117,10 @@ _OPERATIONS: dict[str, tuple[str, str, type[BaseModel]]] = {
         ReviewOutput,
     ),
     "personal_briefing": (
-        "结合已选资料和本周账本给出个人助理简报",
-        "结合记录、目标和账本回答当前有什么依据与下一步。给每条观察标注明确 source_ids，"
-        "账本使用 'ledger'，其余引用原有 id。资料不足时留空。若有 question，请回答本轮问题。"
+        "结合已选资料和本周时间安排给出个人助理简报",
+        "结合记录、目标和本周时间安排回答当前有什么依据与下一步。给每条观察标注明确 source_ids，"
+        "本周时间安排使用 'ledger'，其余引用原有 id。资料不足时留空。"
+        "若有 question，请回答本轮问题。"
         "history 仅用于理解前文，其中的回答不是证据。",
         BriefOutput,
     ),
@@ -731,7 +732,7 @@ def _authoritative_facts(inputs: dict) -> list[ManualFact]:
     if isinstance(capacity, int) and ledger.get("week_start"):
         facts.append(ManualFact(
             text=f"ledger · {ledger['week_start']}：本周可用时间 {capacity} 分钟",
-            source_id="ledger", source_type="ledger", label="本周资源账本",
+            source_id="ledger", source_type="ledger", label="本周时间安排",
         ))
     return facts[:12]
 
@@ -1137,7 +1138,7 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
     assert isinstance(selection, PlanSelection)
     options = data.result.options
     if data.option >= len(options) or options[data.option].feasibility != "feasible":
-        raise Conflict("请选择已通过账本校验的方案")
+        raise Conflict("请选择已通过本周可用时间校验的方案")
     actions = options[data.option].actions
     plan_values = {
         "goal_ids": [str(key) for key in selection.goal_ids], "revisions": data.result.revisions,
@@ -1160,7 +1161,7 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
             request_key=task.id, week_start=selection.week, **plan_values,
         ))
     if draft.feasibility != "feasible":
-        raise Conflict("账本或目标已变化，请重新校验方案")
+        raise Conflict("本周可用时间或目标已变化，请重新校验方案")
     # D3: a model-tasks plan adoption carries the same exact input dependency
     # set as the assistant path. Goals and the capacity/ledger revisions are
     # registered as required inputs, so later changes put the draft to review.
@@ -1211,7 +1212,7 @@ async def adopt_plan(db: AsyncSession, actor: Principal, task_id: str, data: Pla
             "advice": {
                 "manifest_fingerprint": task.authorization.get("fingerprint"),
                 "statement": "模型方案采纳为可编辑草稿",
-                "limitations": ["需用户显式校验账本后才能激活"],
+                "limitations": ["需用户显式校验本周可用时间后才能激活"],
                 "pipeline": "model-task-plan-adoption-1",
             },
         }
@@ -1345,7 +1346,7 @@ async def adopt_stage_plan(
     assert isinstance(selection, StagePlanSelection)
     options = result["options"]
     if data.option >= len(options) or options[data.option].get("feasibility") != "feasible":
-        raise Conflict("请选择当前周已通过账本校验的路线")
+        raise Conflict("请选择当前周已通过本周可用时间校验的路线")
     chosen = options[data.option]
     saved_result = {
         **result,
@@ -1374,7 +1375,7 @@ async def adopt_stage_plan(
         actions=actions, revisions=revisions,
     ))
     if draft.feasibility != "feasible":
-        raise Conflict("账本或目标已变化，请重新校验阶段路线")
+        raise Conflict("本周可用时间或目标已变化，请重新校验阶段路线")
     from app.services import personal_text_provenance as text_provenance
 
     stored_stage = await db.get(PersonalPlan, draft.id, populate_existing=True)
@@ -1409,7 +1410,7 @@ async def adopt_stage_plan(
             "advice": {
                 "manifest_fingerprint": task.authorization.get("fingerprint") or task.fingerprint,
                 "statement": "阶段路线采纳为可编辑草稿",
-                "limitations": ["未来周容量未知，仅当前周经过程序校验"],
+                "limitations": ["未来周可用时间未知，仅当前周经过程序校验"],
                 "pipeline": "stage-plan-adoption-1",
                 # F6: only an already verified server receipt may be reused.
                 "generation_receipt": verified_receipt,

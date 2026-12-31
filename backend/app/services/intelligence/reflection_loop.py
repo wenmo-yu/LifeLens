@@ -395,5 +395,5 @@ async def change_summary(
             "model_inferred_cause": "review.input_snapshot.model_advice (never formal knowledge)",
             "suggested_adjustment": "user next_adjustment vs model next_steps, kept separate",
         },
-        "note": "真实投入是账本事实；模型原因与用户反馈仅为待核对候选。",
+        "note": "实际投入是已发生的事实；模型原因与用户反馈仅为待核对候选。",
     }

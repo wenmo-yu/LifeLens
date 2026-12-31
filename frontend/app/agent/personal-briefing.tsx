@@ -32,7 +32,7 @@ function BriefingLoader(settings: AssistantSettings) {
   const [open, setOpen] = useState(true);
   return <details className={styles.panel} id="personal-assistant" open={open}
     onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>个人助手</summary>
+    <summary>简报与下一步</summary>
     {open && !settings.available && !settings.ranking.length && <div className={styles.extra}>
         <p>模型尚未配置，不会自动发送资料。你仍可先导入记录、核对个人档案和手工安排计划。</p>
         <div className={styles.actions}>

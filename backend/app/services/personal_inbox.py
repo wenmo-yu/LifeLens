@@ -10,6 +10,9 @@ _ACTIVE = ("needs_review", "needs_revalidation")
 _ORDER = {"chat_insight": 0, "profile_claim": 1, "source_review": 2}
 
 
+_KIND_LABELS = {"record": "个人记录", "goal": "目标", "decision": "决策", "career": "职业档案"}
+
+
 def _key(item: dict) -> str:
     return f"{item['type']}:{item['id']}:{item['revision']}"
 
@@ -41,7 +44,7 @@ async def _insights(db, owner: str, offset: int, limit: int) -> tuple[int, list[
             "title": (version.statement if version else "")[:120],
             "reason": (
                 "证据变化，需重新核对" if row.status == "needs_revalidation"
-                else "新认知待审核"
+                else "新认知待确认"
             ),
             "source": f"finding:{row.id}", "purpose": "self", "status": row.status,
             "action_url": f"/insights?insight={row.id}", "created_at": row.updated_at,
@@ -87,7 +90,8 @@ async def page(db, owner: str, offset: int, limit: int) -> dict:
     sources = await source_review.pending_items(db, owner)
     entries = [{
         "type": "source_review", "id": str(item["id"]), "revision": 1,
-        "title": f"{item['kind']} 来源待复核", "reason": "来源已变化或待确认",
+        "title": f"{_KIND_LABELS.get(item['kind'], '资料')}来源待复核",
+        "reason": "来源已变化或待确认",
         "source": str(item.get("source") or ""), "purpose": "self", "status": "pending",
         "action_url": str(item.get("action_url") or "/profile"),
         "created_at": None,

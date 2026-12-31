@@ -332,10 +332,28 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
         {ledger.needs_replan && <p role="status" className={layout.overbooked}>已超出本周可用时间，请调整未执行的行动。</p>}
       </>}
     </section>
+    <section className={styles.panel} aria-label="选择本周目标">
+      <h2>选择本周目标</h2>
+      <p className={styles.muted}>勾选 1 至 6 个目标；AI 方案比较和多目标计划都会使用这里的选择。</p>
+      {schedulable.length > 0 ? (
+        <div className={layout.goalChoices}>
+          {schedulable.map((goal) => <label key={goal.id}>
+            <input type="checkbox" checked={selected.includes(goal.id)}
+              disabled={!selected.includes(goal.id) && selected.length >= 6}
+              onChange={() => setSelected((current) => current.includes(goal.id)
+                ? current.filter((id) => id !== goal.id)
+                : current.length >= 6 ? current : [...current, goal.id])} />
+            <span>{goal.title}</span>
+          </label>)}
+        </div>
+      ) : (
+        <p className={styles.muted}>还没有可排期的目标。<a href="#planning-goals">在下方「我的目标」</a>保存一个进行中的目标后，回到这里勾选。</p>
+      )}
+    </section>
     <SavedStageRoutes goals={goals} refresh={refresh} />
     {hasModelConsent && <section className={styles.panel} aria-label="AI 方案比较">
       <h2>AI 方案比较</h2>
-      <p>在下方勾选 1 至 6 个目标。编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
+      <p>{selected.length ? `已选择 ${selected.length} 个目标。` : "请先在上方「选择本周目标」勾选目标。"}可以预览本周方案或 4–12 周阶段路线；编辑当前草稿或暂停版本时，方案会保留已投入的行动。</p>
       <h3>阶段路线（4–12 周）</h3>
       <p>未来周只作为条件建议；只有采纳的「本周行动」会进入本周可用时间校验。</p>
       <label>阶段周期（周）<input type="number" min={4} max={12} required value={horizonWeeks}
@@ -414,7 +432,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
     {notice && <p role="status">{notice}</p>}
 
     <div className={`${styles.columns} ${layout.columns}`}>
-      <section className={styles.panel} aria-label="目标">
+      <section className={styles.panel} aria-label="目标" id="planning-goals">
         <h2>我的目标</h2>
         {goals.length === 0 && (
           <p className={styles.muted}>
@@ -542,18 +560,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
         <h2>多目标计划</h2>
         {editingPlan && <p>正在为版本 {editingPlan.revision} 保存调整。</p>}
         <form className={styles.form} onSubmit={(event) => { void submitPlan(event); }}>
-          <fieldset className={styles.extra}>
-            <legend>关联目标</legend>
-            {schedulable.length === 0 && (
-              <p className={styles.muted}>还没有可排期的目标。先在上方「我的目标」里保存一个带日期的目标，再回到这里勾选并拆分行动。</p>
-            )}
-            {schedulable.map((goal) => <label key={goal.id} className={layout.choice}>
-              <input type="checkbox" checked={selected.includes(goal.id)}
-                onChange={() => setSelected((current) => current.includes(goal.id)
-                  ? current.filter((id) => id !== goal.id) : [...current, goal.id])} />
-              <span>{goal.title}</span>
-            </label>)}
-          </fieldset>
+          {selected.length === 0 && <p className={styles.muted}>请先在上方「选择本周目标」勾选至少一个目标，再添加行动并保存草稿。</p>}
           {rows.map((row, index) => <fieldset key={row.key} className={styles.extra}>
             <legend>行动 {index + 1}</legend>
             <label>名称<input value={row.title} required maxLength={500}
@@ -600,12 +607,12 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
               onClick={() => setRows(rows.filter((item) => item.key !== row.key))}>移除</button>
           </fieldset>)}
           <div className={styles.actions}>
-            <button type="button" className="secondary"
+            <button type="button" className="secondary" disabled={selected.length === 0}
               onClick={() => setRows([...rows, {
                 key: crypto.randomUUID(), title: "", minutes: 60,
                 goalIds: selected, due: "", outcome: "", dependencies: [],
               }])}>添加行动</button>
-            <button type="submit" disabled={ledger?.capacity_minutes == null || !rows.length}>
+            <button type="submit" disabled={ledger?.capacity_minutes == null || !rows.length || selected.length === 0}>
               {editingPlan ? "保存新版本" : "校验并保存草稿"}
             </button>
             {editingPlan && <button type="button" className="secondary" onClick={clearPlanEditor}>退出编辑</button>}
@@ -646,7 +653,7 @@ function PlanningBody({ week, weekEnd, linkedPlan, linkedAction }: {
             }), "计划已取消，实际投入已保留。"); }}>取消计划</button>}
           </div>
           <ul>{plan.actions.map((action) => <li key={action.id}>
-            {action.title} · 预计 {action.planned_minutes} 分钟 · 已知 {action.actual_minutes} 分钟
+            {action.title} · 预计 {action.planned_minutes} 分钟 · 实际投入 {action.actual_minutes} 分钟
             {action.unknown_entries ? ` · ${action.unknown_entries} 条未填分钟` : ""}
             {action.due_date && ` · 截止 ${action.due_date}`}
             {action.expected_outcome && <p>预期成果 · {action.expected_outcome}</p>}

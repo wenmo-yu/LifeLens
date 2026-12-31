@@ -1,6 +1,6 @@
 # 系统架构与设计取舍
 
-LifeLens 把手写记录、对话导入、目标与真实投入连成一条可回查的链路：**记录与导入 → 证据确认 → 容量与计划 → 真实投入 → 复盘与导出**。Web 与 Windows 桌面共享业务 API；应用同时提供同步问答、结构化后台任务与持久 Agent 三条执行路径，默认本地可用，外部模型调用按次预览授权。
+LifeLens 把手写记录、对话导入、目标与实际投入连成一条可回查的链路：**记录与导入 → 证据确认 → 可用时间与计划 → 实际投入 → 复盘与导出**。Web 与 Windows 桌面共享业务 API；应用同时提供同步问答、结构化后台任务与持久 Agent 三条执行路径，默认本地可用，外部模型调用按次预览授权。
 
 ## 组件视图
 
@@ -30,9 +30,9 @@ flowchart LR
 
 | 层 | 职责 | 代码入口 |
 | --- | --- | --- |
-| Web | 记录、导入、档案、周容量、真实投入、复盘与个人助手 | [`frontend/app/`](../frontend/app/) · [`frontend/app/home/page.tsx`](../frontend/app/home/page.tsx) |
+| Web | 记录、导入、档案、本周可用时间、实际投入、复盘导出与个人助手 | [`frontend/app/`](../frontend/app/) · [`frontend/app/home/page.tsx`](../frontend/app/home/page.tsx) |
 | API | 请求校验、鉴权、响应与 HTTP 路由 | [`backend/app/api/`](../backend/app/api/) |
-| Domain Services | 证据口径、个人陈述与依赖、周账本、规划、复盘、授权与隐私 | [`backend/app/services/`](../backend/app/services/) |
+| Domain Services | 证据口径、个人陈述与依赖、每周时间记录、规划、复盘、授权与隐私 | [`backend/app/services/`](../backend/app/services/) |
 | Agent | 按意图分流：证据解释、范围守卫、画像引导、检索回答 | [`backend/app/graph/career.py`](../backend/app/graph/career.py) |
 | Retrieval | 用户范围内的 Dense + Sparse 检索与本地降级 | [`backend/app/retrieval/`](../backend/app/retrieval/) |
 | Runtime | Run/Step/Event、Worker 租约、幂等、SSE 与索引补偿 | [`backend/app/runtime/`](../backend/app/runtime/)、[`backend/app/api/routes/runs.py`](../backend/app/api/routes/runs.py) |
@@ -83,7 +83,7 @@ TypeScript [Agent Core](../agent-runtime/)提供独立的 Runner 和 JSONL 验�
 
 ## 一次完整请求如何流转
 
-### 请求 A：从记录到周容量账本
+### 请求 A：从记录到本周可用时间与实际投入
 
 ```mermaid
 sequenceDiagram
@@ -100,15 +100,15 @@ sequenceDiagram
   U->>W: 确认本人的陈述与来源
   W->>A: POST /personal/claims 或 /personal/insights/{id}/decision
   A->>P: 保存已确认陈述与来源依赖
-  U->>W: 设置周容量、采纳行动、记录真实投入
+  U->>W: 设置本周可用时间、采纳行动、记录实际投入
   W->>A: PUT /personal/weeks/{week}/capacity · /plan · POST /actual
-  A->>P: 按最新容量、目标与陈述版本校验余额后分别写入计划与账本
+  A->>P: 按最新可用时间、目标与陈述版本校验余额后分别写入计划与实际投入
   K->>Q: outbox 建立或更新检索索引
   W->>A: GET /personal/weeks/{week} 与 /personal/reviews
-  A-->>W: 可用分钟、计划分钟、真实投入与复盘摘要
+  A-->>W: 还可安排、计划分钟、实际投入与复盘摘要
 ```
 
-周账本口径由 [`services/personal_week.py`](../backend/app/services/personal_week.py) 统一给出：`available_minutes = capacity_minutes - spent_minutes - reserved_minutes`。`spent_minutes` 只来自本人记录或明确导入的真实事件，`reserved_minutes` 是尚未完成的行动预留，两者不会重复扣减；采纳方案时服务重读容量、目标与认知版本，冲突时返回最新余额要求重新选择。[产品能力与数据格式](product-capabilities.md) 列出了每类输入对应的入口与产出。
+本周时间口径由 [`services/personal_week.py`](../backend/app/services/personal_week.py) 统一给出：`available_minutes = capacity_minutes - spent_minutes - reserved_minutes`。`spent_minutes`（实际投入）只来自本人记录或明确导入的真实事件，`reserved_minutes`（计划预留）是尚未完成的行动预留，两者不会重复扣减；采纳方案时服务重读可用时间、目标与认知版本，冲突时返回最新「还可安排」并要求重新选择。[产品能力与数据格式](product-capabilities.md) 列出了每类输入对应的入口与产出。
 
 ### 请求 B：Copilot 范围守卫与授权选材
 
@@ -168,7 +168,7 @@ sequenceDiagram
 
 ## 为什么业务库是事实源
 
-记录版本、已确认陈述、周容量与真实投入、复盘产物、会话、Run 和依赖图都保存在业务库。全栈默认采用 PostgreSQL，桌面源码版采用 SQLite。Qdrant 保存用于搜索的索引，可通过 `POST /api/v1/evidence/reindex/{user_id}` 从 Evidence 重建。数据库提交后索引更新由 outbox 补偿。`auto` 模式在 Qdrant 异常时可用本地检索继续运行，调用结果会标明降级状态。
+记录版本、已确认陈述、本周可用时间与实际投入、复盘与导出报告、会话、Run 和依赖图都保存在业务库。全栈默认采用 PostgreSQL，桌面源码版采用 SQLite。Qdrant 保存用于搜索的索引，可通过 `POST /api/v1/evidence/reindex/{user_id}` 从 Evidence 重建。数据库提交后索引更新由 outbox 补偿。`auto` 模式在 Qdrant 异常时可用本地检索继续运行，调用结果会标明降级状态。
 
 ## 状态、权限与模型选型
 
@@ -180,7 +180,7 @@ sequenceDiagram
 ## 设计取舍
 
 - **检索与生成解耦**：生成模型可切换 API 或本地服务；检索后端从 Qdrant 自动降级到本地混合检索，并在响应中报告实际使用的 backend、fusion、reranker。换模型不必重建索引，降级也不会被伪装成正常检索。
-- **计划与账本分开**：周容量、行动预留与真实投入分别以版本化记录保存，采纳方案时重读最新余额，模型不能代写「已完成」；删除来源时沿依赖图标记受影响的当前用途，真实历史投入仍保留。
+- **计划与实际投入分开**：本周可用时间、计划预留与实际投入分别以版本化记录保存，采纳方案时重读最新「还可安排」，模型不能代写「已完成」；删除来源时沿依赖图标记受影响的当前用途，历史实际投入仍保留。
 - **运行时以数据库为队列**：不引入 Redis，用租约、fencing 代次与提交边界保证「提交即终态」，取消与过期都能恢复。
 - **授权才外发与本地优先**：L0 归档、搜索、人工确认、规划与复盘默认本地可用；任何外部模型调用先预览选材、用途与接收方，结果只落成可编辑草稿。审计不含原文，向量删除有补偿，账号删除返回匿名回执。
 

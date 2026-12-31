@@ -58,6 +58,31 @@ SNAPSHOT_LAYERS = {
     "model_inference": "model_advice / artifact model_notes (unconfirmed, never formal knowledge)",
     "suggested_adjustment": "review.next_adjustment (user-authored suggestion)",
 }
+ARTIFACT_TITLES = {
+    "review_report": "复盘报告",
+    "personal_manual": "个人说明书",
+    "life_plan": "规划报告",
+    "decision_memo": "决策备忘录",
+    "context_pack": "选择性导出",
+    "ai_personal_manual": "AI 个人说明书",
+    "stage_plan": "阶段路线",
+    "decision_analysis": "决策分析",
+}
+SUBJECT_LABELS = {
+    "self_report.current_focus": "当前关注",
+    "self_report.import": "导入的自述",
+    "preferences.learning_method": "学习偏好",
+    "reflection.note": "反思",
+    "custom.custom_note": "其他自述",
+    "custom.ai.preference": "已确认的偏好",
+    "custom.ai.reflection": "已确认的反思",
+}
+SUBJECT_CATEGORY_TITLES = {
+    "self_report": "个人经历与自述",
+    "preferences": "兴趣与偏好",
+    "reflection": "反思",
+    "custom": "自述与提取陈述",
+}
 SUPPORTED_MIGRATION_VERSIONS = {"1.0"}
 SUPPORTED_MIGRATION_TYPES = {"profile", "evidence", "learning_progress"}
 UNSUPPORTED_MIGRATION_TYPES = {
@@ -354,11 +379,11 @@ async def _snapshot(
         "known_actual_minutes": known_minutes,
         "unknown_actual_entries": unknown_entries,
         "count_basis": (
-            "排定行动按相交周的每周行动与已启用计划去重统计；"
+            "排定行动按相交周的每周计划与已启用计划去重统计；"
             "实际投入与完成数按周期内记录计算，时长未知的单列。"
         ),
         "week_capacity_minutes": sum(item.capacity_minutes or 0 for item in week_views),
-        "capacity_basis": "相交周窗口的整周容量之和",
+        "capacity_basis": "相交周窗口的整周可用时间之和",
         "needs_replan_weeks": sum(1 for item in ledgers if item["needs_replan"]),
         "claim_count": len(claims),
         "claim_unknown_start_count": unknown_claims,
@@ -750,7 +775,7 @@ async def _generate_content(
         "excluded_categories": ["sensitive", "raw_chat", "credentials", "import_messages"],
         "privacy_scope": privacy_scope,
     }
-    lines = [f"# LifeLens {artifact_type}", ""]
+    lines = [f"# LifeLens {ARTIFACT_TITLES.get(artifact_type, '导出报告')}", ""]
     if artifact_type == "personal_manual":
         manifest["inputs"] = [
             {"type": "claim", "id": item["id"], "revision": item["revision"]} for item in claims
@@ -762,7 +787,11 @@ async def _generate_content(
         if not grouped:
             lines.append("- 暂无已确认陈述。可先从导入、访谈或手工陈述开始。")
         for subject, items in sorted(grouped.items()):
-            lines.append(f"### {subject}")
+            title = SUBJECT_LABELS.get(subject)
+            if not title:
+                category = subject.split(".")[0]
+                title = SUBJECT_CATEGORY_TITLES.get(category, "其他陈述")
+            lines.append(f"### {title}")
             for item in items:
                 kind = {
                     "fact": "事实",
@@ -772,14 +801,14 @@ async def _generate_content(
                     "hypothesis": "假设",
                     "intention": "意向",
                 }.get(item.get("kind"), "自述")
-                start = item.get("valid_from") or "起始时间未知"
+                start = item.get("valid_from") or "生效日期未知"
                 end = item.get("valid_to") or "当前有效"
                 lines.append(f"- {item['excerpt']}（类型：{kind}；{start} 至 {end}）")
         lines.extend(
             [
                 "",
                 "## 当前目标与未知项",
-                "- 目标与约束请结合人生规划查看；起始未知的陈述仍需按上面标注理解。",
+                "- 目标与约束请结合人生规划查看；生效日期未知的陈述仍需按上面标注理解。",
                 "",
                 "说明书仅汇总允许导出的陈述。假设和意向均按类型标注。",
             ]
@@ -808,7 +837,7 @@ async def _generate_content(
             [
                 "",
                 "## 资源与风险",
-                "- 容量以本周账本为准；未激活草稿不是实际执行结果。",
+                "- 可用时间以本周设置为准；未激活草稿不是实际执行结果。",
                 "- 依赖与期限如未满足，以计划校验的冲突提示为准，不由模型承诺可行性。",
             ]
         )
@@ -856,8 +885,8 @@ async def _generate_content(
                 f"排定行动合计 {summary.get('scheduled_action_count', 0)} 项 · "
                 f"{recorded} · "
                 f"已完成 {summary.get('completed_action_count', 0)} 项",
-                f"已知实际投入 {summary.get('known_actual_minutes', 0)} 分钟 · "
-                f"未知投入 {summary.get('unknown_actual_entries', 0)} 条（不计为 0）",
+                f"实际投入 {summary.get('known_actual_minutes', 0)} 分钟 · "
+                f"时长未知的投入 {summary.get('unknown_actual_entries', 0)} 条（不计为 0）",
                 f"口径：{summary.get('count_basis', '')}",
                 "",
                 "## 成果与证据",
@@ -890,7 +919,7 @@ async def preview_context_pack(
     user_id: str,
     selection: ContextSelection,
 ) -> dict:
-    lines = ["# LifeLens 选择性上下文包", ""]
+    lines = ["# LifeLens 选择性导出", ""]
     inputs = []
     pending = await source_review.pending_ids(db, user_id)
     if pending.get("goal", set()).intersection(selection.goal_ids) or pending.get(
@@ -907,12 +936,15 @@ async def preview_context_pack(
                 selection.claim_versions,
             )
         except (LookupError, profile.ClaimError) as exc:
-            raise ReflectionConflict("所选陈述已不可用于上下文包") from exc
+            raise ReflectionConflict("所选陈述已不可用于选择性导出") from exc
         for item in claims:
             if not _exportable_claim(item):
-                raise ReflectionConflict("所选陈述已不可用于上下文包")
+                raise ReflectionConflict("所选陈述已不可用于选择性导出")
             category = {"hypothesis": " · 假设", "intention": " · 意向"}.get(item.kind, "")
-            period = f"有效期：{item.valid_from or '起始未知'} 至 {item.valid_to or '无结束日期'}"
+            period = (
+                f"有效期：{item.valid_from or '生效日期未知'}"
+                f" 至 {item.valid_to or '无结束日期'}"
+            )
             lines.extend([f"## 个人陈述{category}", item.excerpt, period, ""])
             inputs.append(
                 {
@@ -932,7 +964,7 @@ async def preview_context_pack(
         for decision_id in dict.fromkeys(selection.decision_ids):
             item = decisions.get(decision_id)
             if item is None:
-                raise ReflectionConflict("所选决策已不可用于上下文包")
+                raise ReflectionConflict("所选决策已不可用于选择性导出")
             lines.extend(["## 决策", f"{item.question} → {item.selected_option or '尚未决定'}", ""])
             inputs.append({"type": "decision", "id": item.id, "revision": item.revision})
     if selection.review_id:
@@ -1030,7 +1062,7 @@ async def generate_artifact(
 ):
     await check_write_scope(db, user_id)
     if data.privacy_scope == "sensitive" and data.artifact_type == "context_pack":
-        raise ReflectionConflict("上下文包不能标记为敏感范围")
+        raise ReflectionConflict("选择性导出不能标记为敏感范围")
     existing = await db.scalar(
         select(PersonalArtifact).where(
             PersonalArtifact.user_id == user_id,
@@ -1038,10 +1070,10 @@ async def generate_artifact(
         )
     )
     if existing is not None:
-        raise ReflectionConflict("该产物已存在，请通过编辑创建新版本")
+        raise ReflectionConflict("该导出报告已存在，请通过编辑创建新版本")
     if data.artifact_type == "context_pack":
         if data.review_id:
-            raise ReflectionConflict("请在选择性上下文包的预览中明确选择复盘")
+            raise ReflectionConflict("请在选择性导出的预览中明确选择复盘")
         selection = data.context_selection or ContextSelection()
         preview = await preview_context_pack(db, user_id, selection)
         manifest = preview["input_manifest"]
@@ -1064,7 +1096,7 @@ async def generate_artifact(
                 "field": "model_notes", "confirmed": False,
                 "enters_formal_knowledge": False,
                 "kind": "model_inference",
-                "note": "模型观察与建议仅为待核对产物内容，不自动写入个人知识",
+                "note": "模型观察与建议仅为待核对的导出内容，不自动写入个人知识",
             }
     manifest["source_contract"] = SOURCE_CONTRACT
     manifest["source_provenance"] = "deterministic_snapshot"
@@ -1182,7 +1214,7 @@ async def create_analysis_artifact(
         )
     )
     if existing is not None:
-        raise ReflectionConflict("该产物已存在，请通过编辑创建新版本")
+        raise ReflectionConflict("该导出报告已存在，请通过编辑创建新版本")
     typed: list[dict] = []
     for field, kind in (
         ("records", "record"),
@@ -1224,7 +1256,7 @@ async def create_analysis_artifact(
             "confirmed": False,
             "enters_formal_knowledge": False,
             "kind": "model_inference",
-            "note": "模型生成的观察、假设和建议仅为待核对产物内容，不自动写入个人知识",
+            "note": "模型生成的观察、假设和建议仅为待核对的导出内容，不自动写入个人知识",
         },
     }
     row = PersonalArtifact(
@@ -1260,7 +1292,7 @@ async def edit_artifact(db: AsyncSession, user_id: str, artifact_id: str, data: 
         .order_by(PersonalArtifact.version.desc())
     )
     if current is None:
-        raise LookupError("找不到该产物")
+        raise LookupError("找不到该导出报告")
     manifest = dict(current.input_manifest or {})
     has_edges, edges_active = await _artifact_edges_current(
         db, user_id, artifact_id, current.version,
@@ -1319,7 +1351,7 @@ async def read_artifact(
         query = query.where(PersonalArtifact.version == version)
     row = await db.scalar(query.order_by(PersonalArtifact.version.desc()))
     if row is None:
-        raise LookupError("找不到该产物版本")
+        raise LookupError("找不到该导出报告版本")
     return _artifact_view(row)
 
 
@@ -1382,10 +1414,10 @@ async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> Non
     manifest = artifact.input_manifest or {}
     if manifest.get("source_contract") != SOURCE_CONTRACT:
         raise ReflectionConflict(
-            "该历史产物来源未核实（来源不明），不能仅凭标识列表判断有效；请基于当前资料重新生成"
+            "该历史导出报告来源未核实（来源不明），不能仅凭标识列表判断有效；请基于当前资料重新生成"
         )
     if manifest.get("lineage_invalidated"):
-        raise ReflectionConflict("该产物基于已失效的来源版本，请基于当前资料重新生成")
+        raise ReflectionConflict("该导出报告基于已失效的来源版本，请基于当前资料重新生成")
     has_edges, edges_active = await _artifact_edges_current(
         db, user_id, artifact.id, artifact.version,
     )
@@ -1393,7 +1425,7 @@ async def check_artifact_export(db: AsyncSession, user_id: str, artifact) -> Non
         artifact.source_refs
     )
     if has_inputs and (not has_edges or not edges_active):
-        raise ReflectionConflict("该产物引用的来源已变化或依赖缺失，请重新生成")
+        raise ReflectionConflict("该导出报告引用的来源已变化或依赖缺失，请重新生成")
     inputs = [
         item
         for item in manifest.get("inputs", [])
@@ -1456,7 +1488,7 @@ def render_artifact(artifact, export_format: str) -> tuple[str, str]:
         return content, "application/json"
     markdown = artifact.content.get("markdown")
     if not isinstance(markdown, str) or not markdown.strip():
-        raise ReflectionConflict("该产物没有可导出的 Markdown 正文")
+        raise ReflectionConflict("该导出报告没有可导出的 Markdown 正文")
     return markdown + "\n", "text/markdown; charset=utf-8"
 
 
@@ -1469,7 +1501,7 @@ async def forget_artifact(db: AsyncSession, user_id: str, artifact_id: str) -> N
         )
     )
     if not rows:
-        raise LookupError("找不到该产物")
+        raise LookupError("找不到该导出报告")
     for row in rows:
         row.deleted_at = _now()
         row.title = ""
@@ -1625,7 +1657,7 @@ def _migration_body(item_type: str, item: dict) -> str:
     history = "历史工时未填写" if hours is None else f"历史工时 {hours} 小时"
     return (
         f"迁移自 CareerLens 学习进度：{item.get('skill')}（{item.get('status', '状态未知')}）；"
-        f"{history}，仅作展示，未计入周容量"
+        f"{history}，仅作展示，未计入本周可用时间"
     )
 
 

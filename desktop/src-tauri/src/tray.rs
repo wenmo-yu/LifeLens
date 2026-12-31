@@ -11,7 +11,7 @@ const MENU_QUIT: &str = "quit";
 const MAIN_WINDOW: &str = "main";
 
 pub fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
-    let capture = MenuItem::with_id(app, MENU_CAPTURE, "快速采集", true, None::<&str>)?;
+    let capture = MenuItem::with_id(app, MENU_CAPTURE, "写一条记录", true, None::<&str>)?;
     let open = MenuItem::with_id(app, MENU_OPEN, "打开主窗口", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&capture, &open, &quit])?;
@@ -55,11 +55,11 @@ pub fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
-/// User-triggered only: open the existing capture page, never read the clipboard.
+/// User-triggered only: open the record page, never read the clipboard.
 pub fn open_capture<R: Runtime>(app: &tauri::AppHandle<R>) {
     show_main_window(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        let _ = window.eval("window.location.assign('/capture')");
+        let _ = window.eval("window.location.assign('/records?new=1')");
     }
 }
 
