@@ -56,7 +56,7 @@ async def refs_for_selection(
         "fingerprint": "", "target": _target_dict(), "eligible": 0,
         "selected": 0, "omitted": 0, "shards": 0, "samples": [],
         "budget": getattr(selection, "budget", 0), "estimated_cost": None,
-        "purpose": "从已核对本人消息提取待审核认知",
+        "purpose": "从已核对本人消息提取待确认认知",
         "sessions": [],
     }
     targets = session_ids or [str(selection.session_id)]

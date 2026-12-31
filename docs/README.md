@@ -24,7 +24,7 @@
 | [关于 LifeLens](about.md) | 产品定位、适合谁、四条设计原则、产品地图与技术一览 |
 | [界面展示](showcase.md) | 产品首页、案例体验、个人主页、记录、计划、复盘与认知中心实拍 |
 | [使用说明](user-guide.md) | 导入、身份核对、分析与认知、助手授权、复盘纠错与隐私删除 |
-| [产品能力与数据格式](product-capabilities.md) | 按输入、操作与输出核对记录、证据、周容量、账本与产物 |
+| [产品能力与数据格式](product-capabilities.md) | 按输入、操作与输出核对记录、证据、本周可用时间、实际投入与复盘导出 |
 | [系统架构](architecture.md) | Web 部署、桌面进程、Copilot、后台 Worker 与 Agent Run 的时序 |
 | [数据与证据生命周期](data-and-evidence.md) | Evidence、个人陈述、计划、复盘与导出之间的关联、更新与撤回 |
 | [桌面与持久 Agent](desktop-and-agent.md) | Windows 启动、会话、审批、计划、通知与外接 MCP |

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LifeLens 免安装示例 · 五步走完记录到复盘</title>
-<meta name="description" content="无需安装、无需注册，直接在浏览器里体验 LifeLens 的记录、证据确认、周容量安排、真实投入与周期复盘。">
+<meta name="description" content="无需安装、无需注册，直接在浏览器里体验 LifeLens 的记录、证据确认、本周可用时间安排、实际投入与周期复盘。">
 <style>
   :root {
     color-scheme: dark;
@@ -175,7 +175,7 @@
       <div>
         <span class="kicker">ZERO-INSTALL DEMO · 免安装示例</span>
         <h1>先看一个人<br><em>如何理清楚。</em></h1>
-        <p>不用安装、不用注册、不需要模型密钥。跟着一份示例记录，亲手走完「记录 → 证据确认 → 周容量与计划 → 真实投入 → 周期复盘」，看看每一步如何回查来源。</p>
+        <p>不用安装、不用注册、不需要模型密钥。跟着一份示例记录，亲手走完「记录 → 证据确认 → 可用时间与计划 → 实际投入 → 周期复盘」，看看每一步如何回查来源。</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#walkthrough">开始五步实操 ↓</a>
           <a class="btn" href="#lab">直接做两关小实验</a>
@@ -185,7 +185,7 @@
         <span class="mono" style="font-size:10.5px;letter-spacing:.16em;color:var(--brand)">CASE FILE 001</span>
         <strong>林澈</strong>
         <div class="role">正在建立稳定节奏的个人成长者</div>
-        <p>过去半年收集了很多笔记与项目记录，却总觉得「输入很多、行动很少」。这一次，他把记录、证据、周容量和真实投入放进同一条链路。</p>
+        <p>过去半年收集了很多笔记与项目记录，却总觉得「输入很多、行动很少」。这一次，他把记录、证据、本周可用时间和实际投入放进同一条链路。</p>
         <small class="mono">EXAMPLE DATA · 不连接后端 · 不写入个人工作区</small>
       </aside>
     </div>
@@ -212,7 +212,7 @@
       <div class="stepbar" role="tablist" aria-label="示例步骤">
         <button class="step-tab" type="button" role="tab" data-step="0" aria-selected="true"><span class="no">01</span><span class="label">写下记录</span></button>
         <button class="step-tab" type="button" role="tab" data-step="1" aria-selected="false"><span class="no">02</span><span class="label">确认证据</span></button>
-        <button class="step-tab" type="button" role="tab" data-step="2" aria-selected="false"><span class="no">03</span><span class="label">安排容量</span></button>
+        <button class="step-tab" type="button" role="tab" data-step="2" aria-selected="false"><span class="no">03</span><span class="label">安排时间</span></button>
         <button class="step-tab" type="button" role="tab" data-step="3" aria-selected="false"><span class="no">04</span><span class="label">记录投入</span></button>
         <button class="step-tab" type="button" role="tab" data-step="4" aria-selected="false"><span class="no">05</span><span class="label">周期复盘</span></button>
       </div>
@@ -245,13 +245,13 @@
         <p>只有本人明确表达、且能回到具体来源的内容，才可确认为个人证据。选出最合适的一条。</p>
         <button class="choice" type="button" data-answer="wrong">A. 群聊里同事说：「他最近应该挺忙的。」</button>
         <button class="choice" type="button" data-answer="wrong">B. 助手总结：「你大概率适合独立工作。」</button>
-        <button class="choice" type="button" data-answer="right">C. 本人周记：「我决定本周只保留 3 个目标，并把周容量定在 600 分钟。」</button>
+        <button class="choice" type="button" data-answer="right">C. 本人周记：「我决定本周只保留 3 个目标，并把本周可用时间定在 600 分钟。」</button>
         <div class="feedback" id="lab1-feedback">点击一条，查看判断依据。</div>
       </div>
       <div class="lab">
-        <span class="kicker">实验 02 · 容量冲突</span>
+        <span class="kicker">实验 02 · 时间冲突</span>
         <h3>300 分钟里怎么选？</h3>
-        <p>本周容量只有 300 分钟。勾选要保留的行动，让总计划不超过容量，观察余额实时变化。</p>
+        <p>本周可用时间只有 300 分钟。勾选要保留的行动，让总计划不超过可用时间，观察余额实时变化。</p>
         <label class="choice"><input type="checkbox" class="cap-choice" value="240"> 完成个人作品原型与说明 · 240′</label>
         <label class="choice"><input type="checkbox" class="cap-choice" value="180"> 整理并确认 5 条关键经历 · 180′</label>
         <label class="choice"><input type="checkbox" class="cap-choice" value="90"> 周五完成本周复盘与调整 · 90′</label>
@@ -284,7 +284,7 @@
 <script>
 const records = [
   { id: "rec-01", date: "2026-12-18", source: "个人周记 · 图书馆", body: "把这段时间做过的决定按「证据 / 感受 / 结果」三栏拆开，发现真正推动我前进的是可验证的小步交付，而不是一次性大计划。" },
-  { id: "rec-02", date: "2026-12-20", source: "周末回顾", body: "第一次看到「输入很多、实际动手很少」的落差。决定从本周开始只保留 3 个目标，并把周容量定在真实可执行的 600 分钟。" },
+  { id: "rec-02", date: "2026-12-20", source: "周末回顾", body: "第一次看到「输入很多、实际动手很少」的落差。决定从本周开始只保留 3 个目标，并把本周可用时间定在真实可执行的 600 分钟。" },
   { id: "rec-03", date: "2026-12-22", source: "每日记录", body: "晚上完成一次 45 分钟的原型编码，写下 3 条可被回看的决策依据。比计划少了 15 分钟，但产出比上周更清楚。" },
 ];
 const candidates = [
@@ -318,7 +318,7 @@ function render() {
   $("#btn-next").style.display = state.step === 4 ? "none" : "";
   const s = $("#stage");
   const confirmedCount = Object.values(state.confirmed).filter(Boolean).length;
-  // 与周账本口径一致：已花时间 + 各行动剩余预留 = 已占用容量，真实投入不重复扣减
+  // 与本周时间口径一致：实际投入 + 未完成行动的剩余预留 = 已占用时间，实际投入不重复扣减
   const reservedMinutes = actions.reduce(
     (sum, a, i) => sum + Math.max(a.planned - (i === 0 ? state.actual : 0), 0), 0);
   const remaining = state.capacity - state.actual - reservedMinutes;
@@ -339,14 +339,14 @@ function render() {
       `<p class="meta" style="margin-top:14px">已确认 <span class="ok">${confirmedCount}</span> 条 · 拒绝 ${candidates.length - confirmedCount} 条</p>`;
     s.querySelectorAll("[data-claim]").forEach(b => b.addEventListener("click", () => { const id = b.dataset.claim; state.confirmed[id] = !state.confirmed[id]; render(); }));
   } else if (state.step === 2) {
-    s.innerHTML = `<p class="lead">拖动周容量，观察计划是否超额。保存时服务会重读容量与目标版本，超额会要求重新选择。</p>
+    s.innerHTML = `<p class="lead">拖动滑块调整本周可用时间，观察计划是否超额。保存时服务会重新读取可用时间与目标版本，超额会要求重新选择。</p>
       <div class="two-col"><div>
-        <label for="cap" style="font-size:12.5px;font-weight:700">本周可用容量：<span class="ok mono" id="cap-val">${state.capacity} 分钟</span></label>
+        <label for="cap" style="font-size:12.5px;font-weight:700">本周可用时间：<span class="ok mono" id="cap-val">${state.capacity} 分钟</span></label>
         <input id="cap" type="range" min="300" max="900" step="30" value="${state.capacity}">
         <div class="meta mono"><span>300</span><span>600</span><span>900</span></div>
-        <div class="numbers"><div><span>计划预留</span><b>${plannedTotal}′</b></div><div><span>真实投入</span><b>${state.actual}′</b></div></div>
-        <div class="note-box">仍可安排 <strong class="${remaining < 0 ? "warn" : "ok"}">${remaining} 分钟</strong></div>
-        ${remaining < 0 ? `<div class="alert">已超出周容量，需要先缩减行动或调整容量才能保存。</div>` : ""}
+        <div class="numbers"><div><span>计划预留</span><b>${reservedMinutes}′</b></div><div><span>实际投入</span><b>${state.actual}′</b></div></div>
+        <div class="note-box">还可安排 <strong class="${remaining < 0 ? "warn" : "ok"}">${remaining} 分钟</strong></div>
+        ${remaining < 0 ? `<div class="alert">已超出本周可用时间，需要先缩减行动或调高可用时间才能保存。</div>` : ""}
       </div><div><span class="kicker">THIS WEEK'S ACTIONS</span>
         ${actions.map((a, i) => `<div class="action" style="margin-top:12px;display:flex;justify-content:space-between;gap:10px">
           <span style="font-size:12.5px;font-weight:600"><span class="mono accent">0${i+1}</span> ${esc(a.title)}</span>
@@ -354,30 +354,30 @@ function render() {
       </div></div>`;
     $("#cap").addEventListener("input", e => { state.capacity = Number(e.target.value); render(); });
   } else if (state.step === 3) {
-    s.innerHTML = `<p class="lead">模型不能替你生成「已完成」。实际投入只来自你亲手记录的事件；下面模拟记一笔真实投入。</p>
+    s.innerHTML = `<p class="lead">模型不能替你生成「已完成」。实际投入只来自你亲手记录的事件；下面模拟记一笔实际投入。</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px">
         ${[0,45,90,120].map(v => `<button class="pill" type="button" data-actual="${v}" aria-pressed="${state.actual === v}">${v === 0 ? "尚未记录" : "+" + v + " 分钟"}</button>`).join("")}
       </div>
-      <div class="note-box" style="margin-top:18px"><span class="kicker">LEDGER / 真实账本</span>
-        <p class="body-text">${state.actual === 0 ? "本周还没有真实投入记录。" : `完成个人作品原型与说明 · 实际投入 ${state.actual} 分钟 · 写下 3 条可回看的决策依据`}</p>
+      <div class="note-box" style="margin-top:18px"><span class="kicker">ACTUAL / 实际投入</span>
+        <p class="body-text">${state.actual === 0 ? "本周还没有实际投入记录。" : `完成个人作品原型与说明 · 实际投入 ${state.actual} 分钟 · 写下 3 条可回看的决策依据`}</p>
         <p class="meta" style="margin-top:8px">来源：2026-12-22 每日记录 · 与计划分钟分开保存，不会被计划覆盖。</p></div>`;
     s.querySelectorAll("[data-actual]").forEach(b => b.addEventListener("click", () => { state.actual = Number(b.dataset.actual); render(); }));
   } else {
-    s.innerHTML = `<p class="lead">复盘汇总已确认证据、计划与实际投入的差距，并生成可编辑、可导出的周期产物。</p>
+    s.innerHTML = `<p class="lead">复盘汇总已确认证据、计划与实际投入的差距，并生成可编辑、可导出的复盘与报告。</p>
       <div class="numbers" style="grid-template-columns:repeat(4,1fr);margin-top:0">
         <div><span>已确认证据</span><b class="ok">${confirmedCount} 条</b></div>
-        <div><span>周容量</span><b>${state.capacity}′</b></div>
-        <div><span>计划预留</span><b>${plannedTotal}′</b></div>
-        <div><span>真实投入</span><b>${state.actual}′</b></div></div>
+        <div><span>本周可用时间</span><b>${state.capacity}′</b></div>
+        <div><span>计划预留</span><b>${reservedMinutes}′</b></div>
+        <div><span>实际投入</span><b>${state.actual}′</b></div></div>
       <div class="claim" style="margin-top:14px"><div class="claim-head"><span class="kicker">REVIEW EXPORT / 预览</span>
         <button class="pill" type="button" id="toggle-export">${state.showExport ? "收起 Markdown" : "展开 Markdown"}</button></div>
         ${state.showExport ? `<pre>${esc([
           "# 本周复盘 · 示例", "",
           `- 已确认证据：${confirmedCount} / ${candidates.length} 条`,
-          `- 周容量：${state.capacity} 分钟`,
-          `- 计划预留：${plannedTotal} 分钟`,
-          `- 真实投入：${state.actual} 分钟`,
-          `- 仍可安排：${Math.max(0, remaining)} 分钟${remaining < 0 ? "（当前已超额，需先调整计划）" : ""}`,
+          `- 本周可用时间：${state.capacity} 分钟`,
+          `- 计划预留：${reservedMinutes} 分钟`,
+          `- 实际投入：${state.actual} 分钟`,
+          `- 还可安排：${Math.max(0, remaining)} 分钟${remaining < 0 ? "（当前已超额，需先调整计划）" : ""}`,
           "", "观察与调整均来自本人记录，可回溯到具体来源版本。"
         ].join("\n"))}</pre>` : `<p class="body-text">下一步：保留有效证据，撤回失效来源，把复盘里真正起作用的部分带进下一周。</p>`}</div>
       <div class="note-box">示例结束 · 想用自己的数据走一遍？<a href="https://github.com/wenmo-yu/LifeLens/releases/tag/desktop-v0.1.0-rc.2">下载 Windows 安装包</a>，或<a href="../#/docs/release/INSTALL.md">查看安装说明</a></div>`;
@@ -405,9 +405,9 @@ function renderLab2() {
   const total = Array.from(document.querySelectorAll(".cap-choice:checked")).reduce((a, b) => a + Number(b.value), 0);
   const left = 300 - total;
   $("#lab2-feedback").innerHTML = `已选 ${total}′ / 300′ · 剩余 <strong class="${left < 0 ? "warn" : "ok"}">${left}′</strong>` +
-    (left < 0 ? "<br><span class='warn'>超出容量，计划不能保存——这正是周容量栅栏的作用。</span>"
+    (left < 0 ? "<br><span class='warn'>超出可用时间，计划不能保存——这正是本周可用时间校验的作用。</span>"
       : left === 0 ? "<br><span class='ok'>刚好排满，且不超额。</span>"
-      : left >= 90 ? "<br><span class='ok'>在容量内，还留有调整空间。</span>" : "<br>在容量内，但余量较少。");
+      : left >= 90 ? "<br><span class='ok'>在可用时间内，还留有调整空间。</span>" : "<br>在可用时间内，但余量较少。");
 }
 document.querySelectorAll(".cap-choice").forEach(cb => cb.addEventListener("change", renderLab2));
 render(); renderLab2();

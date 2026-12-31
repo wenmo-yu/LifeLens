@@ -22,7 +22,7 @@ export function SiteFooter() {
         <div>
           <Logo className="text-ink" subtitle="Local-first growth OS" />
           <p className="mt-4 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
-            记录经历、认识自己、安排下一步，并根据真实投入持续复盘。开源、本地优先、可随时导出与删除。
+            记录经历、认识自己、安排下一步，并根据实际投入持续复盘。开源、本地优先、可随时导出与删除。
           </p>
         </div>
         <div className="grid grid-cols-2 gap-8 md:contents">

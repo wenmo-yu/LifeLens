@@ -218,7 +218,7 @@ async def set_capacity(db: AsyncSession, owner: str, week: date, data: WeekCapac
             raise ValueError("每日预算日期须在所选周内")
         day_minutes = {day.isoformat(): value for day, value in data.day_minutes.items()}
     if sum(day_minutes.values()) > data.capacity_minutes:
-        raise ValueError("已分配的每日预算总和超过周容量")
+        raise ValueError("已分配的每日预算总和超过本周可用时间")
     rule = rules.rule_for(week)
     time_zone = data.time_zone if rule == calendar.LEGACY else rule.time_zone
     current = current or _new_week(db, owner, week, time_zone)
@@ -241,7 +241,7 @@ async def save_plan(db: AsyncSession, owner: str, week: date, data: WeekPlan) ->
     current = await _for_write(db, owner, week, data.revision)
     snapshot = await _latest_version(db, owner, week, data.revision) if current else None
     if current is None or snapshot is None:
-        raise RecordConflict("请先保存本周容量和目标")
+        raise RecordConflict("请先保存本周可用时间和目标")
     previous = await read_week(db, owner, week, data.revision)
     existing = {action.id: action for action in previous.actions}
     logged = {entry.action_id for entry in previous.logs}
@@ -285,7 +285,7 @@ async def save_plan(db: AsyncSession, owner: str, week: date, data: WeekPlan) ->
         - snapshot.capacity_minutes
     )
     if excess > 0:
-        raise RecordConflict(f"超过本周容量 {excess} 分钟，请降低剩余预留")
+        raise RecordConflict(f"超过本周可用时间 {excess} 分钟，请降低计划预留")
     await _save_snapshot(
         db,
         current,

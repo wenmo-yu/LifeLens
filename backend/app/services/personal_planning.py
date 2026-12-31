@@ -234,7 +234,7 @@ async def _bump_ledger(db: AsyncSession, user_id: str, ledger: PersonalPlanLedge
     ledger.updated_at = _now()
     await dependency.invalidate_edge(
         db, user_id, "ledger", ledger.week_start.isoformat(), old,
-        "周资源账本已变化", propagate=True,
+        "本周时间安排已变化", propagate=True,
     )
 
 
@@ -559,12 +559,12 @@ async def _validate(
     conflicts: list[str] = []
     current = await weeks.read_week(db, user_id, week)
     if current.capacity_minutes is None:
-        return "needs_input", ["请先保存该周容量和目标"], None
+        return "needs_input", ["请先保存该周可用时间和目标"], None
     if current.revision != revisions.capacity_revision:
         raise PlanConflict("本周计划已更新，请重新读取容量后再提交")
     ledger = await _ledger(db, user_id, week)
     if ledger.revision != revisions.ledger_revision:
-        raise PlanConflict("资源账本已变化，请重新读取余量后再提交")
+        raise PlanConflict("本周时间安排已变化，请重新读取还可安排的时间后再提交")
 
     referenced = [*goal_ids]
     for item in actions:
@@ -1781,7 +1781,7 @@ async def log_progress(db: AsyncSession, user_id: str, data: PlanProgress) -> Pl
         raise PlanConflict("计划已更新，请重新读取后再提交")
     ledger = await _ledger(db, user_id, row.week_start)
     if ledger.revision != data.revisions.ledger_revision:
-        raise PlanConflict("资源账本已变化，请重新读取余量后再提交")
+        raise PlanConflict("本周时间安排已变化，请重新读取还可安排的时间后再提交")
     current_week = await weeks.read_week(db, user_id, row.week_start)
     if current_week.revision != data.revisions.capacity_revision:
         raise PlanConflict("本周计划已更新，请重新读取后再提交")
@@ -1871,7 +1871,7 @@ async def amend_progress(
         raise PlanConflict("这条投入已更新或撤回，请重新读取")
     ledger = await _ledger(db, user_id, plan.week_start)
     if ledger.revision != data.ledger_revision:
-        raise PlanConflict("资源账本已变化，请重新读取余量后再提交")
+        raise PlanConflict("本周时间安排已变化，请重新读取还可安排的时间后再提交")
     if data.entry and not (
         plan.week_start <= data.entry.occurred_on
         < (await calendar.require_start(db, user_id, plan.week_start)).week_end

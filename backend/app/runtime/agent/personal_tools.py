@@ -328,7 +328,7 @@ async def selection_snapshot(db, owner: str, selection: dict) -> dict:
             db, owner, {"week": selection["ledger_week"]}, None,
         )
     if not snapshot:
-        raise ValueError("请选择要授权的来源或周资源账本")
+        raise ValueError("请选择要授权的来源或本周时间安排")
     return snapshot
 
 

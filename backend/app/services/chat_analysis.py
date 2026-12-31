@@ -305,7 +305,7 @@ async def preview(
             "samples": sample,
             "budget": budget,
             "estimated_cost": None,
-            "purpose": "从已核对本人消息提取待审核认知",
+            "purpose": "从已核对本人消息提取待确认认知",
         },
         selected,
         session.revision,
@@ -579,7 +579,7 @@ async def job_preview(db: AsyncSession, owner: str, data: AnalysisJobSelection) 
         "budget": data.budget,
         "shards": len(plans),
         "sessions": summaries,
-        "purpose": "一次授权分析所选会话中的本人消息，生成待审核认知",
+        "purpose": "一次授权分析所选会话中的本人消息，生成待确认认知",
         "estimated_cost": None,
         "plans": plans,
     }

@@ -240,14 +240,16 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
       await action();
       await load();
       setNotice(ok);
+      return true;
     } catch (failure) {
       setError(message(failure));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  function propose(event: FormEvent<HTMLFormElement>) {
+  async function propose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!text.trim()) {
       setError("请输入自述内容。");
@@ -263,9 +265,12 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
       privacy_scope: sensitive ? "sensitive" : "personal",
       source_refs: ["manual:profile"],
     };
-    void run(() => createProfileClaim(draft, crypto.randomUUID()), "已保存候选陈述，等待确认。");
-    setText("");
-    setValidFrom("");
+    const saved = await run(() => createProfileClaim(draft, crypto.randomUUID()), "陈述已保存，等待确认。");
+    if (saved) {
+      setText("");
+      setValidFrom("");
+      setSensitive(false);
+    }
   }
 
   const groups = groupClaims(linkedClaim && !claims.some((item) => item.id === linkedClaim.id)
@@ -293,7 +298,7 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
         <div className={styles.grid}>
           <section className={styles.card}>
             <h2>添加一条陈述</h2>
-            <form className={styles.form} onSubmit={propose}>
+            <form className={styles.form} onSubmit={(event) => { void propose(event); }}>
               <label>
                 内容类别
                 <select className={styles.select} value={subject} onChange={(event) => setSubject(event.target.value)}>
@@ -416,7 +421,9 @@ function ProfileBody({ claimId, revision }: { claimId: string | null; revision?:
                         );
                       }
                       if (ref.startsWith("manual:")) return <p key={ref}>手动添加</p>;
-                      return <p key={ref}>{ref}</p>;
+                      if (ref.startsWith("evidence:")) return <p key={ref}>导入的来源资料</p>;
+                      if (ref.startsWith("finding:")) return <p key={ref}>个人认知</p>;
+                      return <p key={ref}>关联来源</p>;
                     })}
                     {claim.approval_status === "confirmed" && <UseEditor claim={claim}
                       onDone={(note) => { setNotice(note); void load(); }}

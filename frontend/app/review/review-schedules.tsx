@@ -16,9 +16,9 @@ const taskStatus: Record<string, string> = {
 };
 const fieldLabels: Record<string, string> = {
   insufficient_data: "资料是否不足", plan_count: "多目标计划数", action_count: "行动数",
-  week_plan_count: "每周计划数", week_plan_action_count: "每周行动数",
-  completed_action_count: "完成数", known_actual_minutes: "已知投入分钟",
-  unknown_actual_entries: "时长未知条数", week_capacity_minutes: "窗口容量分钟",
+  week_plan_count: "每周计划数", week_plan_action_count: "每周计划行动数",
+  completed_action_count: "完成数", known_actual_minutes: "实际投入分钟",
+  unknown_actual_entries: "时长未知条数", week_capacity_minutes: "周期可用时间分钟",
 };
 
 export function ReviewSchedules({ defaultStart, onRevoke }: {

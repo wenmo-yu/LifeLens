@@ -112,7 +112,7 @@ function ReviewFeedbackForm({ reviewId, targets }: {
     const changes = await reviewChanges(reviewId);
     setSummary([
       prefix,
-      `复盘反馈 ${changes.user_feedback.length} 条；真实投入 ${changes.actual_logs.length} 条。`,
+      `复盘反馈 ${changes.user_feedback.length} 条；实际投入 ${changes.actual_logs.length} 条。`,
     ]);
   }
 
@@ -310,10 +310,10 @@ function ReviewBody() {
       <EmptyState
         icon={RotateCcw}
         title="还没有复盘记录"
-        description="复盘会汇总这周的认知变化、计划与真实投入。先积累几条记录和一次实际投入，再回来生成复盘。"
+        description="复盘会汇总这周的认知变化、计划与实际投入。先积累几条记录和一次实际投入，再回来生成复盘。"
         steps={[
           "在个人记录写下这周发生的几件事",
-          "在每周计划设定可用时间、安排行动，并记录一次真实投入",
+          "在每周计划设定可用时间、安排行动，并记录一次实际投入",
           "回到这里填写观察与调整，生成可导出的复盘",
         ]}
         action={<Link href="/records?new=1" className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-[13px] font-semibold text-primary-foreground">写一条记录</Link>}
@@ -601,6 +601,27 @@ function SuggestionToDraft({ artifact, goals, week, onRun }: {
   </details>;
 }
 
+const artifactTypeLabels: Record<string, string> = {
+  review_report: "复盘报告",
+  personal_manual: "个人说明书",
+  life_plan: "规划报告",
+  decision_memo: "决策备忘录",
+  context_pack: "选择性导出",
+  ai_personal_manual: "AI 个人说明书",
+  stage_plan: "阶段路线",
+  decision_analysis: "决策分析",
+};
+const inputTypeLabels: Record<string, string> = {
+  claim: "个人陈述",
+  record: "个人记录",
+  goal: "目标",
+  ledger: "本周时间安排",
+  decision: "决策",
+  review: "复盘",
+  plan: "计划",
+  career: "职业档案",
+};
+
 function ArtifactCard({ artifact, onRun, onDownload, goals, week }: {
   artifact: PersonalArtifact;
   onRun: (action: () => Promise<unknown>, message: string) => Promise<void>;
@@ -627,8 +648,10 @@ function ArtifactCard({ artifact, onRun, onDownload, goals, week }: {
     if (item.type === "decision") return "/planning";
     return "/workspace";
   }
+  const typeLabel = artifactTypeLabels[artifact.artifact_type] ?? "导出内容";
   return <li>
-    <strong>{artifact.title}</strong> · {artifact.artifact_type} · 版本 {artifact.version}
+    <strong>{artifact.title}</strong>
+    {artifact.title.includes(typeLabel) ? null : ` · ${typeLabel}`} · 版本 {artifact.version}
     {" "}{artifact.input_manifest.generated_at
       ? <span className={styles.muted}>生成于 {new Date(String(artifact.input_manifest.generated_at)).toLocaleString("zh-CN")}</span>
       : null}
@@ -649,8 +672,10 @@ function ArtifactCard({ artifact, onRun, onDownload, goals, week }: {
     <details className={styles.extra}>
       <summary>输入来源与覆盖范围（{inputs.length}）</summary>
       <ul>{inputs.map((item) => <li key={`${item.type}-${item.id}`}>
-        <Link href={sourceHref(item)}>{item.label || item.type} {item.id}</Link>
-        {item.revision ? ` · 版本 ${item.revision}` : ""}
+        <Link href={sourceHref(item)}>
+          {item.label || inputTypeLabels[item.type] || "关联资料"}
+          {item.revision ? ` · 版本 ${item.revision}` : ""}
+        </Link>
       </li>)}</ul>
       <p className={styles.muted}>AI 辅助：{artifact.input_manifest.model_assisted ? "是" : "否"}</p>
     </details>

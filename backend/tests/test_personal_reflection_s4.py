@@ -117,7 +117,7 @@ async def test_review_versions_and_artifacts(client, private_desktop):
     })
     assert artifact.status_code == 201, artifact.text
     saved = artifact.json()
-    assert "已知实际投入 90 分钟" in saved["content"]["markdown"]
+    assert "实际投入 90 分钟" in saved["content"]["markdown"]
     assert saved["input_manifest"]["excluded_categories"]
 
     edited = await client.patch(f"{ARTIFACTS}/{saved['id']}", headers=owner, json={

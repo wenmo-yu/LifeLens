@@ -39,7 +39,7 @@ export default function InsightsPage() {
       <header className={styles.title}>
         <div>
           <h1>个人认知中心</h1>
-          <p>汇总聊天分析、统一发现与个人认知主题，每条洞察都可以回到原始记录。</p>
+          <p>汇总聊天分析、逐条认知与主题时间线，每条洞察都可以回到原始记录。</p>
         </div>
       </header>
       <Suspense fallback={<p role="status">正在读取定位参数…</p>}>
@@ -183,7 +183,7 @@ function M2TopicsPanel() {
   }, [selected]);
   return <section className={styles.panel} aria-label="主题时间线">
     <h2>主题时间线</h2>
-    <p>按主题组织 Finding 的版本、支持与反例，显示范围与未知项。
+    <p>按主题组织逐条认知的版本、支持与反例，显示范围与未知项。
       这是基于证据的本地聚合，不是语义综合结论。</p>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {!topics.length && !error && <p>还没有可组织成时间线的统一认知。</p>}
@@ -215,7 +215,7 @@ function ChangesPanel() {
   }, []);
   return <section className={styles.panel} aria-label="认知变化">
     <h2>认知变化</h2>
-    <p>本轮新发现、修订、待核对与失效来自 Finding 版本，不以模型摘要替代。</p>
+    <p>本轮新发现、修订、待核对与失效来自逐条认知的版本，不以模型摘要替代。</p>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {feed && <p className={styles.muted}>
       覆盖成功 {feed.coverage.success} · 失效 {feed.coverage.stale} · 写入回执 {feed.coverage.effects}
@@ -370,7 +370,7 @@ function InterviewQuestionsPanel() {
   }, []);
   return <section className={styles.panel} aria-label="待核对问题">
     <h2>下一步该核对什么</h2>
-    <p>问题来自 Finding 的冲突、时效、时间未知与证据不足；跳过不等于否认。</p>
+    <p>问题来自认知之间的冲突、时效、时间未知与证据不足；跳过不等于否认。</p>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {!items.length && !error && <p>当前没有由认知驱动的追问。</p>}
     <ul className={styles.list}>{items.slice(0, 5).map((item) => <li key={item.question_id}>

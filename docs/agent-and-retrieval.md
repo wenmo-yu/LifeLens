@@ -38,7 +38,7 @@ flowchart LR
 
 在个人工作台，[`services/intelligence/context.py`](../backend/app/services/intelligence/context.py) 的 `balanced_context` 从已确认陈述构造去重的支持/反例平衡视图，按 `self` / `planning` / `export` 用途经统一 Gate 校验；[`services/personal_evidence_policy.py`](../backend/app/services/personal_evidence_policy.py) 按来源的隐私范围与允许用途逐条裁决是否可以进入外发正文。
 
-需要生成或合成时，[`services/intelligence/synthesis.py`](../backend/app/services/intelligence/synthesis.py) 先生成冻结的输入清单与授权预览，再以 `request_key` 和 `fingerprint` 创建受预算约束的 `IntelligenceJob`；模型输出经 `validate_model_output` 校验引用后落成可编辑草稿。选中方案要进入周计划时，计划服务仍会重读最新周容量、目标与陈述版本，显式激活后才计入账本。
+需要生成或合成时，[`services/intelligence/synthesis.py`](../backend/app/services/intelligence/synthesis.py) 先生成冻结的输入清单与授权预览，再以 `request_key` 和 `fingerprint` 创建受预算约束的 `IntelligenceJob`；模型输出经 `validate_model_output` 校验引用后落成可编辑草稿。选中方案要进入周计划时，计划服务仍会重读最新本周可用时间、目标与陈述版本，显式激活后才占用本周可用时间。
 
 ## Evidence 混合检索
 
@@ -58,7 +58,7 @@ flowchart LR
 ## 与其他 AI/规则链路的区别
 
 - **个人档案**：从已确认记录与导入条目提取 `PersonalClaim` 与 `PersonalFinding`。本人、他人、AI 建议与系统指令分别标记，模型不能生成「已完成」或自动确认事实；人工修正另走「草案 → 确认」流程。
-- **周容量与真实投入**：容量与计划来自本人设置和已采纳行动，真实分钟只来自本人记录或明确导入的真实事件；采纳与导出时会重读依赖版本。详见[产品能力与数据格式](product-capabilities.md)。
+- **可用时间与实际投入**：本周可用时间与计划来自本人设置和已采纳行动，实际分钟只来自本人记录或明确导入的真实事件；采纳与导出时会重读依赖版本。详见[产品能力与数据格式](product-capabilities.md)。
 - **继承的职业工作区**：画像抽取、JD 评分、学习路线与报告沿用确定性规则为主的路径，模型可在允许的证据边界内补充长尾内容，详见[评分与学习路线](job-matching-and-planning.md)。
 
 ## 生成模型的两条部署路线

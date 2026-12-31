@@ -8,7 +8,7 @@ import { demoStory } from "@/lib/demo-story";
 const steps = [
   { id: "record", no: "01", label: "写下记录" },
   { id: "evidence", no: "02", label: "确认证据" },
-  { id: "plan", no: "03", label: "安排容量" },
+  { id: "plan", no: "03", label: "安排时间" },
   { id: "actual", no: "04", label: "记录投入" },
   { id: "review", no: "05", label: "周期复盘" },
 ] as const;
@@ -26,7 +26,7 @@ export function DemoWalkthrough() {
   const [showExport, setShowExport] = useState(false);
 
   const plannedTotal = demoStory.actions.reduce((acc, a) => acc + a.planned, 0);
-  // 与周账本口径一致：已花时间 + 各行动剩余预留 = 已占用容量，真实投入不重复扣减
+  // 与本周时间口径一致：实际投入 + 未完成行动的剩余预留 = 已占用时间，实际投入不重复扣减
   const reserved = demoStory.actions.reduce(
     (acc, a, index) => acc + Math.max(a.planned - (index === 0 ? actual : 0), 0),
     0,
@@ -49,9 +49,9 @@ export function DemoWalkthrough() {
     "# 本周复盘 · 示例",
     "",
     `- 已确认证据：${confirmedCount} / ${demoStory.candidates.length} 条`,
-    `- 周容量：${capacity} 分钟`,
-    `- 计划预留：${plannedTotal} 分钟`,
-    `- 真实投入：${actual} 分钟`,
+    `- 本周可用时间：${capacity} 分钟`,
+    `- 计划预留：${reserved} 分钟`,
+    `- 实际投入：${actual} 分钟`,
     `- 仍可安排：${Math.max(0, remaining)} 分钟${overCapacity ? "（当前已超额，需先调整计划）" : ""}`,
     "",
     "观察与调整均来自本人记录，可回溯到具体来源版本。",
@@ -177,12 +177,12 @@ export function DemoWalkthrough() {
         {step === "plan" && (
           <div>
             <p className="text-[13px] leading-[1.75] text-muted-foreground">
-              拖动周容量，观察计划是否超额。保存时服务会重读容量与目标版本，超额会要求重新选择。
+              拖动滑块调整本周可用时间，观察计划是否超额。保存时服务会重新读取可用时间与目标版本，超额会要求重新选择。
             </p>
             <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
               <div className="rounded-xl border border-border bg-card p-4">
                 <label htmlFor="demo-capacity" className="text-[12px] font-bold text-ink">
-                  本周可用容量：<span className="text-primary tabular-nums">{capacity} 分钟</span>
+                  本周可用时间：<span className="text-primary tabular-nums">{capacity} 分钟</span>
                 </label>
                 <input
                   id="demo-capacity"
@@ -198,8 +198,8 @@ export function DemoWalkthrough() {
                   <span>300</span><span>600</span><span>900</span>
                 </div>
                 <div className="mt-4 border-t border-border pt-3 text-[12px] leading-[1.7] text-muted-foreground">
-                  计划预留 <strong className="text-ink tabular-nums">{plannedTotal}</strong> 分钟，
-                  真实投入 <strong className="text-ink tabular-nums">{actual}</strong> 分钟，
+                  计划预留 <strong className="text-ink tabular-nums">{reserved}</strong> 分钟，
+                  实际投入 <strong className="text-ink tabular-nums">{actual}</strong> 分钟，
                   仍可安排{" "}
                   <strong className={overCapacity ? "text-[#ff8b7a] tabular-nums" : "text-[#c9f27a] tabular-nums"}>
                     {remaining} 分钟
@@ -208,12 +208,15 @@ export function DemoWalkthrough() {
                 </div>
                 {overCapacity && (
                   <p className="mt-3 rounded-lg border border-[#ff8b7a]/40 bg-[#ff8b7a]/10 px-3 py-2 text-[11.5px] text-[#ff8b7a]">
-                    当前已超出周容量，需要先缩减行动或调整容量才能保存。
+                    当前已超出本周可用时间，需要先缩减行动或调高可用时间才能保存。
                   </p>
                 )}
               </div>
               <div className="rounded-xl border border-border bg-card p-4">
-                <span className="font-mono text-[10.5px] text-primary uppercase">THIS WEEK&apos;S ACTIONS</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10.5px] text-primary uppercase">THIS WEEK&apos;S ACTIONS</span>
+                  <span className="font-mono text-[10.5px] text-faint">合计 {plannedTotal}′</span>
+                </div>
                 <div className="mt-3 grid gap-2.5">
                   {demoStory.actions.map((act, index) => (
                     <div
@@ -238,7 +241,7 @@ export function DemoWalkthrough() {
         {step === "actual" && (
           <div>
             <p className="text-[13px] leading-[1.75] text-muted-foreground">
-              模型不能替你生成「已完成」。实际投入只来自你亲手记录的事件；下面模拟记一笔真实投入。
+              模型不能替你生成「已完成」。实际投入只来自你亲手记录的事件；下面模拟记一笔实际投入。
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {[0, 45, 90, 120].map((v) => (
@@ -261,7 +264,7 @@ export function DemoWalkthrough() {
               <span className="font-mono text-[10.5px] text-primary uppercase">本周时间</span>
               <p className="mt-2 text-[14px] font-semibold text-ink">
                 {actual === 0
-                  ? "本周还没有真实投入记录。"
+                  ? "本周还没有实际投入记录。"
                   : `完成个人作品原型与说明 · 实际投入 ${actual} 分钟 · 写下 3 条可回看的决策依据`}
               </p>
               <p className="mt-2 text-[11.5px] text-faint">
@@ -279,9 +282,9 @@ export function DemoWalkthrough() {
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
                 ["已确认证据", `${confirmedCount} 条`],
-                ["周容量", `${capacity}′`],
-                ["计划预留", `${plannedTotal}′`],
-                ["真实投入", `${actual}′`],
+                ["本周可用时间", `${capacity}′`],
+                ["计划预留", `${reserved}′`],
+                ["实际投入", `${actual}′`],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-xl border border-border bg-card p-3.5">
                   <span className="block text-[11px] text-faint">{label}</span>

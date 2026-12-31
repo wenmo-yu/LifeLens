@@ -284,7 +284,7 @@ async def preview_approval(
                 f"周窗口 {args.get('week_start')}",
                 f"预留 {args.get('planned_minutes')} 分钟",
                 f"容量版本 {revisions.get('capacity_revision')} · "
-                f"账本版本 {revisions.get('ledger_revision')}",
+                f"时间安排版本 {revisions.get('ledger_revision')}",
             ]),
         )
     if sources := career_tools.DRAFT_SOURCES.get(approval.tool):
@@ -336,7 +336,7 @@ async def preview_approval(
             else:
                 if "_message" not in draft.data:
                     raise ValueError("Generate a new proposal before approving")
-                target = "保存待审核的画像建议"
+                target = "保存待确认的画像建议"
                 content = "\n".join(
                     f"{'移除' if item['action'] == 'remove' else '更新'} · {item['category']}"
                     f" / {item['name']} · 等级 {item.get('level', '—')}"

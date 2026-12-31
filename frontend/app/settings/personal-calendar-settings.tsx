@@ -63,6 +63,7 @@ function CalendarForm({ initial }: { initial: PersonalCalendar }) {
         <input name="time_zone" defaultValue={calendar.saved_time_zone}
           required maxLength={128} placeholder="Asia/Shanghai" disabled={busy} />
       </label>
+      <small>填写 IANA 时区名称，例如 Asia/Shanghai（北京时间）。</small>
       <button type="submit" disabled={busy}>保存周历设置</button>
     </form>
     {notice && <p role="status">{notice}</p>}

@@ -148,7 +148,7 @@ export function ProductMockup() {
 
                 <div className="flex flex-col gap-2.5">
                   <div className="rounded-xl border border-white/[0.08] bg-[#161310] p-3 shadow-[0_6px_18px_-12px_rgba(0,0,0,.4)]">
-                    <span className="text-[10.5px] font-bold text-[#d3cbba]">时间预算</span>
+                    <span className="text-[10.5px] font-bold text-[#d3cbba]">本周可用时间</span>
                     <div className="mt-2 flex items-center gap-2.5">
                       <div className="relative size-12 shrink-0">
                         <svg viewBox="0 0 48 48" className="size-12 -rotate-90">
@@ -172,7 +172,7 @@ export function ProductMockup() {
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[9px] leading-snug text-[#8a8172]">本周剩余</p>
+                        <p className="text-[9px] leading-snug text-[#8a8172]">还可安排</p>
                         <p className="text-[11px] font-bold text-[#f2ecdf]">228 分钟</p>
                       </div>
                     </div>
@@ -235,7 +235,7 @@ export function ProductMockup() {
           </span>
           <span className="grid leading-tight">
             <span className="font-semibold">本周复盘已生成</span>
-            <span className="mt-0.5 text-[10px] text-white/45">真实投入 · 5h 20m</span>
+            <span className="mt-0.5 text-[10px] text-white/45">实际投入 · 5h 20m</span>
           </span>
         </motion.div>
       </motion.div>

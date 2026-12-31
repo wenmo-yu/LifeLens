@@ -2,7 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CalendarCheck, RotateCcw } from "lucide-react";
+import { CalendarCheck, RefreshCw, RotateCcw } from "lucide-react";
 import { SiteHeader } from "@/components/site-chrome";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
@@ -41,7 +41,7 @@ export function WeekWorkspace() {
       <header className={styles.title}>
         <div>
           <h1>每周计划</h1>
-          <p>按可用时间安排本周行动，记录真实投入，并在周末回看与调整。</p>
+          <p>按可用时间安排本周行动，记录实际投入，并在周末回看与调整。</p>
         </div>
       </header>
       <Suspense fallback={<p role="status">正在读取每周计划…</p>}><WeekRoute key={session} /></Suspense>
@@ -57,6 +57,7 @@ function WeekRoute() {
 
 function WeekNavigation({ initialDay, actionId }: { initialDay: string; actionId: string | null }) {
   const [day, setDay] = useState(initialDay);
+  const [reload, setReload] = useState(0);
   const result = usePersonalCalendar(day || undefined);
   const window = result?.data?.window;
   return <>
@@ -67,20 +68,25 @@ function WeekNavigation({ initialDay, actionId }: { initialDay: string; actionId
         <p className="text-[12.5px] font-medium text-ink-2">从 {window.week_start} 至 {shiftCalendarDay(window.week_end, -1)} · {timeZoneLabels[window.time_zone] ?? window.time_zone}</p>
         <Link href="/settings#personal-calendar" className="mt-1 inline-flex text-[12px] font-semibold text-primary hover:underline">时区与周起始设置</Link>
       </div>}
+      <button type="button" onClick={() => setReload((value) => value + 1)}
+        className="ml-auto inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-border bg-secondary px-3 text-[12px] font-semibold text-muted-foreground transition-colors hover:text-ink">
+        <RefreshCw className="size-3.5" /> 重新读取
+      </button>
     </div>
     {result?.error && <p role="alert" className={styles.error}>{result.error}</p>}
     {!result && <p role="status">正在读取周历…</p>}
-    {window && <WeekPageContent key={window.week_start} weekStart={window.week_start}
-      timeZone={window.time_zone} actionId={day === initialDay ? actionId : null} onOpenNext={() => setDay(window.week_end)} />}
+    {window && <WeekPageContent key={window.week_start} weekStart={window.week_start} reload={reload}
+      timeZone={window.time_zone} actionId={day === initialDay ? actionId : null}
+      onReload={() => setReload((value) => value + 1)} onOpenNext={() => setDay(window.week_end)} />}
   </>;
 }
 
-function WeekPageContent({ weekStart, timeZone, actionId, onOpenNext }: {
-  weekStart: string; timeZone: string; actionId: string | null; onOpenNext: () => void;
+function WeekPageContent({ weekStart, timeZone, actionId, reload, onReload, onOpenNext }: {
+  weekStart: string; timeZone: string; actionId: string | null; reload: number;
+  onReload: () => void; onOpenNext: () => void;
 }) {
   const [week, setWeek] = useState<WeekPlan | null>(null);
   const [sources, setSources] = useState<PersonalRecord[]>([]);
-  const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -96,18 +102,15 @@ function WeekPageContent({ weekStart, timeZone, actionId, onOpenNext }: {
       if (!controller.signal.aborted) setError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [weekStart, refresh]);
+  }, [weekStart, reload]);
 
   return <>
-    <div className={styles.actions}>
-      {!week && !error && <p>正在读取本周计划…</p>}
-      <button className="secondary" type="button" onClick={() => setRefresh((value) => value + 1)}>重新读取</button>
-    </div>
+    {!week && !error && <p role="status">正在读取本周计划…</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {week && <WeekForms key={week.revision + ":" + actionId} week={week} actionId={actionId} timeZone={timeZone} sources={sources} onSaved={setWeek}
       onNotice={setNotice}
-      onOpenNext={onOpenNext} onRefresh={() => setRefresh((value) => value + 1)} />}
+      onOpenNext={onOpenNext} onRefresh={onReload} />}
   </>;
 }
 
@@ -252,7 +255,7 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
             icon={CalendarCheck}
             title="先定下本周可用时间"
             description="本周可用时间是这周的投入上限。设好可用时间和目标后，才能在这里添加行动，系统也会在安排超额时提醒你。"
-            steps={["在左侧填写本周可用时间", "写一句本周想推进的目标", "保存后回来添加行动，并在完成后记录真实投入"]}
+            steps={["在左侧填写本周可用时间", "写一句本周想推进的目标", "保存后回来添加行动，并在完成后记录实际投入"]}
             action={
               <button type="button" onClick={() => document.getElementById("week-capacity")?.focus()}>
                 去填写可用时间
@@ -318,10 +321,10 @@ function WeekForms({ week, timeZone, actionId, sources, onSaved, onNotice, onOpe
             icon={RotateCcw}
             tone="lime"
             title="还没有可复盘的投入"
-            description="在上方「实际投入」记录一次完成情况与实际分钟，这里会汇总本周完成项与真实投入。"
+            description="在上方「实际投入」记录一次完成情况与实际分钟，这里会汇总本周完成项与实际投入。"
           />
         ) : <>
-          <p>{week.actions.filter((item) => item.completed).length} / {week.actions.length} 项行动已完成，已知实际投入 {week.spent_minutes} 分钟。</p>
+          <p>{week.actions.filter((item) => item.completed).length} / {week.actions.length} 项行动已完成，实际投入 {week.spent_minutes} 分钟。</p>
           {week.logs.some((item) => item.actual_minutes === null) && <p>有投入记录未填写分钟。</p>}
           {week.source_record && <div>
             <button type="button" className="secondary" onClick={() => { void loadSource(); }}>查看时间依据</button>

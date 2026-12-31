@@ -309,10 +309,12 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
   const goals = data?.goals.filter((item) => item.status === "active") ?? [];
   const hasRecords = (data?.records.length ?? 0) > 0;
   const capacitySet = data?.week?.capacity_minutes !== null && data?.week?.capacity_minutes !== undefined;
+  const hasPlanAction = (data?.week?.actions.length ?? 0) > 0
+    || (data?.plans.some((plan) => plan.actions.length > 0) ?? false);
   const setupSteps = [
     { done: hasRecords, title: "写一条记录", body: "记下今天发生的一件事，日期可以留空。", href: "/records?new=1", cta: "写一条记录" },
     { done: capacitySet, title: "设定本周可用时间", body: "定下这周真正能投入的分钟数与一句目标。", href: weekHref, cta: "设置可用时间" },
-    { done: goals.length > 0, title: "安排一个下一步", body: "把目标拆成一条可执行的本周行动。", href: planHref, cta: "打开计划" },
+    { done: goals.length > 0 && hasPlanAction, title: "安排一个下一步", body: "把目标拆成一条可执行的本周行动。", href: planHref, cta: "打开计划" },
   ];
   const setupDone = setupSteps.filter((step) => step.done).length;
   const showSetup = Boolean(data) && failed.length === 0 && setupDone < setupSteps.length;
@@ -629,7 +631,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                   <Inbox className="size-4" strokeWidth={1.9} />
                 </span>
                 <CardTitle>
-                  <h2 className="text-[15px] font-bold">待处理</h2>
+                  <h2 className="text-[15px] font-bold">待确认</h2>
                 </CardTitle>
               </div>
               <Link href="/inbox" className="inline-flex items-center gap-1 text-[12px] font-semibold text-primary hover:underline">
@@ -644,7 +646,7 @@ function Dashboard({ calendar }: { calendar: PersonalCalendar }) {
                 </div>
                 <div className="rounded-xl border border-border bg-secondary/50 px-3.5 py-3">
                   <p className="text-[22px] font-extrabold tracking-[-0.03em] text-ink tabular-nums">{claimCount}</p>
-                  <p className="mt-0.5 text-[11.5px] text-muted-foreground">档案候选待核对</p>
+                  <p className="mt-0.5 text-[11.5px] text-muted-foreground">档案候选待确认</p>
                 </div>
               </div>
             </CardContent>
